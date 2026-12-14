@@ -352,7 +352,7 @@ for its XT3D items only.
   GNC with XT3D in one solution, implicit and EXPLICIT GNC in one solution. A model with
   GNC has not been benchmarked at large size.
 
-**T6.15 Multi-model with convertible cells and Newton; several solutions (L)**
+**T6.15 Multi-model with convertible cells and Newton; several solutions (L) (done 2026-12-14)**
 - Depends: T6.6, T6.2 (merged); T6.14 for the XT3D-exchange-with-Newton item only.
 - Read: `GwfGwfConnection.f90`, `GwfInterfaceModel.f90` (Newton and convertible cells across
   the interface), `exg-gwfgwf.f90` (`gwf_gwf_fn`, `rewet` across exchanges),
@@ -370,6 +370,15 @@ for its XT3D items only.
   several solutions no longer raises.
 - Docs: packages.md (rows on several solutions and multi-model Newton), stepping.md
   (addresses with several solutions).
+- Still open after the merge (2026-12-14, unowned): rejected with MF6UnsupportedError are
+  XT3D or GNC6 with convertible cells or NEWTON in a multi-model solution, an exchange
+  between models in different solutions, and on convertible exchange connections: exchange
+  NEWTON between non-Newton models, cell averaging / VARIABLECV / DEWATERED differing from
+  the models, PERCHED on vertical exchange connections. Models of a solution must agree on
+  NEWTON and convertible-cell NPF options (MF6 keeps them per model; owner to confirm).
+  With MXITER > 1 only the last group pass is listed. run_parity reports only the last
+  solution's MF6 iteration count. differences.md quotes per-period outer counts, precision.md
+  totals; ifmod_rewet (23 vs 25) not in differences.md.
 
 **MVR6 gets no card.** In MF6 only LAK, MAW, SFR and UZF can receive moved water; WEL, DRN,
 RIV and GHB can only provide it. Those four packages are out of scope

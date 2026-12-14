@@ -513,7 +513,7 @@ marked; their merge commits on `main` hold the card reports.
   - T6.12 Time-varying K and storage (TVK6, TVS6) (done 2026-11-22)
   - T6.13 Ghost-node correction (GNC6) (done 2026-11-23)
   - T6.14 XT3D with convertible cells, Newton, HFB and TVK (done 2026-11-23)
-  - T6.15 Multi-model with convertible cells and Newton; several solutions
+  - T6.15 Multi-model with convertible cells and Newton; several solutions (done 2026-12-14)
   - T6.16 Adaptive time stepping (ATS6)
   - T6.17 CSV output (budget, IMS outer/inner, WEL flow reduction) (done 2026-11-22)
   - T6.18 Grid-array input (READARRAYGRID) and IMS solver options (done 2026-11-22)
