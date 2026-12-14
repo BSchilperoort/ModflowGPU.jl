@@ -357,9 +357,12 @@ function _merge_properties(ps::Vector{NpfProperties})
         return reduce(vcat, (isnothing(getfield(p, f)) ? zeros(length(p.k11)) : getfield(p, f) for p in ps))
     end
     wetdry = all(p -> isnothing(p.wetdry), ps) ? nothing : reduce(vcat, (isnothing(p.wetdry) ? zeros(length(p.k11)) : p.wetdry for p in ps))
+    # The cell averaging of the convertible conductances (`ConvertibleNpf`, T6.15): that of
+    # the first model with convertible cells (`_check_solution_convertible`), else model 1's.
+    kc = something(findfirst(p -> any(!=(0), p.icelltype), ps), 1)
     return NpfProperties(
         cat(:icelltype), cat(:k11), cat(:k22), cat(:k33), angles(:angle1), angles(:angle2), angles(:angle3),
-        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[1].icellavg, cat(:thickstart), cat(:sat0), wetdry,
+        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[kc].icellavg, cat(:thickstart), cat(:sat0), wetdry,
     )
 end
 

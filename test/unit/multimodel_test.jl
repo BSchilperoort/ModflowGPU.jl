@@ -113,6 +113,14 @@ end
         )
         ex = only(solution_setup(load_simulation(d)).exchanges)
         @test only(ex.condsat) ≈ ModflowGPU.condmean(5.0, 5.0, 5.0, 10.0, 50.0, 50.0, 100.0, ModflowGPU.CCOND_HMEAN) rtol = 1.0e-14
+        # A confined first model with another cell averaging: the convertible conductances
+        # take the averaging of the convertible model.
+        d = _mm_copy(
+            "rewet_exchange", joinpath(tmp, "avg"); edit = (f, t) -> f == "left.npf" ?
+                replace(replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  ALTERNATIVE_CELL_AVERAGING  LOGARITHMIC\n"), "icelltype\n    CONSTANT  1" => "icelltype\n    CONSTANT  0") : t,
+        )
+        m4 = GwfModel(TEST_BACKEND, Float64, solution_setup(load_simulation(d)), 1)
+        @test m4.npf.cv.icellavg == ModflowGPU.CCOND_HMEAN
     end
     # The right model starts dry (STRT below the bottoms), the left one wet.
     @test all(==(0), m3.ibound_host[11:15]) && all(==(1), m3.ibound_host[1:10])
