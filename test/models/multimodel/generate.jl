@@ -242,9 +242,9 @@ function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1
     push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0), (1.0, 1, 1.0)]))
     ims = newton ? imsfile(; options = ["PRINT_OPTION  SUMMARY", "COMPLEXITY  COMPLEX"], nonlinear = ["OUTER_DVCLOSE  1.0e-9"], linear = ["INNER_DVCLOSE  1.0e-9"]) :
         imsfile(;
-        options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  100", "UNDER_RELAXATION  NONE"],
-        linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-9", "INNER_RCLOSE  1.0e-3", "LINEAR_ACCELERATION  CG", "SCALING_METHOD  NONE", "REORDERING_METHOD  NONE", "RELAXATION_FACTOR  0.97"],
-    )
+            options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  100", "UNDER_RELAXATION  NONE"],
+            linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-9", "INNER_RCLOSE  1.0e-3", "LINEAR_ACCELERATION  CG", "SCALING_METHOD  NONE", "REORDERING_METHOD  NONE", "RELAXATION_FACTOR  0.97"],
+        )
     push!(files, "$case.ims" => ims)
     names = ["refmodel", "leftmodel", "rightmodel"]
     src = rewet ? "test_gwf_ifmod_rewet.py" : case == "par_newton" ? "test_par_gwf_newton.py (serial, classical exchange with NEWTON)" : "test_gwf_ifmod_newton.py"

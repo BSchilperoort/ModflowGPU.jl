@@ -305,9 +305,9 @@ function _spdis_edges(v::ModelView)
                 g1, g2 = ex.g1[i], ex.g2[i]
                 thk = isnothing(cv) ? _thksatnm(1, 1, ict1, ict2, false, ihc, 0.0, 0.0, 1.0, 1.0, c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2]) :
                     _thksatnm(
-                    mm.ibound_host[g1], mm.ibound_host[g2], ict1, ict2, ex.spec.newton, ihc, hab[g1], hab[g2], sat[g1], sat[g2],
-                    c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2],
-                )
+                        mm.ibound_host[g1], mm.ibound_host[g2], ict1, ict2, ex.spec.newton, ihc, hab[g1], hab[g2], sat[g1], sat[g2],
+                        c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2],
+                    )
                 area = d.hwva[i] * thk
             end
             if ex.spec.xt3d

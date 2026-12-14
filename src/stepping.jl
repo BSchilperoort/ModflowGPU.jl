@@ -337,8 +337,8 @@ function initialize(
         end
         sols = Any[
             SolutionRun(
-                    r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
-                ) for (k, r) in enumerate(runs)
+                r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
+            ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
         s = Simulation(
