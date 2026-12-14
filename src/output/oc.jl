@@ -160,7 +160,7 @@ function write_budget(o::ModelOutput, m::Union{GwfModel, ModelView}, step::TimeS
         v = zeros(nu)
         v[conn.nodeuser] .= _model_values(m, mm.sto.strgss)
         write_budget_array(io, o.layout, "STO-SS", v; kw...)
-        if _uses_sy(mm)
+        if m isa ModelView ? _view_uses_sy(m) : _uses_sy(mm)
             v = zeros(nu)
             v[conn.nodeuser] .= _model_values(m, mm.sto.strgsy)
             write_budget_array(io, o.layout, "STO-SY", v; kw...)
@@ -238,19 +238,55 @@ function write_conversions(io::IO, m::GwfModel, kstp::Integer, kper::Integer)
     grid = grid_dims(m.spec.dis)
     cell(n) = "(" * join(cellid(grid, m.conn.nodeuser[n]), ",") * ")"
     for (kiter, wet, dry) in m.conversions
-        @printf(io, "\n CELL CONVERSIONS FOR ITER.=%d  STEP=%d  PERIOD=%d   (NODE or LRC)\n", kiter, kiter == 0 ? 0 : kstp, kiter == 0 ? 0 : kper)
-        items = vcat([("WET", n) for n in wet], [("DRY", n) for n in dry])
-        for chunk in Iterators.partition(items, 5)
-            print(io, "    ")
-            for (a, n) in chunk
-                print(io, lpad(a, 4), lpad(cell(n), 20))
-            end
-            println(io)
+        _write_conversion_block(io, kiter, kstp, kper, wet, dry, cell)
+    end
+    return nothing
+end
+
+function _write_conversion_block(io::IO, kiter, kstp, kper, wet, dry, cell)
+    @printf(io, "\n CELL CONVERSIONS FOR ITER.=%d  STEP=%d  PERIOD=%d   (NODE or LRC)\n", kiter, kiter == 0 ? 0 : kstp, kiter == 0 ? 0 : kper)
+    items = vcat([("WET", n) for n in wet], [("DRY", n) for n in dry])
+    for chunk in Iterators.partition(items, 5)
+        print(io, "    ")
+        for (a, n) in chunk
+            print(io, lpad(a, 4), lpad(cell(n), 20))
+        end
+        println(io)
+    end
+    return nothing
+end
+
+# T6.15: one model of a multi-model solution: its cells of the merged model's conversions,
+# and before the block of an outer iteration the cells rewetted across an exchange in it
+# (exg-gwfgwf.f90 `rewet`: `CELL <cell> REWET FROM GWF MODEL <other model> CELL <cell> FOR
+# ITER. <kiter> STEP <kstp> PERIOD <kper>`, in the listing of the rewetted cell's model).
+function write_conversions(io::IO, v::ModelView, kstp::Integer, kper::Integer)
+    mm = v.model
+    (isempty(mm.conversions) && isempty(mm.exgrewet)) && return nothing
+    rg = _vrange(v)
+    off = _voffset(v)
+    sol = mm.solution
+    cellof(k, n) = (p = sol.models[k]; "(" * join(cellid(grid_dims(p.spec.dis), p.conn.nodeuser[n - p.offset]), ",") * ")")
+    cell(n) = cellof(v.index, n)
+    xcon = [(ex, i) for ex in sol.exchanges for i in eachindex(ex.g1)]
+    kiters = sort!(unique!(vcat(Int[c[1] for c in mm.conversions], Int[x[1] for x in mm.exgrewet])))
+    for kiter in kiters
+        for (k, i, side) in mm.exgrewet
+            k == kiter || continue
+            ex, j = xcon[i]
+            g, o, mo = side == 1 ? (ex.g1[j], ex.g2[j], ex.m2) : (ex.g2[j], ex.g1[j], ex.m1)
+            g in rg || continue
+            @printf(io, " CELL %s REWET FROM GWF MODEL %s CELL %s FOR ITER. %d STEP %d PERIOD %d\n", cell(g), uppercase(sol.models[mo].spec.name), cellof(mo, o), kiter, kstp, kper)
+        end
+        for (k, wet, dry) in mm.conversions
+            k == kiter || continue
+            w = filter(in(rg), wet)
+            d = filter(in(rg), dry)
+            (isempty(w) && isempty(d)) || _write_conversion_block(io, kiter, kstp, kper, w, d, cell)
         end
     end
     return nothing
 end
-write_conversions(::IO, ::ModelView, ::Integer, ::Integer) = nothing
 
 """
     write_head_listing(io, m::GwfModel, step, heads)

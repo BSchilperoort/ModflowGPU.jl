@@ -224,7 +224,7 @@ function _bmi_units(s::Simulation, name::AbstractString)
     T = get(_BMI_TIME_UNITS, s.spec.tdis.time_units, "T")
     u = var.units
     if length(parts) == 3 && parts[3] == "BOUND"
-        k = _bmi_kind(s.model.packages[_find_package(s, parts[1], parts[2])])
+        k = _bmi_kind(_package(s, parts[1], parts[2]))
         u = k === :CHD ? "L" : k === :WEL ? "L3/T" : k === :RCH ? "L/T" : "none"
     end
     u == "L" && return L
@@ -264,7 +264,7 @@ end
 function _bmi_var_grid(s::Simulation, name::AbstractString)
     _variable(s, name)   # checks the address
     parts = split(uppercase(name), '/')
-    parts[1] in ("SLN_1", "TDIS") && return 0
+    (parts[1] == "TDIS" || startswith(parts[1], "SLN_")) && return 0
     mv = _find_view(s, parts[1])
     c = _vconn(mv)
     b = _bmi_grid_base(s, mv) - 1

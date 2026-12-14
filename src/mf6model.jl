@@ -249,9 +249,10 @@ end
 """
     ModflowGPU.get_subcomponent_count(m::MF6Model) -> Int
 
-The number of solutions (libmf6's `get_subcomponent_count`): always 1.
+The number of IMS solutions (libmf6's `get_subcomponent_count`; T6.15: the solutions of every
+solution group, numbered as in `prepare_solve`).
 """
-get_subcomponent_count(m::MF6Model) = (_mf6sim(m); 1)
+get_subcomponent_count(m::MF6Model) = length(_mf6sim(m).sols)
 
 "`get_var_address(m::MF6Model, var, component; subcomponent_name = \"\")`: as for a [`Simulation`](@ref)."
 get_var_address(m::MF6Model, var::AbstractString, component::AbstractString; subcomponent_name::AbstractString = "") =
@@ -271,7 +272,7 @@ get_last_bmi_error(m::MF6Model) = m.last_error
 
 # Whether `address` (upper case) is a scalar in libmf6 (rank 0).
 function _mf6_scalar(parts)
-    parts[1] in ("SLN_1", "TDIS") && return true
+    (parts[1] == "TDIS" || startswith(parts[1], "SLN_")) && return true
     return length(parts) == 3 && parts[3] in ("NODES", "NODESUSER", "NBOUND", "MAXBOUND")
 end
 

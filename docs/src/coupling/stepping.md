@@ -69,10 +69,10 @@ SciML packages, through CommonSolve). libmf6's `finalize` is
 | `mf6.prepare_time_step(dt)` | `prepare_time_step(sim)` | `dt` may be passed and is ignored, as in libmf6 |
 | `mf6.do_time_step()` | `do_time_step(sim)` | returns whether the step converged |
 | `mf6.finalize_time_step()` | `finalize_time_step(sim)` | |
-| `mf6.prepare_solve(1)` | `prepare_solve(sim)` | one solution only (`isol = 1`) |
+| `mf6.prepare_solve(1)` | `prepare_solve(sim)` | solution 1; `prepare_solve(sim, k)` for solution `k` (see [Several solutions](@ref "Several solutions in the stepping API")) |
 | `mf6.solve(1)` | `ModflowGPU.solve(sim)` | one outer iteration; returns `true` when converged |
 | `mf6.finalize_solve(1)` | `finalize_solve(sim)` | returns whether the step converged |
-| `mf6.get_subcomponent_count()` | none | always one solution, `SLN_1` |
+| `mf6.get_subcomponent_count()` | `length(sim.sols)`; [`ModflowGPU.get_subcomponent_count`](@ref) of an [`MF6Model`](@ref) | the number of IMS solutions |
 | `mf6.get_current_time()`, `get_start_time()`, `get_end_time()`, `get_time_step()` | [`get_current_time`](@ref), [`get_start_time`](@ref), [`get_end_time`](@ref), [`get_time_step`](@ref) | |
 | `mf6.get_var_address("X", "GWF")` | `get_var_address(sim, "X", "GWF")` | the subcomponent is a keyword: `subcomponent_name = "RIV-1"` |
 | `mf6.get_value_ptr(address)` | `get_value_ptr(sim, address)` | a host *copy*, synchronised at the calls: see [below](@ref "Host mirrors and device arrays") |
@@ -94,7 +94,7 @@ What is different from libmf6:
 
 - `get_value_ptr` returns a host copy of the engine data, not the engine memory itself;
   see [Host mirrors and device arrays](@ref).
-- One IMS solution, with one GWF model or several connected by GWF–GWF exchanges (see
+- IMS solutions with one GWF model or several connected by GWF–GWF exchanges (see
   [Several models](@ref)), and the addresses below. There are no other model types.
 - `prepare_time_step` cannot change the step length (no adaptive time stepping).
 - Boundary values written through the API are not checked each time step as in MF6.
@@ -134,7 +134,7 @@ get_var_address(sim, "bound", "gwf"; subcomponent_name = "riv-1")   # "GWF/RIV-1
 | `<model>/<package>/SIMVALS` | the simulated flow of each record, positive into the aquifer | `(maxbound,)` | L³/T | no |
 | `<model>/<package>/NBOUND` | the number of records in force | `(1,)` | - | no |
 | `<model>/<package>/MAXBOUND` | the number of record slots | `(1,)` | - | no |
-| `SLN_1/MXITER` | maximum number of outer iterations (IMS `OUTER_MAXIMUM`) | `(1,)` | - | no |
+| `SLN_1/MXITER` | maximum number of outer iterations (IMS `OUTER_MAXIMUM`; with several solutions `SLN_<k>/MXITER` of solution `k`) | `(1,)` | - | no |
 | `TDIS/DELT` | length of the current time step | `(1,)` | T | no |
 | `TDIS/TOTIM` | time at the end of the current time step | `(1,)` | T | no |
 | `TDIS/PERTIM` | time since the start of the stress period, at the end of the step | `(1,)` | T | no |
@@ -167,7 +167,7 @@ Notes on the table:
 
 ### Several models
 
-A simulation with several GWF models (in one IMS solution, connected by `GWF6-GWF6`
+A simulation with several GWF models (in an IMS solution, connected by `GWF6-GWF6`
 exchanges, see [Supported packages](@ref "Several models and GWF–GWF exchanges")) has the
 model addresses of the table for every model, each with its own name: `"PARENT/X"`,
 `"CHILD/X"`, `"CHILD/RIV-1/BOUND"`, `"CHILD/DIS/NODES"`, ... The solution and TDIS
@@ -193,6 +193,35 @@ before it in `sim.models`). The flows across the exchanges are part of each mode
 (`FLOW-JA-FACE` and `FLOW-JA-FACE-CHD` rows of [`ModelBudget`](@ref)); they have no
 address. In BMI, the grids of the second model follow those of the first (see
 [BMI](@ref "Grids")).
+
+### Several solutions in the stepping API
+
+With several IMS solutions (T6.15, see [Supported packages](@ref "Several solutions")) the
+model addresses are there for the models of every solution, and each solution `k` has its
+own `"SLN_<k>/MXITER"` (its `OUTER_MAXIMUM`); the solutions are numbered in the order of
+the `SOLUTIONGROUP` blocks and, within a group, of their `IMS6` lines. `sim.models` lists
+the models of solution 1, then those of solution 2, and so on. [`do_time_step`](@ref) and
+[`ModflowGPU.update`](@ref) solve the solutions one after the other (with the solution
+group's Picard loop when its `MXITER` > 1). Called one by one, each solution goes from
+`prepare_solve(sim, k)` through `ModflowGPU.solve(sim, k)` to `finalize_solve(sim, k)`
+before the next one starts; `prepare_time_step` and `finalize_time_step` are called once
+per step:
+
+```julia
+prepare_time_step(sim)
+for k in eachindex(sim.sols)
+    prepare_solve(sim, k)
+    for _ in 1:only(get_value(sim, "SLN_$k/MXITER"))
+        ModflowGPU.solve(sim, k) && break
+    end
+    finalize_solve(sim, k)
+end
+finalize_time_step(sim)
+```
+
+`sim.results` then holds one [`StepResult`](@ref) per solution and step, and `sim.budgets`
+the budgets of each solution's models in the order the solutions were finalized. In BMI
+the grids of the models of every solution follow each other in the order of `sim.models`.
 
 ### BOUND columns
 

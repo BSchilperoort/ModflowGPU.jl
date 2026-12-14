@@ -98,6 +98,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.12: NPF TVK6, STO TVS6; `SUPPORTED_OPTIONS` of `utl-tvk` and `utl-tvs`.
   T6.13: GNC6 no longer in `UNSUPPORTED_PACKAGES`; exchange option GNC6 accepted (the GNC6
   file itself is hand-parsed by `_load_gnc`, which checks its options).
+  T6.15: `:multi_solution` supported.
 
 ## Model description (host specs, plain structs)
 
@@ -310,6 +311,25 @@ it. Underscore-prefixed helpers are omitted.
   model; an exchange record's `cond` is the exchange condsat), `_check_exchange_gnc`
   (MF6's errors of `read_gnc`/GwfGwfConnection.f90); GNC6 with XT3D in a solution, or
   implicit and EXPLICIT packages in one solution: unsupported. Tests: gnc.
+  T6.15: `simulation_solutions(sim)` (per IMS solution in solution-group order: group, ims,
+  model specs, exchange numbers; an exchange between solutions: unsupported),
+  `solution_setup(sim, isol)` and `solution_setup(models, exchanges; ids)` (MF6's exchange
+  numbers kept); `_check_solution_convertible` (NEWTON must agree; the NPF options of the
+  convertible models, NEWTON UNDER_RELAXATION, SS_CONFINED_ONLY must agree; per exchange
+  connection with a convertible cell the exchange's NEWTON/CELL_AVERAGING/VARIABLECV/
+  DEWATERED against the models'; XT3D or GNC6 with convertible cells/NEWTON:
+  unsupported), `_any_convertible`, `_any_iconvert`, `_exchange_hy_condcalc` (`condcalc`'s K,
+  ANGLDEGX in degrees as MF6 passes it), `_exchange_condsat` with the THICKSTRT
+  saturations, `_merge_sto` with ICONVERT, SY and SS_CONFINED_ONLY; exchanges with XT3D last
+  in `SolutionSetup.exchanges` (`setConnectionsToSolution`). Tests: multimodel.
+- **gwf/convertible.jl** (T6.15, multi-model solutions): `ConvertibleNpf.ihcx` bit 32 (an
+  exchange connection without the exchange's NEWTON in a Newton model: the standard
+  conductance, no Jacobian; `_convertible_npf(...; standard)`, `NpfModel(...; standard)`);
+  `WetDry` fields `xn1`, `xn2`, `xihc`, `xdr`, `xflag`, `skip` (`WetDry(...; exchange)`),
+  `npf_exchange_rewet_kernel!` (exg-gwfgwf.f90 `rewet`: one work item over the exchange
+  connections in order, IBOUND 30000), `_exchange_rewet!`, `npf_rewet_kernel!(...; skip)`
+  (the exchange entries left out, `_skip_entry`), `npf_rewet_apply_kernel!` (30000 → 1);
+  `wetdry_device!` returns the exchange rewet flags too. Tests: multimodel, kernel_hygiene.
 - **gwf/tv.jl** (T6.12; included after gwf/npf.jl): TVK6 and the settings of TVK6/TVS6
   (TvBase.f90 `rp`/`ad`/`sync_node_changes`, gwf-tvk.f90, gwf-npf.f90 `npf_ad` →
   `calc_condsat`). `TvSource` (tracked user nodes, per node and property the value or the
@@ -530,6 +550,12 @@ it. Underscore-prefixed helpers are omitted.
   a `GwfModel` is its own view), `absolute_heads(::ModelView)`.
   T6.9: field `conversions` (the `(kiter, wet, dry)` cell conversions of `wetdry!` in the
   current step, cleared by `start_timestep!`).
+  T6.15: the merged model with convertible cells, REWET and NEWTON (`GwfModel(backend, T,
+  sol::SolutionSetup, nper)`: options of the convertible models, the exchange connections
+  for the standard conductance and the exchange rewetting, NEWTON UNDER_RELAXATION bottoms
+  of each model's grid, initial `wetdry!`); field `exgrewet` (`(kiter, connection, side)`
+  of the cells rewetted across an exchange, for the listing); `absolute_heads(::ModelView)`
+  with HDRY.
   T6.11: field `hfb` (`HfbState` or `nothing`); `apply_period!` calls `hfb_rp!` and marks the
   off-diagonals stale when a saturated conductance changed.
   T6.12: field `tvk` (`TvkState` or `nothing`); `apply_period!` (`tvk_rp!`, `tvs_rp!`) and
@@ -580,6 +606,8 @@ it. Underscore-prefixed helpers are omitted.
   host cumulative volumes), `budget_text` (CBC text per package). Tests: picard, run.
   T6.6: `ModelBudget.model` (the model's name); `calc_flows!` passes `exgentry` to the CHD
   rate.
+  T6.15 (solution.jl): `_view_uses_sy` (a model's `iusesy`): STO-SY in a view's budget
+  accumulator, budget and budget file.
 
 ## MF6 output files (host)
 
@@ -632,6 +660,9 @@ it. Underscore-prefixed helpers are omitted.
   of a constant-head cell without its exchange flows), `_model_values`.
   T6.10: DATA-SAT after DATA-SPDIS (`write_sat`); `ModelOutput` closes what it opened when
   a later step of its construction throws.
+  T6.15: `write_conversions(io, ::ModelView, ...)` (the view's cells of the merged model's
+  conversions, and before each block the `CELL ... REWET FROM GWF MODEL ...` lines of
+  `exgrewet`), `_write_conversion_block`.
 - **output/spdis.jl** (T6.9; included after solution.jl): DATA-SPDIS (gwf-npf.f90
   `calc_spdis`, `sav_spdis`, `set_edge_properties`; GwfConductanceUtils.f90 `thksatnm`;
   exg-gwfgwf.f90 `gwf_gwf_set_flow_to_npf`). `check_spdis` (DISU needs ANGLDEGX and vertices),
@@ -659,6 +690,9 @@ it. Underscore-prefixed helpers are omitted.
   (`_exchange_tables` vs MF6's listing), exchange (FLOW-JA-FACE-CHD on exchange cells,
   several solutions without `strict`).
 
+- **output/spdis.jl** (T6.15): `_spdis_edges` with the cells' IBOUND, saturations, heads
+  and the exchange's NEWTON (`thksatnm`); for an exchange with XT3D (interface model,
+  `setNpfEdgeProps`) the centre distance `_interface_distance` instead of CDIST.
 - **output/csv.jl** (T6.17; included after output/spdis.jl): CSV output (Budget.f90
   `writecsv`/`write_csv_header`; NumericalSolution.f90 `writeCSVHeader`, the outer CSV row
   of `sln_ca`, `csv_convergence_summary`; gwf-wel.f90 `wel_afr_csv_init`/`wel_afr_csv_write`).
@@ -667,6 +701,8 @@ it. Underscore-prefixed helpers are omitted.
   `finalize_time_step`: `write_budget_csv`, `write_afr_csv`), `_csv_g0` (MF6's G0),
   `_csv_g15` (`g15.7`). Tests: csv (mf6 at test time on ex-gwf-fhb, test/models/afr,
   ex-gwf-u1gwfgwf-s1).
+  T6.15: one `CsvOutput(sim, ims, m, ps, outdir)` per IMS solution (its CSV files and its
+  models' budget/AFR CSVs); `has_csv_output` over every solution, `_has_model_csv`.
 
 ## Running a simulation
 
@@ -681,6 +717,8 @@ it. Underscore-prefixed helpers are omitted.
   T6.6: several models: `RunResult.models` (per model `name`, `nodes` (range in `heads`),
   the output files), `heads` and `budgets` of every model; `_listing_header` and
   `_write_step` take a view.
+  T6.15: `heads` of every solution's model, one solution after the other (`models[k].nodes`
+  shifted); `_failed_result` (the first solution of the step that did not converge).
 
 - **stepping.jl** (T3.3): libmf6/XMI-like stepping (PLAN.md 3.6). `Simulation`,
   `initialize`, `prepare_time_step`, `prepare_solve`, `solve` (one outer iteration),
@@ -713,6 +751,15 @@ it. Underscore-prefixed helpers are omitted.
   T6.10: `initialize` sets `BoundaryPackage.nocheck` from the simulation's NOCHECK (the
   device BOUND check then only tests for finite values, `_device_check_kind`), and closes
   every output file it opened when a later step throws (tests: obs, riv_drn_evt).
+  T6.15: several IMS solutions: `SolutionRun` (model, solver, outer state, IMS, view range,
+  group, exchange flows/observations, CSV), `Simulation` fields `sols`, `viewsol`, `isol`,
+  `stepres`, `stepbud` (`model`, `solver`, `outer`, `exflows`, `exobs`, `csv` are solution
+  1's / the current one's); `_check_asymmetric` per solution; `prepare_solve(sim, k)` /
+  `solve` / `finalize_solve` per solution (`_check_solution(s, isol)`, `_check_current`);
+  `do_time_step` → `_solution_group!` (SolutionGroup.f90 `sgp_ca`: MXITER Picard loop, the
+  passes before the last undone) → `_sln_ca!`; addresses per view model (`_variable`,
+  `_view_variable`, `_package`, `_sln_index`: `SLN_<k>/MXITER`); `device_writes` holds the
+  packages. Tests: multimodel.
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`
   reads the TOML configuration file, or takes a directory / mfsim.nam with defaults),
@@ -734,10 +781,12 @@ it. Underscore-prefixed helpers are omitted.
   Tests: bmi (`test/unit/mf6model_test.jl`: validation/bmi_script.jl on MF6Model and,
   via validation/libmf6_bmi.jl, on libmf6 6.3.0 and 6.8.2).
   T6.6: grid k = model k of the solution (libmf6's model ids).
+  T6.15: `get_subcomponent_count` = the number of IMS solutions; `SLN_<k>` addresses scalar.
 
 ## Test helpers (`test/`, always loaded)
 
-- **test_groups.jl**: `TEST_GROUPS` (group => files; T6.14: group `xt3d_var`; T6.13: group `gnc`; T6.12: group `tv`; T6.11: group `hfb`; T6.6: group `exchange`,
+- **test_groups.jl**: `TEST_GROUPS` (group => files; T6.15: group `multimodel`,
+  test/unit/multimodel_test.jl; T6.14: group `xt3d_var`; T6.13: group `gnc`; T6.12: group `tv`; T6.11: group `hfb`; T6.6: group `exchange`,
   test/parity/exchange_test.jl: universal residual and libmf6 oracle of the Tier 7 merged
   models, exchange unit tests, a two-model simulation against mf6). **parallel.jl** (T6.8):
   `run_parallel_tests`, the `MFGPU_TEST_JOBS=N` driver (work units, `GROUP_WEIGHTS`,
@@ -808,6 +857,15 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   `xt3d_var_case`: the T6.14 cases as edits of these and of models/xt3d, gnc/gnc_disv,
   hfb_conv, tv/tv_conv: NEWTON, RHS, DISV, HFB6, TVK6, GNC6 with convertible cells); run
   with mf6 at test time (group xt3d_var; four cases in the kernel-hygiene workload).
+- **models/multimodel/** (T6.15): `generate.jl` writes `ifmod_newton`, `par_newton`,
+  `ifmod_rewet`, `ifmod_rewet_h` (MF6 autotests test_gwf_ifmod_newton.py,
+  test_par_gwf_newton.py serially with the exchange's NEWTON, test_gwf_ifmod_rewet.py and a
+  positive-WETDRY variant: a reference model and a left/right pair in one solution),
+  `rewet_exchange` (rewetting across the exchange), `ifmod_mult_exg` (test_gwf_ifmod_mult_exg.py:
+  two exchanges between the same models, one with XT3D), `disu_noverts_{no,left,right,all}`
+  (test_par_gwf_disu_noverts.py serially), `two_solutions` and `two_solutions_mxiter` (two
+  IMS solutions, MXITER 1 and 2); run with mf6 at test time (group multimodel; two in the
+  kernel-hygiene workload). run_parity.jl (T6.15): Newton bottoms per model.
 - **models/ts_tas/** (T6.3, replaces models/fhb_const): synthetic time-series model (1×5×10,
   3 transient periods): TS6 LINEAR/STEPWISE/LINEAREND with SFACS, DNODATA and several series
   per file (CHD heads, WEL rate and AUXMULTNAME multiplier, GHB conductance), TAS6 RCHA

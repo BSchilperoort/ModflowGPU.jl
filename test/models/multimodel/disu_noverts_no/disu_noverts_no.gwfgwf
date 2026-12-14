@@ -1,0 +1,13 @@
+BEGIN options
+  AUXILIARY  ANGLDEGX  CDIST
+  PRINT_INPUT
+  SAVE_FLOWS
+END options
+
+BEGIN dimensions
+  NEXG  1
+END dimensions
+
+BEGIN exchangedata
+  5  1  1  50.0  50.0  100.0  0.0  100.0
+END exchangedata

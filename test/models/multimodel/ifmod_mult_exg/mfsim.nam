@@ -1,0 +1,21 @@
+# MF6 autotest test_gwf_ifmod_mult_exg.py (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ifmod_mult_exg.tdis
+END timing
+
+BEGIN models
+  gwf6  parent.nam  parent
+  gwf6  child.nam  child
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  north_xt3d.gwfgwf  parent  child
+  GWF6-GWF6  south_noxt3d.gwfgwf  parent  child
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ifmod_mult_exg.ims  parent  child
+END solutiongroup  1

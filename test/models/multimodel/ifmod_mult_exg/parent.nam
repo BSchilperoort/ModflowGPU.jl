@@ -1,0 +1,10 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DIS6  parent.dis  dis
+  IC6  parent.ic  ic
+  NPF6  parent.npf  npf
+  CHD6  parent.chd  chd_0
+  OC6  parent.oc  oc
+END packages

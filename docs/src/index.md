@@ -18,8 +18,8 @@ and volumetric budgets on the same input. The first user is
 The package is under development and not yet registered; install it from its Git URL (see
 [Installation](install.md)). Supported today:
 
-- one IMS solution with one GWF model, or with several connected by GWF–GWF exchanges, on
-  DIS, DISV and DISU grids;
+- IMS solutions (one, or several solved one after the other) with one GWF model, or with
+  several connected by GWF–GWF exchanges, on DIS, DISV and DISU grids;
 - NPF (confined and convertible cells, wetting and drying, anisotropy, and the XT3D
   formulation for confined cells), STO, IC and OC;
 - the boundary packages CHD, WEL, GHB, RIV, DRN, RCH and EVT, with time series (TS) and
@@ -30,7 +30,8 @@ The package is under development and not yet registered; install it from its Git
 - observations (OBS6) of heads, flows and stress packages;
 - the stepping API and BMI for coupling.
 
-Several models in one solution must be confined (see
+Several models in one solution can have convertible cells and `NEWTON`, and a simulation
+can have several IMS solutions (see
 [Supported packages](@ref "Several models and GWF–GWF exchanges")). Input that uses
 something unsupported is rejected with an error that names it, never silently ignored. Packages for other processes (SFR, LAK, MAW, UZF, MVR, CSUB and the
 transport models) are out of scope. See [Supported packages](compatibility/packages.md).

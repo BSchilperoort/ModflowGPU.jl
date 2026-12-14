@@ -1,0 +1,21 @@
+# MF6 autotest test_par_gwf_newton.py (serial, classical exchange with NEWTON) (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  par_newton.tdis
+END timing
+
+BEGIN models
+  gwf6  refmodel.nam  refmodel
+  gwf6  leftmodel.nam  leftmodel
+  gwf6  rightmodel.nam  rightmodel
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  par_newton.gwfgwf  leftmodel  rightmodel
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  par_newton.ims  refmodel  leftmodel  rightmodel
+END solutiongroup  1

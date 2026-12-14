@@ -41,9 +41,10 @@
 # `c·(h_a − h_b)` per connection (`Xt3dSetup`), so the merged model runs on the XT3D kernels
 # when any XT3D is involved.
 #
-# Scope: confined models (ICELLTYPE 0, STO ICONVERT 0, no NEWTON) in one IMS solution.
-# Convertible cells, NEWTON, MVR6 on exchanges, and more than one solution are an
-# `MF6UnsupportedError`. T6.13: GNC6 in the models and on the exchanges (`_solution_gnc`).
+# Scope (T6.6): confined models in one IMS solution; MVR6 on exchanges is an
+# `MF6UnsupportedError`. T6.13: GNC6 in the models and on the exchanges (`_solution_gnc`). T6.15:
+# convertible cells, ICONVERT, REWET and NEWTON (`_check_solution_convertible`), and the
+# solutions of a simulation with several (`simulation_solutions`).
 
 """
     ModelPart
@@ -114,18 +115,14 @@ _exg_aux(ex::ExchangeSpec, name) = something(findfirst(==(name), ex.auxnames), 0
 
 # What this port supports in a multi-model solution, and MF6's own checks of
 # `validate_exchange` and `validateConnection`.
-function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec})
+function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids = eachindex(exchanges))
     for (m, s) in zip(models, setups)
         file = isempty(m.file) ? m.name : m.file
-        m.newton && unsupported(file, "NEWTON in model $(m.name) of a multi-model solution (only confined models are supported with exchanges)")
         isnothing(m.hfb) || unsupported(file, "HFB6 in model $(m.name) of a multi-model solution")
         isempty(m.npf.tvk_files) || unsupported(file, "TVK6 in model $(m.name) of a multi-model solution")
         (isnothing(m.sto) || isempty(m.sto.tvs_files)) || unsupported(file, "TVS6 in model $(m.name) of a multi-model solution")
-        any(!=(0), s.properties.icelltype) &&
-            unsupported(file, "convertible cells (ICELLTYPE /= 0) in model $(m.name) of a multi-model solution (only confined models are supported with exchanges)")
-        !isnothing(m.sto) && any(!=(0), m.sto.iconvert) &&
-            unsupported(file, "STO ICONVERT /= 0 in model $(m.name) of a multi-model solution (only confined storage is supported with exchanges)")
     end
+    _check_solution_convertible(models, setups, exchanges, ids)
     # T6.13: GNC6 in a model (`check_gnc`) or on an exchange (`read_gnc`, GwfGwfConnection.f90).
     for (m, s) in zip(models, setups)
         check_gnc(m, s.properties.icelltype)
@@ -134,7 +131,7 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
     length(unique(rhs)) <= 1 || unsupported(models[1].file, "XT3D with the RHS option in some models of a solution and without it in others")
     any(rhs) && any(ex -> ex.xt3d, exchanges) && unsupported(models[1].file, "XT3D with the RHS option in a model and XT3D on an exchange")
     byname = Dict(m.name => i for (i, m) in enumerate(models))
-    for (id, ex) in enumerate(exchanges)
+    for (id, ex) in zip(ids, exchanges)
         file = isempty(ex.file) ? "GWF6-GWF6" : ex.file
         name = "GWF-GWF_$id"
         i1, i2 = byname[ex.model1], byname[ex.model2]
@@ -173,11 +170,22 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
             )
         end
         if ex.xt3d
-            # SpatialModelConnection.f90 validateConnection: models without ANGLDEGX.
+            # SpatialModelConnection.f90 `validateConnection`: models without ANGLDEGX.
             for m in (m1, m2)
-                if m.dis isa DisuSpec && (isnothing(m.dis.angldegx) || m.dis.nvert == 0)
-                    unsupported(file, "XT3D on exchange $name with model $(m.name), a DISU grid without ANGLDEGX or vertices")
-                end
+                (m.dis isa DisuSpec && isnothing(m.dis.angldegx)) && throw(
+                    MF6InputError(file, 0, "XT3D configured on the exchange $name but the discretization in model $(m.name) has no ANGLDEGX specified"),
+                )
+            end
+            # T6.15: the interface model of a model's side (GWFIM1_<id> first) is a DISU grid
+            # with the cell coordinates only when every model has them (GridConnection.f90
+            # `getDiscretization`, `icondir`); its XT3D (`xt3d_ar`) then needs vertices.
+            if any(m -> m.dis isa DisuSpec && m.dis.nvert == 0, (m1, m2))
+                throw(
+                    MF6InputError(
+                        file, 0,
+                        "Vertices not specified for discretization package, but XT3D is active: GWFIM1_$id/XT3D. Vertices must be specified in discretization package in order to use XT3D.",
+                    ),
+                )
             end
         end
     end
@@ -186,6 +194,77 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
         file = isempty(gncs[1].file) ? "GNC" : gncs[1].file
         (any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)) && unsupported(file, "GNC6 and XT3D in one solution")
         allequal(g.explicit for g in gncs) || unsupported(file, "implicit and EXPLICIT GNC6 packages in one solution")
+    end
+    return nothing
+end
+
+# T6.15: convertible cells, ICONVERT, REWET and NEWTON in a multi-model solution. The merged
+# model has one set of NPF and STO options (one `ConvertibleNpf`, one `WetDry`), so the
+# models must agree on the options that act on convertible cells, and on NEWTON (MF6's
+# interface model takes them from the owning model, GwfInterfaceModel.f90 `setNpfOptions`).
+# An exchange connection with a convertible cell is formulated as MF6's classical exchange
+# does (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`): with its own NEWTON, CELL_AVERAGING,
+# VARIABLECV and DEWATERED. Supported where that equals the models' formulation, and for
+# an exchange without NEWTON between NEWTON models (the standard conductance with the
+# Newton saturations, no Jacobian terms: `ConvertibleNpf` code bit 32). Otherwise an
+# `MF6UnsupportedError`, as for XT3D, GNC6, HFB6, TVK6 and TVS6 with these.
+_any_convertible(s::NpfSetup) = any(!=(0), s.properties.icelltype)
+_any_iconvert(m::GwfSpec) = !isnothing(m.sto) && any(!=(0), m.sto.iconvert)
+
+function _check_solution_convertible(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids)
+    file = isempty(models[1].file) ? models[1].name : models[1].file
+    allequal(m.newton for m in models) || unsupported(
+        file, "NEWTON in some models of a solution and not in others ($(join([m.name for m in models if m.newton], ", ")) with NEWTON); the models of a solution must agree on NEWTON",
+    )
+    newton = models[1].newton
+    # `gwf_ptc`: pseudo-transient continuation in the steady-state periods of each model; a
+    # model without STO is steady state in every period.
+    newton && !allequal(isnothing(m.sto) for m in models) && unsupported(
+        file, "NEWTON with STO6 in some models of a solution and not in others (the pseudo-transient continuation of steady-state periods)",
+    )
+    conv = [_any_convertible(s) for s in setups]
+    any(conv) || newton || any(_any_iconvert, models) || return nothing
+    xt3d = any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)
+    gnc = any(m -> !isnothing(m.gnc), models) || any(ex -> !isnothing(ex.gnc), exchanges)
+    (xt3d || gnc) && unsupported(file, "$(xt3d ? "XT3D" : "GNC6") with convertible cells or NEWTON in a multi-model solution")
+    # NPF options of the convertible cells (gwf-npf.f90 `npf_df` options).
+    opts(m) = (
+        m.npf.variablecv, m.npf.dewatered, m.npf.perched, m.npf.rewet, m.npf.wetfct, m.npf.iwetit, m.npf.ihdwet,
+        m.npf.highest_cell_saturation, m.npf.cell_averaging,
+    )
+    cm = [m for (m, c) in zip(models, conv) if c]
+    allequal(opts(m) for m in cm) || unsupported(
+        file, "NPF options VARIABLECV, DEWATERED, PERCHED, REWET, HIGHEST_CELL_SATURATION or ALTERNATIVE_CELL_AVERAGING that differ between the models with convertible cells of a solution ($(join([m.name for m in cm], ", ")))",
+    )
+    allequal(m.newton_under_relaxation for m in models) || unsupported(file, "NEWTON UNDER_RELAXATION in some models of a solution and not in others")
+    stos = [m.sto for m in models if _any_iconvert(m)]
+    allequal(s.ss_confined_only for s in stos) || unsupported(file, "STO SS_CONFINED_ONLY in some models of a solution and not in others")
+    o = isempty(cm) ? nothing : cm[1].npf
+    byname = Dict(m.name => i for (i, m) in enumerate(models))
+    for (id, ex) in zip(ids, exchanges)
+        efile = isempty(ex.file) ? "GWF6-GWF6" : ex.file
+        k1, k2 = byname[ex.model1], byname[ex.model2]
+        c1, c2 = build_connectivity(models[k1]), build_connectivity(models[k2])
+        ict1, ict2 = setups[k1].properties.icelltype, setups[k2].properties.icelltype
+        d = ex.data
+        for i in eachindex(d.nodem1)
+            n, m = c1.nodereduced[d.nodem1[i]], c2.nodereduced[d.nodem2[i]]
+            (ict1[n] != 0 || ict2[m] != 0) || continue
+            if d.ihc[i] == 0
+                (ex.variablecv == o.variablecv && ex.dewatered == o.dewatered) || unsupported(
+                    efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell and exchange VARIABLECV/DEWATERED options that differ from the models' NPF options",
+                )
+                o.perched && unsupported(efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell in models with the NPF PERCHED option")
+                (newton && ex.variablecv) && unsupported(efile, "GWF-GWF_$id: VARIABLECV on an exchange between NEWTON models")
+            else
+                (!newton && ex.newton) && unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models without NEWTON (convertible cells)")
+                (!(newton && ex.newton) && ex.cell_averaging != o.cell_averaging) && unsupported(
+                    efile, "GWF-GWF_$id: CELL_AVERAGING $(uppercase(String(ex.cell_averaging))) on an exchange with convertible cells, other than the models' $(uppercase(String(o.cell_averaging)))",
+                )
+                (newton && ex.newton && o.highest_cell_saturation) &&
+                    unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models with HIGHEST_CELL_SATURATION")
+            end
+        end
     end
     return nothing
 end
@@ -216,7 +295,8 @@ function _exchange_condsat(ex::ExchangeSpec, i, p1::NpfProperties, c1::Connectiv
     d = ex.data
     ihc = d.ihc[i]
     topn, botn, topm, botm = c1.top[n], c1.bot[n], c2.top[m], c2.bot[m]
-    satn = satm = 1.0
+    # `npf%sat` after `npf_ar` (T6.15): the THICKSTRT saturation, else 1.
+    satn, satm = p1.sat0[n], p2.sat0[m]
     if ihc == 0
         vg = (0.0, 0.0, 1.0)
         hyn = hy_eff(p1, n, 0, vg)
@@ -253,6 +333,22 @@ function _exchange_condsat(ex::ExchangeSpec, i, p1::NpfProperties, c1::Connectiv
     return condmean(hyn, hym, thksatn, thksatm, d.cl1[i], d.cl2[i], d.hwva[i], _ICELLAVG[ex.cell_averaging]), hyn, hym
 end
 
+# T6.15: the K of the cells of horizontal exchange connection `i` towards each other as
+# exg-gwfgwf.f90 `condcalc` takes them for the conductance of convertible cells (the
+# standard formulation): `k11`, or with ANGLDEGX and K22 in the model `hy_eff` along the
+# angle, which `condcalc` (unlike `calc_cond_sat`) passes to `cos`/`sin` in degrees.
+function _exchange_hy_condcalc(ex::ExchangeSpec, i, p1::NpfProperties, n, p2::NpfProperties, m)
+    hyn, hym = p1.k11[n], p2.k11[m]
+    ianglex = _exg_aux(ex, "ANGLDEGX")
+    if ianglex > 0
+        angle = ex.data.auxvar[ianglex, i]
+        vg = (abs(cos(angle)), abs(sin(angle)), 0.0)
+        p1.ik22 && (hyn = hy_eff(p1, n, Int(ex.data.ihc[i]), vg))
+        p2.ik22 && (hym = hy_eff(p2, m, Int(ex.data.ihc[i]), vg))
+    end
+    return hyn, hym
+end
+
 # Concatenate the NPF properties of the models (angles: zeros where a model has none).
 function _merge_properties(ps::Vector{NpfProperties})
     cat(f) = reduce(vcat, (getfield(p, f) for p in ps))
@@ -261,9 +357,12 @@ function _merge_properties(ps::Vector{NpfProperties})
         return reduce(vcat, (isnothing(getfield(p, f)) ? zeros(length(p.k11)) : getfield(p, f) for p in ps))
     end
     wetdry = all(p -> isnothing(p.wetdry), ps) ? nothing : reduce(vcat, (isnothing(p.wetdry) ? zeros(length(p.k11)) : p.wetdry for p in ps))
+    # The cell averaging of the convertible conductances (`ConvertibleNpf`, T6.15): that of
+    # the first model with convertible cells (`_check_solution_convertible`), else model 1's.
+    kc = something(findfirst(p -> any(!=(0), p.icelltype), ps), 1)
     return NpfProperties(
         cat(:icelltype), cat(:k11), cat(:k22), cat(:k33), angles(:angle1), angles(:angle2), angles(:angle3),
-        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[1].icellavg, cat(:thickstart), cat(:sat0), wetdry,
+        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[kc].icellavg, cat(:thickstart), cat(:sat0), wetdry,
     )
 end
 
@@ -288,17 +387,44 @@ solution's model list, connected by `sim.exchanges` (see the header of
 src/gwf/exchange.jl). Throws `MF6UnsupportedError` for what is out of scope and MF6's input
 errors of `validate_exchange`.
 """
-function solution_setup(sim::SimulationSpec)
-    ims = only(only(sim.solution_groups).solutions)
-    order = isempty(ims.models) ? [m.name for m in sim.models] : ims.models
-    models = GwfSpec[model_spec(sim, n) for n in order]
-    return solution_setup(models, sim.exchanges)
+function solution_setup(sim::SimulationSpec, isol::Integer = 1)
+    sol = simulation_solutions(sim)[isol]
+    return solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = sol.exchanges)
 end
 
-function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec})
+"""
+    simulation_solutions(sim::SimulationSpec) -> Vector{NamedTuple}
+
+The IMS solutions of `sim` in the order of the solution groups (T6.15): per solution
+`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s in the order of
+the solution's model list; every model when the only solution lists none) and `exchanges`
+(the numbers of the GWF-GWF exchanges between its models). An exchange between models of
+two solutions is an `MF6UnsupportedError` (MF6 adds such an exchange to both solutions,
+`assign_exchanges`, which cannot build a matrix for it).
+"""
+function simulation_solutions(sim::SimulationSpec)
+    nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
+    out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Vector{GwfSpec}, Vector{Int}}}[]
+    for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions
+        names = (isempty(ims.models) && nsol == 1) ? [m.name for m in sim.models] : ims.models
+        push!(out, (; group = ig, ims, models = GwfSpec[model_spec(sim, n) for n in names], exchanges = Int[]))
+    end
+    where = Dict(m.name => k for (k, s) in enumerate(out) for m in s.models)
+    for (id, ex) in enumerate(sim.exchanges)
+        k1, k2 = get(where, ex.model1, 0), get(where, ex.model2, 0)
+        k1 == k2 || unsupported(
+            isempty(ex.file) ? "GWF6-GWF6" : ex.file,
+            "GWF-GWF_$id between models $(ex.model1) and $(ex.model2) of different solutions (an exchange must connect models of one solution)",
+        )
+        k1 > 0 && push!(out[k1].exchanges, id)
+    end
+    return out
+end
+
+function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges))
     conns = Connectivity[build_connectivity(m) for m in models]
     setups = NpfSetup[npf_setup(m, c) for (m, c) in zip(models, conns)]
-    _check_solution(models, setups, exchanges)
+    _check_solution(models, setups, exchanges, ids)
     byname = Dict(m.name => i for (i, m) in enumerate(models))
     nm = length(models)
     offset = zeros(Int32, nm)
@@ -330,9 +456,9 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
     end
     for (ie, i, _, _, g1, g2) in exg
         file = isempty(exchanges[ie].file) ? "GWF6-GWF6" : exchanges[ie].file
-        (g1 == g2) && unsupported(file, "exchange connection $i of GWF-GWF_$ie connects a cell to itself")
+        (g1 == g2) && unsupported(file, "exchange connection $i of GWF-GWF_$(ids[ie]) connects a cell to itself")
         (g2 in rows[g1]) && unsupported(
-            file, "exchange connection $i of GWF-GWF_$ie connects two cells that are already connected (in the model or by another exchange connection)",
+            file, "exchange connection $i of GWF-GWF_$(ids[ie]) connects two cells that are already connected (in the model or by another exchange connection)",
         )
         push!(rows[g1], g2)
         push!(rows[g2], g1)
@@ -403,6 +529,8 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
             exgentry[isym[p]] = true
             jj = jas[p]
             c, hn, hm = _exchange_condsat(ex, i, setups[k1].properties, conns[k1], n1[i], setups[k2].properties, conns[k2], n2[i])
+            # T6.15: `condcalc`'s K of a horizontal connection (used for convertible cells).
+            ex.data.ihc[i] == 0 || ((hn, hm) = _exchange_hy_condcalc(ex, i, setups[k1].properties, n1[i], setups[k2].properties, n2[i]))
             cs[i] = c
             condsat[jj] = c
             d = ex.data
@@ -418,8 +546,13 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
                 anglex[jj] = mod(ang + 180.0, 360.0) * (pi / 180.0)
             end
         end
-        push!(xsetups, ExchangeSetup(ex, "GWF-GWF_$ie", ie, k1, k2, n1, n2, g1, g2, pos, cs))
+        push!(xsetups, ExchangeSetup(ex, "GWF-GWF_$(ids[ie])", ids[ie], k1, k2, n1, n2, g1, g2, pos, cs))
     end
+    # T6.15: MF6 replaces the exchanges with an interface model (XT3D) by their model
+    # connections at the end of the solution's exchange list (ConnectionBuilder.f90
+    # `setConnectionsToSolution`): the budget rows, budget-file lists and PRINT_FLOWS tables
+    # of the other exchanges come first.
+    xsetups = vcat(filter(x -> !x.spec.xt3d, xsetups), filter(x -> x.spec.xt3d, xsetups))
     # Nodes: user numbering of each model after those of the models before it.
     nodeuser = reduce(vcat, (c.nodeuser .+ uoffset[k] for (k, c) in enumerate(conns)))
     nodereduced = reduce(vcat, (Int32[r > 0 ? r + offset[k] : r for r in c.nodereduced] for (k, c) in enumerate(conns)))
@@ -462,8 +595,14 @@ function _merge_sto(models::Vector{GwfSpec})
     sc = s1.storagecoefficient
     same = all(s -> s.storagecoefficient == sc, stos)
     ss = Float64[]
+    # T6.15: ICONVERT and SY of every model (0 for a model without STO or SY).
+    iconvert = Int32[]
+    hassy = any(s -> !isnothing(s.sy), stos)
+    sy = Float64[]
     for m in models
         nu = Int(nodes_user(m.dis))
+        append!(iconvert, isnothing(m.sto) ? zeros(Int32, nu) : m.sto.iconvert)
+        hassy && append!(sy, (isnothing(m.sto) || isnothing(m.sto.sy)) ? zeros(nu) : m.sto.sy)
         if isnothing(m.sto)
             append!(ss, zeros(nu))
         elseif same || m.sto.storagecoefficient
@@ -479,8 +618,10 @@ function _merge_sto(models::Vector{GwfSpec})
             append!(ss, v)
         end
     end
+    cstos = [s for s in stos if any(!=(0), s.iconvert)]
     return StoSpec(;
-        iconvert = zeros(Int32, length(ss)), ss, storagecoefficient = same ? sc : true,
+        iconvert, ss, sy = hassy ? sy : nothing, storagecoefficient = same ? sc : true,
+        ss_confined_only = !isempty(cstos) && first(cstos).ss_confined_only,
         save_flows = any(s -> s.save_flows, stos), periods = s1.periods, file = s1.file,
     )
 end

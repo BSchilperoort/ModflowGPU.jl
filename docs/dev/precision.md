@@ -1041,3 +1041,33 @@ near-singular periodic system at the tight closures. Default parity tolerances, 
 3.7e-5 m (K = 1e-6 m/s next to 300 m heads, as ex-gwf-lgrv-gc). Its flows with MF6's heads
 differ from MF6's by up to 2.6e-4 of the largest flow in `:single`, all within the Float32
 rounding of the flows' terms (the exchange test compares beyond that bound).
+
+## Multi-model solutions with convertible cells and Newton; several solutions (T6.15)
+
+The merged model of a solution now carries convertible cells, REWET and NEWTON with the same
+formulation rules as a single model: each model keeps its reference heads (clamped into the
+cells for convertible ones), the exchange connections are connections of the merged CSR with
+`Δr` across the models, and the exchange rewetting writes offsets in the rewetted cell's
+frame (`xdr`). Run parity against mf6 6.8.2 (test/models/multimodel, run at test time; CPU,
+MC-ILU0):
+
+| Case | `:double` max \|Δh\| | `:single` max \|Δh\| | `:single` CBC / total in | outer `:double` |
+| :-- | --: | --: | --: | :-- |
+| ifmod_newton (exchange without NEWTON) | 3.8e-9 | 9.5e-5 | 1.1e-4 | 37 (MF6 36) |
+| par_newton (exchange with NEWTON) | 2.0e-8 | 1.2e-4 | 1.1e-4 | 34 (MF6 36) |
+| ifmod_rewet | 5.9e-9 | 1.3e-5 | 8.2e-5 | 23 (MF6 25) |
+| ifmod_rewet_h | 9.1e-9 | 1.1e-5 | 1.0e-4 | 25 (MF6 26) |
+| rewet_exchange | 7.6e-10 | 6.9e-7 | 1.2e-6 | 13 (MF6 13) |
+| ifmod_mult_exg | 1.3e-11 | 3.6e-6 | 2.0e-7 | 2 (MF6 2) |
+| disu_noverts (4 cases), disu_xt3d_all | 2.7e-15 | 4.8e-7 | 4.6e-7 | 2 (MF6 2) |
+| two_solutions | 1.5e-10 | 1.4e-5 | 1.1e-5 | 41 over both solutions |
+| two_solutions_mxiter | 9.7e-10 | 9.6e-6 | 1.3e-5 | 26 over both solutions |
+
+`:mixed` equals `:double` to the digits shown. The `:single` budgets of ifmod_newton and
+par_newton exceed 1e-4 × total in (1.1e-4): their Float32 heads are 1e-4 m from MF6's and
+the conductances are 1e4 m²/d (K 10 m/d, 100 m layers, 5000 m wide cells). The reference
+model of these simulations alone, in a simulation of its own, gives the same (1.08e-4), so
+this is the Float32 accuracy of this Newton model, not of the exchange; the test uses 2e-4
+for these two. The `:single` Newton runs need many inner iterations (2345 for
+ifmod_newton against 1450 in `:double`): Float32 BiCGSTAB on the Newton matrices of the
+nearly dry start.

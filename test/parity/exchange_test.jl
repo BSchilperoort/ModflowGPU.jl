@@ -392,25 +392,26 @@ end
             err
         end
         @test e isa MF6InputError && occursin("because XT3D is enabled", e.msg)
+        # T6.15: convertible cells are supported (group multimodel).
+        s = initialize(_write_two_models(joinpath(tmp, "conv"); icelltype = 1); write_output = false)
+        @test !isnothing(s.model.npf.cv)
+        finalize_simulation(s)
+        # T6.15: several solutions are supported, but not an exchange between two of them
+        # (loaded with and without `strict`).
+        sim2 = load_simulation(_write_two_models(joinpath(tmp, "two_sol"); solutions = 2))
+        @test length(only(sim2.solution_groups).solutions) == 2
         e = try
-            initialize(_write_two_models(joinpath(tmp, "conv"); icelltype = 1); write_output = false)
+            initialize(sim2; write_output = false)
         catch err
             err
         end
-        @test e isa MF6UnsupportedError && occursin("convertible cells", e.msg)
-        e = try
-            load_simulation(_write_two_models(joinpath(tmp, "two_sol"); solutions = 2))
-        catch err
-            err
-        end
-        @test e isa MF6UnsupportedError && occursin("more than one solution", e.msg)
-        # T6.9: also when loaded without `strict` (initialize).
+        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
         e = try
             initialize(load_simulation(_write_two_models(joinpath(tmp, "two_sol2"); solutions = 2); strict = false); write_output = false)
         catch err
             err
         end
-        @test e isa MF6UnsupportedError && occursin("more than one solution", e.msg)
+        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
         # MVR6 on an exchange is out of scope (GNC6 is supported since T6.13, group gnc).
         e = try
             load_simulation(_write_two_models(joinpath(tmp, "mvr"); exg_options = "  MVR6 FILEIN sim.mvr"))

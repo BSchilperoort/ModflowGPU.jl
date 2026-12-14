@@ -1,0 +1,198 @@
+# Multi-model solutions with convertible cells, REWET and NEWTON, and several IMS solutions
+# (T6.15; src/gwf/exchange.jl, src/gwf/convertible.jl, src/stepping.jl):
+#
+# 1. Checks: the models of a solution must agree on NEWTON; what stays unsupported (XT3D or
+#    GNC6 with convertible cells, NEWTON on an exchange between non-Newton models, an
+#    exchange between two solutions); several solutions load with and without `strict`.
+# 2. The merged model of a convertible pair: THICKSTRT saturations in the exchange condsat,
+#    the standard-conductance flag of an exchange without NEWTON between Newton models.
+# 3. The stepping API with two solutions: addresses (`SLN_2/MXITER`, the models of both
+#    solutions), the per-solution call order, MF6Model's `get_subcomponent_count`, BMI grids.
+# 4. Run parity against mf6 (run at test time) in `:single` and `:double` on
+#    test/models/multimodel (generate.jl): MF6 autotests test_gwf_ifmod_newton.py,
+#    test_par_gwf_newton.py (serial: the exchange with NEWTON), test_gwf_ifmod_rewet.py
+#    (and a variant with positive WETDRY), test_gwf_ifmod_mult_exg.py,
+#    test_par_gwf_disu_noverts.py (serial, four cases, and with XT3D on the exchange),
+#    rewetting across an exchange, and
+#    two IMS solutions in one solution group (MXITER 1 and 2).
+using ModflowGPU: load_simulation, solution_setup, simulation_solutions, GwfModel, MF6UnsupportedError, MF6InputError, MF6Model
+
+const MM_MODELS = joinpath(@__DIR__, "..", "models", "multimodel")
+const MM_CASES = [
+    "ifmod_newton", "par_newton", "ifmod_rewet", "ifmod_rewet_h", "rewet_exchange", "ifmod_mult_exg", "disu_noverts_no",
+    "disu_noverts_left", "disu_noverts_right", "disu_noverts_all", "disu_xt3d_all", "two_solutions", "two_solutions_mxiter",
+]
+
+# A copy of test case `case` in `dst` with `edit(file, text)` applied.
+function _mm_copy(case, dst; edit = (f, t) -> t)
+    mkpath(dst)
+    for f in readdir(joinpath(MM_MODELS, case))
+        write(joinpath(dst, f), edit(f, read(joinpath(MM_MODELS, case, f), String)))
+    end
+    return dst
+end
+
+_mm_error(f) = try
+    f()
+    nothing
+catch e
+    e
+end
+
+@testset "Multi-model, convertible and NEWTON: checks" begin
+    mktempdir() do tmp
+        # NEWTON in one model only.
+        d = _mm_copy("par_newton", joinpath(tmp, "nw"); edit = (f, t) -> f == "rightmodel.nam" ? replace(t, "  NEWTON\n" => "") : t)
+        e = _mm_error(() -> solution_setup(load_simulation(d)))
+        @test e isa MF6UnsupportedError && occursin("must agree on NEWTON", e.msg)
+        # NEWTON on an exchange between models without NEWTON.
+        d = _mm_copy("ifmod_rewet", joinpath(tmp, "xn"); edit = (f, t) -> endswith(f, ".gwfgwf") ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  NEWTON\n") : t)
+        e = _mm_error(() -> solution_setup(load_simulation(d)))
+        @test e isa MF6UnsupportedError && occursin("NEWTON on an exchange between models without NEWTON", e.msg)
+        # CELL_AVERAGING of an exchange other than the models' (convertible cells).
+        d = _mm_copy("ifmod_rewet", joinpath(tmp, "avg"); edit = (f, t) -> endswith(f, ".gwfgwf") ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  CELL_AVERAGING LOGARITHMIC\n") : t)
+        e = _mm_error(() -> solution_setup(load_simulation(d)))
+        @test e isa MF6UnsupportedError && occursin("CELL_AVERAGING LOGARITHMIC", e.msg)
+        # NPF options that differ between the convertible models.
+        d = _mm_copy("ifmod_rewet", joinpath(tmp, "opt"); edit = (f, t) -> f == "rightmodel.npf" ? replace(t, "IHDWET  1" => "IHDWET  0") : t)
+        e = _mm_error(() -> solution_setup(load_simulation(d)))
+        @test e isa MF6UnsupportedError && occursin("differ between the models with convertible cells", e.msg)
+        # XT3D with convertible cells in a multi-model solution.
+        d = _mm_copy("ifmod_rewet", joinpath(tmp, "x3"); edit = (f, t) -> f == "leftmodel.npf" ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  XT3D\n") : t)
+        e = _mm_error(() -> solution_setup(load_simulation(d)))
+        @test e isa MF6UnsupportedError && occursin("XT3D with convertible cells or NEWTON", e.msg)
+        # XT3D on an exchange next to a DISU model without vertices: MF6's error (the
+        # interface model has no cell coordinates); with vertices in both models it runs
+        # (disu_xt3d_all below).
+        for case in ("disu_noverts_left", "disu_noverts_right", "disu_noverts_no")
+            d = _mm_copy(case, joinpath(tmp, "x3_$case"); edit = (f, t) -> endswith(f, ".gwfgwf") ? replace(t, "  PRINT_INPUT\n" => "  PRINT_INPUT\n  XT3D\n") : t)
+            e = _mm_error(() -> solution_setup(load_simulation(d)))
+            @test e isa MF6InputError && occursin("Vertices not specified for discretization package, but XT3D is active: GWFIM1_1/XT3D", e.msg)
+        end
+        # An exchange between models of two solutions.
+        d = _mm_copy("two_solutions", joinpath(tmp, "xs"); edit = (f, t) -> f == "mfsim.nam" ? replace(t, "  ims6  pair.ims  left  right" => "  ims6  pair.ims  left\n  ims6  pair.ims  right") : t)
+        sim = load_simulation(d)   # strict: several solutions are supported (T6.15)
+        @test length(only(sim.solution_groups).solutions) == 3
+        e = _mm_error(() -> initialize(sim; write_output = false))
+        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
+        # Several solutions without `strict` (T6.9 raised an ArgumentError).
+        s = initialize(load_simulation(joinpath(MM_MODELS, "two_solutions"); strict = false); write_output = false)
+        @test length(s.sols) == 2 && s.models == ["LEFT", "RIGHT", "CONV"]
+        finalize_simulation(s)
+    end
+end
+
+@testset "Multi-model, convertible and NEWTON: merged model" begin
+    sim = load_simulation(joinpath(MM_MODELS, "ifmod_newton"))
+    sol = solution_setup(sim)
+    @test [p.spec.name for p in sol.models] == ["REFMODEL", "LEFTMODEL", "RIGHTMODEL"]
+    for_each_precision() do p
+        m = GwfModel(TEST_BACKEND, p.T, sol, 2)
+        @test m.newton && !isnothing(m.npf.cv) && isnothing(m.wd)
+        ihcx = Array(m.npf.cv.ihcx)
+        ex = only(sol.exchanges)
+        # The exchange has no NEWTON: standard conductance on its connections (bit 32), and
+        # nowhere else.
+        @test all(j -> (ihcx[j] & 32) != 0, sol.conn.jas[ex.pos])
+        @test count(c -> (c & 32) != 0, ihcx) == length(ex.pos)
+    end
+    sol2 = solution_setup(load_simulation(joinpath(MM_MODELS, "par_newton")))
+    m2 = GwfModel(TEST_BACKEND, Float64, sol2, 2)
+    @test count(c -> (c & 32) != 0, Array(m2.npf.cv.ihcx)) == 0
+    # REWET: the exchange connections for the exchange rewetting, kept out of the models' own.
+    sol3 = solution_setup(load_simulation(joinpath(MM_MODELS, "rewet_exchange")))
+    m3 = GwfModel(TEST_BACKEND, Float64, sol3, 1)
+    @test Array(m3.wd.xn1) == only(sol3.exchanges).g1 && Array(m3.wd.xn2) == only(sol3.exchanges).g2
+    @test count(Array(m3.wd.skip)) == 2
+    # THICKSTRT (`calc_cond_sat` with `npf%sat`): the left model's cells (ICELLTYPE −1,
+    # STRT 5 in 10 m) are confined with saturation 0.5.
+    mktempdir() do tmp
+        d = _mm_copy(
+            "rewet_exchange", joinpath(tmp, "ts"); edit = (f, t) -> f == "left.npf" ?
+                replace(replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  THICKSTRT\n"), "icelltype\n    CONSTANT  1" => "icelltype\n    CONSTANT  -1") : t,
+        )
+        ex = only(solution_setup(load_simulation(d)).exchanges)
+        @test only(ex.condsat) ≈ ModflowGPU.condmean(5.0, 5.0, 5.0, 10.0, 50.0, 50.0, 100.0, ModflowGPU.CCOND_HMEAN) rtol = 1.0e-14
+        # A confined first model with another cell averaging: the convertible conductances
+        # take the averaging of the convertible model.
+        d = _mm_copy(
+            "rewet_exchange", joinpath(tmp, "avg"); edit = (f, t) -> f == "left.npf" ?
+                replace(replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  ALTERNATIVE_CELL_AVERAGING  LOGARITHMIC\n"), "icelltype\n    CONSTANT  1" => "icelltype\n    CONSTANT  0") : t,
+        )
+        m4 = GwfModel(TEST_BACKEND, Float64, solution_setup(load_simulation(d)), 1)
+        @test m4.npf.cv.icellavg == ModflowGPU.CCOND_HMEAN
+    end
+    # The right model starts dry (STRT below the bottoms), the left one wet.
+    @test all(==(0), m3.ibound_host[11:15]) && all(==(1), m3.ibound_host[1:10])
+    @test only(m3.conversions)[1] == 0 && only(m3.conversions)[3] == Int32.(11:15)
+end
+
+@testset "Several solutions: stepping API" begin
+    dir = joinpath(MM_MODELS, "two_solutions")
+    s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+    @test length(s.sols) == 2
+    a = var_addresses(s)
+    @test "SLN_1/MXITER" in a && "SLN_2/MXITER" in a && "CONV/X" in a && "LEFT/X" in a && "CONV/WEL_0/BOUND" in a
+    @test only(get_value(s, "SLN_1/MXITER")) == 50 && only(get_value(s, "SLN_2/MXITER")) == 200
+    @test_throws ArgumentError get_value(s, "SLN_3/MXITER")
+    @test length(get_value(s, "CONV/X")) == 108 && length(get_value(s, "RIGHT/X")) == 40
+    # One time step call by call: each solution from prepare_solve to finalize_solve.
+    prepare_time_step(s)
+    @test_throws ArgumentError prepare_solve(s, 3)
+    prepare_solve(s, 2)
+    @test_throws ArgumentError ModflowGPU.solve(s, 1)
+    for _ in 1:200
+        ModflowGPU.solve(s, 2) && break
+    end
+    @test finalize_solve(s, 2)
+    prepare_solve(s, 1)
+    for _ in 1:50
+        ModflowGPU.solve(s, 1) && break
+    end
+    @test finalize_solve(s, 1)
+    @test finalize_time_step(s)
+    @test [b.model for b in s.budgets] == ["CONV", "LEFT", "RIGHT"]
+    @test [r.step.kstp for r in s.results] == [1, 1]
+    # The same step with `update` (the solutions in order): the solutions are independent.
+    s2 = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+    ModflowGPU.update(s2)
+    for x in ("CONV/X", "LEFT/X", "RIGHT/X")
+        @test get_value(s2, x) ≈ get_value(s, x) rtol = 1.0e-12
+    end
+    finalize_simulation(s2)
+    r = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+    @test r.models[3].nodes == 81:188 && length(r.heads) == 188
+    @test [b.model for b in r.budgets[1:3]] == ["LEFT", "RIGHT", "CONV"]
+    @test length(r.steps) == 2 * length(ModflowGPU.time_steps(load_simulation(dir).tdis))
+    # BMI: the models' grids one after the other (CONV after LEFT and RIGHT).
+    @test ModflowGPU.BMI.get_var_grid(s, "SLN_2/MXITER") == 0
+    @test ModflowGPU.BMI.get_grid_size(s, ModflowGPU.BMI.get_var_grid(s, "CONV/X")) == 108
+    finalize_simulation(s)
+    mm = MF6Model(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+    ModflowGPU.BMI.initialize(mm)
+    @test ModflowGPU.get_subcomponent_count(mm) == 2
+    @test ModflowGPU.BMI.get_var_grid(mm, "CONV/X") == 3
+    ModflowGPU.BMI.finalize(mm)
+end
+
+@testset "Multi-model, convertible and NEWTON; several solutions: run parity against mf6" begin
+    for name in MM_CASES
+        if !test_model_selected(name)
+        elseif !isfile(RUN_MF6)
+            @info "Skipping $name: mf6 not found at $RUN_MF6"
+        else
+            mktempdir() do tmp
+                dir = _mm_copy(name, joinpath(tmp, name))
+                out = read(Cmd(`$RUN_MF6`; dir), String)
+                @test occursin("Normal termination", out)
+                @testset "$name" begin
+                    # ifmod_newton, par_newton: the `:single` budgets differ by up to 1.1e-4 ×
+                    # total in (heads 1e-4 m apart, conductances of 1e4 m²/d), as for the
+                    # reference model alone in its own simulation (docs/dev/precision.md).
+                    sbt = name in ("ifmod_newton", "par_newton") ? 2.0e-4 : 1.0e-4
+                    _run_parity(name, dir; single_budget_tol = sbt)
+                end
+            end
+        end
+    end
+end

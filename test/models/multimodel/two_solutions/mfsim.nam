@@ -1,0 +1,22 @@
+# Two IMS solutions in one solution group (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  two_solutions.tdis
+END timing
+
+BEGIN models
+  gwf6  left.nam  left
+  gwf6  right.nam  right
+  gwf6  conv.nam  conv
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  pair.gwfgwf  left  right
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  pair.ims  left  right
+  ims6  conv.ims  conv
+END solutiongroup  1

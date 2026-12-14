@@ -1,0 +1,21 @@
+# MF6 autotest test_gwf_ifmod_newton.py (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ifmod_newton.tdis
+END timing
+
+BEGIN models
+  gwf6  refmodel.nam  refmodel
+  gwf6  leftmodel.nam  leftmodel
+  gwf6  rightmodel.nam  rightmodel
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  ifmod_newton.gwfgwf  leftmodel  rightmodel
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ifmod_newton.ims  refmodel  leftmodel  rightmodel
+END solutiongroup  1

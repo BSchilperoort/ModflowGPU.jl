@@ -1,0 +1,10 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DIS6  left.dis  dis
+  IC6  left.ic  ic
+  NPF6  left.npf  npf
+  CHD6  left.chd  chd_0
+  OC6  left.oc  oc
+END packages

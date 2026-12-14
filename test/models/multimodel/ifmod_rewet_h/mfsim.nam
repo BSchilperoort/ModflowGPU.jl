@@ -1,0 +1,21 @@
+# MF6 autotest test_gwf_ifmod_rewet.py (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ifmod_rewet_h.tdis
+END timing
+
+BEGIN models
+  gwf6  refmodel.nam  refmodel
+  gwf6  leftmodel.nam  leftmodel
+  gwf6  rightmodel.nam  rightmodel
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  ifmod_rewet_h.gwfgwf  leftmodel  rightmodel
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ifmod_rewet_h.ims  refmodel  leftmodel  rightmodel
+END solutiongroup  1

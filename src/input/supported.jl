@@ -164,16 +164,17 @@ T6.4), `:convertible` (NPF ICELLTYPE /= 0 in an active cell) and `:convertible_s
 (STO ICONVERT /= 0 with a transient period), T6.1. Features not in the set are rejected:
 
 - `:newton`: NEWTON in the model name file (supported since T6.2);
-- `:multi_model`: more than one GWF model (supported since T6.6, in one solution);
+- `:multi_model`: more than one GWF model (supported since T6.6; T6.15: in several solutions too);
 - `:exchange`: GWF6-GWF6 exchanges (supported since T6.6);
-- `:multi_solution`: more than one solution (not supported);
+- `:multi_solution`: more than one solution (supported since T6.15, without exchanges between
+  the solutions);
 - `:timeseries`: list values given as TS6 time-series names, or TIMEARRAYSERIES arrays
   (supported since T6.3);
 
 ATS6 and HPC6 files are options (`ATS6 FILEIN ...`) and are rejected through
 `SUPPORTED_OPTIONS`; TVK6 and TVS6 are supported since T6.12.
 """
-const SUPPORTED_FEATURES = Set{Symbol}([:timeseries, :disv, :disu, :convertible, :convertible_storage, :newton, :multi_model, :exchange])
+const SUPPORTED_FEATURES = Set{Symbol}([:timeseries, :disv, :disu, :convertible, :convertible_storage, :newton, :multi_model, :exchange, :multi_solution])
 
 """
     check_options(o::OptionSet, dfn_name, ftype, ctx)

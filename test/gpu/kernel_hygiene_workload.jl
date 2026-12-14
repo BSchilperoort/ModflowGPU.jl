@@ -201,6 +201,14 @@ function workload(dir)
         d = xt3d_var_case(name, joinpath(dir, name))
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_$name"))
     end
+    # T6.15: rewetting across a GWF-GWF exchange (`npf_exchange_rewet_kernel!`), and an
+    # exchange without NEWTON between NEWTON models (test/models/multimodel).
+    for name in ("rewet_exchange", "ifmod_newton")
+        d = joinpath(dir, name)
+        cp(joinpath(MODELS, "multimodel", name), d)
+        chmod(d, 0o755; recursive = true)
+        M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_$name"))
+    end
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)
         ims = M.ImsSpec(; linear_acceleration = method, outer_dvclose = 1.0e-5, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-4)

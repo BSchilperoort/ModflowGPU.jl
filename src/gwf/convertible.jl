@@ -48,6 +48,9 @@ Device data of the saturation-dependent NPF conductances of a model with convert
 - T6.11 (HFB6, standard formulation): `hfb` `(njas)`, the hydraulic characteristic of the
   barrier on a connection with a cell of ICELLTYPE 1 (`ihcx` bit 16 set: the barrier is put
   in series with the conductance in every formulation, `hfb_fc`); empty without HFB6.
+- T6.15 (multi-model solutions): `ihcx` bit 32, a GWF-GWF exchange connection without the
+  exchange's NEWTON in a Newton model: the standard conductance (exg-gwfgwf.f90 `condcalc`,
+  `hcond` with `iupstream = 0`, from the Newton saturations) and no Jacobian terms.
 
 Moved to a device with Adapt.
 """
@@ -83,7 +86,7 @@ Adapt.@adapt_structure ConvertibleNpf
 Base.eltype(::ConvertibleNpf{T}) where {T} = T
 
 # The ConvertibleNpf of a setup, or `nothing` for a confined model (or without options).
-function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false) where {T}
+function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
     p = s.properties
     all(==(0), p.icelltype) && return nothing
@@ -96,6 +99,8 @@ function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton
         j = conn.jas[ii]
         # highest_cell_saturation: `abs(botm − botn) >= DEM2` (bit 8).
         ihcx[j] = conn.ihc[j] + (bot[n] > bot[m] ? 4 : 0) + (abs(bot[m] - bot[n]) >= 1.0e-2 ? 8 : 0)
+        # T6.15: an exchange connection with the standard formulation in a Newton model.
+        (newton && !isnothing(standard) && standard[j]) && (ihcx[j] += 32)
     end
     return ConvertibleNpf(
         dev(p.icelltype), dev(T.(top .- r)), dev(T.(bot .- r)), dev(T.(top .- bot)), dev(T.(p.sat0)),
@@ -337,7 +342,11 @@ end
         j = jas[ii]
         dr = m > n ? Δr[j] : -Δr[j]
         lo, hi = n < m ? (n, m) : (m, n)
-        if cv.newton
+        if cv.newton && (cv.ihcx[j] & Int32(32)) != Int32(0)
+            # T6.15: an exchange without NEWTON (`condcalc`): the standard conductance.
+            c, _ = _cv_npf_conductance(cv, ibound, h, lo, hi, j)
+            return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+        elseif cv.newton
             d = h[m] - h[n] + dr
             dlh = n == lo ? d : -d
             # Upstream: `lo` when its head is higher. MF6 compares absolute heads, which tie
@@ -413,8 +422,14 @@ Wetting and drying state of a model with convertible cells (T6.1; device arrays 
 work arrays `flag`/`flag2` (`Int32`) and `hwet`/`hwet2` (Jacobi passes, see `wetdry!`),
 `count` (`Int32[3]`: a pass changed something, IBOUND changed, a constant-head cell went
 dry), and the host options `rewet`, `wetfct`, `iwetit`, `ihdwet`.
+
+T6.15, the merged model of a multi-model solution with REWET: the GWF-GWF exchange
+connections in the order of the exchanges, `xn1`, `xn2` (the merged nodes of the model-1 and
+model-2 cell), `xihc`, `xdr` (`r_2 − r_1`), and `xflag` (per connection the cells it rewetted:
+`2i − 1` the model-1 cell, `2i` the model-2 cell), and `skip` (device Bool per CSR entry: the
+exchange entries, left out of the models' own rewetting); empty and `nothing` otherwise.
 """
-struct WetDry{V, VI}
+struct WetDry{V, VI, S}
     wetdry::V
     flag::VI
     flag2::VI
@@ -425,17 +440,32 @@ struct WetDry{V, VI}
     wetfct::Float64
     iwetit::Int
     ihdwet::Int
+    xn1::VI
+    xn2::VI
+    xihc::VI
+    xdr::V
+    xflag::VI
+    skip::S
 end
 
 Adapt.@adapt_structure WetDry
 
-function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, nodes::Integer) where {T}
+# `exchange` (T6.15): `(n1, n2, ihc, dr, skip)` of the exchange connections of a merged model
+# (host vectors), or `nothing`.
+function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, nodes::Integer; exchange = nothing) where {T}
     rewet = npf.rewet && !isnothing(p.wetdry)
     nw = rewet ? Int(nodes) : 0
     zi(k) = KernelAbstractions.zeros(backend, Int32, k)
     zt(k) = KernelAbstractions.zeros(backend, T, k)
     wd = rewet ? _device_copy(backend, T.(p.wetdry)) : zt(0)
-    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet))
+    if rewet && !isnothing(exchange) && !isempty(exchange[1])
+        n1, n2, ihc, dr, skip = exchange
+        dev(x) = _device_copy(backend, x)
+        x = (dev(Int32.(n1)), dev(Int32.(n2)), dev(Int32.(ihc)), dev(T.(dr)), zi(2 * length(n1)), dev(Vector{Bool}(skip)))
+    else
+        x = (zi(0), zi(0), zi(0), zt(0), zi(0), nothing)
+    end
+    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet), x...)
 end
 
 # One Jacobi pass of `rewet_check` over all dry wettable cells. MF6 loops over the nodes in
@@ -446,9 +476,13 @@ end
 # loop, since a cell depends only on lower-numbered ones. The first qualifying neighbour in
 # CSR order sets the new head (`ihdwet = 0`: bot + WETFCT·(h_m − bot); else bot +
 # WETFCT·|WETDRY|).
+#
+# T6.15: `skip` (a device Bool per CSR entry, or `nothing`) leaves out the exchange entries
+# of a merged model: MF6 rewets across an exchange in `gwf_gwf_cf` (`rewet`, before the
+# models' `sgwf_npf_wetdry`), `npf_exchange_rewet_kernel!`.
 @kernel function npf_rewet_kernel!(
         flagout, hwetout, count, @Const(flagin), @Const(hwetin), @Const(ia), @Const(ja), @Const(jas), @Const(ihcx),
-        @Const(Δr), @Const(h), @Const(ibound), @Const(wetdry), @Const(botoff), wetfct, ihdwet::Bool,
+        @Const(Δr), @Const(h), @Const(ibound), @Const(wetdry), @Const(botoff), wetfct, ihdwet::Bool, skip,
     )
     n = @index(Global)
     T = eltype(hwetout)
@@ -461,6 +495,7 @@ end
             bb = botoff[n]
             turnon = bb + awd
             for ii in (ia[n] + Int32(1)):(ia[n + Int32(1)] - Int32(1))
+                _skip_entry(skip, ii) && continue
                 m = ja[ii]
                 ok = false
                 hm = zero(T)
@@ -491,12 +526,64 @@ end
     end
 end
 
+@inline _skip_entry(::Nothing, ii) = false
+@inline _skip_entry(skip, ii) = @inbounds skip[ii]
+
+# T6.15: exg-gwfgwf.f90 `rewet` (from `gwf_gwf_cf`, before the models' wetting and drying):
+# per exchange connection, in order, `rewet_check` of the model-1 cell with the head and
+# IBOUND of the model-2 cell, then of the model-2 cell with those of the model-1 cell as they
+# were before (MF6 reads both first). A rewetted cell gets IBOUND 30000 (active for the
+# models' rewetting, 1 after it). One work item: the connections are few and the order
+# matters (a cell rewetted by an earlier connection is active for the later ones).
+@kernel function npf_exchange_rewet_kernel!(
+        h, ibound, xflag, count, @Const(xn1), @Const(xn2), @Const(xihc), @Const(xdr), @Const(wetdry), @Const(botoff), wetfct,
+        ihdwet::Bool,
+    )
+    @inbounds for i in eachindex(xn1)
+        n = xn1[i]
+        m = xn2[i]
+        hn = h[n]
+        hm = h[m]
+        ibdn = ibound[n]
+        ibdm = ibound[m]
+        dr = xdr[i]
+        vert = xihc[i] == Int32(0)
+        f1 = _exchange_rewet!(h, ibound, n, hm + dr, ibdm, vert, wetdry, botoff, wetfct, ihdwet)
+        f2 = _exchange_rewet!(h, ibound, m, hn - dr, ibdn, vert, wetdry, botoff, wetfct, ihdwet)
+        xflag[2 * i - 1] = f1
+        xflag[2 * i] = f2
+        (f1 != Int32(0) || f2 != Int32(0)) && (count[2] = Int32(1))
+    end
+end
+
+# `rewet_check` of cell `n` with the neighbour head `hm` (in `n`'s frame) and IBOUND `ibdm`.
+@inline function _exchange_rewet!(h, ibound, n, hm, ibdm, vert::Bool, wetdry, botoff, wetfct, ihdwet::Bool)
+    T = eltype(h)
+    return @inbounds begin
+        wd = wetdry[n]
+        f = Int32(0)
+        if ibound[n] == Int32(0) && wd != zero(T)
+            awd = abs(wd)
+            bb = botoff[n]
+            if (vert || wd > zero(T)) && ibdm > Int32(0) && hm >= bb + awd
+                h[n] = ihdwet ? bb + wetfct * awd : bb + wetfct * (hm - bb)
+                ibound[n] = Int32(30000)
+                f = Int32(1)
+            end
+        end
+        f
+    end
+end
+
+# Also turns the IBOUND 30000 of the cells an exchange rewetted (T6.15) into 1.
 @kernel function npf_rewet_apply_kernel!(h, ibound, count, @Const(flag), @Const(hwet))
     n = @index(Global)
     @inbounds if flag[n] != Int32(0)
         h[n] = hwet[n]
         ibound[n] = Int32(1)
         count[2] = Int32(1)
+    elseif ibound[n] == Int32(30000)
+        ibound[n] = Int32(1)
     end
 end
 
@@ -542,7 +629,7 @@ function npf_ad!(wd::WetDry, cv::ConvertibleNpf, hold, ibound)
 end
 
 """
-    wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr, Δr, h, ibound, kiter) -> (changed, chd_dry, rewetted)
+    wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr, Δr, h, ibound, kiter) -> (changed, chd_dry, rewetted, xrewetted)
 
 `sgwf_npf_wetdry` for outer iteration `kiter` (0 at the start of the run): with REWET and
 `kiter % IWETIT == 0` the dry wettable cells next to a wet enough cell are rewetted
@@ -550,7 +637,9 @@ end
 with heads at or below their bottom are dried. Returns whether IBOUND changed, whether a
 constant-head cell went dry (one synchronisation per pass) and the device flags of the
 rewetted cells (nonzero for a cell rewetted in this call; `nothing` when no rewetting was
-tried).
+tried). T6.15: in a merged model with exchange connections (`wd.xn1`), at an outer
+iteration (`kiter > 0`) the exchange rewetting comes first (`npf_exchange_rewet_kernel!`);
+`xrewetted` is then its `wd.xflag` (else `nothing`).
 """
 function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, h, ibound, kiter::Integer)
     backend = get_backend(h)
@@ -558,7 +647,17 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
     T = eltype(h)
     fill!(wd.count, Int32(0))
     rewetted = nothing
+    xrewetted = nothing
+    xchanged = false
     if wd.rewet && kiter % wd.iwetit == 0
+        if kiter > 0 && !isempty(wd.xn1)
+            npf_exchange_rewet_kernel!(backend, 1)(
+                h, ibound, wd.xflag, wd.count, wd.xn1, wd.xn2, wd.xihc, wd.xdr, wd.wetdry, cv.botoff, T(wd.wetfct), wd.ihdwet != 0;
+                ndrange = 1,
+            )
+            xrewetted = wd.xflag
+            xchanged = Array(wd.count)[2] != 0
+        end
         fill!(wd.flag, Int32(0))
         fill!(wd.hwet, zero(T))
         fin, hin, fout, hout = wd.flag, wd.hwet, wd.flag2, wd.hwet2
@@ -566,7 +665,7 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
             fill!(wd.count, Int32(0))
             npf_rewet_kernel!(backend, _WG)(
                 fout, hout, wd.count, fin, hin, csr.ia, csr.ja, csr.jas, cv.ihcx, Δr, h, ibound, wd.wetdry, cv.botoff,
-                T(wd.wetfct), wd.ihdwet != 0; ndrange = nodes,
+                T(wd.wetfct), wd.ihdwet != 0, wd.skip; ndrange = nodes,
             )
             fin, hin, fout, hout = fout, hout, fin, hin
             Array(wd.count)[1] == 0 && break
@@ -577,5 +676,5 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
     end
     npf_dry_kernel!(backend, _WG)(h, ibound, wd.count, cv.icelltype, cv.topoff, cv.botoff; ndrange = nodes)
     c = Array(wd.count)
-    return c[2] != 0, c[3] != 0, rewetted
+    return c[2] != 0 || xchanged, c[3] != 0, rewetted, xrewetted
 end

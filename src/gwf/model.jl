@@ -91,6 +91,10 @@ mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <
     const hfb::Union{Nothing, HfbState}
     const tvk::Union{Nothing, TvkState}
     const xvar::Union{Nothing, Xt3dVarSetup}
+    # T6.15: the cells rewetted across a GWF-GWF exchange since the start of the time step
+    # (`(kiter, i, side)`: exchange connection `i` of the solution, in the order of the
+    # exchanges, `side` 1 its model-1 cell, 2 its model-2 cell), for the listing.
+    const exgrewet::Vector{NTuple{3, Int}}
 end
 
 function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; variable::Union{Nothing, Bool} = nothing) where {T <: AbstractFloat}
@@ -135,7 +139,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, nothing, nothing, Tuple{Int, Vector{Int32}, Vector{Int32}}[], hfb, tvk,
-        xvar,
+        xvar, NTuple{3, Int}[],
     )
     # `preprocess_input`: `wd(0, hnew)` with the starting heads (IBOUND without the
     # constant heads, which `chd_rp` sets later).
@@ -187,19 +191,32 @@ function Adapt.adapt_structure(to, m::GwfModel)
         copy(m.ibound_host), h, adapt(to, m.hold), adapt(to, m.res), adapt(to, m.δ), adapt(to, m.flowja), m.kper,
         nothing, 0, adapt(to, m.wd), m.newton, adapt(to, m.nurbot), adapt(to, m.vol), m.delt, adapt(to, m.xt3d), scsr,
         m.solution, adapt(to, m.exgentry), copy(m.conversions), isnothing(m.hfb) ? nothing : copy(m.hfb),
-        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar),
+        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet),
     )
 end
 
 # T6.6: the merged model of a multi-model solution (src/gwf/exchange.jl): the merged
 # connectivity and NPF setup, every model's stress packages (cells in the model's user
-# numbering, `uoffset`), the merged storage and starting heads. Confined models only
-# (`solution_setup` checks), so there is no convertible or Newton data.
+# numbering, `uoffset`), the merged storage and starting heads. T6.15: with convertible
+# cells, ICONVERT, REWET and NEWTON (`_check_solution_convertible`): the NPF options of the
+# models with convertible cells, the exchange connections with the standard conductance
+# in a Newton solution (`ConvertibleNpf` bit 32), the exchange rewetting (`WetDry`), and
+# per model its NEWTON UNDER_RELAXATION bottoms.
 function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer) where {T <: AbstractFloat}
     conn = sol.conn
     setup = sol.setup
     csr = CsrStructure(backend, conn)
-    npf = NpfModel(backend, T, setup)
+    spec = first(sol.models).spec
+    newton = spec.newton
+    kc = findfirst(p -> _any_convertible(p.setup), sol.models)
+    options = (isnothing(kc) ? spec : sol.models[kc].spec).npf
+    # The horizontal exchange connections of an exchange without NEWTON in a Newton
+    # solution (`condcalc`: `hcond` with `iupstream = 0`).
+    standard = falses(conn.njas)
+    for ex in sol.exchanges, (i, p) in enumerate(ex.pos)
+        (newton && !ex.spec.newton && ex.spec.data.ihc[i] != 0) && (standard[conn.jas[p]] = true)
+    end
+    npf = NpfModel(backend, T, setup; options, conn, newton, standard)
     xs = sol.xt3d
     xt3d = isnothing(xs) ? nothing : Xt3dNpf(backend, T, xs)
     scsr = (isnothing(xs) || xs.rhs) ? csr : CsrStructure(backend, xs)
@@ -209,18 +226,36 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         BoundaryPackage(backend, T, b, conn, part.spec.dis; icelltype = ict, uoffset = part.uoffset)
             for part in sol.models for b in part.spec.boundaries
     ]
-    sto = isnothing(sol.sto) ? nothing : StoragePackage(backend, T, sol.sto, conn, nper; r = setup.r)
+    sto = isnothing(sol.sto) ? nothing : StoragePackage(backend, T, sol.sto, conn, nper; r = setup.r, newton)
     z(k = conn.nodes) = KernelAbstractions.zeros(backend, T, k)
     ibh = ones(Int32, conn.nodes)
     h = initial_heads(backend, T, sol.ic, conn, setup.r)
     hold = _device_copy(backend, Array(h))
-    spec = first(sol.models).spec
-    return GwfModel(
+    # T6.15: wetting and drying; the exchange connections for `gwf_gwf_cf`'s rewetting.
+    wd = nothing
+    if !isnothing(npf.cv) && !newton
+        xn1, xn2, xihc, xdr = Int32[], Int32[], Int32[], Float64[]
+        for ex in sol.exchanges, i in eachindex(ex.g1)
+            push!(xn1, ex.g1[i])
+            push!(xn2, ex.g2[i])
+            push!(xihc, ex.spec.data.ihc[i])
+            push!(xdr, setup.r[ex.g2[i]] - setup.r[ex.g1[i]])
+        end
+        wd = WetDry(backend, T, setup.properties, options, conn.nodes; exchange = (xn1, xn2, xihc, xdr, sol.exgentry))
+    end
+    # NEWTON UNDER_RELAXATION (`npf_nur`): the bottoms of each model's own grid.
+    nurbot = newton && spec.newton_under_relaxation ?
+        _device_copy(backend, T.(reduce(vcat, (newton_ur_bottoms(p.conn, p.setup) for p in sol.models)))) : z(0)
+    vol = newton ? _device_copy(backend, T.(conn.area .* (conn.top .- conn.bot))) : z(0)
+    m = GwfModel(
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
-        nothing, 0, nothing, false, z(0), z(0), 0.0, xt3d, scsr, sol, _device_copy(backend, sol.exgentry),
-        Tuple{Int, Vector{Int32}, Vector{Int32}}[], nothing, nothing, nothing,
+        nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, sol, _device_copy(backend, sol.exgentry),
+        Tuple{Int, Vector{Int32}, Vector{Int32}}[], nothing, nothing, nothing, NTuple{3, Int}[],
     )
+    # `preprocess_input` of every model: `wd(0, hnew)` with the starting heads.
+    isnothing(wd) || wetdry!(m, 0)
+    return m
 end
 
 
@@ -312,6 +347,7 @@ the constant heads applied to both (`chd_ad`).
 function start_timestep!(m::GwfModel, delt::Float64)
     m.delt = delt
     empty!(m.conversions)
+    empty!(m.exgrewet)
     isnothing(m.sto) || set_timestep!(m.sto, delt)
     copyto!(m.hold, m.h)
     # npf_ad (T6.1): the old head of a dry cell that can rewet is its bottom.
@@ -410,15 +446,26 @@ off-diagonals are marked stale. A constant-head cell going dry is an `MF6InputEr
 """
 function wetdry!(m::GwfModel, kiter::Integer)
     isnothing(m.wd) && return false
-    changed, chddry, flags = wetdry_device!(m.wd, m.npf.cv, m.csr, m.npf.Δr, m.h, m.ibound, kiter)
+    changed, chddry, flags, xflags = wetdry_device!(m.wd, m.npf.cv, m.csr, m.npf.Δr, m.h, m.ibound, kiter)
     chddry && throw(MF6InputError(m.spec.npf.file, 0, "CONSTANT-HEAD CELL WENT DRY -- SIMULATION ABORTED"))
     changed || return false
     old = copy(m.ibound_host)
     copyto!(m.ibound_host, m.ibound)
+    # T6.15: the cells rewetted across an exchange (`rewet`'s message, not a conversion).
+    xwet = Int32[]
+    if !isnothing(xflags)
+        xf = Array(xflags)
+        k = 0
+        for ex in m.solution.exchanges, i in eachindex(ex.g1)
+            k += 1
+            xf[2k - 1] != 0 && (push!(m.exgrewet, (Int(kiter), k, 1)); push!(xwet, ex.g1[i]))
+            xf[2k] != 0 && (push!(m.exgrewet, (Int(kiter), k, 2)); push!(xwet, ex.g2[i]))
+        end
+    end
     # T6.9 (`sgwf_npf_wdmsg`): the cells rewetted (in node order), then the cells dried,
     # among them those rewetted and dried again in this call.
     wet = isnothing(flags) ? Int32[] : Int32.(findall(!=(0), Array(flags)))
-    dry = Int32[n for n in eachindex(old) if m.ibound_host[n] == 0 && (old[n] != 0 || insorted(n, wet))]
+    dry = Int32[n for n in eachindex(old) if m.ibound_host[n] == 0 && (old[n] != 0 || insorted(n, wet) || n in xwet)]
     (isempty(wet) && isempty(dry)) || push!(m.conversions, (Int(kiter), wet, dry))
     m.offdiag = nothing
     for pkg in m.packages
@@ -480,10 +527,16 @@ model_views(m::GwfModel) = isnothing(m.solution) ? Any[m] : Any[ModelView(m, k, 
 """
     absolute_heads(v::ModelView) -> Vector{Float64}
 
-The heads of one model of a multi-model solution (its reduced nodes; confined, so no dry
-cells), `r + h'` on the host in Float64.
+The heads of one model of a multi-model solution (its reduced nodes), `r + h'` on the host
+in Float64; T6.15: HDRY for dry cells.
 """
 function absolute_heads(v::ModelView)
     rg = _vrange(v)
-    return v.part.setup.r .+ Float64.(Array(view(v.model.h, rg)))
+    h = v.part.setup.r .+ Float64.(Array(view(v.model.h, rg)))
+    if !isnothing(v.model.wd)
+        for (i, n) in enumerate(rg)
+            v.model.ibound_host[n] == 0 && (h[i] = HDRY)
+        end
+    end
+    return h
 end

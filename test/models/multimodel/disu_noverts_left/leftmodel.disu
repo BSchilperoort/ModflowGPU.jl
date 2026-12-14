@@ -1,0 +1,62 @@
+BEGIN options
+  LENGTH_UNITS  meters
+END options
+
+BEGIN dimensions
+  NODES  5
+  NJA  13
+  NVERT  12
+END dimensions
+
+BEGIN griddata
+  top
+    CONSTANT  0.0
+  bot
+    CONSTANT  -100.0
+  area
+    CONSTANT  10000.0
+END griddata
+
+BEGIN connectiondata
+  iac
+    INTERNAL  FACTOR  1
+      2  3  3  3  2
+  ja
+    INTERNAL  FACTOR  1
+      1  2  2  1  3  3  2  4  4  3  5  5  4
+  ihc
+    INTERNAL  FACTOR  1
+      1  1  1  1  1  1  1  1  1  1  1  1  1
+  cl12
+    INTERNAL  FACTOR  1.0
+      0.0  50.0  0.0  50.0  50.0  0.0  50.0  50.0  0.0  50.0  50.0  0.0  50.0
+  hwva
+    INTERNAL  FACTOR  1.0
+      10000.0  100.0  10000.0  100.0  100.0  10000.0  100.0  100.0  10000.0  100.0  100.0  10000.0  100.0
+  angldegx
+    INTERNAL  FACTOR  1.0
+      0.0  0.0  0.0  180.0  0.0  0.0  180.0  0.0  0.0  180.0  0.0  0.0  180.0
+END connectiondata
+
+BEGIN vertices
+  1  0.0  100.0
+  2  100.0  100.0
+  3  200.0  100.0
+  4  300.0  100.0
+  5  400.0  100.0
+  6  500.0  100.0
+  7  0.0  0.0
+  8  100.0  0.0
+  9  200.0  0.0
+  10  300.0  0.0
+  11  400.0  0.0
+  12  500.0  0.0
+END vertices
+
+BEGIN cell2d
+  1  50.0  50.0  4  1  2  8  7
+  2  150.0  50.0  4  2  3  9  8
+  3  250.0  50.0  4  3  4  10  9
+  4  350.0  50.0  4  4  5  11  10
+  5  450.0  50.0  4  5  6  12  11
+END cell2d

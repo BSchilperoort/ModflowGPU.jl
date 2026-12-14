@@ -1,0 +1,14 @@
+BEGIN options
+  SAVE_FLOWS
+  SAVE_SPECIFIC_DISCHARGE
+  REWET  WETFCT  1.0  IWETIT  1  IHDWET  1
+END options
+
+BEGIN griddata
+  icelltype
+    CONSTANT  1
+  k
+    CONSTANT  10.0
+  wetdry
+    CONSTANT  -0.001
+END griddata

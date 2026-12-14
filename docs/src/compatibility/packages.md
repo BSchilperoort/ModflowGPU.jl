@@ -1,8 +1,9 @@
 # Supported packages
 
-ModflowGPU runs MODFLOW 6 groundwater flow (GWF) models: one IMS solution with one GWF
+ModflowGPU runs MODFLOW 6 groundwater flow (GWF) models: IMS solutions with one GWF
 model, or with several GWF models connected by GWF–GWF exchanges (see
-[Several models and GWF–GWF exchanges](@ref)). This page lists what it reads and runs.
+[Several models and GWF–GWF exchanges](@ref)), and several IMS solutions in a simulation
+(see [Several solutions](@ref)). This page lists what it reads and runs.
 The tables in the first three sections are generated from the checks in the code when
 this manual is built, so they are always current.
 
@@ -67,16 +68,31 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
   `BOUNDNAMES`, `SAVE_FLOWS` (the exchange flows in each model's budget file),
   `CELL_AVERAGING` (`HARMONIC`, `LOGARITHMIC`, `AMT-LMK`), `XT3D` and `OBS6 FILEIN`
   (observations of the exchange flows), `PRINT_FLOWS` (the flow table of the exchange in
-  each model's listing file). `PRINT_INPUT` is accepted and prints nothing; `VARIABLECV`, `DEWATERED` and `NEWTON`
-  are accepted and, as in MODFLOW 6, change nothing between confined cells.
+  each model's listing file). `PRINT_INPUT` is accepted and prints nothing. `VARIABLECV`,
+  `DEWATERED` and `NEWTON` act on the exchange connections with a convertible cell, as in
+  MODFLOW 6 (see below), and change nothing between confined cells.
 - Each model's budget has MODFLOW 6's exchange terms: `FLOW-JA-FACE` (the flow across the
   exchange) and `FLOW-JA-FACE-CHD` (the part into constant-head cells), with the
   exchange's name (`GWF-GWF_1`, ...) as the package name.
 - `XT3D` on the exchange gives the same coefficients as MODFLOW 6's interface model,
   also next to models with or without XT3D themselves.
-- The models must be confined (`ICELLTYPE` 0, storage without `ICONVERT`, no `NEWTON`) and
-  in one solution; models with storage must agree on the steady-state and transient
-  periods. Movers (`MVR6`) on exchanges are not supported.
+- Convertible cells (`ICELLTYPE` ≠ 0, `THICKSTRT`), convertible storage (`ICONVERT`),
+  wetting and drying (`REWET`) and `NEWTON` (T6.15). The models of a solution must agree
+  on `NEWTON`, and the models with convertible cells on the NPF options that act on them
+  (`VARIABLECV`, `DEWATERED`, `PERCHED`, `REWET` with its settings,
+  `HIGHEST_CELL_SATURATION`, `ALTERNATIVE_CELL_AVERAGING`) and on `NEWTON UNDER_RELAXATION`;
+  with `NEWTON`, either every model has storage or none. An exchange connection with a
+  convertible cell is formulated as MODFLOW 6's exchange does: with the exchange's
+  `NEWTON` the upstream conductance and its Newton terms; without it, between `NEWTON`
+  models, the standard conductance (from the Newton saturations, no Newton terms); its
+  `CELL_AVERAGING` (horizontal) and `VARIABLECV`/`DEWATERED` (vertical) must equal the
+  models' options. A dry cell is rewetted across an exchange before the models' own
+  rewetting, with MODFLOW 6's message in the listing (`CELL ... REWET FROM GWF MODEL ...`).
+  Not supported with these: `XT3D` (in a model or on an exchange), GNC6, `NEWTON` on an
+  exchange between models without `NEWTON`, and a vertical exchange connection with a
+  convertible cell in models with `PERCHED`.
+- Models with storage must agree on the steady-state and transient periods. Movers
+  (`MVR6`) on exchanges are not supported.
 - Ghost-node correction on the exchange (`GNC6 FILEIN` in its OPTIONS; MODFLOW 6's
   `GNC6_FILENAME`): one `GNCDATA` record per exchange connection, in the order of
   `EXCHANGEDATA`, with the ghost node and its contributing cells in the first model (see
@@ -86,6 +102,20 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
   solution, are rejected as unsupported.
 - Exchange observations (`OBS6 FILEIN` in the exchange file) are written as MODFLOW 6 does
   (see [Observations (OBS6)](@ref)).
+
+## Several solutions
+
+A simulation can have several IMS solutions (T6.15), in one or more `SOLUTIONGROUP`
+blocks of `mfsim.nam`, each with its own IMS file and settings and its own models (one, or
+several connected by exchanges). As in MODFLOW 6, every time step solves the solutions of
+each solution group one after the other, each to convergence of its own outer
+iterations; with `MXITER` > 1 in the group, the group repeats this until every solution
+converges in the same pass and then solves the step once more (MODFLOW 6's Picard loop of
+the solution group, in which each pass starts from the heads of the previous one, also as
+the old heads of the storage term). Each solution writes its own outer-iteration CSV file;
+in the stepping API a solution is `SLN_<k>`, numbered in the order of the solution groups
+(see [Stepping API](@ref "Several models")). An exchange between models of two solutions
+is not supported.
 
 ## Observations (OBS6)
 
@@ -301,7 +331,7 @@ input is accepted.
 | Feature | Status |
 | :-- | :-- |
 | XT3D with convertible cells (`ICELLTYPE` ≠ 0) and `ANGLE2` | not planned at the moment |
-| More than one solution; several models with convertible cells or `NEWTON` | not planned at the moment |
+| An exchange between models of different solutions; in a multi-model solution with convertible cells or `NEWTON`: `XT3D`, GNC6, NPF options that differ between the models (see [Several models and GWF–GWF exchanges](@ref)) | not planned at the moment |
 | Horizontal flow barriers (HFB6) in a model of a multi-model solution | not planned at the moment |
 | Ghost-node correction (GNC6) with `XT3D` in a model of the same solution; implicit and `EXPLICIT` GNC6 in one solution | not planned at the moment |
 | Time-varying hydraulic conductivity (TVK6) with HFB6; TVK6 or TVS6 in a model of a multi-model solution | not planned at the moment |

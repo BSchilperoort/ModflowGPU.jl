@@ -1,0 +1,28 @@
+BEGIN options
+  LENGTH_UNITS  meters
+END options
+
+BEGIN dimensions
+  NLAY  1
+  NROW  6
+  NCOL  8
+END dimensions
+
+BEGIN griddata
+  delr
+    CONSTANT  10.0
+  delc
+    CONSTANT  10.0
+  top
+    CONSTANT  0.0
+  botm  LAYERED
+    CONSTANT  -5.0
+  idomain
+    INTERNAL  FACTOR  1
+      1  1  1  1  1  1  1  1
+      1  1  0  0  0  0  1  1
+      1  1  0  0  0  0  1  1
+      1  1  0  0  0  0  1  1
+      1  1  0  0  0  0  1  1
+      1  1  1  1  1  1  1  1
+END griddata

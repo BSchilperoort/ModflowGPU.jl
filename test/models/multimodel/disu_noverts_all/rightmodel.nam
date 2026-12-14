@@ -1,0 +1,10 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DISU6  rightmodel.disu  disu
+  IC6  rightmodel.ic  ic
+  NPF6  rightmodel.npf  npf
+  CHD6  rightmodel.chd  chd_0
+  OC6  rightmodel.oc  oc
+END packages

@@ -1,0 +1,14 @@
+BEGIN options
+  NEWTON
+END options
+
+BEGIN packages
+  DIS6  conv.dis  dis
+  IC6  conv.ic  ic
+  NPF6  conv.npf  npf
+  STO6  conv.sto  sto
+  GHB6  conv.ghb  ghb_0
+  RCH6  conv.rch  rch_0
+  WEL6  conv.wel  wel_0
+  OC6  conv.oc  oc
+END packages
