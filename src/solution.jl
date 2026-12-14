@@ -67,6 +67,15 @@ function _exchange_rows(sol::SolutionSetup, k::Integer)
     return rows
 end
 
+# T6.15: whether a model of a multi-model solution has the STO-SY term (gwf-sto.f90
+# `iusesy`: a cell with ICONVERT /= 0 among its active cells).
+function _view_uses_sy(v::ModelView)
+    sto = _vspec(v).sto
+    (isnothing(sto) || isnothing(v.model.sto) || isnothing(v.model.sto.conv)) && return false
+    c = _vconn(v)
+    return any(n -> sto.iconvert[c.nodeuser[n]] != 0, 1:Int(c.nodes))
+end
+
 """
     BudgetAccumulator(v::ModelView)
 
@@ -83,6 +92,10 @@ function BudgetAccumulator(v::ModelView)
     if !isnothing(spec.sto)
         push!(names, "STO-SS")
         push!(packages, "STORAGE")
+        if _view_uses_sy(v)
+            push!(names, "STO-SY")
+            push!(packages, "STORAGE")
+        end
     end
     for ip in _vpackages(v)
         pkg = mm.packages[ip]
@@ -114,6 +127,10 @@ function model_budget!(acc::BudgetAccumulator, v::ModelView, step::TimeStep, x::
     if !isnothing(_vspec(v).sto)
         rin, rout, _, _ = _mapreduce!(red, backend, _inout_term, _SUM4, Int(v.part.conn.nodes), view(mm.sto.strgss, _vrange(v)))
         push!(rates, (rin, rout))
+        if _view_uses_sy(v)
+            rin, rout, _, _ = _mapreduce!(red, backend, _inout_term, _SUM4, Int(v.part.conn.nodes), view(mm.sto.strgsy, _vrange(v)))
+            push!(rates, (rin, rout))
+        end
     end
     for ip in _vpackages(v)
         pkg = mm.packages[ip]

@@ -1,0 +1,10 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DIS6  refmodel.dis  dis
+  IC6  refmodel.ic  ic
+  NPF6  refmodel.npf  npf
+  CHD6  refmodel.chd  chd_0
+  OC6  refmodel.oc  oc
+END packages

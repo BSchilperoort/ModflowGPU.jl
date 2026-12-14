@@ -268,13 +268,17 @@ end
 
 # The exchange connections of model `v` (exg-gwfgwf.f90 `gwf_gwf_set_flow_to_npf`), in
 # exchange order: for each connection the edge of the model-1 cell, then that of the
-# model-2 cell (a periodic exchange gives both to the same model). Multi-model solutions
-# are confined (saturation 1).
+# model-2 cell (a periodic exchange gives both to the same model). T6.15: the saturated
+# thickness of a horizontal connection from the cells' IBOUND, saturation and heads and the
+# exchange's NEWTON (`thksatnm`).
 function _spdis_edges(v::ModelView)
     mm = v.model
     sol = mm.solution
     edges = _SpdisEdge[]
     x = _exchange_flow_values(v)
+    cv = mm.npf.cv
+    sat = isnothing(cv) ? nothing : Float64.(Array(cv.sat))
+    hab = isnothing(cv) ? nothing : mm.setup.r .+ Float64.(Array(mm.h))
     for (ie, ex) in enumerate(sol.exchanges)
         (ex.m1 == v.index || ex.m2 == v.index) || continue
         d = ex.spec.data
@@ -298,7 +302,12 @@ function _spdis_edges(v::ModelView)
                 nx, ny = cos(a), sin(a)
                 ict1 = ictu1[c1.nodeuser[n1]]
                 ict2 = ictu2[c2.nodeuser[n2]]
-                thk = _thksatnm(1, 1, ict1, ict2, false, ihc, 0.0, 0.0, 1.0, 1.0, c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2])
+                g1, g2 = ex.g1[i], ex.g2[i]
+                thk = isnothing(cv) ? _thksatnm(1, 1, ict1, ict2, false, ihc, 0.0, 0.0, 1.0, 1.0, c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2]) :
+                    _thksatnm(
+                    mm.ibound_host[g1], mm.ibound_host[g2], ict1, ict2, ex.spec.newton, ihc, hab[g1], hab[g2], sat[g1], sat[g2],
+                    c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2],
+                )
                 area = d.hwva[i] * thk
             end
             isnothing(ic) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))

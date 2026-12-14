@@ -117,15 +117,11 @@ _exg_aux(ex::ExchangeSpec, name) = something(findfirst(==(name), ex.auxnames), 0
 function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids = eachindex(exchanges))
     for (m, s) in zip(models, setups)
         file = isempty(m.file) ? m.name : m.file
-        m.newton && unsupported(file, "NEWTON in model $(m.name) of a multi-model solution (only confined models are supported with exchanges)")
         isnothing(m.hfb) || unsupported(file, "HFB6 in model $(m.name) of a multi-model solution")
         isempty(m.npf.tvk_files) || unsupported(file, "TVK6 in model $(m.name) of a multi-model solution")
         (isnothing(m.sto) || isempty(m.sto.tvs_files)) || unsupported(file, "TVS6 in model $(m.name) of a multi-model solution")
-        any(!=(0), s.properties.icelltype) &&
-            unsupported(file, "convertible cells (ICELLTYPE /= 0) in model $(m.name) of a multi-model solution (only confined models are supported with exchanges)")
-        !isnothing(m.sto) && any(!=(0), m.sto.iconvert) &&
-            unsupported(file, "STO ICONVERT /= 0 in model $(m.name) of a multi-model solution (only confined storage is supported with exchanges)")
     end
+    _check_solution_convertible(models, setups, exchanges, ids)
     # T6.13: GNC6 in a model (`check_gnc`) or on an exchange (`read_gnc`, GwfGwfConnection.f90).
     for (m, s) in zip(models, setups)
         check_gnc(m, s.properties.icelltype)
@@ -190,6 +186,77 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
     return nothing
 end
 
+# T6.15: convertible cells, ICONVERT, REWET and NEWTON in a multi-model solution. The merged
+# model has one set of NPF and STO options (one `ConvertibleNpf`, one `WetDry`), so the
+# models must agree on the options that act on convertible cells, and on NEWTON (MF6's
+# interface model takes them from the owning model, GwfInterfaceModel.f90 `setNpfOptions`).
+# An exchange connection with a convertible cell is formulated as MF6's classical exchange
+# does (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`): with its own NEWTON, CELL_AVERAGING,
+# VARIABLECV and DEWATERED. Supported where that equals the models' formulation, and for
+# an exchange without NEWTON between NEWTON models (the standard conductance with the
+# Newton saturations, no Jacobian terms: `ConvertibleNpf` code bit 32). Otherwise an
+# `MF6UnsupportedError`, as for XT3D, GNC6, HFB6, TVK6 and TVS6 with these.
+_any_convertible(s::NpfSetup) = any(!=(0), s.properties.icelltype)
+_any_iconvert(m::GwfSpec) = !isnothing(m.sto) && any(!=(0), m.sto.iconvert)
+
+function _check_solution_convertible(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids)
+    file = isempty(models[1].file) ? models[1].name : models[1].file
+    allequal(m.newton for m in models) || unsupported(
+        file, "NEWTON in some models of a solution and not in others ($(join([m.name for m in models if m.newton], ", ")) with NEWTON); the models of a solution must agree on NEWTON",
+    )
+    newton = models[1].newton
+    # `gwf_ptc`: pseudo-transient continuation in the steady-state periods of each model; a
+    # model without STO is steady state in every period.
+    newton && !allequal(isnothing(m.sto) for m in models) && unsupported(
+        file, "NEWTON with STO6 in some models of a solution and not in others (the pseudo-transient continuation of steady-state periods)",
+    )
+    conv = [_any_convertible(s) for s in setups]
+    any(conv) || newton || any(_any_iconvert, models) || return nothing
+    xt3d = any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)
+    gnc = any(m -> !isnothing(m.gnc), models) || any(ex -> !isnothing(ex.gnc), exchanges)
+    (xt3d || gnc) && unsupported(file, "$(xt3d ? "XT3D" : "GNC6") with convertible cells or NEWTON in a multi-model solution")
+    # NPF options of the convertible cells (gwf-npf.f90 `npf_df` options).
+    opts(m) = (
+        m.npf.variablecv, m.npf.dewatered, m.npf.perched, m.npf.rewet, m.npf.wetfct, m.npf.iwetit, m.npf.ihdwet,
+        m.npf.highest_cell_saturation, m.npf.cell_averaging,
+    )
+    cm = [m for (m, c) in zip(models, conv) if c]
+    allequal(opts(m) for m in cm) || unsupported(
+        file, "NPF options VARIABLECV, DEWATERED, PERCHED, REWET, HIGHEST_CELL_SATURATION or ALTERNATIVE_CELL_AVERAGING that differ between the models with convertible cells of a solution ($(join([m.name for m in cm], ", ")))",
+    )
+    allequal(m.newton_under_relaxation for m in models) || unsupported(file, "NEWTON UNDER_RELAXATION in some models of a solution and not in others")
+    stos = [m.sto for m in models if _any_iconvert(m)]
+    allequal(s.ss_confined_only for s in stos) || unsupported(file, "STO SS_CONFINED_ONLY in some models of a solution and not in others")
+    o = isempty(cm) ? nothing : cm[1].npf
+    byname = Dict(m.name => i for (i, m) in enumerate(models))
+    for (id, ex) in zip(ids, exchanges)
+        efile = isempty(ex.file) ? "GWF6-GWF6" : ex.file
+        k1, k2 = byname[ex.model1], byname[ex.model2]
+        c1, c2 = build_connectivity(models[k1]), build_connectivity(models[k2])
+        ict1, ict2 = setups[k1].properties.icelltype, setups[k2].properties.icelltype
+        d = ex.data
+        for i in eachindex(d.nodem1)
+            n, m = c1.nodereduced[d.nodem1[i]], c2.nodereduced[d.nodem2[i]]
+            (ict1[n] != 0 || ict2[m] != 0) || continue
+            if d.ihc[i] == 0
+                (ex.variablecv == o.variablecv && ex.dewatered == o.dewatered) || unsupported(
+                    efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell and exchange VARIABLECV/DEWATERED options that differ from the models' NPF options",
+                )
+                o.perched && unsupported(efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell in models with the NPF PERCHED option")
+                (newton && ex.variablecv) && unsupported(efile, "GWF-GWF_$id: VARIABLECV on an exchange between NEWTON models")
+            else
+                (!newton && ex.newton) && unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models without NEWTON (convertible cells)")
+                (!(newton && ex.newton) && ex.cell_averaging != o.cell_averaging) && unsupported(
+                    efile, "GWF-GWF_$id: CELL_AVERAGING $(uppercase(String(ex.cell_averaging))) on an exchange with convertible cells, other than the models' $(uppercase(String(o.cell_averaging)))",
+                )
+                (newton && ex.newton && o.highest_cell_saturation) &&
+                    unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models with HIGHEST_CELL_SATURATION")
+            end
+        end
+    end
+    return nothing
+end
+
 # exg-gwfgwf.f90 `read_gnc` and GwfGwfConnection.f90 `validateGwfExchange`: the checks of
 # an exchange's GNC6 file (T6.13).
 function _check_exchange_gnc(ex::ExchangeSpec, name)
@@ -216,7 +283,8 @@ function _exchange_condsat(ex::ExchangeSpec, i, p1::NpfProperties, c1::Connectiv
     d = ex.data
     ihc = d.ihc[i]
     topn, botn, topm, botm = c1.top[n], c1.bot[n], c2.top[m], c2.bot[m]
-    satn = satm = 1.0
+    # `npf%sat` after `npf_ar` (T6.15): the THICKSTRT saturation, else 1.
+    satn, satm = p1.sat0[n], p2.sat0[m]
     if ihc == 0
         vg = (0.0, 0.0, 1.0)
         hyn = hy_eff(p1, n, 0, vg)
@@ -251,6 +319,22 @@ function _exchange_condsat(ex::ExchangeSpec, i, p1::NpfProperties, c1::Connectiv
         thksatm = satm * (topm - botm)
     end
     return condmean(hyn, hym, thksatn, thksatm, d.cl1[i], d.cl2[i], d.hwva[i], _ICELLAVG[ex.cell_averaging]), hyn, hym
+end
+
+# T6.15: the K of the cells of horizontal exchange connection `i` towards each other as
+# exg-gwfgwf.f90 `condcalc` takes them for the conductance of convertible cells (the
+# standard formulation): `k11`, or with ANGLDEGX and K22 in the model `hy_eff` along the
+# angle, which `condcalc` (unlike `calc_cond_sat`) passes to `cos`/`sin` in degrees.
+function _exchange_hy_condcalc(ex::ExchangeSpec, i, p1::NpfProperties, n, p2::NpfProperties, m)
+    hyn, hym = p1.k11[n], p2.k11[m]
+    ianglex = _exg_aux(ex, "ANGLDEGX")
+    if ianglex > 0
+        angle = ex.data.auxvar[ianglex, i]
+        vg = (abs(cos(angle)), abs(sin(angle)), 0.0)
+        p1.ik22 && (hyn = hy_eff(p1, n, Int(ex.data.ihc[i]), vg))
+        p2.ik22 && (hym = hy_eff(p2, m, Int(ex.data.ihc[i]), vg))
+    end
+    return hyn, hym
 end
 
 # Concatenate the NPF properties of the models (angles: zeros where a model has none).
@@ -430,6 +514,8 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
             exgentry[isym[p]] = true
             jj = jas[p]
             c, hn, hm = _exchange_condsat(ex, i, setups[k1].properties, conns[k1], n1[i], setups[k2].properties, conns[k2], n2[i])
+            # T6.15: `condcalc`'s K of a horizontal connection (used for convertible cells).
+            ex.data.ihc[i] == 0 || ((hn, hm) = _exchange_hy_condcalc(ex, i, setups[k1].properties, n1[i], setups[k2].properties, n2[i]))
             cs[i] = c
             condsat[jj] = c
             d = ex.data
@@ -489,8 +575,14 @@ function _merge_sto(models::Vector{GwfSpec})
     sc = s1.storagecoefficient
     same = all(s -> s.storagecoefficient == sc, stos)
     ss = Float64[]
+    # T6.15: ICONVERT and SY of every model (0 for a model without STO or SY).
+    iconvert = Int32[]
+    hassy = any(s -> !isnothing(s.sy), stos)
+    sy = Float64[]
     for m in models
         nu = Int(nodes_user(m.dis))
+        append!(iconvert, isnothing(m.sto) ? zeros(Int32, nu) : m.sto.iconvert)
+        hassy && append!(sy, (isnothing(m.sto) || isnothing(m.sto.sy)) ? zeros(nu) : m.sto.sy)
         if isnothing(m.sto)
             append!(ss, zeros(nu))
         elseif same || m.sto.storagecoefficient
@@ -506,8 +598,10 @@ function _merge_sto(models::Vector{GwfSpec})
             append!(ss, v)
         end
     end
+    cstos = [s for s in stos if any(!=(0), s.iconvert)]
     return StoSpec(;
-        iconvert = zeros(Int32, length(ss)), ss, storagecoefficient = same ? sc : true,
+        iconvert, ss, sy = hassy ? sy : nothing, storagecoefficient = same ? sc : true,
+        ss_confined_only = !isempty(cstos) && first(cstos).ss_confined_only,
         save_flows = any(s -> s.save_flows, stos), periods = s1.periods, file = s1.file,
     )
 end

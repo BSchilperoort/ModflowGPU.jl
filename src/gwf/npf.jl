@@ -543,9 +543,12 @@ The same on `backend`: `condsat` and `Δr` rounded to `T` on the host, then copi
 convertible data (`ConvertibleNpf`; T6.2: with the Newton formulation when `newton`;
 T6.11: `hfb`, the model has HFB6, sizes `cv.hfb`); otherwise `cv = nothing`.
 """
-function NpfModel(backend::Backend, ::Type{T}, s::NpfSetup; options = nothing, conn = nothing, newton::Bool = false, hfb::Bool = false) where {T <: AbstractFloat}
+function NpfModel(
+        backend::Backend, ::Type{T}, s::NpfSetup; options = nothing, conn = nothing, newton::Bool = false, hfb::Bool = false,
+        standard = nothing,
+    ) where {T <: AbstractFloat}
     dev(x) = _device_copy(backend, x)
-    return NpfModel(dev(T.(s.condsat)), dev(T.(s.Δr)), _convertible_npf(backend, T, s, options, conn; newton, hfb))
+    return NpfModel(dev(T.(s.condsat)), dev(T.(s.Δr)), _convertible_npf(backend, T, s, options, conn; newton, hfb, standard))
 end
 
 Adapt.@adapt_structure NpfModel

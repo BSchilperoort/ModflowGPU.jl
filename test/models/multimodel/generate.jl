@@ -197,7 +197,7 @@ const IF_TOPS = [150.0, 50.0, 0.0, -50.0]
 const IF_HLEFT = [150.0, 20.0]
 const IF_HRIGHT = 60.0
 
-function ifmod_case(case; newton, rewet, exg_newton)
+function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1)
     files = Pair{String, String}[]
     function chdrecords(cols_heads)
         d = Dict{Int, Vector{String}}()
@@ -213,8 +213,8 @@ function ifmod_case(case; newton, rewet, exg_newton)
         end
         return d
     end
-    npfopts = rewet ? ["REWET  WETFCT  1.0  IWETIT  1  IHDWET  1"] : String[]
-    npfgrid = rewet ? arr("wetdry", -0.001) : ""
+    npfopts = rewet ? ["REWET  WETFCT  1.0  IWETIT  1  IHDWET  $ihdwet"] : String[]
+    npfgrid = rewet ? arr("wetdry", wetdry) : ""
     for (name, ncol, xorigin, chds) in (
             ("refmodel", IF_NCOL, -25 * IF_DELR, [(1, IF_HLEFT), (IF_NCOL, [IF_HRIGHT, IF_HRIGHT])]),
             ("leftmodel", IF_NLEFT, 0.0, [(1, IF_HLEFT)]),
@@ -363,6 +363,32 @@ function disu_noverts_case(case, vleft, vright)
     return write_case(case, files)
 end
 
+# --- rewet_exchange: rewetting across the exchange (exg-gwfgwf.f90 `rewet`)
+
+function rewet_exchange_case()
+    case = "rewet_exchange"
+    files = Pair{String, String}[]
+    for (name, ncol, xo, strt, bnd) in (("left", 10, 0.0, 5.0, ("CHD6", "chd", Dict(1 => ["1  1  1  8.0"]))), ("right", 5, 1000.0, -1.0, ("GHB6", "ghb", Dict(1 => ["1  1  5  3.0  50.0"]))))
+        ftype, ext, recs = bnd
+        push!(files, "$name.nam" => namfile(name, [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), (ftype, "$name.$ext", "$(ext)_0"), ("OC6", "$name.oc", "oc")]))
+        push!(files, "$name.dis" => disfile(; nlay = 1, nrow = 1, ncol, delr = 100.0, delc = 100.0, top = 10.0, botm = [0.0], xorigin = xo))
+        push!(files, "$name.ic" => icfile(strt))
+        push!(files, "$name.npf" => npffile(; icelltype = 1, k = 5.0, extra_options = ["REWET  WETFCT  1.0  IWETIT  1  IHDWET  0"], extra_griddata = arr("wetdry", 0.1)))
+        push!(files, "$name.$ext" => listfile(recs))
+        push!(files, "$name.oc" => ocfile(name))
+    end
+    push!(files, "$case.gwfgwf" => exgfile(["1  1  10  1  1  1  1  50.0  50.0  100.0  0.0  100.0"]; options = ["SAVE_FLOWS"]))
+    push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0)]))
+    push!(
+        files, "$case.ims" => imsfile(;
+            options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  200", "UNDER_RELAXATION  NONE"],
+            linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-10", "INNER_RCLOSE  1.0e-8", "LINEAR_ACCELERATION  CG"],
+        ),
+    )
+    push!(files, "mfsim.nam" => mfsim("Rewetting across a GWF-GWF exchange (T6.15).", "$case.tdis", [("left.nam", "left"), ("right.nam", "right")], [("$case.gwfgwf", "left", "right")], [(1, [("$case.ims", ["left", "right"])])]))
+    return write_case(case, files)
+end
+
 # --- two_solutions
 
 function two_solutions_case(case; mxiter)
@@ -414,7 +440,9 @@ end
 ifmod_case("ifmod_newton"; newton = true, rewet = false, exg_newton = false)
 ifmod_case("par_newton"; newton = true, rewet = false, exg_newton = true)
 ifmod_case("ifmod_rewet"; newton = false, rewet = true, exg_newton = false)
+ifmod_case("ifmod_rewet_h"; newton = false, rewet = true, exg_newton = false, wetdry = 0.5, ihdwet = 0)
 mult_exg_case()
+rewet_exchange_case()
 for (case, vl, vr) in (("disu_noverts_no", false, false), ("disu_noverts_left", true, false), ("disu_noverts_right", false, true), ("disu_noverts_all", true, true))
     disu_noverts_case(case, vl, vr)
 end
