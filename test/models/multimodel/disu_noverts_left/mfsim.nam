@@ -1,0 +1,20 @@
+# MF6 autotest test_par_gwf_disu_noverts.py run serially (T6.15).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  disu_noverts_left.tdis
+END timing
+
+BEGIN models
+  gwf6  leftmodel.nam  leftmodel
+  gwf6  rightmodel.nam  rightmodel
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  disu_noverts_left.gwfgwf  leftmodel  rightmodel
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  disu_noverts_left.ims  leftmodel  rightmodel
+END solutiongroup  1

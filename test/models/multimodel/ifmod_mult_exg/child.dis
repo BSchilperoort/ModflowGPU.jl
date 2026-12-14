@@ -1,0 +1,22 @@
+BEGIN options
+  LENGTH_UNITS  meters
+  XORIGIN  20.0
+  YORIGIN  10.0
+END options
+
+BEGIN dimensions
+  NLAY  1
+  NROW  16
+  NCOL  16
+END dimensions
+
+BEGIN griddata
+  delr
+    CONSTANT  2.5
+  delc
+    CONSTANT  2.5
+  top
+    CONSTANT  0.0
+  botm  LAYERED
+    CONSTANT  -5.0
+END griddata

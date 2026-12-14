@@ -160,7 +160,7 @@ function run_simulation(
     s = initialize(sim; backend, precision, outdir, closures, write_output, preconditioner, precond_options)
     try
         while s.istep < length(s.steps)
-            update(s) || (r = last(s.results); throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations)))
+            update(s) || (r = _failed_result(s); throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations)))
         end
     finally
         finalize_simulation(s; free = false)   # the model is returned (RunResult)
@@ -171,16 +171,27 @@ function run_simulation(
     _obs_paths(o) = (isnothing(o) || isnothing(o.obs)) ? String[] : copy(o.obs.paths)
     obs = reduce(vcat, (_obs_paths(o) for o in s.outputs); init = String[])
     foreach(o -> isnothing(o) || append!(obs, o.paths), s.obsonly)   # T6.9: without write_output
-    isnothing(s.exobs) || append!(obs, s.exobs.paths)
+    for sol in s.sols
+        isnothing(sol.exobs) || append!(obs, sol.exobs.paths)
+    end
+    # T6.15: the heads of every solution's model, one solution after the other.
+    hoff = cumsum([0; [Int(sol.model.conn.nodes) for sol in s.sols]])
     models = map(enumerate(s.views)) do (k, v)
         o = get(s.outputs, k, nothing)
         f = isnothing(o) ? ("", "", "", "") : (o.head_path, o.budget_path, o.listing_path, o.grb_path)
         oo = get(s.obsonly, k, nothing)
         of = isnothing(oo) ? _obs_paths(o) : copy(oo.paths)
-        (; name = _vname(v), nodes = _vrange(v), head_file = f[1], budget_file = f[2], listing_file = f[3], obs_files = of, grb_file = f[4])
+        (; name = _vname(v), nodes = _vrange(v) .+ hoff[s.viewsol[k]], head_file = f[1], budget_file = f[2], listing_file = f[3], obs_files = of, grb_file = f[4])
     end
-    csv = isnothing(s.csv) ? String[] : copy(s.csv.paths)
-    return RunResult(s.model, s.T, s.Ts, s.Tp, s.results, s.budgets, absolute_heads(s.model), allconv, paths..., obs, models, csv)
+    csv = reduce(vcat, (copy(sol.csv.paths) for sol in s.sols if !isnothing(sol.csv)); init = String[])
+    heads = reduce(vcat, (absolute_heads(sol.model) for sol in s.sols))
+    return RunResult(s.model, s.T, s.Ts, s.Tp, s.results, s.budgets, heads, allconv, paths..., obs, models, csv)
+end
+
+# The result of the time step that did not converge (T6.15: the first solution that did not).
+function _failed_result(s::Simulation)
+    k = findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres)
+    return isnothing(k) ? last(s.results) : s.stepres[k]
 end
 
 """

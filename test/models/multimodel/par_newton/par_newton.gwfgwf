@@ -1,0 +1,15 @@
+BEGIN options
+  AUXILIARY  ANGLDEGX  CDIST
+  SAVE_FLOWS
+  NEWTON
+END options
+
+BEGIN dimensions
+  NEXG  3
+END dimensions
+
+BEGIN exchangedata
+  1  1  10  1  1  1  1  250.0  250.0  5000.0  0.0  500.0
+  2  1  10  2  1  1  1  250.0  250.0  5000.0  0.0  500.0
+  3  1  10  3  1  1  1  250.0  250.0  5000.0  0.0  500.0
+END exchangedata

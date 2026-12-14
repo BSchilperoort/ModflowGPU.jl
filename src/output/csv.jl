@@ -60,25 +60,26 @@ Whether the input asks for a CSV file: IMS CSV_OUTER_OUTPUT or CSV_INNER_OUTPUT,
 BUDGETCSV, WEL AUTO_FLOW_REDUCE_CSV.
 """
 function has_csv_output(sim::SimulationSpec)
-    ims = only(only(sim.solution_groups).solutions)
-    (isempty(ims.csv_outer_output) && isempty(ims.csv_inner_output)) || return true
-    return any(sim.models) do spec
-        (!isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)) || any(b -> !isempty(b.afrcsv_file), spec.boundaries)
+    for g in sim.solution_groups, ims in g.solutions
+        (isempty(ims.csv_outer_output) && isempty(ims.csv_inner_output)) || return true
     end
+    return any(_has_model_csv, sim.models)
 end
 
-"""
-    CsvOutput(sim::SimulationSpec, m::GwfModel, ps::PicardSolver, outdir) -> CsvOutput or nothing
+_has_model_csv(spec::GwfSpec) = (!isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)) || any(b -> !isempty(b.afrcsv_file), spec.boundaries)
 
-Open the CSV files the input of `sim` asks for (`nothing` when none), under `outdir` (the
-names as given, relative to the simulation directory), and write the headers MF6 writes
-before the first time step (`writeCSVHeader`, `wel_afr_csv_init`); the budget CSV header
-follows with the first row (`writecsv`).
 """
-function CsvOutput(sim::SimulationSpec, m::GwfModel, ps::PicardSolver, outdir::AbstractString)
-    has_csv_output(sim) || return nothing
-    ims = only(only(sim.solution_groups).solutions)
+    CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSolver, outdir) -> CsvOutput or nothing
+
+Open the CSV files the input of solution `ims` of `sim` (model `m`, outer solver `ps`) asks
+for (`nothing` when none), under `outdir` (the names as given, relative to the simulation
+directory), and write the headers MF6 writes before the first time step (`writeCSVHeader`,
+`wel_afr_csv_init`); the budget CSV header follows with the first row (`writecsv`). T6.15:
+one per IMS solution.
+"""
+function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSolver, outdir::AbstractString)
     views = model_views(m)
+    (isempty(ims.csv_outer_output) && isempty(ims.csv_inner_output) && !any(v -> _has_model_csv(_vspec(v)), views)) && return nothing
     names = String[_vname(v) for v in views]
     ids = Int[something(findfirst(s -> s.name == n, sim.models), k) for (k, n) in enumerate(names)]
     ranges = UnitRange{Int}[_vrange(v) for v in views]

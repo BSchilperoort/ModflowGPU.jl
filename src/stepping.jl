@@ -111,8 +111,11 @@ Fields that are useful to read (do not change them):
   first [`prepare_time_step`](@ref));
 - `results` and `budgets`: per completed time step its [`StepResult`](@ref) and
   [`ModelBudget`](@ref) (in a multi-model solution one per model and step, in the order of
-  the solution's models; `ModelBudget.model` names the model);
-- `models`: the names of the models, in the solution's order (T6.6).
+  the solution's models; `ModelBudget.model` names the model; T6.15: with several
+  solutions one `StepResult` per solution and step, in the order the solutions were
+  finalized, and the budgets in the same order);
+- `models`: the names of the models, in the solution's order (T6.6; T6.15: the models of
+  every solution, one solution after the other, in the order of the solution groups).
 
 The other fields (the model on the device, the solver, the output files, the call stage)
 are internal.
@@ -141,12 +144,13 @@ mutable struct Simulation{M <: GwfModel, P <: PicardSolver, A <: BudgetAccumulat
     const mirrors::Dict{String, _Mirror}
     # T5.4: packages whose device BOUND was opened for writing in this step
     # (`device_bound!`), checked at `prepare_solve`; the check's result buffer (lazy).
-    const device_writes::Vector{Int}
+    # T6.15: the packages themselves (of any solution's model).
+    const device_writes::Vector{BoundaryPackage}
     check::Any
     # T6.6: the models (`model_views`: the model itself, or the `ModelView`s of a
     # multi-model solution), their names, outputs and budget accumulators, and the
     # exchange flows (`ExchangeFlows`, `nothing` for a single model). `output` and `acc`
-    # are those of the first model.
+    # are those of the first model. T6.15: the views of every solution.
     const views::Vector{Any}
     const models::Vector{String}
     const outputs::Vector{ModelOutput}
@@ -159,6 +163,36 @@ mutable struct Simulation{M <: GwfModel, P <: PicardSolver, A <: BudgetAccumulat
     const obsonly::Vector{Any}
     # T6.17: the CSV files (`CsvOutput`), or `nothing`.
     const csv::Union{Nothing, CsvOutput}
+    # T6.15: the IMS solutions (`SolutionRun`; `model`, `solver`, `outer`, `exflows`,
+    # `exobs` and `csv` above are those of the first), the solution of each view, the
+    # solution of the last `prepare_solve` (0 before) and, per solution and per view, the
+    # result and budget of the current time step (`nothing` until its `finalize_solve`).
+    const sols::Vector{Any}
+    const viewsol::Vector{Int}
+    isol::Int
+    const stepres::Vector{Any}
+    const stepbud::Vector{Any}
+end
+
+"""
+    SolutionRun
+
+One IMS solution of a [`Simulation`](@ref) (T6.15, internal): its `model` (a single model
+or the merged model of a multi-model solution), the outer `solver`, the `OuterState`
+`outer` of the current time step, the `ims` settings, `views` (its models' indices in
+`Simulation.views`), `group` (its solution group), the exchange flows and observations
+(`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
+"""
+mutable struct SolutionRun
+    const model::GwfModel
+    const solver::PicardSolver
+    outer::OuterState
+    const ims::ImsSpec
+    const views::UnitRange{Int}
+    const group::Int
+    const exflows::Any
+    const exobs::Any
+    const csv::Union{Nothing, CsvOutput}
 end
 
 Base.show(io::IO, s::Simulation) = print(
@@ -170,11 +204,13 @@ Base.show(io::IO, s::Simulation) = print(
     initialize(spec::SimulationSpec; kwargs...) -> Simulation
 
 Start a simulation to be run one time step at a time: load the MF6 simulation in directory
-`simdir` (or take a loaded or built `spec`; GWF models in one IMS solution, connected by
-GWF6-GWF6 exchanges when there are several), build the model, the outer solver and the
-budget accumulator on the device, and open the output files (libmf6's `initialize`). The
-models of a multi-model solution are solved as one system (T6.6); each writes its own
-output files, and its variables have its own addresses (`"<model>/X"`, ...).
+`simdir` (or take a loaded or built `spec`; GWF models in IMS solutions, connected by
+GWF6-GWF6 exchanges when a solution has several), build the models, the outer solvers and
+the budget accumulators on the device, and open the output files (libmf6's `initialize`).
+The models of a multi-model solution are solved as one system (T6.6); each writes its own
+output files, and its variables have its own addresses (`"<model>/X"`, ...). T6.15: the
+solutions of a simulation with several are solved one after the other in the order of the
+solution groups, each with its own IMS settings (addresses `"SLN_<k>/MXITER"`).
 
 The keywords are those of [`run_simulation`](@ref): `backend`, `precision`, `outdir`,
 `closures`, `write_output`, `preconditioner` and `precond_options`.
@@ -184,8 +220,7 @@ starting heads and no period data is applied. End with [`finalize_simulation`](@
 which closes the output files and frees the device memory.
 
 Throws an [`ModflowGPU.MF6InputError`](@ref) or [`MF6UnsupportedError`](@ref) for invalid
-or unsupported input (also for a simulation with more than one solution, or models with
-convertible cells or NEWTON in a multi-model solution).
+or unsupported input (also for an exchange between models of different solutions).
 
 # Example
 ```julia
@@ -204,58 +239,79 @@ function initialize(
     return initialize(load_simulation(simdir); backend, precision, outdir, closures, write_output, preconditioner, precond_options)
 end
 
-function initialize(
-        sim::SimulationSpec; backend::Backend = CPU(), precision::Symbol = :auto, outdir::AbstractString = sim.simdir,
-        closures = nothing, write_output::Bool = true, preconditioner::Symbol = :auto,
-        precond_options::NamedTuple = (;),
-    )
-    (length(sim.solution_groups) == 1 && length(only(sim.solution_groups).solutions) == 1) ||
-        throw(MF6UnsupportedError(sim.simdir, "unsupported: more than one solution (the models must be in one IMS solution)"))
-    multi = length(sim.models) > 1 || !isempty(sim.exchanges)
-    ims = only(only(sim.solution_groups).solutions)
-    write_output && _check_output_dir(outdir)
-    # NumericalSolution.f90 `sln_ar`: the Newton formulation (T6.2) and XT3D (T6.5, `gwf_get_iasym`;
-    # T6.6: also XT3D on an exchange, `gwf_gwf_connection` of the interface model) give a
-    # nonsymmetric matrix.
-    # T6.13: implicit GNC6 (`read_options`: `iasym = 1`), in a model or on an exchange.
+# NumericalSolution.f90 `sln_ar`: the Newton formulation (T6.2) and XT3D (T6.5,
+# `gwf_get_iasym`; T6.6: also XT3D on an exchange, `gwf_gwf_connection` of the interface
+# model) give a nonsymmetric matrix. T6.13: implicit GNC6 (`read_options`: `iasym = 1`), in
+# a model or on an exchange.
+function _check_asymmetric(ims::ImsSpec, models, exchanges, ids)
+    ims.linear_acceleration === :cg || return nothing
     gnc_implicit(g) = !isnothing(g) && !g.explicit
-    for spec in sim.models
-        (spec.newton || spec.npf.xt3d || gnc_implicit(spec.gnc)) && ims.linear_acceleration === :cg && throw(
+    for spec in models
+        (spec.newton || spec.npf.xt3d || gnc_implicit(spec.gnc)) && throw(
             MF6InputError(
                 ims.file, 0,
                 "MODEL **$(uppercase(spec.name))** PRODUCES AN ASYMMETRIC COEFFICIENT MATRIX, BUT THE CONJUGATE GRADIENT METHOD WAS SELECTED. USE BICGSTAB INSTEAD.",
             ),
         )
     end
-    for (id, ex) in enumerate(sim.exchanges)
-        ex.xt3d && ims.linear_acceleration === :cg && throw(
+    for (id, ex) in zip(ids, exchanges)
+        ex.xt3d && throw(
             MF6InputError(
                 ims.file, 0,
                 "MODEL **$(ex.model1)** PRODUCES AN ASYMMETRIC COEFFICIENT MATRIX, BUT THE CONJUGATE GRADIENT METHOD WAS SELECTED. USE BICGSTAB INSTEAD.",
             ),
         )
-        # exg-gwfgwf.f90 `gwf_gwf_get_iasym`.
-        gnc_implicit(ex.gnc) && ims.linear_acceleration === :cg && throw(
+        # exg-gwfgwf.f90 `gwf_gwf_get_iasym` (T6.15: also NEWTON on the exchange).
+        (gnc_implicit(ex.gnc) || ex.newton) && throw(
             MF6InputError(
                 ims.file, 0,
                 "EXCHANGE **GWF-GWF_$id** PRODUCES AN ASYMMETRIC COEFFICIENT MATRIX, BUT THE CONJUGATE GRADIENT METHOD WAS SELECTED. USE BICGSTAB INSTEAD.",
             ),
         )
     end
+    return nothing
+end
+
+function initialize(
+        sim::SimulationSpec; backend::Backend = CPU(), precision::Symbol = :auto, outdir::AbstractString = sim.simdir,
+        closures = nothing, write_output::Bool = true, preconditioner::Symbol = :auto,
+        precond_options::NamedTuple = (;),
+    )
+    # T6.15: every IMS solution of every solution group (SimulationCreate.f90
+    # `solution_groups_create`, `assign_exchanges`).
+    solspecs = simulation_solutions(sim)
+    for sol in solspecs
+        _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], sol.exchanges)
+    end
+    write_output && _check_output_dir(outdir)
     T, Ts, Tp = resolve_precision(backend, precision)
     steps = time_steps(sim.tdis)
-    m = multi ? GwfModel(backend, T, solution_setup(sim), nper(sim.tdis)) : GwfModel(backend, T, only(sim.models), nper(sim.tdis))
-    # T6.10: NOCHECK (SimulationCreate.f90 `isimcheck = 0`): no `bnd_ck` in `gwf_ad`.
-    for pkg in m.packages
-        pkg.nocheck = sim.nocheck
+    runs = Any[]
+    for sol in solspecs
+        multi = length(sol.models) > 1 || !isempty(sol.exchanges)
+        m = multi ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = sol.exchanges), nper(sim.tdis)) :
+            GwfModel(backend, T, only(sol.models), nper(sim.tdis))
+        # T6.10: NOCHECK (SimulationCreate.f90 `isimcheck = 0`): no `bnd_ck` in `gwf_ad`.
+        for pkg in m.packages
+            pkg.nocheck = sim.nocheck
+        end
+        ps = PicardSolver(m, PicardSettings(sol.ims, T; closures, preconditioner, precond_options); Ts, Tp)
+        push!(runs, (; sol, m, ps, multi))
     end
-    ps = PicardSolver(m, PicardSettings(ims, T; closures, preconditioner, precond_options); Ts, Tp)
-    views = model_views(m)
+    views = Any[]
+    viewsol = Int[]
+    ranges = UnitRange{Int}[]
+    for (k, r) in enumerate(runs)
+        vs = model_views(r.m)
+        push!(ranges, (length(views) + 1):(length(views) + length(vs)))
+        append!(views, vs)
+        append!(viewsol, fill(k, length(vs)))
+    end
     accs = BudgetAccumulator[BudgetAccumulator(v) for v in views]
     outs = ModelOutput[]
     obsonly = Any[]
-    exobs = nothing
-    csv = nothing
+    exobs = Any[]
+    csvs = Any[]
     # T6.10: a step that throws closes every output file opened before it (the model
     # output, the observation files of a run without `write_output`, the exchange
     # observation files, T6.17: the CSV files).
@@ -264,32 +320,41 @@ function initialize(
             push!(outs, ModelOutput(v, sim.simdir, outdir))
         end
         out = isempty(outs) ? nothing : first(outs)
-        exflows = multi ? ExchangeFlows(m) : nothing
         # T6.9: observations are written also without `write_output` (MF6 writes OBS6 output in
         # every run, e.g. through libmf6), into `outdir`.
-        hasobs = any(v -> _has_obs(_vspec(v)), views) || (multi && any(ex -> !isnothing(ex.spec.obs), m.solution.exchanges))
+        hasobs = any(v -> _has_obs(_vspec(v)), views) || any(r -> r.multi && any(ex -> !isnothing(ex.spec.obs), r.m.solution.exchanges), runs)
         !write_output && hasobs && _check_output_dir(outdir)
         write_output || for v in views
             push!(obsonly, ObservationOutput(v, sim.simdir, outdir))
         end
-        exobs = multi ? ExchangeObservations(m.solution, sim.simdir, outdir) : nothing
+        for r in runs
+            push!(exobs, r.multi ? ExchangeObservations(r.m.solution, sim.simdir, outdir) : nothing)
+        end
         # T6.17: CSV files, also without `write_output` (as MF6 writes them).
         !write_output && !hasobs && has_csv_output(sim) && _check_output_dir(outdir)
-        csv = CsvOutput(sim, m, ps, outdir)
+        for r in runs
+            push!(csvs, CsvOutput(sim, r.sol.ims, r.m, r.ps, outdir))
+        end
+        sols = Any[
+            SolutionRun(
+                    r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
+                ) for (k, r) in enumerate(runs)
+        ]
+        s1 = first(sols)
         s = Simulation(
-            sim, m, ps, first(accs), out, T, Ts, Tp, steps, 0, :initialized, OuterState(ps), StepResult[], ModelBudget[],
-            Dict{String, _Mirror}(), Int[], nothing, views, String[_vname(v) for v in views], outs, accs, exflows, exobs,
-            obsonly, csv,
+            sim, s1.model, s1.solver, first(accs), out, T, Ts, Tp, steps, 0, :initialized, s1.outer, StepResult[], ModelBudget[],
+            Dict{String, _Mirror}(), BoundaryPackage[], nothing, views, String[_vname(v) for v in views], outs, accs, s1.exflows,
+            s1.exobs, obsonly, s1.csv, sols, viewsol, 0, Any[nothing for _ in sols], Any[nothing for _ in views],
         )
-        for (v, o) in zip(views, outs)
-            _listing_header(o.listing, v, ps, T, Ts, Tp, backend)
+        for (k, (v, o)) in enumerate(zip(views, outs))
+            _listing_header(o.listing, v, sols[viewsol[k]].solver, T, Ts, Tp, backend)
         end
         return s
     catch
         foreach(close, outs)
         foreach(o -> isnothing(o) || close(o), obsonly)
-        isnothing(exobs) || close(exobs)
-        isnothing(csv) || close(csv)
+        foreach(o -> isnothing(o) || close(o), exobs)
+        foreach(o -> isnothing(o) || close(o), csvs)
         rethrow()
     end
 end
@@ -348,18 +413,28 @@ function prepare_time_step(s::Simulation, dt::Real = 0.0)
     s.istep += 1
     step = s.steps[s.istep]
     window = time_step_window(s.steps, s.istep)
-    step.kstp == 1 && @timed_section :period_data apply_period!(s.model, step.kper; window)
+    # T6.15: every solution's model.
+    if step.kstp == 1
+        for sol in s.sols
+            @timed_section :period_data apply_period!(sol.model, step.kper; window)
+        end
+    end
     # Observations (T6.7, `bnd_rp_obs`): the records of the package observations.
     if step.kstp == 1
-        for o in s.outputs
-            isnothing(o.obs) || obs_rp!(o.obs, s.model)
+        for (k, o) in enumerate(s.outputs)
+            isnothing(o.obs) || obs_rp!(o.obs, _vmodel(s.views[k]))
         end
-        for o in s.obsonly
-            isnothing(o) || obs_rp!(o, s.model)
+        for (k, o) in enumerate(s.obsonly)
+            isnothing(o) || obs_rp!(o, _vmodel(s.views[k]))
         end
     end
     # Time series (T6.3): `idm_ts_advance` after `tdis_set_timestep`.
-    @timed_section :period_data advance_time_series!(s.model, window)
+    for sol in s.sols
+        @timed_section :period_data advance_time_series!(sol.model, window)
+    end
+    s.isol = 0
+    fill!(s.stepres, nothing)
+    fill!(s.stepbud, nothing)
     s.stage = :prepared_time_step
     _pull_mirrors!(s)
     return s
@@ -372,17 +447,23 @@ Start the outer iterations of the current time step (libmf6's `prepare_solve`): 
 storage term for the step length, the heads of the previous step and the constant heads;
 it resets the iteration counter. Values written into host mirrors since the last call are
 sent to the device first, and BOUND arrays opened with [`ModflowGPU.device_bound!`](@ref)
-are checked. `isol` is the solution number; only 1 exists.
+are checked. `isol` is the solution number (T6.15: 1 to the number of IMS solutions, in
+the order of the solution groups; solve them one after the other, each from
+`prepare_solve` to [`finalize_solve`](@ref), as [`do_time_step`](@ref) does).
 
-Allowed after [`prepare_time_step`](@ref); see there for an example.
+Allowed after [`prepare_time_step`](@ref), and after `finalize_solve` of a solution of
+the same time step; see [`prepare_time_step`](@ref) for an example.
 """
 function prepare_solve(s::Simulation, isol::Integer = 1)
-    _check_solution(isol)
-    _check_stage(s, :prepare_solve, :prepared_time_step)
+    _check_solution(s, isol)
+    _check_stage(s, :prepare_solve, :prepared_time_step, :finalized_solve)
     _check_device_writes!(s)
     _push_mirrors!(s)
-    @timed_section :start_timestep start_timestep!(s.model, s.steps[s.istep].delt)
-    s.outer = OuterState(s.solver; trace = isnothing(s.csv) ? nothing : s.csv.trace)
+    sol = s.sols[isol]
+    @timed_section :start_timestep start_timestep!(sol.model, s.steps[s.istep].delt)
+    sol.outer = OuterState(sol.solver; trace = isnothing(sol.csv) ? nothing : sol.csv.trace)
+    s.outer = sol.outer
+    s.isol = isol
     s.stage = :prepared_solve
     _pull_mirrors!(s)
     return s
@@ -393,24 +474,30 @@ end
 
 One outer (Picard) iteration of the current time step (libmf6's `solve`); returns whether
 the step has converged. Call it up to MXITER times (`get_value(sim, "SLN_1/MXITER")`).
-`isol` is the solution number; only 1 exists.
+`isol` is the solution number (T6.15: that of the last [`prepare_solve`](@ref)).
 
 Not exported, because `solve` is also exported by CommonSolve (the SciML packages) and
 would be ambiguous next to it: write `ModflowGPU.solve`. See [`prepare_time_step`](@ref)
 for an example.
 """
 function solve(s::Simulation, isol::Integer = 1)
-    _check_solution(isol)
+    _check_solution(s, isol)
     _check_stage(s, :solve, :prepared_solve, :solving)
+    _check_current(s, :solve, isol)
     s.stage = :solving
     step = s.steps[s.istep]
-    isnothing(s.csv) && return outer_iteration!(s.outer, s.solver, s.model, step.kstp)
+    sol = s.sols[isol]
+    isnothing(sol.csv) && return outer_iteration!(sol.outer, sol.solver, sol.model, step.kstp)
     # T6.17: the outer and inner CSV rows of this outer iteration.
-    inner0, kiter0 = s.outer.inner, s.outer.kiter
-    converged = outer_iteration!(s.outer, s.solver, s.model, step.kstp)
-    s.outer.kiter == kiter0 || csv_outer_iteration!(s.csv, s.outer, step, inner0)
+    inner0, kiter0 = sol.outer.inner, sol.outer.kiter
+    converged = outer_iteration!(sol.outer, sol.solver, sol.model, step.kstp)
+    sol.outer.kiter == kiter0 || csv_outer_iteration!(sol.csv, sol.outer, step, inner0)
     return converged
 end
+
+# T6.15: `solve` and `finalize_solve` act on the solution of the last `prepare_solve`.
+_check_current(s::Simulation, f::Symbol, isol) = isol == s.isol ||
+    throw(ArgumentError("$f: solution $isol was not prepared (prepare_solve was called for solution $(s.isol))"))
 
 """
     finalize_solve(sim::Simulation, isol = 1) -> Bool
@@ -418,28 +505,37 @@ end
 End the outer iterations of the current time step (libmf6's `finalize_solve`): compute the
 flows (the `SIMVALS` of the stress packages) and the budget of the step. Returns whether
 the step converged (libmf6 reports a failure status when it did not). `isol` is the
-solution number; only 1 exists. See [`prepare_time_step`](@ref) for an example.
+solution number (T6.15: that of the last [`prepare_solve`](@ref)). See
+[`prepare_time_step`](@ref) for an example.
 """
 function finalize_solve(s::Simulation, isol::Integer = 1)
-    _check_solution(isol)
+    _check_solution(s, isol)
     _check_stage(s, :finalize_solve, :solving, :prepared_solve)
-    m = s.model
+    _check_current(s, :finalize_solve, isol)
+    sol = s.sols[isol]
+    m = sol.model
     step = s.steps[s.istep]
     @timed_section :flows calc_flows!(m)
-    if isnothing(s.exflows)
-        b = @timed_section :budget model_budget!(s.acc, m, step)
+    if isnothing(sol.exflows)
+        k = first(sol.views)
+        b = @timed_section :budget model_budget!(s.accs[k], m, step)
         push!(s.budgets, b)
+        s.stepbud[k] = b
     else
         # T6.6: the exchange flows, then the budget of every model.
-        @timed_section :flows exchange_flows!(s.exflows, m)
-        for (v, acc) in zip(s.views, s.accs)
-            push!(s.budgets, @timed_section :budget model_budget!(acc, v, step, s.exflows))
+        @timed_section :flows exchange_flows!(sol.exflows, m)
+        for k in sol.views
+            b = @timed_section :budget model_budget!(s.accs[k], s.views[k], step, sol.exflows)
+            push!(s.budgets, b)
+            s.stepbud[k] = b
         end
     end
-    push!(s.results, StepResult(step, OuterResult(s.outer)))
+    r = StepResult(step, OuterResult(sol.outer))
+    push!(s.results, r)
+    s.stepres[isol] = r
     s.stage = :finalized_solve
     _pull_mirrors!(s; lost = true)
-    return s.outer.converged
+    return sol.outer.converged
 end
 
 """
@@ -453,23 +549,34 @@ See [`prepare_time_step`](@ref) for an example.
 """
 function finalize_time_step(s::Simulation)
     _check_stage(s, :finalize_time_step, :finalized_solve)
-    r = last(s.results)
-    nv = length(s.views)
+    # T6.15: the models of every solution finalized in this step (a solution not solved in
+    # the step writes no output for it).
+    step = s.steps[s.istep]
     for (k, (v, o)) in enumerate(zip(s.views, s.outputs))
-        b = s.budgets[end - nv + k]
-        @timed_section :output _write_step(o, v, r.step, r.outer, b, s.spec; exflows = s.exflows)
+        r = s.stepres[s.viewsol[k]]
+        b = s.stepbud[k]
+        (isnothing(r) || isnothing(b)) && continue
+        @timed_section :output _write_step(o, v, r.step, r.outer, b, s.spec; exflows = s.sols[s.viewsol[k]].exflows)
     end
     # T6.9: the observations of a run without output (`gwf_ot_obs`).
-    for o in s.obsonly
-        isnothing(o) || write_observations(o, s.model, r.step.totim)
+    for (k, o) in enumerate(s.obsonly)
+        isnothing(o) || write_observations(o, _vmodel(s.views[k]), step.totim)
     end
-    isnothing(s.exobs) || write_exchange_observations(s.exobs, s.exflows, r.step.totim)
-    # T6.17: the budget CSV and AUTO_FLOW_REDUCE_CSV rows (`gwf_ot`).
-    isnothing(s.csv) || csv_time_step!(s.csv, s.model, @view(s.budgets[(end - nv + 1):end]), r.step)
+    for (isol, sol) in enumerate(s.sols)
+        isnothing(sol.exobs) || write_exchange_observations(sol.exobs, sol.exflows, step.totim)
+        # T6.17: the budget CSV and AUTO_FLOW_REDUCE_CSV rows (`gwf_ot`).
+        if !isnothing(sol.csv) && !isnothing(s.stepres[isol])
+            csv_time_step!(sol.csv, sol.model, ModelBudget[s.stepbud[k] for k in sol.views], step)
+        end
+    end
     s.stage = :finalized_time_step
-    ok = r.outer.converged || s.spec.continue_on_nonconvergence
-    if !r.outer.converged && s.spec.continue_on_nonconvergence
-        @warn "Time step $(r.step.kstp) of stress period $(r.step.kper) did not converge ($(r.outer.iterations) outer iterations); continuing (CONTINUE)"
+    ok = true
+    for r in s.stepres
+        (isnothing(r) || r.outer.converged) && continue
+        ok = s.spec.continue_on_nonconvergence
+        if s.spec.continue_on_nonconvergence
+            @warn "Time step $(r.step.kstp) of stress period $(r.step.kper) did not converge ($(r.outer.iterations) outer iterations); continuing (CONTINUE)"
+        end
     end
     return ok
 end
@@ -491,11 +598,62 @@ finalize_time_step(sim)
 ```
 """
 function do_time_step(s::Simulation)
-    prepare_solve(s)
-    for _ in 1:s.solver.settings.maxiter
-        (solve(s) || s.outer.diverged) && break
+    ok = true
+    for g in eachindex(s.spec.solution_groups)
+        ok &= _solution_group!(s, g)
     end
-    return finalize_solve(s)
+    return ok
+end
+
+# One `sln_ca`: the outer iterations of solution `k` (prepare_solve, solve, finalize_solve).
+function _sln_ca!(s::Simulation, k::Integer)
+    prepare_solve(s, k)
+    sol = s.sols[k]
+    for _ in 1:sol.solver.settings.maxiter
+        (solve(s, k) || sol.outer.diverged) && break
+    end
+    return finalize_solve(s, k)
+end
+
+# T6.15: solution group `g` (SolutionGroup.f90 `sgp_ca`): its solutions one after the
+# other; with MXITER > 1 the group's Picard loop, every solution solved again (from the
+# heads of the previous pass: `gwf_ad` copies them into the old heads) until all converge
+# in one pass, then once more for the output. Only the last pass's results and budgets
+# are kept (the cumulative budget volumes of the other passes are undone).
+function _solution_group!(s::Simulation, g::Integer)
+    ks = [k for (k, sol) in enumerate(s.sols) if sol.group == g]
+    isempty(ks) && return true
+    mxiter = s.spec.solution_groups[g].mxiter
+    if mxiter <= 1
+        ok = true
+        for k in ks
+            ok &= _sln_ca!(s, k)
+        end
+        return ok
+    end
+    vs = reduce(vcat, (collect(s.sols[k].views) for k in ks))
+    cum = [(copy(s.accs[v].cum_in), copy(s.accs[v].cum_out)) for v in vs]
+    nres, nbud = length(s.results), length(s.budgets)
+    function pass!()
+        resize!(s.results, nres)
+        resize!(s.budgets, nbud)
+        for (v, (ci, co)) in zip(vs, cum)
+            copyto!(s.accs[v].cum_in, ci)
+            copyto!(s.accs[v].cum_out, co)
+        end
+        conv = true
+        for k in ks
+            conv &= _sln_ca!(s, k)
+        end
+        return conv
+    end
+    conv = false
+    for _ in 1:mxiter
+        (conv = pass!()) && break
+    end
+    # `sgp_ca`: after a converged Picard loop the time step is solved once more (output).
+    conv && (conv = pass!())
+    return conv
 end
 
 """
@@ -553,13 +711,18 @@ function finalize_simulation(s::Simulation; free::Bool = true)
     s.stage === :freed && return s
     foreach(close, s.outputs)
     foreach(o -> isnothing(o) || close(o), s.obsonly)
-    isnothing(s.exobs) || close(s.exobs)
-    isnothing(s.csv) || close(s.csv)
+    for sol in s.sols
+        isnothing(sol.exobs) || close(sol.exobs)
+        isnothing(sol.csv) || close(sol.csv)
+    end
     s.stage = :finalized
     if free
         backend = get_backend(s.model.h)
         backend isa CPU || KernelAbstractions.synchronize(backend)
-        free_device_arrays!((s.model, s.solver, s.accs, s.check, s.outer, s.outputs, s.exflows, s.obsonly))
+        for sol in s.sols
+            free_device_arrays!((sol.model, sol.solver, sol.outer, sol.exflows))
+        end
+        free_device_arrays!((s.accs, s.check, s.outputs, s.obsonly))
         s.stage = :freed
     end
     return s
@@ -612,9 +775,9 @@ function device_bound!(s::Simulation, address::AbstractString)
     s.stage === :prepared_time_step ||
         throw(ArgumentError("device_bound!: device BOUND writes are allowed only between prepare_time_step and prepare_solve (called after $(s.stage))"))
     arr = _variable(s, address).device(s)
-    ip = _find_package(s, parts[1], parts[2])
-    ip in s.device_writes || push!(s.device_writes, ip)
-    s.model.packages[ip].device_written = true
+    pkg = _package(s, parts[1], parts[2])
+    any(p -> p === pkg, s.device_writes) || push!(s.device_writes, pkg)
+    pkg.device_written = true
     return arr
 end
 
@@ -654,8 +817,7 @@ function _check_device_writes!(s::Simulation)
     isempty(s.device_writes) && return nothing
     backend = get_backend(s.model.h)
     flag, host = _check_flag(s)
-    for ip in s.device_writes
-        pkg = s.model.packages[ip]
+    for pkg in s.device_writes
         pkg.nbound > 0 || continue
         isnothing(host) ? fill!(flag, Int32(0)) : (host[1] = Int32(0))
         device_bound_check_kernel!(backend, _WG)(flag, pkg.bound, _device_check_kind(pkg); ndrange = pkg.nbound)
@@ -683,7 +845,8 @@ end
 _check_readable(s::Simulation) = s.stage === :freed &&
     throw(ArgumentError("the simulation was finalized and its device memory freed (finalize_simulation(sim; free = false) keeps it readable)"))
 
-_check_solution(isol) = isol == 1 || throw(ArgumentError("solution $isol: the simulation has one solution (SLN_1)"))
+_check_solution(s::Simulation, isol) = 1 <= isol <= length(s.sols) ||
+    throw(ArgumentError("solution $isol: the simulation has $(length(s.sols)) solution(s) (SLN_1$(length(s.sols) > 1 ? " to SLN_$(length(s.sols))" : ""))"))
 
 """
     get_current_time(sim::Simulation) -> Float64
@@ -770,7 +933,8 @@ _find_package(m::GwfModel, name) = findfirst(p -> uppercase(p.spec.name) == name
 # T6.6: the model `mname` (upper case) of the simulation (its view), or `nothing`.
 _find_view(s::Simulation, mname) = (k = findfirst(v -> uppercase(_vname(v)) == mname, s.views); isnothing(k) ? nothing : s.views[k])
 
-# The index in `s.model.packages` of package `pname` of model `mname` (upper case), or `nothing`.
+# The index in the packages of its solution's model (`_vmodel` of its view) of package
+# `pname` of model `mname` (upper case), or `nothing`.
 function _find_package(s::Simulation, mname, pname)
     v = _find_view(s, mname)
     isnothing(v) && return nothing
@@ -779,20 +943,29 @@ function _find_package(s::Simulation, mname, pname)
     return isnothing(i) ? nothing : _vpackages(v)[i]
 end
 
+# T6.15: the package `pname` of model `mname` (upper case; it must exist).
+_package(s::Simulation, mname, pname) = _vmodel(_find_view(s, mname)).packages[_find_package(s, mname, pname)]
+
+# T6.15: the solution number of a component name `SLN_<k>`, or 0.
+function _sln_index(s::Simulation, name)
+    startswith(name, "SLN_") || return 0
+    k = tryparse(Int, name[5:end])
+    return (isnothing(k) || !(1 <= k <= length(s.sols))) ? 0 : k
+end
+
 # The variable at `address` (uppercase), or an error listing the supported addresses.
 function _variable(s::Simulation, address::AbstractString)
     parts = split(uppercase(address), '/')
-    m = s.model
     T = s.T
-    # T6.6: a model of a multi-model solution.
-    if length(parts) in (2, 3) && !isnothing(m.solution)
-        v = _find_view(s, parts[1])
-        isnothing(v) || return _view_variable(s, v, address, parts)
-    end
-    mname = uppercase(m.spec.name)
+    # T6.6: a model of a multi-model solution; T6.15: the model of any solution.
+    mv = length(parts) in (2, 3) ? _find_view(s, parts[1]) : nothing
+    mv isa ModelView && return _view_variable(s, mv, address, parts)
+    m = isnothing(mv) ? s.model : mv
+    mname = isnothing(mv) ? "" : uppercase(m.spec.name)
     r = m.setup.r
-    if length(parts) == 2 && parts[1] == "SLN_1"
-        parts[2] == "MXITER" && return _Variable(_ -> _scalar(Int32(s.solver.settings.maxiter)), nothing, nothing, "-")
+    ksol = length(parts) == 2 ? _sln_index(s, parts[1]) : 0
+    if ksol > 0
+        parts[2] == "MXITER" && return _Variable(s -> _scalar(Int32(s.sols[ksol].solver.settings.maxiter)), nothing, nothing, "-")
     elseif length(parts) == 2 && parts[1] == "TDIS"
         step = _tdis_step
         v = parts[2]
@@ -805,13 +978,13 @@ function _variable(s::Simulation, address::AbstractString)
     elseif length(parts) == 2 && parts[1] == mname
         v = parts[2]
         v == "X" && return _Variable(
-            s -> absolute_heads(s.model),
-            (s, x) -> copyto!(s.model.h, T.(to_offsets(r, vec(x)))),
-            s -> s.model.h, "L",
+            _ -> absolute_heads(m),
+            (_, x) -> copyto!(m.h, T.(to_offsets(r, vec(x)))),
+            _ -> m.h, "L",
         )
-        v == "XOLD" && return _Variable(s -> r .+ Float64.(Array(s.model.hold)), nothing, s -> s.model.hold, "L")
-        v == "HREF" && return _Variable(s -> copy(r), nothing, s -> r, "L")
-        v == "IBOUND" && return _Variable(s -> copy(s.model.ibound_host), nothing, s -> s.model.ibound, "-")
+        v == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(m.hold)), nothing, _ -> m.hold, "L")
+        v == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
+        v == "IBOUND" && return _Variable(_ -> copy(m.ibound_host), nothing, _ -> m.ibound, "-")
     elseif length(parts) == 3 && parts[1] == mname && parts[2] in _dis_names(m)
         c = m.conn
         v = parts[3]
@@ -824,12 +997,12 @@ function _variable(s::Simulation, address::AbstractString)
         v == "NODESUSER" && return _Variable(_ -> _scalar(Int32(c.nodesuser)), nothing, nothing, "-")
     elseif length(parts) == 3 && parts[1] == mname && !isnothing(_find_package(m, parts[2]))
         pkg = let ip = _find_package(m, parts[2])
-            s -> s.model.packages[ip]
+            _ -> m.packages[ip]
         end
         v = parts[3]
         v == "BOUND" && return _Variable(
             s -> copy(bound_user!(pkg(s))),
-            (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), s.model.setup.r)),
+            (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), m.setup.r)),
             s -> pkg(s).bound, "-", s -> pkg(s).bound_version, s -> bound_user!(pkg(s)),
         )
         v == "NODELIST" && return _Variable(
@@ -847,6 +1020,7 @@ end
 # holds the model's reduced nodes on the host and the solution's on the device.
 function _view_variable(s::Simulation, v::ModelView, address::AbstractString, parts)
     T = s.T
+    mm = _vmodel(v)
     rg = _vrange(v)
     off = _voffset(v)
     r = _vsetup(v).r
@@ -855,12 +1029,12 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
         x = parts[2]
         x == "X" && return _Variable(
             s -> absolute_heads(v),
-            (s, xs) -> copyto!(s.model.h, off + 1, T.(to_offsets(r, vec(xs))), 1, nn),
-            s -> view(s.model.h, rg), "L",
+            (_, xs) -> copyto!(mm.h, off + 1, T.(to_offsets(r, vec(xs))), 1, nn),
+            _ -> view(mm.h, rg), "L",
         )
-        x == "XOLD" && return _Variable(s -> r .+ Float64.(Array(s.model.hold)[rg]), nothing, s -> view(s.model.hold, rg), "L")
-        x == "HREF" && return _Variable(s -> copy(r), nothing, s -> r, "L")
-        x == "IBOUND" && return _Variable(s -> s.model.ibound_host[rg], nothing, s -> view(s.model.ibound, rg), "-")
+        x == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(mm.hold)[rg]), nothing, _ -> view(mm.hold, rg), "L")
+        x == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
+        x == "IBOUND" && return _Variable(_ -> mm.ibound_host[rg], nothing, _ -> view(mm.ibound, rg), "-")
     elseif parts[2] in _dis_names(_vspec(v))
         c = _vconn(v)
         x = parts[3]
@@ -874,11 +1048,11 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
     else
         ip = _find_package(s, parts[1], parts[2])
         if !isnothing(ip)
-            pkg = s -> s.model.packages[ip]
+            pkg = _ -> mm.packages[ip]
             x = parts[3]
             x == "BOUND" && return _Variable(
                 s -> copy(bound_user!(pkg(s))),
-                (s, xs) -> (copyto!(pkg(s).bound_user, xs); set_bound!(pkg(s), s.model.setup.r)),
+                (s, xs) -> (copyto!(pkg(s).bound_user, xs); set_bound!(pkg(s), mm.setup.r)),
                 s -> pkg(s).bound, "-", s -> pkg(s).bound_version, s -> bound_user!(pkg(s)),
             )
             x == "NODELIST" && return _Variable(
@@ -906,7 +1080,8 @@ libmf6 names them, for a model `<model>` with stress packages `<package>`:
 - `SLN_1/MXITER` and `TDIS/DELT`, `TOTIM`, `PERTIM`, `KPER`, `KSTP`, `NPER`.
 
 With several models in the solution (T6.6) the model addresses are there for every model
-(`<model>` its name). The device arrays of `X`, `XOLD` and `IBOUND` (`get_value_ptr(...;
+(`<model>` its name); with several solutions (T6.15) for the models of every solution, and
+`SLN_<k>/MXITER` for every solution `k`. The device arrays of `X`, `XOLD` and `IBOUND` (`get_value_ptr(...;
 device = true)`) are then views of the solution's arrays, and the device NODELIST holds the
 solution's node numbers (the host NODELIST the model's).
 
@@ -929,7 +1104,7 @@ function var_addresses(s::Simulation)
             append!(a, ["$mn/$(uppercase(p.spec.name))/$v" for v in ("BOUND", "NODELIST", "SIMVALS", "NBOUND", "MAXBOUND")])
         end
     end
-    push!(a, "SLN_1/MXITER")
+    append!(a, ["SLN_$k/MXITER" for k in eachindex(s.sols)])
     append!(a, ["TDIS/$v" for v in ("DELT", "TOTIM", "PERTIM", "KPER", "KSTP", "NPER")])
     return a
 end

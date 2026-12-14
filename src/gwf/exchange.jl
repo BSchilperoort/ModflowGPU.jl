@@ -114,7 +114,7 @@ _exg_aux(ex::ExchangeSpec, name) = something(findfirst(==(name), ex.auxnames), 0
 
 # What this port supports in a multi-model solution, and MF6's own checks of
 # `validate_exchange` and `validateConnection`.
-function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec})
+function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids = eachindex(exchanges))
     for (m, s) in zip(models, setups)
         file = isempty(m.file) ? m.name : m.file
         m.newton && unsupported(file, "NEWTON in model $(m.name) of a multi-model solution (only confined models are supported with exchanges)")
@@ -134,7 +134,7 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
     length(unique(rhs)) <= 1 || unsupported(models[1].file, "XT3D with the RHS option in some models of a solution and without it in others")
     any(rhs) && any(ex -> ex.xt3d, exchanges) && unsupported(models[1].file, "XT3D with the RHS option in a model and XT3D on an exchange")
     byname = Dict(m.name => i for (i, m) in enumerate(models))
-    for (id, ex) in enumerate(exchanges)
+    for (id, ex) in zip(ids, exchanges)
         file = isempty(ex.file) ? "GWF6-GWF6" : ex.file
         name = "GWF-GWF_$id"
         i1, i2 = byname[ex.model1], byname[ex.model2]
@@ -288,17 +288,44 @@ solution's model list, connected by `sim.exchanges` (see the header of
 src/gwf/exchange.jl). Throws `MF6UnsupportedError` for what is out of scope and MF6's input
 errors of `validate_exchange`.
 """
-function solution_setup(sim::SimulationSpec)
-    ims = only(only(sim.solution_groups).solutions)
-    order = isempty(ims.models) ? [m.name for m in sim.models] : ims.models
-    models = GwfSpec[model_spec(sim, n) for n in order]
-    return solution_setup(models, sim.exchanges)
+function solution_setup(sim::SimulationSpec, isol::Integer = 1)
+    sol = simulation_solutions(sim)[isol]
+    return solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = sol.exchanges)
 end
 
-function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec})
+"""
+    simulation_solutions(sim::SimulationSpec) -> Vector{NamedTuple}
+
+The IMS solutions of `sim` in the order of the solution groups (T6.15): per solution
+`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s in the order of
+the solution's model list; every model when the only solution lists none) and `exchanges`
+(the numbers of the GWF-GWF exchanges between its models). An exchange between models of
+two solutions is an `MF6UnsupportedError` (MF6 adds such an exchange to both solutions,
+`assign_exchanges`, which cannot build a matrix for it).
+"""
+function simulation_solutions(sim::SimulationSpec)
+    nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
+    out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Vector{GwfSpec}, Vector{Int}}}[]
+    for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions
+        names = (isempty(ims.models) && nsol == 1) ? [m.name for m in sim.models] : ims.models
+        push!(out, (; group = ig, ims, models = GwfSpec[model_spec(sim, n) for n in names], exchanges = Int[]))
+    end
+    where = Dict(m.name => k for (k, s) in enumerate(out) for m in s.models)
+    for (id, ex) in enumerate(sim.exchanges)
+        k1, k2 = get(where, ex.model1, 0), get(where, ex.model2, 0)
+        k1 == k2 || unsupported(
+            isempty(ex.file) ? "GWF6-GWF6" : ex.file,
+            "GWF-GWF_$id between models $(ex.model1) and $(ex.model2) of different solutions (an exchange must connect models of one solution)",
+        )
+        k1 > 0 && push!(out[k1].exchanges, id)
+    end
+    return out
+end
+
+function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges))
     conns = Connectivity[build_connectivity(m) for m in models]
     setups = NpfSetup[npf_setup(m, c) for (m, c) in zip(models, conns)]
-    _check_solution(models, setups, exchanges)
+    _check_solution(models, setups, exchanges, ids)
     byname = Dict(m.name => i for (i, m) in enumerate(models))
     nm = length(models)
     offset = zeros(Int32, nm)
@@ -330,9 +357,9 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
     end
     for (ie, i, _, _, g1, g2) in exg
         file = isempty(exchanges[ie].file) ? "GWF6-GWF6" : exchanges[ie].file
-        (g1 == g2) && unsupported(file, "exchange connection $i of GWF-GWF_$ie connects a cell to itself")
+        (g1 == g2) && unsupported(file, "exchange connection $i of GWF-GWF_$(ids[ie]) connects a cell to itself")
         (g2 in rows[g1]) && unsupported(
-            file, "exchange connection $i of GWF-GWF_$ie connects two cells that are already connected (in the model or by another exchange connection)",
+            file, "exchange connection $i of GWF-GWF_$(ids[ie]) connects two cells that are already connected (in the model or by another exchange connection)",
         )
         push!(rows[g1], g2)
         push!(rows[g2], g1)
@@ -418,7 +445,7 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
                 anglex[jj] = mod(ang + 180.0, 360.0) * (pi / 180.0)
             end
         end
-        push!(xsetups, ExchangeSetup(ex, "GWF-GWF_$ie", ie, k1, k2, n1, n2, g1, g2, pos, cs))
+        push!(xsetups, ExchangeSetup(ex, "GWF-GWF_$(ids[ie])", ids[ie], k1, k2, n1, n2, g1, g2, pos, cs))
     end
     # Nodes: user numbering of each model after those of the models before it.
     nodeuser = reduce(vcat, (c.nodeuser .+ uoffset[k] for (k, c) in enumerate(conns)))
