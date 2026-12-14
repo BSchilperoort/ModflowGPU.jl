@@ -41,9 +41,10 @@
 # `c·(h_a − h_b)` per connection (`Xt3dSetup`), so the merged model runs on the XT3D kernels
 # when any XT3D is involved.
 #
-# Scope: confined models (ICELLTYPE 0, STO ICONVERT 0, no NEWTON) in one IMS solution.
-# Convertible cells, NEWTON, MVR6 on exchanges, and more than one solution are an
-# `MF6UnsupportedError`. T6.13: GNC6 in the models and on the exchanges (`_solution_gnc`).
+# Scope (T6.6): confined models in one IMS solution; MVR6 on exchanges is an
+# `MF6UnsupportedError`. T6.13: GNC6 in the models and on the exchanges (`_solution_gnc`). T6.15:
+# convertible cells, ICONVERT, REWET and NEWTON (`_check_solution_convertible`), and the
+# solutions of a simulation with several (`simulation_solutions`).
 
 """
     ModelPart
@@ -169,11 +170,22 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
             )
         end
         if ex.xt3d
-            # SpatialModelConnection.f90 validateConnection: models without ANGLDEGX.
+            # SpatialModelConnection.f90 `validateConnection`: models without ANGLDEGX.
             for m in (m1, m2)
-                if m.dis isa DisuSpec && (isnothing(m.dis.angldegx) || m.dis.nvert == 0)
-                    unsupported(file, "XT3D on exchange $name with model $(m.name), a DISU grid without ANGLDEGX or vertices")
-                end
+                (m.dis isa DisuSpec && isnothing(m.dis.angldegx)) && throw(
+                    MF6InputError(file, 0, "XT3D configured on the exchange $name but the discretization in model $(m.name) has no ANGLDEGX specified"),
+                )
+            end
+            # T6.15: the interface model of a model's side (GWFIM1_<id> first) is a DISU grid
+            # with the cell coordinates only when every model has them (GridConnection.f90
+            # `getDiscretization`, `icondir`); its XT3D (`xt3d_ar`) then needs vertices.
+            if any(m -> m.dis isa DisuSpec && m.dis.nvert == 0, (m1, m2))
+                throw(
+                    MF6InputError(
+                        file, 0,
+                        "Vertices not specified for discretization package, but XT3D is active: GWFIM1_$id/XT3D. Vertices must be specified in discretization package in order to use XT3D.",
+                    ),
+                )
             end
         end
     end
@@ -533,6 +545,11 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
         end
         push!(xsetups, ExchangeSetup(ex, "GWF-GWF_$(ids[ie])", ids[ie], k1, k2, n1, n2, g1, g2, pos, cs))
     end
+    # T6.15: MF6 replaces the exchanges with an interface model (XT3D) by their model
+    # connections at the end of the solution's exchange list (ConnectionBuilder.f90
+    # `setConnectionsToSolution`): the budget rows, budget-file lists and PRINT_FLOWS tables
+    # of the other exchanges come first.
+    xsetups = vcat(filter(x -> !x.spec.xt3d, xsetups), filter(x -> x.spec.xt3d, xsetups))
     # Nodes: user numbering of each model after those of the models before it.
     nodeuser = reduce(vcat, (c.nodeuser .+ uoffset[k] for (k, c) in enumerate(conns)))
     nodereduced = reduce(vcat, (Int32[r > 0 ? r + offset[k] : r for r in c.nodereduced] for (k, c) in enumerate(conns)))

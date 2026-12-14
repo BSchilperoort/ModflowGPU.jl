@@ -1,26 +1,34 @@
 # Writes the multi-model test models of T6.15 into test/models/multimodel/<case>/ (run with
-# mf6 at test time, group exchange). Modelled on the MF6 autotests (flopy is not installed,
-# so the files are written here):
+# mf6 at test time, group multimodel). Modelled on the MF6 autotests (flopy is not installed,
+# so the files are written here). The autotests set DEV_INTERFACEMODEL_ON on the exchanges,
+# a developer option that mf6 6.8.2 (a release build) rejects; without it a serial MF6 run
+# couples the models through the classical exchange (exg-gwfgwf.f90 `condcalc`,
+# `gwf_gwf_fn`, `rewet`), and through the interface model only for XT3D on the exchange.
 #
 # - ifmod_newton: test_gwf_ifmod_newton.py. A 3 × 1 × 15 convertible DIS reference model and
 #   the same grid split into a left (10 columns) and a right (5 columns) model joined by a
 #   GWF6-GWF6 exchange, all NEWTON and in one solution (IMS COMPLEXITY COMPLEX); the models
 #   start almost dry (STRT −40), CHD on the outer columns, a second period lowers the left
-#   CHD so that part of the top layer drains. DEV_INTERFACEMODEL_ON on the exchange.
-# - par_newton: test_par_gwf_newton.py run serially (its models are those of ifmod_newton).
-#   Run serially MF6 couples the models without the interface model unless asked, so here
-#   the exchange has NEWTON and no DEV_INTERFACEMODEL_ON: the classical exchange path
-#   (exg-gwfgwf.f90 `gwf_gwf_fc` / `gwf_gwf_fn`).
+#   CHD so that part of the top layer drains. The exchange has no NEWTON: its connections
+#   take the standard conductance between the Newton models.
+# - par_newton: test_par_gwf_newton.py run serially (its models are those of ifmod_newton),
+#   here with NEWTON on the exchange (upstream conductance and Newton terms, `gwf_gwf_fn`).
 # - ifmod_rewet: test_gwf_ifmod_rewet.py. As ifmod_newton without NEWTON, with REWET
 #   (WETFCT 1, IWETIT 1, IHDWET 1, WETDRY −0.001), IMS CG; in the second period a cell next
 #   to the exchange dries on one side and stays wet on the other.
+# - ifmod_rewet_h: ifmod_rewet with WETDRY 0.5 (horizontal rewetting too) and IHDWET 0.
+# - rewet_exchange: a wet left model (1 × 1 × 10, CHD) and a dry right one (1 × 1 × 5, GHB):
+#   the right model's first cell is rewetted across the exchange (`rewet`), then the rest of
+#   its row by its own neighbours.
 # - ifmod_mult_exg: test_gwf_ifmod_mult_exg.py. A confined parent DIS 1 × 6 × 8 (10 m) with
 #   a 4 × 4 hole (IDOMAIN 0) refined 4 × 4 by a child DIS 1 × 16 × 16, connected by two
-#   exchanges: the northern half with XT3D, the southern half without (both
-#   DEV_INTERFACEMODEL_ON, PRINT_FLOWS).
+#   exchanges: the northern half with XT3D (MF6's interface model), the southern half
+#   without (PRINT_FLOWS on both).
 # - disu_noverts_{no,left,right,all}: test_par_gwf_disu_noverts.py run serially. Two 1 × 1 × 5
 #   DIS grids written as DISU (as flopy's `get_disu_kwargs`), with or without VERTICES and
 #   CELL2D in the left and the right model, CHD 1 and 10 at the outer cells, one exchange.
+# - disu_xt3d_all: disu_noverts_all with XT3D on the exchange (both grids with vertices; MF6
+#   rejects XT3D on the exchange when a DISU model has none).
 # - two_solutions: two IMS solutions in one solution group (MXITER 1), no exchange between
 #   them: solution 1 a confined left–right pair with an exchange (CG), solution 2 a
 #   convertible NEWTON model with WEL and RCH (BICGSTAB, other closures); a steady-state
@@ -341,7 +349,7 @@ function disu_noverts_file(vertices::Bool; xorigin = 0.0)
     return String(take!(io))
 end
 
-function disu_noverts_case(case, vleft, vright)
+function disu_noverts_case(case, vleft, vright; xt3d = false)
     files = Pair{String, String}[]
     for (name, v, xo, node, h) in (("leftmodel", vleft, 0.0, 1, 1.0), ("rightmodel", vright, 500.0, 5, 10.0))
         push!(files, "$name.nam" => namfile(name, [("DISU6", "$name.disu", "disu"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), ("CHD6", "$name.chd", "chd_0"), ("OC6", "$name.oc", "oc")]))
@@ -351,7 +359,7 @@ function disu_noverts_case(case, vleft, vright)
         push!(files, "$name.chd" => listfile(Dict(1 => ["$node  $(fmt(h))"])))
         push!(files, "$name.oc" => ocfile(name))
     end
-    push!(files, "$case.gwfgwf" => exgfile(["5  1  1  50.0  50.0  100.0  0.0  100.0"]; options = ["PRINT_INPUT", "SAVE_FLOWS"]))
+    push!(files, "$case.gwfgwf" => exgfile(["5  1  1  50.0  50.0  100.0  0.0  100.0"]; options = xt3d ? ["PRINT_INPUT", "SAVE_FLOWS", "XT3D"] : ["PRINT_INPUT", "SAVE_FLOWS"]))
     push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0)]))
     push!(
         files, "$case.ims" => imsfile(;
@@ -446,5 +454,6 @@ rewet_exchange_case()
 for (case, vl, vr) in (("disu_noverts_no", false, false), ("disu_noverts_left", true, false), ("disu_noverts_right", false, true), ("disu_noverts_all", true, true))
     disu_noverts_case(case, vl, vr)
 end
+disu_noverts_case("disu_xt3d_all", true, true; xt3d = true)
 two_solutions_case("two_solutions"; mxiter = 1)
 two_solutions_case("two_solutions_mxiter"; mxiter = 2)

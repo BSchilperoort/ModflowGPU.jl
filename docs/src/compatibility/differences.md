@@ -137,9 +137,28 @@ reported:
   the steps whose budget OC saves, after the step's summary); the exchange rate summary
   that MODFLOW 6 writes to `mfsim.lst` is not written (there is no `mfsim.lst`). The budget file of a model with an exchange with
   `SAVE_FLOWS` has MODFLOW 6's `FLOW-JA-FACE` list of the exchange.
-- **Scope.** Only confined models (`ICELLTYPE` 0, no `ICONVERT`, no `NEWTON`) in one
-  solution; `MVR6` on exchanges is not supported (`GNC6` on exchanges is, see
-  [Ghost-node correction (GNC6)](@ref)).
+- **Convertible cells and NEWTON (T6.15).** The merged model has one set of NPF options,
+  so the models must agree on `NEWTON` and the models with convertible cells on their NPF
+  options (MODFLOW 6 keeps them per model). The exchange connections follow MODFLOW 6's
+  classical exchange (`condcalc`, `gwf_gwf_fn`, `rewet`), which MODFLOW 6 uses in serial
+  runs without `XT3D` on the exchange: `DEV_INTERFACEMODEL_ON` (a developer option that
+  release builds of MODFLOW 6 reject) is accepted and changes nothing. MODFLOW 6's
+  `condcalc` passes `ANGLDEGX` in degrees to `cos`/`sin` for the K of convertible cells
+  with `K22` (its `calc_cond_sat` converts it); ModflowGPU does the same. On the tested
+  Newton models the outer iteration counts differ by a few (ifmod_newton: 18 against
+  MODFLOW 6's 17 in the second period, par_newton 15 against 17).
+- **Several solutions (T6.15).** Solved one after the other per solution group, with the
+  group's Picard loop for `MXITER` > 1 as MODFLOW 6. The outer-iteration summaries of the
+  passes of that loop before the last are not written (MODFLOW 6 writes them to
+  `mfsim.lst`).
+- **Exchange order.** As MODFLOW 6, the budget rows, budget-file lists and `PRINT_FLOWS`
+  tables of exchanges with `XT3D` (MODFLOW 6's interface model) follow those of the other
+  exchanges of the solution; their DATA-SPDIS edges use the distance between the cell
+  centres (not `CDIST`).
+- **Scope.** `MVR6` on exchanges is not supported (`GNC6` on exchanges is, see
+  [Ghost-node correction (GNC6)](@ref)); neither is an exchange between models of
+  different solutions, nor, in a multi-model solution with convertible cells or `NEWTON`,
+  `XT3D` and GNC6.
 
 ## Precision
 

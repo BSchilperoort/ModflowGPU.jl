@@ -310,8 +310,16 @@ function _spdis_edges(v::ModelView)
                 )
                 area = d.hwva[i] * thk
             end
-            isnothing(ic) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))
-            dltot = d.auxvar[ic, i]
+            if ex.spec.xt3d
+                # T6.15: an exchange with an interface model (GwfGwfConnection.f90
+                # `setNpfEdgeProps`): the distance between the cell centres in global
+                # coordinates (`connection_vector` of the interface grid, `nozee` false), not
+                # CDIST.
+                dltot = _interface_distance(p1, n1, p2, n2, ihc, isnothing(cv) ? 1.0 : sat[ex.g1[i]], isnothing(cv) ? 1.0 : sat[ex.g2[i]])
+            else
+                isnothing(ic) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))
+                dltot = d.auxvar[ic, i]
+            end
             ex.m1 == v.index && push!(edges, _SpdisEdge(n1, ihc, rrate, area, nx, ny, dltot * d.cl1[i] / (d.cl1[i] + d.cl2[i])))
             if ex.m2 == v.index
                 r2 = ihc != 0 ? -rrate : rrate
@@ -320,6 +328,19 @@ function _spdis_edges(v::ModelView)
         end
     end
     return edges
+end
+
+# T6.15: Disu.f90 `connection_vector` on an interface grid: the distance between cell `n1` of
+# model part `p1` and `n2` of `p2`, centres in global coordinates, elevations at the middle
+# of the saturated thickness (`satn`, `satm`) for a horizontal connection.
+function _interface_distance(p1, n1, p2, n2, ihc, satn, satm)
+    c1, c2 = p1.conn, p2.conn
+    x1, y1 = _transform_xy(c1.xc[n1], c1.yc[n1], _grid_origin(p1.spec.dis)...)
+    x2, y2 = _transform_xy(c2.xc[n2], c2.yc[n2], _grid_origin(p2.spec.dis)...)
+    s1, s2 = ihc == 0 ? (1.0, 1.0) : (satn, satm)
+    z1 = c1.bot[n1] + 0.5 * s1 * (c1.top[n1] - c1.bot[n1])
+    z2 = c2.bot[n2] + 0.5 * s2 * (c2.top[n2] - c2.bot[n2])
+    return sqrt((x2 - x1)^2 + (y2 - y1)^2 + (z2 - z1)^2)
 end
 
 # The flows into the model-1 cells of every exchange (MF6's SIMVALS), from the merged

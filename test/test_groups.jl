@@ -27,6 +27,7 @@ const TEST_GROUPS = [
     "gnc" => ["unit/gnc_test.jl"],  # T6.13
     "xt3d_var" => ["unit/xt3d_var_test.jl"],  # T6.14
     "exchange" => ["parity/exchange_test.jl"],
+    "multimodel" => ["unit/multimodel_test.jl"],  # T6.15
     "riv_drn_evt" => ["unit/riv_drn_evt_test.jl", "parity/riv_drn_evt_test.jl"],
     "assembly" => ["parity/assembly_test.jl"],
     "krylov" => ["unit/krylov_test.jl", "unit/precond_test.jl"],

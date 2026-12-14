@@ -10,8 +10,10 @@ What [`run_simulation`](@ref) returns. Fields:
 - `heads::Vector{Float64}`: the absolute heads at the end of the run, per model node
   (cells with IDOMAIN > 0, in MF6's reduced node order), in the model's length units; with
   several models (T6.6) the nodes of every model, one model after the other in the order
-  of the solution (`models[k].nodes` gives each model's range);
-- `steps::Vector{StepResult}`: per time step its [`StepResult`](@ref) (time, iterations);
+  of the solution (`models[k].nodes` gives each model's range); T6.15: with several
+  solutions the models of solution 1, then those of solution 2, ...;
+- `steps::Vector{StepResult}`: per time step its [`StepResult`](@ref) (time, iterations;
+  T6.15: one per solution and time step);
 - `budgets::Vector{ModelBudget}`: per time step the volumetric budget
   ([`ModelBudget`](@ref)); with several models one per model and time step (in the order
   of `models`; `ModelBudget.model` is the model's name);
@@ -30,7 +32,8 @@ What [`run_simulation`](@ref) returns. Fields:
   output);
 - `T`, `Ts`, `Tp`: the precision types used (see [`resolve_precision`](@ref));
 - `model`: the model, still on the device (internal; with several models the merged model
-  of the solution; its memory is released by the garbage collector).
+  of the solution, with several solutions that of the first; its memory is released by
+  the garbage collector).
 
 # Example
 ```julia
@@ -96,9 +99,10 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
     run_simulation(spec::SimulationSpec; kwargs...) -> RunResult
 
 Run the MF6 simulation in directory `simdir` (the directory with `mfsim.nam`), or a
-loaded or built [`SimulationSpec`](@ref), from start to end. The simulation has one IMS
-solution with one GWF model, or several connected by GWF6-GWF6 exchanges (T6.6; solved as
-one system, as MF6 does). Each time step applies the stress-period data, solves the
+loaded or built [`SimulationSpec`](@ref), from start to end. Each IMS solution of the
+simulation has one GWF model, or several connected by GWF6-GWF6 exchanges (T6.6; solved as
+one system, as MF6 does); several solutions (T6.15) are solved one after the other in
+every time step. Each time step applies the stress-period data, solves the
 heads with the outer (Picard) iterations, computes flows and the budget, and writes the
 output that the OC package of each model asks for: the head file, the budget file and the
 model listing file (budget tables), under the names given in the input.

@@ -502,11 +502,15 @@ function _run_parity(
     # budget and listing files against MF6's, and the largest differences reported.
     models = sim.models
     multi = length(models) > 1
-    m = first(models)
-    # Newton models: the cell bottoms by user node (dry cells) and by reduced node.
-    conn = m.newton ? ModflowGPU.build_connectivity(m) : nothing
-    botu = m.newton ? (b = fill(-Inf, Int(conn.nodesuser)); b[conn.nodeuser] .= conn.bot; b) : nothing
-    wet(h) = isnothing(conn) ? trues(length(h)) : h .>= conn.bot
+    # Newton models: the cell bottoms by user node (dry cells) and by reduced node (T6.15:
+    # per model).
+    conns = Dict(x.name => (x.newton ? ModflowGPU.build_connectivity(x) : nothing) for x in models)
+    botus = Dict(k => (isnothing(c) ? nothing : (b = fill(-Inf, Int(c.nodesuser)); b[c.nodeuser] .= c.bot; b)) for (k, c) in conns)
+    anynewton = any(x -> x.newton, models)
+    # The wet cells of a run's heads (`RunResult.heads`: the models' nodes in run order).
+    wet(h, rm) = !anynewton ? trues(length(h)) :
+        h .>= reduce(vcat, (isnothing(conns[y.name]) ? fill(-Inf, length(y.nodes)) : conns[y.name].bot for y in rm))
+    runmodels = Ref{Any}(nothing)
     shift = all(x -> _null_space_model(x, ModflowGPU.nper(sim.tdis)), models)
     mf6_files(x) = (
         hds = multi ? joinpath(rundir, x.oc.head_file) : _only_file(rundir, ".hds"),
@@ -529,6 +533,7 @@ function _run_parity(
             @test r.converged
             @test r.T === p.T
             heads[p.preset] = r.heads
+            runmodels[] = r.models
             @test length(r.models) == length(models)
             # T6.6: then the observation files of the GWF-GWF exchanges.
             exobs = [o.file for ex in sim.exchanges if !isnothing(ex.obs) for o in ex.obs.outputs]
@@ -555,6 +560,7 @@ function _run_parity(
                 end
                 budgets = multi ? filter(b -> b.model == x.name, r.budgets) : r.budgets
                 @test length(budgets) == nsteps
+                botu = botus[x.name]
                 dhk, range, ndryk, hshiftk = _head_difference(mo.head_file, f.hds; bot = botu, drytol = p.T === Float64 ? 1.0e-6 : 1.0e-3, shift)
                 hdtol = p.T === Float64 ? max(1.0e-6, 1.0e-7 * range) : 1.0e-3
                 push!(hdtols, hdtol)
@@ -580,7 +586,7 @@ function _run_parity(
                     hfm = open_head_file(f.hds)
                     skip = (kstp, kper) -> begin
                         k = findfirst(s -> (s.kstp, s.kper) == (kstp, kper), hfm.steps)
-                        isnothing(k) ? Int[] : _spdis_thin_cells(conn, vec(read_head(hfm, k)))
+                        isnothing(k) ? Int[] : _spdis_thin_cells(conns[x.name], vec(read_head(hfm, k)))
                     end
                 end
                 dqk, nreck, btot = isempty(f.cbc) ? (0.0, 0, Dict{Tuple{Int, Int}, Float64}()) : _budget_difference(mo.budget_file, f.cbc, tin; bounds = rb, spdis = spd, spdis_skip = skip)
@@ -646,7 +652,7 @@ function _run_parity(
                 mktempdir() do cout
                     # The CPU run writes output only when there are observations to compare.
                     rc = ModflowGPU.run(rundir; backend = CPU(), precision = p.preset, write_output = hasobs, outdir = cout, pc...)
-                    w = wet(rc.heads)
+                    w = wet(rc.heads, rc.models)
                     d = _maxdiff(r.heads[w], rc.heads[w], shift)
                     p.T === Float64 ? (@test d <= 1.0e-10 * maximum(abs, rc.heads)) : (@test d < 1.0e-4)
                     @info "Run $(backend_name(TEST_BACKEND)) vs CPU: $name, :$(p.preset): max |Δh| = $(round(d; sigdigits = 3)) m"
@@ -665,7 +671,7 @@ function _run_parity(
         end
     end
     if haskey(heads, :single) && haskey(heads, :double)
-        w = wet(heads[:double])
+        w = wet(heads[:double], runmodels[])
         d = _maxdiff(heads[:single][w], heads[:double][w], shift)
         @test d < 1.0e-3
         @info "Run :single vs :double: $name, max |Δh| = $(round(d; sigdigits = 3)) m (final heads)"
