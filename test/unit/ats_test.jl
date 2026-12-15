@@ -1,0 +1,263 @@
+# ATS6, adaptive time stepping (T6.16; src/timing.jl `TdisClock`, the retry of a failed step
+# in src/stepping.jl `do_time_step`):
+#
+# 1. Input: the ATS6 file into `TdisSpec.ats`, MF6's input checks (`ats_check_timing`), the
+#    IMS option ATS_OUTER_MAXIMUM_FRACTION, write_simulation round trip.
+# 2. `TdisClock`: periods without ATS give the steps of `time_steps` bitwise; the ATS rules
+#    (DT0, DTMIN/DTMAX, the end of a period, `sln_dt`, `ats_reset_delt`, MF6's
+#    `endofsimulation` after a retry) on a hand-computed sequence.
+# 3. Run parity against mf6 (run at test time) in `:single` and `:double`, with the same
+#    step sequence (head and budget files, number of retries): test/models/ats/ats01 to
+#    ats03 (autotests test_gwf_ats01.py to ats03.py) and ats04 (periods with and without
+#    ATS, OC FREQUENCY/STEPS/FIRST/LAST). ats03 in `:single` as `ats03_f32`, with closures
+#    above the Float32 floor (see below).
+# 4. A retried step equals the same step taken directly with the shorter length (heads,
+#    old heads and time series restored at the start of the step), bitwise.
+# 5. Stepping API and BMI with ATS: `get_time_step`, `prepare_time_step`, `do_time_step`
+#    (retry), the fine-grained calls (no retry), `get_end_time`, `BMI.update_until`.
+using ModflowGPU: load_simulation, TdisClock, tdis_set_counters!, tdis_set_timestep!, sln_dt!, ats_reset_delt!,
+    has_next_step, current_step, peek_step, time_steps, write_simulation, spec_identical, AtsSpec, TdisSpec, MF6InputError
+const ATS_BMI = ModflowGPU.BMI  # BasicModelInterface, through the package
+
+const ATS_MF6 = get(ENV, "MF6", joinpath(REFERENCE_DIR, "mf6.8.2_linux", "bin", "mf6"))
+const ATS_MODELS = joinpath(@__DIR__, "..", "models", "ats")
+
+# A copy of the simulation `src` (inputs only) in `dst` with `edit(name, text)` applied.
+function _ats_variant(src, dst; edit = (f, t) -> t)
+    mkpath(dst)
+    for f in readdir(src)
+        any(e -> endswith(f, e), (".hds", ".cbc", ".lst", ".grb", ".csv", ".out")) && continue
+        write(joinpath(dst, f), edit(f, read(joinpath(src, f), String)))
+    end
+    chmod(dst, 0o755; recursive = true)
+    return dst
+end
+
+# ats03 in `:single`: the autotest's closure (OUTER_DVCLOSE 1.5e-6, 15 outer iterations)
+# decides the retries by less than the Float32 closure floor (eps32·max|h'| ≈ 6e-6 m with
+# the heads of the 100-day try: MF6's last change there is 4.8e-6 m). With 3e-5 m and 13
+# outer iterations MF6 retries twice (100, 20, then 4 days) by a clear margin.
+_ats03_f32(f, t) = endswith(f, ".ims") ?
+    replace(t, "OUTER_DVCLOSE  1.5e-6" => "OUTER_DVCLOSE  3.0e-5", "INNER_DVCLOSE  1.5e-6" => "INNER_DVCLOSE  3.0e-5", "OUTER_MAXIMUM  15" => "OUTER_MAXIMUM  13") : t
+
+_ats_error(f) = try
+    f()
+    nothing
+catch e
+    e
+end
+
+# The steps of a `TdisClock` without solutions (no step submitted).
+function _clock_steps(tdis::TdisSpec)
+    c = TdisClock(tdis)
+    out = ModflowGPU.TimeStep[]
+    while has_next_step(c)
+        tdis_set_counters!(c)
+        push!(out, tdis_set_timestep!(c))
+    end
+    return out
+end
+
+@testset "ATS6: input" begin
+    dir = joinpath(ATS_MODELS, "ats01")
+    sim = @test_logs (:warn, r"IPERATS greater than NPER.  Found 8 for ATS PERIODDATA record 2") match_mode = :any load_simulation(dir)
+    a = sim.tdis.ats
+    @test a isa AtsSpec && sim.tdis.ats_file == "gwf_ats01a.ats"
+    @test a.iperats == [1, 8] && a.dt0 == [5.0, 5.0] && a.dtmin == [1.001e-5, 1.001e-5] && a.dtmax == [10.0, 10.0]
+    @test a.dtadj == [2.0, 2.0] && a.dtfailadj == [5.0, 5.0]
+    @test ModflowGPU.ats_periods(a, 1) == [1]
+    @test_throws ArgumentError time_steps(sim.tdis)
+    ims = only(only(load_simulation(joinpath(ATS_MODELS, "ats04")).solution_groups).solutions)
+    @test ims.ats_outer_maximum_fraction == 0.25
+    mktempdir() do tmp
+        d = _ats_variant(dir, joinpath(tmp, "a"))
+        f = joinpath(d, "gwf_ats01a.ats")
+        txt = read(f, String)
+        msg(t) = (write(f, t); e = input_error_of(() -> load_simulation(d)); e isa MF6InputError ? e.msg : "")
+        rec = "1  5.0  1.001e-5  10.0  2.0  5.0"
+        @test occursin("DTMIN must be > zero.  Found 0.0 for ATS PERIODDATA record 1", msg(replace(txt, rec => "1  5.0  0.0  10.0  2.0  5.0")))
+        @test occursin("DTMIN must be < dtmax", msg(replace(txt, rec => "1  5.0  20.0  10.0  2.0  5.0")))
+        @test occursin("DTMAX must be > zero", msg(replace(txt, rec => "1  5.0  1.0e-5  0.0  2.0  5.0")))
+        @test occursin("DT0 must be >= zero", msg(replace(txt, rec => "1  -5.0  1.001e-5  10.0  2.0  5.0")))
+        @test occursin("DTADJ must be 0 or >= 1.0.  Found 0.5", msg(replace(txt, rec => "1  5.0  1.001e-5  10.0  0.5  5.0")))
+        @test occursin("DTFAILADJ must be 0 or >= 1.0", msg(replace(txt, rec => "1  5.0  1.001e-5  10.0  2.0  0.9")))
+        @test occursin("IPERATS must be greater than zero.  Found 0 for ATS PERIODDATA record 3", msg(replace(txt, "MAXATS  2" => "MAXATS  3")))
+        @test occursin("line count exceeds input dimension", msg(replace(txt, "MAXATS  2" => "MAXATS  1")))
+        @test occursin("PERIODDATA not found", msg(replace(txt, r"BEGIN perioddata.*"s => "")))
+        @test msg(replace(txt, "BEGIN dimensions" => "BEGIN options\n  PRINT_INPUT\nEND options\n\nBEGIN dimensions")) != ""
+        # IMS ATS_OUTER_MAXIMUM_FRACTION between 0 and 0.5 (`sln_read_options`).
+        write(f, txt)
+        fi = joinpath(d, "gwf_ats01a_gwf.ims")
+        write(fi, replace(read(fi, String), "PRINT_OPTION  summary" => "PRINT_OPTION  summary\n  ATS_OUTER_MAXIMUM_FRACTION  0.6"))
+        @test occursin("must be between 0 and 0.5", input_error_of(() -> load_simulation(d)).msg)
+    end
+    # write_simulation round trip (TDIS with its ATS6 file).
+    for name in ("ats01", "ats02", "ats03", "ats04")
+        s = load_simulation(joinpath(ATS_MODELS, name))
+        mktempdir() do tmp
+            write_simulation(tmp, s)
+            @test isfile(joinpath(tmp, s.tdis.ats_file))
+            @test spec_identical(s, load_simulation(tmp); ignore = (:simdir, :given, :file))
+        end
+    end
+end
+
+@testset "ATS6: TdisClock" begin
+    # Without ATS the clock gives the steps of `time_steps`, bitwise.
+    for tdis in (
+            ModflowGPU.build_tdis(; perlen = [1.0, 300.0, 200.0, 500.0], nstp = [1, 5, 4, 7], tsmult = [1.0, 1.0, 1.5, 1.2]),
+            ModflowGPU.build_tdis(; perlen = [0.1, 1.0e5], nstp = [3, 13], tsmult = [1.0, 1.1]),
+            load_simulation(joinpath(@__DIR__, "..", "models", "ts_tas")).tdis,
+        )
+        @test _clock_steps(tdis) == time_steps(tdis)
+        c = TdisClock(tdis)
+        @test c.totalsimtime == sum(tdis.perlen)
+    end
+    # The ATS rules on a hand-computed sequence: period 1 adaptive (DT0 3, DTMIN 0.5, DTMAX
+    # 4, DTADJ 2, DTFAILADJ 4), period 2 three TDIS steps, period 3 adaptive with DT0 0
+    # (DTMIN 0.2).
+    ats = AtsSpec(; iperats = Int32[1, 3], dt0 = [3.0, 0.0], dtmin = [0.5, 0.2], dtmax = [4.0, 4.0], dtadj = [2.0, 2.0], dtfailadj = [4.0, 4.0])
+    tdis = TdisSpec(; perlen = [10.0, 3.0, 2.0], nstp = Int32[1, 3, 1], tsmult = [1.0, 1.0, 1.0], ats_file = "x.ats", ats)
+    c = TdisClock(tdis)
+    step!(iouttot) = (tdis_set_counters!(c); sln_dt!(c, iouttot, 10, 1 / 3); tdis_set_timestep!(c))
+    s = step!(0)                    # DT0
+    @test (s.kper, s.kstp, s.delt, s.totim, s.endofperiod) == (1, 1, 3.0, 3.0, false)
+    s = step!(1)                    # 1 < int(10/3): 3·2 = 6, limited to DTMAX
+    @test (s.kstp, s.delt, s.totim) == (2, 4.0, 7.0)
+    s = step!(7)                    # 7 > int(10 − 10/3): 4/2
+    @test (s.kstp, s.delt, s.totim, s.endofperiod) == (3, 2.0, 9.0, false)
+    @test ats_reset_delt!(c)        # failed: 2/4 = 0.5 ≥ DTMIN
+    @test (c.kstp, c.delt, c.totim, c.pertim, c.totimc) == (3, 0.5, 7.5, 7.5, 7.0)
+    @test !ats_reset_delt!(c)       # 0.125 < DTMIN: no retry, nothing changed
+    @test c.delt == 0.5
+    s = step!(5)                    # 5: no change (0.5); then 1.5 are left > DTMIN
+    @test (s.kstp, s.delt, s.totim) == (4, 0.5, 8.0)
+    s = step!(1)                    # 1.0: 9.0 + DTMIN > 10 is false
+    @test (s.kstp, s.delt, s.totim, s.endofperiod) == (5, 1.0, 9.0, false)
+    s = step!(1)                    # 2.0 would pass 10 − DTMIN: the rest of the period
+    @test (s.kstp, s.delt, s.totim, s.pertim, s.endofperiod) == (6, 1.0, 10.0, 10.0, true)
+    for k in 1:3                    # period 2: TDIS steps, nothing submitted
+        s = step!(1)
+        @test (s.kper, s.kstp, s.delt) == (2, k, 1.0)
+    end
+    @test peek_step(c).delt == 1.0 && c.kper == 2   # DT0 0: the last step; `peek` changes nothing
+    s = step!(1)                    # period 3, DT0 0: the last step, not the submitted 2.0
+    @test (s.kper, s.kstp, s.delt, s.totim, s.endofperiod) == (3, 1, 1.0, 14.0, false)
+    s = step!(1)                    # 2.0 would pass the end: the remaining 1.0
+    @test (s.kstp, s.delt, s.totim, s.endofperiod, c.endofsimulation) == (2, 1.0, 15.0, true, true)
+    @test !has_next_step(c)
+    # MF6 (`tdis_delt_reset`): a retry of a step that reached the end of the simulation
+    # keeps `endofsimulation` (the run ends after it) and does not set PERTIM to PERLEN.
+    @test ats_reset_delt!(c)
+    @test (c.delt, c.totim, c.pertim, c.endofperiod, c.endofsimulation) == (0.25, 14.25, 1.25, false, true)
+    @test has_next_step(c)          # the stepping API may still go on (as libmf6)
+end
+
+@testset "ATS6: run parity against mf6" begin
+    cases = [
+        ("ats01", "ats01", (f, t) -> t, TEST_PRESETS),
+        ("ats02", "ats02", (f, t) -> t, TEST_PRESETS),
+        ("ats03", "ats03", (f, t) -> t, (:double,)),
+        ("ats03_f32", "ats03", _ats03_f32, TEST_PRESETS),
+        ("ats04", "ats04", (f, t) -> t, TEST_PRESETS),
+    ]
+    for (name, src, edit, presets) in cases
+        if !test_model_selected(name)
+        elseif !isfile(ATS_MF6)
+            @info "Skipping $name: mf6 not found at $ATS_MF6"
+        else
+            mktempdir() do tmp
+                dir = _ats_variant(joinpath(ATS_MODELS, src), joinpath(tmp, name); edit)
+                out = read(Cmd(`$ATS_MF6`; dir), String)
+                @test occursin("Normal termination", out)
+                lst = read(joinpath(dir, "mfsim.lst"), String)
+                retries = [parse(Float64, m[1]) for m in eachmatch(r"will be retried using time step of\s+(\S+)", lst)]
+                ats = load_simulation(dir).tdis.ats
+                ats_div = Dict(Int(k) => ats.dtfailadj[findlast(==(k), ats.iperats)] for k in ats.iperats)
+                onrun = (r, p) -> begin
+                    # The same retries (the shorter steps; the head and budget files check
+                    # the steps taken).
+                    @test length(r.retried) == length(retries)
+                    @test all(r -> !r.outer.converged, r.retried)
+                    @test [x.step.delt / ats_div[x.step.kper] for x in r.retried] ≈ retries rtol = 1.0e-6
+                    @info "ATS6 $name, :$(p.preset): $(length(r.steps)) steps, $(length(r.retried)) retries (MF6 $(length(retries)): $retries)"
+                end
+                @testset "$name" begin
+                    _run_parity(name, dir; presets, onrun)
+                end
+            end
+        end
+    end
+end
+
+@testset "ATS6: a retried step is the shorter step taken directly" begin
+    # ats01 retries its first step (5 days, then 1 day); ats03_f32 twice (100, 20, then 4
+    # days, with the CHD head of a time series). The run that starts with the shorter step
+    # (DT0) must give the same output: the retry restores the heads, the old heads and the
+    # time series on the device.
+    for (src, edit, dt0, first_only) in (("ats01", (f, t) -> t, "1.0", false), ("ats03", _ats03_f32, "4.0", true))
+        test_model_selected(src) || continue
+        for_each_precision() do p
+            mktempdir() do tmp
+                a = _ats_variant(joinpath(ATS_MODELS, src), joinpath(tmp, "a"); edit)
+                b = _ats_variant(joinpath(ATS_MODELS, src), joinpath(tmp, "b"); edit = (f, t) -> endswith(f, ".ats") ? replace(edit(f, t), r"^(\s*1\s+)\S+"m => SubstitutionString("\\g<1>$dt0")) : edit(f, t))
+                ra = ModflowGPU.run(a; backend = TEST_BACKEND, precision = p.preset)
+                rb = ModflowGPU.run(b; backend = TEST_BACKEND, precision = p.preset)
+                @test !isempty(ra.retried) && isempty(rb.retried)
+                @test ra.steps[1].step == rb.steps[1].step
+                if first_only
+                    # ats03: a retried step that first reached the end ends the run (MF6).
+                    @test length(ra.steps) == 1 && length(rb.steps) > 1
+                    ha, hb = open_head_file(ra.head_file), open_head_file(rb.head_file)
+                    @test read_head(ha, 1) == read_head(hb, 1)
+                    @test ra.budgets[1].terms == rb.budgets[1].terms
+                else
+                    @test [s.step for s in ra.steps] == [s.step for s in rb.steps]
+                    @test read(ra.head_file) == read(rb.head_file)
+                    @test read(ra.budget_file) == read(rb.budget_file)
+                end
+            end
+        end
+    end
+end
+
+@testset "ATS6: stepping API and BMI" begin
+    mktempdir() do tmp
+        dir = _ats_variant(joinpath(ATS_MODELS, "ats01"), joinpath(tmp, "ats01"))
+        sim = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+        @test occursin("(ATS)", sprint(show, sim))
+        @test get_time_step(sim) == 5.0                    # the first step as ATS starts it
+        @test only(get_value(sim, "TDIS/DELT")) == 5.0
+        @test get_end_time(sim) == 10.0 && get_current_time(sim) == 0.0
+        prepare_time_step(sim)
+        @test get_time_step(sim) == 5.0
+        @test do_time_step(sim)                            # 5 days fail, 1 day converges
+        @test get_time_step(sim) == 1.0 && get_current_time(sim) == 1.0
+        @test length(sim.retried) == 1 && sim.retried[1].step.delt == 5.0 && !sim.retried[1].outer.converged
+        @test length(sim.results) == 1 && sim.results[1].step.delt == 1.0 && sim.results[1].outer.converged
+        @test finalize_time_step(sim)
+        prepare_time_step(sim)                             # 7 outer iterations > 6: halved
+        @test get_time_step(sim) == 0.5 && get_current_time(sim) == 1.5
+        do_time_step(sim)
+        finalize_time_step(sim)
+        ATS_BMI.update_until(sim, 1.6)                         # steps until 1.6 is reached or passed
+        @test get_current_time(sim) == 1.75
+        while get_current_time(sim) < get_end_time(sim)
+            ModflowGPU.update(sim)
+        end
+        @test get_current_time(sim) == 10.0 && length(sim.steps) == 55 && sim.steps[end].endofperiod
+        @test_throws ArgumentError prepare_time_step(sim)
+        finalize_simulation(sim)
+
+        # The fine-grained calls do not retry (as libmf6): the 5-day step fails.
+        sim = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+        prepare_time_step(sim)
+        prepare_solve(sim)
+        for _ in 1:only(get_value(sim, "SLN_1/MXITER"))
+            ModflowGPU.solve(sim) && break
+        end
+        @test !finalize_solve(sim)
+        @test get_time_step(sim) == 5.0 && isempty(sim.retried)
+        finalize_simulation(sim)
+    end
+end

@@ -1,0 +1,13 @@
+BEGIN options
+  PRINT_FLOWS
+  SAVE_FLOWS
+  TS6  FILEIN  ats04.chd.ts
+END options
+
+BEGIN dimensions
+  MAXBOUND  1
+END dimensions
+
+BEGIN period  1
+  1  1  10  tshead
+END period  1

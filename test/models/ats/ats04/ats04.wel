@@ -1,0 +1,17 @@
+BEGIN options
+  PRINT_FLOWS
+  SAVE_FLOWS
+  TS6  FILEIN  ats04.wel.ts
+END options
+
+BEGIN dimensions
+  MAXBOUND  1
+END dimensions
+
+BEGIN period  1
+  1  1  1  -0.5
+END period  1
+
+BEGIN period  2
+  1  1  1  qwel
+END period  2

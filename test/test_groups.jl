@@ -37,6 +37,7 @@ const TEST_GROUPS = [
     "obs" => ["unit/obs_test.jl"],
     "csv" => ["unit/csv_test.jl"],  # T6.17
     "stepping" => ["unit/stepping_test.jl"],
+    "ats" => ["unit/ats_test.jl"],  # T6.16
     "bmi" => ["unit/bmi_test.jl", "unit/mf6model_test.jl"],
     "builder" => ["unit/builder_test.jl"],
     "synthetic" => ["unit/synthetic_test.jl", "parity/synthetic_test.jl"],

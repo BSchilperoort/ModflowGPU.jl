@@ -165,7 +165,7 @@ end
 # (`_rounding_bounds`, `:single`, T6.1) the FLOW-JA-FACE, STO-SS and STO-SY values are
 # compared after subtracting their bounds, and the per-step sums of those bounds are
 # returned as well (the allowance of the listing terms and the percent discrepancy).
-function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, spdis = nothing, spdis_skip = nothing)
+function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, spdis = nothing, spdis_skip = nothing, sat = nothing)
     a, b = open_budget_file(ours), open_budget_file(mf6)
     worst = 0.0
     nrec = 0
@@ -197,6 +197,12 @@ function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, 
             sc = max(maximum(abs, xb; init = 0.0), floatmin())
             isnothing(spdis) || push!(spdis, maximum(abs.(xa .- xb); init = 0.0) / sc)
             @test qa.q == qb.q
+            continue
+        elseif qb isa BudgetList && strip(r.text) == "DATA-SAT"
+            # T6.16 (T6.10's DATA-SAT): the saturations (aux sat), computed from the heads:
+            # max |Δ| collected in `sat`.
+            @test qa.id1 == qb.id1 && qa.id2 == qb.id2 && ra.auxtxt == r.auxtxt && qa.q == qb.q
+            isnothing(sat) || push!(sat, maximum(abs.(qa.aux .- qb.aux); init = 0.0))
             continue
         elseif qb isa BudgetList
             @test qa.id1 == qb.id1 && qa.id2 == qb.id2
@@ -495,7 +501,7 @@ function _run_parity(
         single_preconditioner::Symbol = preconditioner, single_budget_tol::Float64 = 1.0e-4,
         double_budget_tol::Float64 = 1.0e-6, single_rounding_bound::Bool = false,
         backtracking::Bool = false, presets = SOLVER_TEST_PRESETS, single_obs_tol::Float64 = 1.0e-4,
-        spdis_tol::NTuple{2, Float64} = (1.0e-6, 1.0e-3),
+        spdis_tol::NTuple{2, Float64} = (1.0e-6, 1.0e-3), onrun = nothing,
     )
     sim = load_simulation(rundir)
     # T6.6: several models (one IMS solution with GWF-GWF exchanges): every model's head,
@@ -518,7 +524,8 @@ function _run_parity(
         lst = joinpath(rundir, isempty(x.list_file) ? splitext(basename(x.file))[1] * ".lst" : x.list_file),
     )
     iters = _mf6_iterations(joinpath(rundir, "mfsim.lst"))
-    nsteps = length(ModflowGPU.time_steps(sim.tdis))
+    # T6.16: with ATS6 the steps MF6 took (one "CALLS TO NUMERICAL SOLUTION" line per step).
+    nsteps = isnothing(sim.tdis.ats) ? length(ModflowGPU.time_steps(sim.tdis)) : length(iters)
     mf6_outer = sum(first, values(iters); init = 0)
     mf6_inner = sum(last, values(iters); init = 0)
     mf6_bt = backtracking ? _backtracked_iterations(read(joinpath(rundir, "mfsim.lst"), String)) : nothing
@@ -532,6 +539,8 @@ function _run_parity(
             t = @elapsed r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, outdir = out, pc...)
             @test r.converged
             @test r.T === p.T
+            # T6.16: `onrun(r, p)`, more checks of the run (e.g. the ATS retries).
+            isnothing(onrun) || onrun(r, p)
             heads[p.preset] = r.heads
             runmodels[] = r.models
             @test length(r.models) == length(models)
@@ -589,7 +598,13 @@ function _run_parity(
                         isnothing(k) ? Int[] : _spdis_thin_cells(conns[x.name], vec(read_head(hfm, k)))
                     end
                 end
-                dqk, nreck, btot = isempty(f.cbc) ? (0.0, 0, Dict{Tuple{Int, Int}, Float64}()) : _budget_difference(mo.budget_file, f.cbc, tin; bounds = rb, spdis = spd, spdis_skip = skip)
+                sat = Float64[]
+                dqk, nreck, btot = isempty(f.cbc) ? (0.0, 0, Dict{Tuple{Int, Int}, Float64}()) : _budget_difference(mo.budget_file, f.cbc, tin; bounds = rb, spdis = spd, spdis_skip = skip, sat)
+                if !isempty(sat)
+                    # DATA-SAT within the head criterion (1e-6 in :double, 1e-3 in :single).
+                    @test maximum(sat) < (p.T === Float64 ? 1.0e-6 : 1.0e-3)
+                    @info "DATA-SAT: $name/$(x.name), :$(p.preset): $(length(sat)) records, max |Δ| = $(round(maximum(sat); sigdigits = 3))"
+                end
                 if !isempty(spd)
                     # T6.9: DATA-SPDIS within `spdis_tol` (`:double`, `:single`) of the record's
                     # largest value (1e-6 and 1e-3; ex-gwf-lgrv-lgr child 1.2e-4 in `:single`).

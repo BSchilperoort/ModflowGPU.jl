@@ -1,0 +1,12 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DIS6  ats04.dis  dis
+  IC6  ats04.ic  ic
+  NPF6  ats04.npf  npf
+  STO6  ats04.sto  sto
+  WEL6  ats04.wel  wel_0
+  CHD6  ats04.chd  chd_0
+  OC6  ats04.oc  oc
+END packages

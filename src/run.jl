@@ -13,7 +13,9 @@ What [`run_simulation`](@ref) returns. Fields:
   of the solution (`models[k].nodes` gives each model's range); T6.15: with several
   solutions the models of solution 1, then those of solution 2, ...;
 - `steps::Vector{StepResult}`: per time step its [`StepResult`](@ref) (time, iterations;
-  T6.15: one per solution and time step);
+  T6.15: one per solution and time step); T6.16: with adaptive time stepping (ATS6) the
+  steps taken, and in `retried` the tries of time steps that did not converge and were
+  retried with a shorter step (empty without ATS6);
 - `budgets::Vector{ModelBudget}`: per time step the volumetric budget
   ([`ModelBudget`](@ref)); with several models one per model and time step (in the order
   of `models`; `ModelBudget.model` is the model's name);
@@ -63,6 +65,7 @@ struct RunResult{M <: GwfModel}
     obs_files::Vector{String}
     models::Vector{NamedTuple{(:name, :nodes, :head_file, :budget_file, :listing_file, :obs_files, :grb_file), Tuple{String, UnitRange{Int}, String, String, String, Vector{String}, String}}}
     csv_files::Vector{String}
+    retried::Vector{StepResult}
 end
 
 """
@@ -190,7 +193,7 @@ function run_simulation(
     end
     csv = reduce(vcat, (copy(sol.csv.paths) for sol in s.sols if !isnothing(sol.csv)); init = String[])
     heads = reduce(vcat, (absolute_heads(sol.model) for sol in s.sols))
-    return RunResult(s.model, s.T, s.Ts, s.Tp, s.results, s.budgets, heads, allconv, paths..., obs, models, csv)
+    return RunResult(s.model, s.T, s.Ts, s.Tp, s.results, s.budgets, heads, allconv, paths..., obs, models, csv, s.retried)
 end
 
 # The result of the time step that did not converge (T6.15: the first solution that did not).
