@@ -133,7 +133,9 @@ periods named in the ATS file, as in MODFLOW 6 (`ats.f90`):
 - A step that does not converge is retried with the step divided by `DTFAILADJ`, as long as
   it stays at least `DTMIN`: the heads go back to those at the start of the step (on the
   device), time-series values are evaluated for the shorter step, and the failed try
-  leaves nothing in the output or the budget. As in MODFLOW 6 (version 6.8.2), a retried
+  leaves nothing in the head, budget and observation files or the cumulative budget (the
+  outer- and inner-iteration CSV files have its rows, and the header again for step 1 of
+  period 1, as in MODFLOW 6). As in MODFLOW 6 (version 6.8.2), a retried
   step whose first try reached the end of the simulation still ends the run (the run then
   ends before the last period's end time), and the IBOUND of cells that went dry in the
   failed try is not restored.
@@ -141,7 +143,7 @@ periods named in the ATS file, as in MODFLOW 6 (`ats.f90`):
   (their numbers in the period), and the head, budget and observation files have one
   record per step taken, as in MODFLOW 6.
 - The step length is known only once the step starts: see the
-  [stepping API](@ref "Time steps with ATS6") and [BMI](@ref "Time") for what
+  [stepping API](@ref "Time steps with ATS6") and [BMI](@ref "Control and time") for what
   `get_time_step` returns.
 - As in MODFLOW 6, records of periods after `NPER` are ignored with a warning, and a
   steady-state period with ATS gives a warning.

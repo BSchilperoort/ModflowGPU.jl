@@ -679,6 +679,7 @@ function do_time_step(s::Simulation)
             @timed_section :period_data advance_time_series!(sol.model, window)
         end
     end
+    return
 end
 
 # Every solution group once (`sgp_ca` of each): whether all converged, and whether the last

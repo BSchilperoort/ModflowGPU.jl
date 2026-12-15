@@ -64,6 +64,13 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   [`ConvergenceError`](@ref) after that step's output is written (MODFLOW 6 writes the
   output and stops with an error message). With the `CONTINUE` option in `mfsim.nam`
   ModflowGPU warns and continues, as MODFLOW 6 does.
+- **With adaptive time stepping (ATS6)** the length of the next step follows the number
+  of outer iterations of the last one, and a retry follows a failed solve. Where the
+  outer iterations differ (most often in `:single`, which stops at the Float32 closures),
+  ModflowGPU can take other steps than MODFLOW 6, with output at other times. In
+  `:double` the test models take MODFLOW 6's steps and retries exactly
+  ([Comparing results](@ref "Feature test models")); a model whose step growth or retry
+  depends on an outer iteration count at its limit may not.
 
 ## Newton–Raphson
 
@@ -208,7 +215,8 @@ ModflowGPU writes a short model listing file with:
   of the step (those of the starting heads after the header).
 
 It does not contain the echo of the input (`PRINT_INPUT`), the flow tables of
-`PRINT_FLOWS`, the solver convergence tables of IMS `PRINT_OPTION`, the memory and timing reports, or the warnings and notes that
+`PRINT_FLOWS`, the solver convergence tables of IMS `PRINT_OPTION`, the ATS6 messages (the settings of each
+adaptive period, the retries), the memory and timing reports, or the warnings and notes that
 MODFLOW 6 writes there. ModflowGPU reports warnings and notes in the Julia log instead.
 
 ### Observation files
