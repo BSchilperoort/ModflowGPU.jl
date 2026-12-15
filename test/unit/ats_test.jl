@@ -75,21 +75,33 @@ end
         txt = read(f, String)
         msg(t) = (write(f, t); e = input_error_of(() -> load_simulation(d)); e isa MF6InputError ? e.msg : "")
         rec = "1  5.0  1.001e-5  10.0  2.0  5.0"
-        @test occursin("DTMIN must be > zero.  Found 0.0 for ATS PERIODDATA record 1", msg(replace(txt, rec => "1  5.0  0.0  10.0  2.0  5.0")))
-        @test occursin("DTMIN must be < dtmax", msg(replace(txt, rec => "1  5.0  20.0  10.0  2.0  5.0")))
-        @test occursin("DTMAX must be > zero", msg(replace(txt, rec => "1  5.0  1.0e-5  0.0  2.0  5.0")))
-        @test occursin("DT0 must be >= zero", msg(replace(txt, rec => "1  -5.0  1.001e-5  10.0  2.0  5.0")))
-        @test occursin("DTADJ must be 0 or >= 1.0.  Found 0.5", msg(replace(txt, rec => "1  5.0  1.001e-5  10.0  0.5  5.0")))
-        @test occursin("DTFAILADJ must be 0 or >= 1.0", msg(replace(txt, rec => "1  5.0  1.001e-5  10.0  2.0  0.9")))
-        @test occursin("IPERATS must be greater than zero.  Found 0 for ATS PERIODDATA record 3", msg(replace(txt, "MAXATS  2" => "MAXATS  3")))
-        @test occursin("line count exceeds input dimension", msg(replace(txt, "MAXATS  2" => "MAXATS  1")))
-        @test occursin("PERIODDATA not found", msg(replace(txt, r"BEGIN perioddata.*"s => "")))
-        @test msg(replace(txt, "BEGIN dimensions" => "BEGIN options\n  PRINT_INPUT\nEND options\n\nBEGIN dimensions")) != ""
+        # ats.f90 `ats_check_timing`, numbers as G15.7 (messages of mf6 6.8.2).
+        e = msg(replace(txt, rec => "1  -5.0  0.0  -1.0  0.5  0.9"))
+        @test e == join(
+            [
+                "DT0 must be >= zero.  Found   -5.000000     for ATS PERIODDATA record 1",
+                "DTMIN must be > zero.  Found    0.000000     for ATS PERIODDATA record 1",
+                "DTMAX must be > zero.  Found   -1.000000     for ATS PERIODDATA record 1",
+                "DTMIN must be < dtmax.  Found    0.000000      -1.000000     for ATS PERIODDATA record 1",
+                "DTADJ must be 0 or >= 1.0.  Found   0.5000000     for ATS PERIODDATA record 1",
+                "DTFAILADJ must be 0 or >= 1.0.  Found   0.9000000     for ATS PERIODDATA record 1",
+            ], "\n",
+        )
+        @test occursin("DTMIN must be < dtmax.  Found   0.1001000E-03  0.1000000E-04 for", msg(replace(txt, rec => "1  5.0  1.001e-4  1.0e-5  2.0  5.0")))
+        @test startswith(msg(replace(txt, "MAXATS  2" => "MAXATS  1")), "LOOKING FOR 'END PERIODDATA'.  FOUND: '8  5.0  1.001e-5  10.0  2.0  5.0'.")
+        @test startswith(msg(replace(txt, "MAXATS  2" => "")), "LOOKING FOR 'END PERIODDATA'.  FOUND: '1  5.0  1.001e-5  10.0  2.0  5.0'.")
+        @test msg(replace(txt, "MAXATS  2" => "MAXATS  3")) == "Unexpected end of file reached."
+        @test msg(replace(txt, r"BEGIN perioddata.*"s => "")) == "Required block \"PERIODDATA\" not found.  Found end of file instead."
+        @test startswith(msg(replace(txt, r"BEGIN dimensions.*?END dimensions"s => "")), "Error: Required block \"DIMENSIONS\" not found. Found block \"PERIODDATA\" instead.")
+        @test startswith(msg(replace(txt, "BEGIN dimensions" => "BEGIN options\n  PRINT_INPUT\nEND options\n\nBEGIN dimensions")), "Unknown ATS option: PRINT_INPUT")
+        @test startswith(msg(replace(txt, "MAXATS  2" => "MAXATS  2\n  FOO 3")), "Unknown ATS dimension: FOO")
+        e = msg(replace(txt, "MAXATS  2" => "MAXATS  3", "END perioddata" => "  0  5.0  1.001e-5  10.0  2.0  5.0\nEND perioddata"))
+        @test e == "IPERATS must be greater than zero.  Found 0 for ATS PERIODDATA record 3"
         # IMS ATS_OUTER_MAXIMUM_FRACTION between 0 and 0.5 (`sln_read_options`).
         write(f, txt)
         fi = joinpath(d, "gwf_ats01a_gwf.ims")
         write(fi, replace(read(fi, String), "PRINT_OPTION  summary" => "PRINT_OPTION  summary\n  ATS_OUTER_MAXIMUM_FRACTION  0.6"))
-        @test occursin("must be between 0 and 0.5", input_error_of(() -> load_simulation(d)).msg)
+        @test startswith(input_error_of(() -> load_simulation(d)).msg, "Value for ATS_OUTER_MAXIMUM_FRAC must be between 0 and 0.5.  Found .6000000000000000")
     end
     # write_simulation round trip (TDIS with its ATS6 file).
     for name in ("ats01", "ats02", "ats03", "ats04")
@@ -184,6 +196,49 @@ end
                 end
                 @testset "$name" begin
                     _run_parity(name, dir; presets, onrun)
+                end
+            end
+        end
+    end
+end
+
+# CSV output with retries (T6.17 files): MF6 writes the outer and inner CSV rows of every
+# try, the headers again at each try of step 1 of period 1 (`sln_ad`), and the budget CSV
+# once per step taken. ats03 (3 retries) in `:double`, ats03_f32 (2 retries) in both.
+@testset "ATS6: CSV output with retries" begin
+    if !isfile(ATS_MF6)
+        @info "Skipping the ATS6 CSV runs: mf6 not found at $ATS_MF6"
+    else
+        csv_edit(edit) = (f, t) -> begin
+            t = edit(f, t)
+            endswith(f, ".ims") && (t = replace(t, r"BEGIN\s+options"i => "BEGIN options\n  CSV_OUTER_OUTPUT FILEOUT sln.outer.csv\n  CSV_INNER_OUTPUT FILEOUT sln.inner.csv"; count = 1))
+            endswith(f, ".oc") && (t = replace(t, r"BEGIN\s+options"i => "BEGIN options\n  BUDGETCSV FILEOUT m.bud.csv"; count = 1))
+            t
+        end
+        rows(f) = [split(l, ",") for l in readlines(f)]
+        num(x) = parse(Float64, startswith(x, ".") || startswith(x, "-.") ? replace(x, "." => "0."; count = 1) : x)
+        for (name, edit, presets) in (("ats03", (f, t) -> t, (:double,)), ("ats03_f32", _ats03_f32, TEST_PRESETS))
+            mktempdir() do tmp
+                d = _ats_variant(joinpath(ATS_MODELS, "ats03"), joinpath(tmp, name); edit = csv_edit(edit))
+                @test occursin("Normal termination", read(Cmd(`$ATS_MF6`; dir = d), String))
+                for_each_precision(; presets) do p
+                    mktempdir() do ours
+                        r = run_simulation(d; backend = TEST_BACKEND, precision = p.preset, outdir = ours)
+                        a, b = rows(joinpath(ours, "sln.outer.csv")), rows(joinpath(d, "sln.outer.csv"))
+                        hdr(x) = count(==(x[1]), x)
+                        @test hdr(a) == hdr(b) == length(r.retried) + 1
+                        @test length(a) == length(b)
+                        # totim, kper, kstp, nouter of every row (headers included), as MF6
+                        @test [x[2:5] for x in a] == [x[2:5] for x in b]
+                        ia, ib = rows(joinpath(ours, "sln.inner.csv")), rows(joinpath(d, "sln.inner.csv"))
+                        @test hdr(ia) == hdr(ib) && ia[1] == ib[1]
+                        ba, bb = rows(joinpath(ours, "m.bud.csv")), rows(joinpath(d, "m.bud.csv"))
+                        @test length(ba) == length(bb) == 2 && ba[1] == bb[1] && ba[2][1] == bb[2][1]
+                        tin = num(bb[2][end - 2])
+                        dq = maximum(abs(num(x) - num(y)) for (x, y) in zip(ba[2][2:(end - 1)], bb[2][2:(end - 1)]))
+                        @test dq <= (p.T === Float64 ? 1.0e-6 : 1.0e-4) * tin
+                        @info "ATS6 CSV: $name, :$(p.preset): $(length(a)) outer rows ($(hdr(a)) headers, MF6 $(length(b))), budget CSV max |Δ| $(round(dq / tin; sigdigits = 3)) × total in"
+                    end
                 end
             end
         end

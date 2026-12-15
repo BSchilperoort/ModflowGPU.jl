@@ -502,7 +502,10 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     # T6.16: the retry of a failed ATS step starts again from the heads at the start of the
     # step (gwf.f90 `gwf_ad` with `iFailedStepRetry > 0`: `x ← xold`), on the device.
     s.retry > 0 && copyto!(sol.model.h, sol.model.hold)
-    @timed_section :start_timestep start_timestep!(sol.model, s.steps[s.istep].delt)
+    # `sln_ad`: MF6 writes the CSV headers at every try of step 1 of period 1.
+    step = s.steps[s.istep]
+    (s.retry > 0 && step.kper == 1 && step.kstp == 1 && !isnothing(sol.csv)) && csv_retry_headers!(sol.csv)
+    @timed_section :start_timestep start_timestep!(sol.model, step.delt)
     sol.outer = OuterState(sol.solver; trace = isnothing(sol.csv) ? nothing : sol.csv.trace)
     s.outer = sol.outer
     s.isol = isol

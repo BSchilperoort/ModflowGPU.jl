@@ -352,7 +352,7 @@ end
 function _search_strays(ends, name, checks)
     for e in ends
         if checks && keyword(e, 2) == name
-            input_error(e, "looking for BEGIN $name but found END $name instead")
+            input_error(e, "Error: Looking for BEGIN $name but found END $name instead.")
         end
         @warn "$(e.file):$(e.line): END $(keyword(e, 2)) outside a block is ignored"
     end
@@ -398,8 +398,9 @@ function select_blocks(
                 found = true
                 s.repeat && continue
             elseif s.required && !found
-                p <= n || throw(MF6InputError(String(path), 0, "required block $(s.name) not found; found end of file instead ($(dfn.name) file)"))
-                input_error(blocks[p].header, "required block $(s.name) not found; found block $(blocks[p].name) instead")
+                # BlockParser.f90 `uget_block` messages.
+                p <= n || throw(MF6InputError(String(path), 0, "Required block \"$(s.name)\" not found.  Found end of file instead."))
+                input_error(blocks[p].header, "Error: Required block \"$(s.name)\" not found. Found block \"$(blocks[p].name)\" instead.")
             end
             break
         end

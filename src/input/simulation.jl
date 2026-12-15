@@ -176,37 +176,57 @@ end
 # fail the IPERATS check, as in MF6).
 function _load_ats(ld::_Loader, fname::AbstractString, np::Integer)
     f = _read_package(ld, fname, "ATS6", "SIM")
-    o = read_options(f, "OPTIONS")
-    # MF6 knows no ATS option: any is an error (also without `strict`).
-    isempty(o.tags) || throw(MF6InputError(f.path, 0, "Unknown ATS option: $(first(o.tags))"))
-    isnothing(find_block(f, "DIMENSIONS")) && throw(MF6InputError(f.path, 0, "Required DIMENSIONS block not found."))
-    d = read_options(f, "DIMENSIONS")
-    maxats = option(d, "maxats", 1)
-    b = find_block(f, "PERIODDATA")
-    isnothing(b) && throw(MF6InputError(f.path, 0, "Required PERIODDATA block not found."))
-    length(b.lines) > maxats && input_error(b.lines[maxats + 1], "Input error: line count exceeds input dimension. Expected rows=$maxats (MAXATS)")
-    r = read_records(b, f.dfn)
-    pad(v, T) = (x = zeros(T, max(maxats, 0)); x[1:length(v)] .= v; x)
+    # ats.f90 `ats_read_options`: MF6 knows no ATS option (also without `strict`).
+    ob = find_block(f, "OPTIONS")
+    if !isnothing(ob) && !isempty(ob.lines)
+        input_error(ob.lines[1], "Unknown ATS option: $(keyword(ob.lines[1], 1))")
+    end
+    # `ats_read_dimensions` (the required blocks are checked by `read_input_file`);
+    # MAXATS is 0 unless given (`ats_allocate_scalars`).
+    maxats = 0
+    for l in find_block(f, "DIMENSIONS").lines
+        k = keyword(l, 1)
+        k == "MAXATS" || input_error(l, "Unknown ATS dimension: $k")
+        maxats = get_int(l, 2; name = "MAXATS")
+    end
+    # `ats_read_timing`: MAXATS records, then `terminateblock` reads the END line.
+    lines = find_block(f, "PERIODDATA").lines
+    length(lines) > maxats && input_error(lines[maxats + 1], "LOOKING FOR 'END PERIODDATA'.  FOUND: '$(strip(lines[maxats + 1].text))'.")
+    length(lines) < maxats && throw(MF6InputError(f.path, 0, "Unexpected end of file reached."))
+    col(i, T, name) = T[T === Int32 ? get_int(l, i; name) : get_double(l, i; name) for l in lines]
     ats = AtsSpec(;
-        iperats = pad(r["iperats"], Int32), dt0 = pad(r["dt0"], Float64), dtmin = pad(r["dtmin"], Float64),
-        dtmax = pad(r["dtmax"], Float64), dtadj = pad(r["dtadj"], Float64), dtfailadj = pad(r["dtfailadj"], Float64),
+        iperats = col(1, Int32, "IPERATS"), dt0 = col(2, Float64, "DT0"), dtmin = col(3, Float64, "DTMIN"),
+        dtmax = col(4, Float64, "DTMAX"), dtadj = col(5, Float64, "DTADJ"), dtfailadj = col(6, Float64, "DTFAILADJ"),
         file = String(fname),
     )
+    # `ats_check_timing` (numbers as Fortran G15.7).
+    g(x) = _fortran_g15_7(x)
     errs = String[]
     for n in 1:maxats
         k, dt0, dtmin, dtmax = ats.iperats[n], ats.dt0[n], ats.dtmin[n], ats.dtmax[n]
         k < 1 && push!(errs, "IPERATS must be greater than zero.  Found $k for ATS PERIODDATA record $n")
-        k > np && @warn "$(f.path): IPERATS greater than NPER.  Found $k for ATS PERIODDATA record $n (ignored, as in MF6)"
-        dt0 < 0.0 && push!(errs, "DT0 must be >= zero.  Found $dt0 for ATS PERIODDATA record $n")
-        dtmin <= 0.0 && push!(errs, "DTMIN must be > zero.  Found $dtmin for ATS PERIODDATA record $n")
-        dtmax <= 0.0 && push!(errs, "DTMAX must be > zero.  Found $dtmax for ATS PERIODDATA record $n")
-        dtmin > dtmax && push!(errs, "DTMIN must be < dtmax.  Found $dtmin $dtmax for ATS PERIODDATA record $n")
+        k > np && @warn "$(f.path): IPERATS greater than NPER.  Found $k for ATS PERIODDATA record $n"
+        dt0 < 0.0 && push!(errs, "DT0 must be >= zero.  Found $(g(dt0)) for ATS PERIODDATA record $n")
+        dtmin <= 0.0 && push!(errs, "DTMIN must be > zero.  Found $(g(dtmin)) for ATS PERIODDATA record $n")
+        dtmax <= 0.0 && push!(errs, "DTMAX must be > zero.  Found $(g(dtmax)) for ATS PERIODDATA record $n")
+        dtmin > dtmax && push!(errs, "DTMIN must be < dtmax.  Found $(g(dtmin))$(g(dtmax)) for ATS PERIODDATA record $n")
         for (name, v) in (("DTADJ", ats.dtadj[n]), ("DTFAILADJ", ats.dtfailadj[n]))
-            v != 0.0 && v < 1.0 && push!(errs, "$name must be 0 or >= 1.0.  Found $v for ATS PERIODDATA record $n")
+            v != 0.0 && v < 1.0 && push!(errs, "$name must be 0 or >= 1.0.  Found $(g(v)) for ATS PERIODDATA record $n")
         end
     end
     isempty(errs) || throw(MF6InputError(f.path, 0, join(errs, "\n")))
     return ats
+end
+
+# Fortran `G15.7` (no scale factor): fixed notation for 0.1 <= |x| < 1e7 and 0 (as
+# `1PG15.7`, `_fortran_g`), else `E15.7` with a mantissa in [0.1, 1).
+function _fortran_g15_7(x::Float64)
+    (x == 0 || 0.1 <= abs(x) < 1.0e7) && return _fortran_g(x, 15, 7)
+    s = @sprintf("%.6E", x)
+    p = findfirst('E', s)
+    ex = parse(Int, s[(p + 1):end]) + 1
+    m = (x < 0 ? "-" : "") * "0." * replace(s[1:(p - 1)], "-" => "", "." => "")
+    return lpad(m * "E" * (ex < 0 ? "-" : "+") * lpad(string(abs(ex)), 2, '0'), 15)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -927,7 +947,7 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
             kw[:no_ptc] = keyword(l, 2) == "FIRST" ? :first : :all
         elseif k == "ATS_OUTER_MAXIMUM_FRACTION"
             v = get_double(l, 2; name = k)
-            0.0 <= v <= 0.5 || input_error(l, "Value for ATS_OUTER_MAXIMUM_FRAC must be between 0 and 0.5.  Found $v")
+            0.0 <= v <= 0.5 || input_error(l, "Value for ATS_OUTER_MAXIMUM_FRAC must be between 0 and 0.5.  Found $(_csv_g0(v))")  # G0 (Intel build)
             kw[:ats_outer_maximum_fraction] = v
         else
             input_error(l, "Unknown IMS option ($k).")
