@@ -447,3 +447,37 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   form and within parity of mf6.
 - Docs: packages.md (rows READARRAYGRID and IMS), differences.md (reordering paragraph).
 
+
+### Follow-up cards (added 2026-12-15)
+
+**T6.19 Per-model NPF options and NEWTON in a multi-model solution (M)**
+- Depends: T6.15 (merged); queued after T6.16 (owner, 2026-12-15).
+- Why: T6.6/T6.15 merge the models of a solution into one model with one set of NPF
+  options, so the models must agree on `NEWTON` and the models with convertible cells on
+  their NPF options (`MF6UnsupportedError` otherwise). MODFLOW 6 keeps these per model; the
+  owner asked to follow MF6.
+- Read: `gwf-npf.f90` (`npf_fc`, `npf_fn`, `hcond`/`vcond`, `thksat`, `rewet`, the options
+  block), `exg-gwfgwf.f90` (`condcalc`, `gwf_gwf_fn`, `rewet`, the exchange's own
+  `NEWTON`, cell averaging, `VARIABLECV`, `DEWATERED`), `GwfGwfConnection.f90` and the
+  T6.6/T6.15 merge code (`_merge_properties`, `_check_solution_convertible` in
+  `src/gwf/exchange.jl`).
+- Deliver: the merged model carries each model's options as per-cell or per-connection data
+  instead of one value: `NEWTON` (with its `RELAXATION`/`DRY_CELL` handling), cell averaging
+  (`ALTERNATIVE_CELL_AVERAGING`), `THICKSTRT`, `VARIABLECV` and `DEWATERED`, `PERCHED`, and
+  the rewetting parameters (`WETFCT`, `IWETIT`, `IHDWET`, wetting threshold). Connections
+  within a model use that model's options; exchange connections follow the exchange's own
+  options as MF6 does. Also lift the T6.15 exchange rejections where MF6 supports them:
+  exchange `NEWTON` between models without `NEWTON`; exchange cell averaging, `VARIABLECV`
+  or `DEWATERED` that differ from the models'; `PERCHED` on vertical exchange connections.
+  Models whose options all agree keep the current kernels and data (a uniform fast path),
+  so existing models stay bitwise unchanged.
+- Test models: variants of the T6.15 models (`test/models/`): ifmod_newton with one model
+  without `NEWTON`; rewet_exchange with different cell averaging, `THICKSTRT` and rewetting
+  parameters per model; an exchange with `VARIABLECV DEWATERED` and `PERCHED` between models
+  without it; mf6 6.8.2 at test time, parity in `:single` and `:double`.
+- Done when: those pass parity; T6.6/T6.15 models and all other models bitwise unchanged
+  (parity.toml); global5m no regression.
+- Not in scope: XT3D or GNC6 with convertible cells/NEWTON in a multi-model solution, and
+  exchanges between models in different solutions (still open after T6.15; owner has not
+  decided on the latter).
+- Docs: packages.md and differences.md (remove the "must agree" rule), api_map.md.
