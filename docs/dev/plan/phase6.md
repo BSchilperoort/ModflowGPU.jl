@@ -392,7 +392,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 `test/models/`, modelled on the named autotests, mf6 6.8.2 at test time, `:single` and
 `:double`). T6.16, T6.17 and T6.18 are independent (‖) of each other and of T6.10 to T6.15.
 
-**T6.16 Adaptive time stepping, ATS6 (M) ‖**
+**T6.16 Adaptive time stepping, ATS6 (M) ‖ (done 2026-12-15)**
 - Read: `src/Timing/ats.f90` (`ats_set_delt`, `ats_submit_delt`, `ats_reset_delt`,
   `dtadj`/`dtfailadj`), `tdis.f90` (how ATS changes `delt` and `nstp` within a period),
   and the retry in `src/SimulationCreate.f90`/`NumericalSolution.f90` (`sln_ca` with a
@@ -410,6 +410,11 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   non-ATS models bitwise unchanged.
 - Docs: packages.md (ATS6 row), `getting_started.md` (the ATS6 rejection example is
   replaced by another unsupported option), stepping.md and bmi.md (time step with ATS).
+- Still open after the merge (2026-12-15, unowned): `build_tdis` has no ATS keyword; ATS
+  with several solutions is implemented but not tested against MF6; the dry-cell parity
+  cases (ats02_fail, ats02_dry) are `:double` only (Float32 takes another step
+  sequence); a long ats02 variant leaves MF6's step sequence after ~950 steps (outer counts
+  at the ATS threshold, in differences.md). ModflowCoupling must keep ATS off (stepping.md).
 
 **T6.17 CSV output (S) ‖ (done 2026-11-22)**
 - Read: `OutputControl.f90`/`gwf-oc.f90` and `BudgetObject.f90` (`BUDGETCSV`,
