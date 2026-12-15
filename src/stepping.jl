@@ -660,6 +660,12 @@ function do_time_step(s::Simulation)
     nres, nbud = length(s.results), length(s.budgets)
     cum = [(copy(a.cum_in), copy(a.cum_out)) for a in s.accs]
     ib0 = [isnothing(sol.model.wd) ? nothing : copy(sol.model.ibound_host) for sol in s.sols]
+    # A `keephead` cell active again (only a constant head can do that: it cannot rewet)
+    # has MF6's `x` again; should it go dry later, `x` is HDRY (`sgwf_npf_wetdry`).
+    for sol in s.sols
+        m = sol.model
+        any(m.keephead) && (m.keephead .&= m.ibound_host .== 0)
+    end
     while true
         ok, last = _do_groups!(s)
         # `sim_step_retry`: `lastStepFailed` is that of the last solution group.
