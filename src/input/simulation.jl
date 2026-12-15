@@ -167,8 +167,46 @@ function _load_tdis(ld::_Loader, fname)
     return TdisSpec(;
         perlen = pd.perlen, nstp = Int32.(pd.nstp), tsmult = pd.tsmult, time_units,
         start_date_time = option(o, "start_date_time", ""), ats_file = isempty(ats) ? "" : ats[1],
-        file = _rel(ld, f.path),
+        ats = isempty(ats) ? nothing : _load_ats(ld, ats[1], length(pd.perlen)), file = _rel(ld, f.path),
     )
+end
+
+# ATS6 (T6.16; ats.f90 `ats_read_options`, `ats_read_dimensions`, `ats_read_timing`,
+# `ats_check_timing`): up to MAXATS PERIODDATA records; records not given stay zero (and
+# fail the IPERATS check, as in MF6).
+function _load_ats(ld::_Loader, fname::AbstractString, np::Integer)
+    f = _read_package(ld, fname, "ATS6", "SIM")
+    o = read_options(f, "OPTIONS")
+    # MF6 knows no ATS option: any is an error (also without `strict`).
+    isempty(o.tags) || throw(MF6InputError(f.path, 0, "Unknown ATS option: $(first(o.tags))"))
+    isnothing(find_block(f, "DIMENSIONS")) && throw(MF6InputError(f.path, 0, "Required DIMENSIONS block not found."))
+    d = read_options(f, "DIMENSIONS")
+    maxats = option(d, "maxats", 1)
+    b = find_block(f, "PERIODDATA")
+    isnothing(b) && throw(MF6InputError(f.path, 0, "Required PERIODDATA block not found."))
+    length(b.lines) > maxats && input_error(b.lines[maxats + 1], "Input error: line count exceeds input dimension. Expected rows=$maxats (MAXATS)")
+    r = read_records(b, f.dfn)
+    pad(v, T) = (x = zeros(T, max(maxats, 0)); x[1:length(v)] .= v; x)
+    ats = AtsSpec(;
+        iperats = pad(r["iperats"], Int32), dt0 = pad(r["dt0"], Float64), dtmin = pad(r["dtmin"], Float64),
+        dtmax = pad(r["dtmax"], Float64), dtadj = pad(r["dtadj"], Float64), dtfailadj = pad(r["dtfailadj"], Float64),
+        file = String(fname),
+    )
+    errs = String[]
+    for n in 1:maxats
+        k, dt0, dtmin, dtmax = ats.iperats[n], ats.dt0[n], ats.dtmin[n], ats.dtmax[n]
+        k < 1 && push!(errs, "IPERATS must be greater than zero.  Found $k for ATS PERIODDATA record $n")
+        k > np && @warn "$(f.path): IPERATS greater than NPER.  Found $k for ATS PERIODDATA record $n (ignored, as in MF6)"
+        dt0 < 0.0 && push!(errs, "DT0 must be >= zero.  Found $dt0 for ATS PERIODDATA record $n")
+        dtmin <= 0.0 && push!(errs, "DTMIN must be > zero.  Found $dtmin for ATS PERIODDATA record $n")
+        dtmax <= 0.0 && push!(errs, "DTMAX must be > zero.  Found $dtmax for ATS PERIODDATA record $n")
+        dtmin > dtmax && push!(errs, "DTMIN must be < dtmax.  Found $dtmin $dtmax for ATS PERIODDATA record $n")
+        for (name, v) in (("DTADJ", ats.dtadj[n]), ("DTFAILADJ", ats.dtfailadj[n]))
+            v != 0.0 && v < 1.0 && push!(errs, "$name must be 0 or >= 1.0.  Found $v for ATS PERIODDATA record $n")
+        end
+    end
+    isempty(errs) || throw(MF6InputError(f.path, 0, join(errs, "\n")))
+    return ats
 end
 
 # ---------------------------------------------------------------------------------------

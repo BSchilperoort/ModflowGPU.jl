@@ -1,0 +1,13 @@
+BEGIN options
+  TIME_UNITS  days
+  ATS6  FILEIN  gwf_ats02a.ats
+END options
+
+BEGIN dimensions
+  NPER  2
+END dimensions
+
+BEGIN perioddata
+  10.0  1  1.0
+  10.0  1  1.0
+END perioddata

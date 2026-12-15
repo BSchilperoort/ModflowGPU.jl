@@ -1,0 +1,12 @@
+BEGIN options
+  SAVE_FLOWS
+  SAVE_SPECIFIC_DISCHARGE
+  SAVE_SATURATION
+END options
+
+BEGIN griddata
+  icelltype
+    CONSTANT  1
+  k
+    CONSTANT  1.0
+END griddata

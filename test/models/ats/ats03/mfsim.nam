@@ -1,0 +1,21 @@
+# From MF6 autotest test_gwf_ats03.py (T6.16): the first time step fails and is retried
+# with shorter steps (DTFAILADJ); the CHD head is a time series that is re-evaluated for
+# each retried step. Unlike the autotest, the packages save their flows and OC saves the
+# budget (CBC parity).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  gwf_ats03a.tdis
+END timing
+
+BEGIN models
+  gwf6  gwf_ats03a.nam  gwf_ats03a
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  gwf_ats03a.ims  gwf_ats03a
+END solutiongroup  1

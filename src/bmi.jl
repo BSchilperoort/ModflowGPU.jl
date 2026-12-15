@@ -163,13 +163,22 @@ const _BMI_TIME_RTOL = 1.0e-10
 
 Time steps until the current time is `time`, which must be the end of a time step (time
 steps are not split) and not before the current time; `time` equal to the current time
-does nothing.
+does nothing. With adaptive time stepping (ATS6, T6.16) the ends of the steps are not known
+in advance: it time steps until the current time reaches `time` or passes it (the last
+step may end after `time`; check [`get_current_time`](@ref)).
 """
 function BMI.update_until(s::Simulation, time::Real)
     tol = _BMI_TIME_RTOL * max(1.0, abs(get_end_time(s)))
     now = get_current_time(s)
     abs(time - now) <= tol && return nothing
     time < now && throw(ArgumentError("BMI.update_until: time $time is before the current time $now"))
+    if !isnothing(s.clock)
+        time > get_end_time(s) + tol && throw(ArgumentError("BMI.update_until: time $time is after the end time $(get_end_time(s))"))
+        while get_current_time(s) < time - tol && _has_next_step(s)
+            BMI.update(s)
+        end
+        return nothing
+    end
     k = findfirst(st -> abs(st.totim - time) <= tol, s.steps)
     if isnothing(k)
         time > get_end_time(s) && throw(ArgumentError("BMI.update_until: time $time is after the end time $(get_end_time(s))"))

@@ -1,0 +1,19 @@
+# From MF6 autotest test_gwf_ats01.py (T6.16): ATS6 on a 2-cell convertible model; the
+# second ATS record names period 8 > NPER (MF6 warns and ignores it).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  gwf_ats01a.tdis
+END timing
+
+BEGIN models
+  gwf6  gwf_ats01a_gwf.nam  gwf_ats01a_gwf
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  gwf_ats01a_gwf.ims  gwf_ats01a_gwf
+END solutiongroup  1

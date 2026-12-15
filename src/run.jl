@@ -163,7 +163,8 @@ function run_simulation(
     )
     s = initialize(sim; backend, precision, outdir, closures, write_output, preconditioner, precond_options)
     try
-        while s.istep < length(s.steps)
+        # T6.16: with ATS6 until MF6's `endofsimulation` (`Mf6Run`).
+        while !_simulation_ended(s)
             update(s) || (r = _failed_result(s); throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations)))
         end
     finally

@@ -108,7 +108,11 @@ Fields that are useful to read (do not change them):
 - `spec`: the [`SimulationSpec`](@ref) it was built from;
 - `T`, `Ts`, `Tp`: the precision types (see [`resolve_precision`](@ref));
 - `steps`: the TDIS time steps, and `istep`, the index of the current one (0 before the
-  first [`prepare_time_step`](@ref));
+  first [`prepare_time_step`](@ref)). T6.16: with adaptive time stepping (ATS6) the steps
+  are not known in advance: `steps` holds the steps taken so far (the current one last; a
+  retried step has its final length);
+- `retried` (T6.16): with ATS6, the [`StepResult`](@ref)s of the tries of a time step that
+  did not converge and were retried with a shorter step (empty otherwise);
 - `results` and `budgets`: per completed time step its [`StepResult`](@ref) and
   [`ModelBudget`](@ref) (in a multi-model solution one per model and step, in the order of
   the solution's models; `ModelBudget.model` names the model; T6.15: with several
@@ -172,6 +176,12 @@ mutable struct Simulation{M <: GwfModel, P <: PicardSolver, A <: BudgetAccumulat
     isol::Int
     const stepres::Vector{Any}
     const stepbud::Vector{Any}
+    # T6.16: with ATS6 the TDIS state (`TdisClock`; `nothing` without ATS6: `steps` holds
+    # every time step), the retry of the current step (MF6's `iFailedStepRetry`: 0 for the
+    # first try) and the results of the tries that failed and were retried.
+    const clock::Union{Nothing, TdisClock}
+    retry::Int
+    const retried::Vector{StepResult}
 end
 
 """
@@ -196,7 +206,8 @@ mutable struct SolutionRun
 end
 
 Base.show(io::IO, s::Simulation) = print(
-    io, "Simulation(\"", join(s.models, "\", \""), "\", T = ", s.T, ", step ", s.istep, " of ", length(s.steps), ", ", s.stage, ")",
+    io, "Simulation(\"", join(s.models, "\", \""), "\", T = ", s.T, ", step ", s.istep, isnothing(s.clock) ? " of $(length(s.steps))" : " (ATS)", ", ",
+    s.stage, ")",
 )
 
 """
@@ -285,7 +296,9 @@ function initialize(
     end
     write_output && _check_output_dir(outdir)
     T, Ts, Tp = resolve_precision(backend, precision)
-    steps = time_steps(sim.tdis)
+    # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
+    clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)
+    steps = isnothing(clock) ? time_steps(sim.tdis) : TimeStep[]
     runs = Any[]
     for sol in solspecs
         multi = length(sol.models) > 1 || !isempty(sol.exchanges)
@@ -344,7 +357,8 @@ function initialize(
         s = Simulation(
             sim, s1.model, s1.solver, first(accs), out, T, Ts, Tp, steps, 0, :initialized, s1.outer, StepResult[], ModelBudget[],
             Dict{String, _Mirror}(), BoundaryPackage[], nothing, views, String[_vname(v) for v in views], outs, accs, s1.exflows,
-            s1.exobs, obsonly, s1.csv, sols, viewsol, 0, Any[nothing for _ in sols], Any[nothing for _ in views],
+            s1.exobs, obsonly, s1.csv, sols, viewsol, 0, Any[nothing for _ in sols], Any[nothing for _ in views], clock, 0,
+            StepResult[],
         )
         for (k, (v, o)) in enumerate(zip(views, outs))
             _listing_header(o.listing, v, sols[viewsol[k]].solver, T, Ts, Tp, backend)
@@ -386,10 +400,13 @@ end
     prepare_time_step(sim::Simulation, dt = 0.0) -> sim
 
 Advance to the next TDIS time step and, at the first step of a stress period, apply the
-period data (libmf6's `prepare_time_step`). `dt` is ignored, as in libmf6 (no adaptive
-time stepping). Values set through the stepping API before this call are kept unless the
-period has new data for that package (as in MF6). Values written into host mirrors
-([`get_value_ptr`](@ref)) are sent to the device first.
+period data (libmf6's `prepare_time_step`). `dt` is ignored, as in libmf6: the step length
+is TDIS's. With adaptive time stepping (ATS6, T6.16) the length is set here, from the outer
+iterations of the previous step (`sln_dt`, `ats_set_delt`); [`get_time_step`](@ref) returns it
+afterwards. [`do_time_step`](@ref) may then shorten it (a retry after a failed solve). Values
+set through the stepping API before this call are kept unless the period has new data for
+that package (as in MF6). Values written into host mirrors ([`get_value_ptr`](@ref)) are
+sent to the device first.
 
 Allowed after [`initialize`](@ref) and after [`finalize_time_step`](@ref); throws an
 `ArgumentError` otherwise, or when the simulation has ended.
@@ -408,11 +425,26 @@ finalize_time_step(sim)
 """
 function prepare_time_step(s::Simulation, dt::Real = 0.0)
     _check_stage(s, :prepare_time_step, :initialized, :finalized_time_step)
-    s.istep < length(s.steps) || throw(ArgumentError("prepare_time_step: the simulation has ended (time $(get_end_time(s)))"))
+    _has_next_step(s) || throw(ArgumentError("prepare_time_step: the simulation has ended (time $(get_current_time(s)))"))
     _push_mirrors!(s)
-    s.istep += 1
-    step = s.steps[s.istep]
-    window = time_step_window(s.steps, s.istep)
+    if isnothing(s.clock)
+        s.istep += 1
+        step = s.steps[s.istep]
+        window = time_step_window(s.steps, s.istep)
+    else
+        # T6.16, Mf6PrepareTimestep: `tdis_set_counters`, `sln_dt` of every solution (from
+        # its outer iterations in the last try of the previous step), `tdis_set_timestep`.
+        c = s.clock
+        tdis_set_counters!(c)
+        for sol in s.sols
+            sln_dt!(c, sol.outer.kiter, Int(sol.ims.outer_maximum), _atsfrac(sol.ims))
+        end
+        step = tdis_set_timestep!(c)
+        push!(s.steps, step)
+        s.istep += 1
+        window = step_window(c)
+    end
+    s.retry = 0
     # T6.15: every solution's model.
     if step.kstp == 1
         for sol in s.sols
@@ -460,6 +492,9 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     _check_device_writes!(s)
     _push_mirrors!(s)
     sol = s.sols[isol]
+    # T6.16: the retry of a failed ATS step starts again from the heads at the start of the
+    # step (gwf.f90 `gwf_ad` with `iFailedStepRetry > 0`: `x ← xold`), on the device.
+    s.retry > 0 && copyto!(sol.model.h, sol.model.hold)
     @timed_section :start_timestep start_timestep!(sol.model, s.steps[s.istep].delt)
     sol.outer = OuterState(sol.solver; trace = isnothing(sol.csv) ? nothing : sol.csv.trace)
     s.outer = sol.outer
@@ -589,6 +624,16 @@ Solve the current time step: [`prepare_solve`](@ref), up to MXITER
 Returns whether the step converged. Call [`prepare_time_step`](@ref) before it and
 [`finalize_time_step`](@ref) after it.
 
+With adaptive time stepping (ATS6, T6.16), a step of an adaptive period that does not
+converge is retried with the step divided by DTFAILADJ, as long as it stays at least DTMIN
+(mf6core.f90 `Mf6DoTimestep`, `sim_step_retry`): the heads go back to those at the start of
+the step (on the device), the time series are evaluated for the shorter step, and the
+results, budgets and cumulative volumes of the failed try are dropped (the results are kept
+in `sim.retried`). [`get_time_step`](@ref) and [`get_current_time`](@ref) then return the
+length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update`](@ref))
+retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
+libmf6.
+
 # Example
 ```julia
 prepare_time_step(sim)
@@ -598,12 +643,54 @@ finalize_time_step(sim)
 ```
 """
 function do_time_step(s::Simulation)
-    ok = true
-    for g in eachindex(s.spec.solution_groups)
-        ok &= _solution_group!(s, g)
+    isnothing(s.clock) && return _do_groups!(s)[1]
+    # T6.16: Mf6DoTimestep's retry loop. The state the retry undoes: the results, budgets
+    # and cumulative volumes of the step (host).
+    nres, nbud = length(s.results), length(s.budgets)
+    cum = [(copy(a.cum_in), copy(a.cum_out)) for a in s.accs]
+    while true
+        ok, last = _do_groups!(s)
+        # `sim_step_retry`: `lastStepFailed` is that of the last solution group.
+        (last || !ats_reset_delt!(s.clock)) && return ok
+        append!(s.retried, @view s.results[(nres + 1):end])
+        resize!(s.results, nres)
+        resize!(s.budgets, nbud)
+        for (a, (ci, co)) in zip(s.accs, cum)
+            copyto!(a.cum_in, ci)
+            copyto!(a.cum_out, co)
+        end
+        fill!(s.stepres, nothing)
+        fill!(s.stepbud, nothing)
+        s.steps[s.istep] = current_step(s.clock)
+        s.retry += 1
+        # `idm_ts_advance` for the shorter step (`iFailedStepRetry > 0`).
+        window = step_window(s.clock)
+        for sol in s.sols
+            @timed_section :period_data advance_time_series!(sol.model, window)
+        end
     end
-    return ok
 end
+
+# Every solution group once (`sgp_ca` of each): whether all converged, and whether the last
+# group did (MF6's `lastStepFailed`).
+function _do_groups!(s::Simulation)
+    ok = last = true
+    for g in eachindex(s.spec.solution_groups)
+        last = _solution_group!(s, g)
+        ok &= last
+    end
+    return ok, last
+end
+
+# IMS ATS_OUTER_MAXIMUM_FRACTION, 1/3 when not given (NumericalSolution.f90 `atsfrac =
+# DONETHIRD`).
+_atsfrac(ims::ImsSpec) = isnan(ims.ats_outer_maximum_fraction) ? 1.0 / 3.0 : ims.ats_outer_maximum_fraction
+
+# Whether `prepare_time_step` may start another step (without ATS6: until the last TDIS step;
+# with ATS6 until the end of the last period, `TdisClock`), and whether `run_simulation`
+# stops (with ATS6 MF6's `endofsimulation`, which a retry does not clear).
+_has_next_step(s::Simulation) = isnothing(s.clock) ? s.istep < length(s.steps) : has_next_step(s.clock)
+_simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.steps) : s.clock.endofsimulation
 
 # One `sln_ca`: the outer iterations of solution `k` (prepare_solve, solve, finalize_solve).
 function _sln_ca!(s::Simulation, k::Integer)
@@ -875,7 +962,9 @@ get_start_time(::Simulation) = 0.0
     get_end_time(sim::Simulation) -> Float64
 
 The end time of the simulation: the sum of the stress-period lengths (TDIS PERLEN), in
-the model's time units.
+the model's time units. Without ATS6 it is the end of the last time step as TDIS computes
+it (equal to the sum up to rounding); with ATS6 (T6.16) the sum itself (MF6's
+`totalsimtime`).
 
 # Example
 ```julia
@@ -884,15 +973,23 @@ while get_current_time(sim) < get_end_time(sim)
 end
 ```
 """
-get_end_time(s::Simulation) = isempty(s.steps) ? 0.0 : last(s.steps).totim
+get_end_time(s::Simulation) = !isnothing(s.clock) ? s.clock.totalsimtime : isempty(s.steps) ? 0.0 : last(s.steps).totim
 
 """
     get_time_step(sim::Simulation) -> Float64
 
 The length of the current time step (TDIS `delt`, in the model's time units, as libmf6's
 `get_time_step`; before the first step, that of the first step).
+
+With adaptive time stepping (ATS6, T6.16) the length of a step is known only once
+[`prepare_time_step`](@ref) has set it (from the outer iterations of the previous step), and
+[`do_time_step`](@ref) shortens it when it retries a failed step: after `prepare_time_step`
+this is the length the step is tried with, after `do_time_step` the length it was solved
+with. Before the first step it is the first step's length as ATS6 starts it (DT0 within
+DTMIN and DTMAX).
 """
-get_time_step(s::Simulation) = isempty(s.steps) ? 0.0 : s.steps[max(s.istep, 1)].delt
+get_time_step(s::Simulation) = s.istep > 0 ? s.steps[s.istep].delt : !isnothing(s.clock) ? peek_step(s.clock).delt :
+    isempty(s.steps) ? 0.0 : s.steps[1].delt
 
 # ---------------------------------------------------------------------------------------
 # Addresses
@@ -926,7 +1023,7 @@ function _dis_names(spec::GwfSpec)
     return names
 end
 
-_tdis_step(s::Simulation) = s.steps[max(s.istep, 1)]
+_tdis_step(s::Simulation) = s.istep > 0 ? s.steps[s.istep] : isnothing(s.clock) ? s.steps[1] : peek_step(s.clock)
 
 _find_package(m::GwfModel, name) = findfirst(p -> uppercase(p.spec.name) == name, m.packages)
 
