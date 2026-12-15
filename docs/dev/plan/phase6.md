@@ -450,7 +450,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 
 ### Follow-up cards (added 2026-12-15)
 
-**T6.19 Per-model NPF options and NEWTON in a multi-model solution (M)**
+**T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6 (M)**
 - Depends: T6.15 (merged); queued after T6.16 (owner, 2026-12-15).
 - Why: T6.6/T6.15 merge the models of a solution into one model with one set of NPF
   options, so the models must agree on `NEWTON` and the models with convertible cells on
@@ -477,6 +477,12 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   models must be in same solution". Raise it as an `MF6InputError` with MF6's message
   (not `MF6UnsupportedError`, also with `strict = false`), with a test, and move it in
   packages.md and differences.md from "not supported" to an input error as in MF6.
+- Also (owner, 2026-12-15, "always match MF6"): GNC6 with a dry contributing cell. MF6
+  (`gnc_fc`/`gnc_cq`, `GhostNode.f90`) uses the dry cell's head (`HDRY`) in the matrix and
+  leaves the cell out of the flow; ModflowGPU leaves it out of both. Reproduce MF6's
+  behaviour (results then match mf6 6.8.2, however large), with a test model where a
+  contributing cell dries, and remove the paragraph in differences.md. No warning (MF6
+  writes none).
 - Test models: variants of the T6.15 models (`test/models/`): ifmod_newton with one model
   without `NEWTON`; rewet_exchange with different cell averaging, `THICKSTRT` and rewetting
   parameters per model; an exchange with `VARIABLECV DEWATERED` and `PERCHED` between models

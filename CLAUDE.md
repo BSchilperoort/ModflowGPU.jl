@@ -55,6 +55,10 @@ above works without extra setup. CI (`.github/workflows/`) runs only the CPU tes
 - **Read before you write:** read the MF6 Fortran source for the feature
   (`reference/modflow6`, fetched by `validation/fetch_reference.sh`, T0.2). Port behaviour,
   not structure, and cite the Fortran routine in a comment where a formula comes from.
+- **Always match MF6 (owner, 2026-12-15):** reproduce MF6 behaviour, also where its result
+  looks questionable; no deliberate deviations. Input MF6 rejects is an `MF6InputError`
+  with MF6's message. Only unavoidable differences (iteration counts, rounding, Float32)
+  go in `docs/src/compatibility/differences.md`.
 - **Style (as in mGV):** Runic formatting; docstrings on public functions; `@kernel`
   functions named `*_kernel!` with a launcher function next to them; `@Const` for read-only
   kernel arguments; `get_backend(array)` to launch; `Adapt.@adapt_structure` to move structs
