@@ -212,12 +212,14 @@ ModflowGPU writes a short model listing file with:
   not applied;
 - the cell conversions of a model with convertible cells (`CELL CONVERSIONS FOR ITER.=...`,
   the cells that became dry or wet), as MODFLOW 6 writes them, before the iteration count
-  of the step (those of the starting heads after the header).
+  of the step (those of the starting heads after the header; with ATS6 also those of a
+  failed try before its retry).
 
 It does not contain the echo of the input (`PRINT_INPUT`), the flow tables of
-`PRINT_FLOWS`, the solver convergence tables of IMS `PRINT_OPTION`, the ATS6 messages (the settings of each
-adaptive period, the retries), the memory and timing reports, or the warnings and notes that
+`PRINT_FLOWS`, the solver convergence tables of IMS `PRINT_OPTION`, the memory and timing reports, or the warnings and notes that
 MODFLOW 6 writes there. ModflowGPU reports warnings and notes in the Julia log instead.
+The ATS6 messages (the settings of each adaptive period, the step lengths, the retries)
+are in MODFLOW 6's simulation listing file (`mfsim.lst`), which ModflowGPU does not write.
 
 ### Observation files
 

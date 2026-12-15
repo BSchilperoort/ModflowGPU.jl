@@ -40,6 +40,14 @@ end
 _ats03_f32(f, t) = endswith(f, ".ims") ?
     replace(t, "OUTER_DVCLOSE  1.5e-6" => "OUTER_DVCLOSE  3.0e-5", "INNER_DVCLOSE  1.5e-6" => "INNER_DVCLOSE  3.0e-5", "OUTER_MAXIMUM  15" => "OUTER_MAXIMUM  13") : t
 
+# ats02 with retries (review of T6.16): OUTER_MAXIMUM 12, DT0 10 in period 1 and a period 2
+# of 0.5 days: period 2 fails twice (0.5, then 0.1 days) with cells that rewet in the failed
+# tries (IBOUND is not restored; their conversions are in the listing, as MF6 writes them),
+# and the first try reached the end of the simulation, so the run ends after the retry.
+_ats02_retry(f, t) = endswith(f, ".ims") ? replace(t, "OUTER_MAXIMUM  50" => "OUTER_MAXIMUM  12") :
+    endswith(f, ".ats") ? replace(t, r"^  1  1.0  1.0e-5  2.0"m => "  1  10.0  1.0e-5  10.0") :
+    endswith(f, ".tdis") ? replace(t, r"10.0  1  1.0\nEND"i => "0.5  1  1.0\nEND") : t
+
 _ats_error(f) = try
     f()
     nothing
@@ -169,6 +177,7 @@ end
     cases = [
         ("ats01", "ats01", (f, t) -> t, TEST_PRESETS),
         ("ats02", "ats02", (f, t) -> t, TEST_PRESETS),
+        ("ats02_retry", "ats02", _ats02_retry, TEST_PRESETS),
         ("ats03", "ats03", (f, t) -> t, (:double,)),
         ("ats03_f32", "ats03", _ats03_f32, TEST_PRESETS),
         ("ats04", "ats04", (f, t) -> t, TEST_PRESETS),

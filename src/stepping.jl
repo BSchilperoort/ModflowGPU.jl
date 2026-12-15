@@ -662,6 +662,12 @@ function do_time_step(s::Simulation)
         ok, last = _do_groups!(s)
         # `sim_step_retry`: `lastStepFailed` is that of the last solution group.
         (last || !ats_reset_delt!(s.clock)) && return ok
+        # MF6 writes the cell conversions of the failed try to the model listing during its
+        # outer iterations (`sgwf_npf_wdmsg`); `start_timestep!` of the retry clears them.
+        step = s.steps[s.istep]
+        for (k, (v, o)) in enumerate(zip(s.views, s.outputs))
+            isnothing(s.stepres[s.viewsol[k]]) || write_conversions(o.listing, v, step.kstp, step.kper)
+        end
         append!(s.retried, @view s.results[(nres + 1):end])
         resize!(s.results, nres)
         resize!(s.budgets, nbud)
