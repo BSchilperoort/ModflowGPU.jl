@@ -298,13 +298,6 @@ function initialize(
     T, Ts, Tp = resolve_precision(backend, precision)
     # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
     clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)
-    # gwf.f90 `steady_period_check`: MF6's warning for an adaptive steady-state period.
-    if !isnothing(clock)
-        for x in sim.models, kper in 1:nper(sim.tdis)
-            (is_adaptive(clock, kper) && !is_transient(x.sto, kper)) &&
-                @warn "GWF Model ($(uppercase(x.name))) is steady state for period $kper and adaptive time stepping is active.  Adaptive time stepping may not work properly for steady-state conditions."
-        end
-    end
     steps = isnothing(clock) ? time_steps(sim.tdis) : TimeStep[]
     runs = Any[]
     for sol in solspecs
@@ -456,6 +449,14 @@ function prepare_time_step(s::Simulation, dt::Real = 0.0)
     if step.kstp == 1
         for sol in s.sols
             @timed_section :period_data apply_period!(sol.model, step.kper; window)
+        end
+        # gwf.f90 `steady_period_check` (end of `gwf_rp`, each period reached): MF6's
+        # warning for a steady-state period with ATS.
+        if !isnothing(s.clock) && is_adaptive(s.clock, step.kper)
+            for x in s.spec.models
+                is_transient(x.sto, step.kper) ||
+                    @warn "GWF Model ($(uppercase(x.name))) is steady state for period $(step.kper) and adaptive time stepping is active.  Adaptive time stepping may not work properly for steady-state conditions."
+            end
         end
     end
     # Observations (T6.7, `bnd_rp_obs`): the records of the package observations.
@@ -658,10 +659,16 @@ function do_time_step(s::Simulation)
     # and cumulative volumes of the step (host).
     nres, nbud = length(s.results), length(s.budgets)
     cum = [(copy(a.cum_in), copy(a.cum_out)) for a in s.accs]
+    ib0 = [isnothing(sol.model.wd) ? nothing : copy(sol.model.ibound_host) for sol in s.sols]
     while true
         ok, last = _do_groups!(s)
         # `sim_step_retry`: `lastStepFailed` is that of the last solution group.
         (last || !ats_reset_delt!(s.clock)) && return ok
+        # The cells that went dry in the failed try and cannot rewet keep the head of the
+        # start of the step (`keephead`; gwf.f90 `gwf_ad` restores `x`, IBOUND stays 0).
+        for (sol, ib) in zip(s.sols, ib0)
+            isnothing(ib) || _keep_dried_heads!(sol.model, ib)
+        end
         # MF6 writes the cell conversions of the failed try to the model listing during its
         # outer iterations (`sgwf_npf_wdmsg`); `start_timestep!` of the retry clears them.
         step = s.steps[s.istep]
@@ -686,6 +693,19 @@ function do_time_step(s::Simulation)
         end
     end
     return
+end
+
+# T6.16: cells with IBOUND 0 now and not at the start of the step (`ib0`) that cannot rewet
+# (no REWET, or WETDRY 0: `npf_ad` sets HDRY only for the others).
+function _keep_dried_heads!(m::GwfModel, ib0::Vector{Int32})
+    wet = m.setup.properties.wetdry
+    rewet = m.wd.rewet
+    for n in eachindex(ib0)
+        (m.ibound_host[n] == 0 && ib0[n] != 0) || continue
+        (rewet && wet[n] != 0) && continue
+        m.keephead[n] = true
+    end
+    return m
 end
 
 # Every solution group once (`sgp_ca` of each): whether all converged, and whether the last

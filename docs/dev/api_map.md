@@ -785,8 +785,11 @@ it. Underscore-prefixed helpers are omitted.
   `prepare_solve` with `retry > 0`: `h ← hold` on the device (`gwf_ad`), CSV headers again
   for step 1 of period 1; `_atsfrac`, `_has_next_step`, `_simulation_ended`;
   `get_time_step`/`get_end_time` with ATS (`peek_step`, `totalsimtime`); the steady-state
-  ATS warning (gwf.f90 `steady_period_check`) in `initialize`. `BMI.update_until` with
-  ATS (bmi.jl). Tests: ats.
+  ATS warning (gwf.f90 `steady_period_check`). `BMI.update_until` with
+  ATS (bmi.jl). `_keep_dried_heads!` (at a retry: `GwfModel.keephead`, the cells dried in
+  the failed try that cannot rewet keep their head; `absolute_heads` and the observations
+  skip HDRY for them). The steady-state warning in `prepare_time_step` at the first step
+  of a period (`gwf_rp`). Tests: ats.
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`
   reads the TOML configuration file, or takes a directory / mfsim.nam with defaults),

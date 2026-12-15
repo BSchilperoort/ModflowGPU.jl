@@ -327,8 +327,8 @@ function obs_values(o::ObservationOutput, m::GwfModel)
         if ob.type in ("HEAD", "DRAWDOWN")
             n = ob.node
             x = r[n] + Float64(o.host[s])
-            # Dry cells hold HDRY in MF6's x (T6.1, `absolute_heads`).
-            isnothing(m.wd) || m.ibound_host[n] != 0 || (x = HDRY)
+            # Dry cells hold HDRY in MF6's x (T6.1, `absolute_heads`; T6.16: not `keephead`).
+            isnothing(m.wd) || m.ibound_host[n] != 0 || m.keephead[n] || (x = HDRY)
             v[i] = ob.type == "HEAD" ? x : o.strt[n] - x
         elseif ob.type == "FLOW-JA-FACE"
             v[i] = Float64(o.host[s])

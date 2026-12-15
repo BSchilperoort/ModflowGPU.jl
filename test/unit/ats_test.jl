@@ -48,6 +48,21 @@ _ats02_retry(f, t) = endswith(f, ".ims") ? replace(t, "OUTER_MAXIMUM  50" => "OU
     endswith(f, ".ats") ? replace(t, r"^  1  1.0  1.0e-5  2.0"m => "  1  10.0  1.0e-5  10.0") :
     endswith(f, ".tdis") ? replace(t, r"10.0  1  1.0\nEND"i => "0.5  1  1.0\nEND") : t
 
+# ats02 without REWET (cells that dry cannot rewet), review of T6.16: cells that go dry in a
+# failed try keep the head of the start of the step in MF6 for the rest of the run (the
+# retry restores `x`, IBOUND stays 0; `keephead`). With OUTER_MAXIMUM 25, DT0 2, DTMAX 4
+# and DTFAILADJ 2 the first period retries once (cells 1 and 2 dried in the failed try keep
+# 90 m) and cell 3 dries later in a converged step (HDRY). `:double` only: in `:single` the
+# Float32 outer iterations take another step sequence (differences.md).
+_ats02_norewet(f, t) = endswith(f, ".npf") ? replace(t, r"  REWET.*\n" => "", r"  wetdry\n    CONSTANT  -0.001\n" => "") : t
+_ats02_dry(f, t) = endswith(f, ".ims") ? replace(t, "OUTER_MAXIMUM  50" => "OUTER_MAXIMUM  25") :
+    endswith(f, ".ats") ? replace(t, "  1  1.0  1.0e-5  2.0  2.0  5.0" => "  1  2.0  1.0e-5  4.0  2.0  2.0", "  2  1.0  1.0e-5  2.0  2.0  5.0" => "  2  1.0  1.0e-5  2.0  2.0  2.0") :
+    _ats02_norewet(f, t)
+# The reviewer's case: OUTER_MAXIMUM 11, DT0 10 and DTMAX 10: MF6 retries 8 times, then the
+# step fails and the run stops; cells 1 to 3 (dried in the failed tries) have 90 m.
+_ats02_fail(f, t) = endswith(f, ".ims") ? replace(t, "OUTER_MAXIMUM  50" => "OUTER_MAXIMUM  11") :
+    endswith(f, ".ats") ? replace(t, "  1  1.0  1.0e-5  2.0" => "  1  10.0  1.0e-5  10.0") : _ats02_norewet(f, t)
+
 _ats_error(f) = try
     f()
     nothing
@@ -178,6 +193,7 @@ end
         ("ats01", "ats01", (f, t) -> t, TEST_PRESETS),
         ("ats02", "ats02", (f, t) -> t, TEST_PRESETS),
         ("ats02_retry", "ats02", _ats02_retry, TEST_PRESETS),
+        ("ats02_dry", "ats02", _ats02_dry, (:double,)),
         ("ats03", "ats03", (f, t) -> t, (:double,)),
         ("ats03_f32", "ats03", _ats03_f32, TEST_PRESETS),
         ("ats04", "ats04", (f, t) -> t, TEST_PRESETS),
@@ -202,9 +218,42 @@ end
                     @test all(r -> !r.outer.converged, r.retried)
                     @test [x.step.delt / ats_div[x.step.kper] for x in r.retried] ≈ retries rtol = 1.0e-6
                     @info "ATS6 $name, :$(p.preset): $(length(r.steps)) steps, $(length(r.retried)) retries (MF6 $(length(retries)): $retries)"
+                    name == "ats02_dry" && @test findall(r.model.keephead) == [1, 2] && r.heads[1:3] == [90.0, 90.0, ModflowGPU.HDRY]
                 end
                 @testset "$name" begin
                     _run_parity(name, dir; presets, onrun)
+                end
+            end
+        end
+    end
+end
+
+# A run that fails after its retries (MF6: "Premature termination"), with cells dried in the
+# failed tries: the head file and the observations of the steps written agree with MF6's.
+@testset "ATS6: cells dried in failed tries, run ending in a failed step" begin
+    if !isfile(ATS_MF6)
+        @info "Skipping the ATS6 failed-run case: mf6 not found at $ATS_MF6"
+    else
+        mktempdir() do tmp
+            d = _ats_variant(joinpath(ATS_MODELS, "ats02"), joinpath(tmp, "ats02_fail"); edit = _ats02_fail)
+            out = read(Cmd(`$ATS_MF6`; dir = d, ignorestatus = true), String)
+            @test occursin("Premature termination", out)
+            @test count("will be retried", read(joinpath(d, "mfsim.lst"), String)) == 8
+            for_each_precision(; presets = (:double,)) do p
+                mktempdir() do ours
+                    err = _ats_error(() -> run_simulation(d; backend = TEST_BACKEND, precision = p.preset, outdir = ours))
+                    @test err isa ModflowGPU.ConvergenceError && (err.kper, err.kstp) == (1, 1)
+                    a = ModflowGPU.open_head_file(joinpath(ours, "gwf_ats02a.hds"))
+                    b = ModflowGPU.open_head_file(joinpath(d, "gwf_ats02a.hds"))
+                    @test length(a.steps) == length(b.steps) == 1
+                    @test a.steps[1].totim == b.steps[1].totim
+                    ha, hb = vec(ModflowGPU.read_head(a, 1)), vec(ModflowGPU.read_head(b, 1))
+                    @test ha[1:3] == hb[1:3] == [90.0, 90.0, 90.0]
+                    @test maximum(abs.(ha .- hb)) < 1.0e-6
+                    oa = ModflowGPU.read_observations(joinpath(ours, "gwf_ats02a.obs.csv"))
+                    ob = ModflowGPU.read_observations(joinpath(d, "gwf_ats02a.obs.csv"))
+                    @test oa.times == ob.times && maximum(abs.(oa.values .- ob.values)) < 1.0e-6
+                    @info "ATS6 ats02_fail, :$(p.preset): 8 retries, then the failed step; max |Δh| $(maximum(abs.(ha .- hb))) m"
                 end
             end
         end
@@ -282,6 +331,29 @@ end
                 end
             end
         end
+    end
+end
+
+# gwf.f90 `steady_period_check`: the warning for a steady-state period with ATS, issued
+# when the period is reached (`gwf_rp`), as MF6 (one in its mfsim.lst for this case).
+@testset "ATS6: steady-state warning per period reached" begin
+    mktempdir() do tmp
+        steady3(f, t) = endswith(f, ".sto") ? t * "\nBEGIN period  3\n  STEADY-STATE\nEND period  3\n" : t
+        dir = _ats_variant(joinpath(ATS_MODELS, "ats04"), joinpath(tmp, "ats04"); edit = steady3)
+        msg = "GWF Model (ATS04) is steady state for period 3 and adaptive time stepping is active.  Adaptive time stepping may not work properly for steady-state conditions."
+        if isfile(ATS_MF6)
+            read(Cmd(`$ATS_MF6`; dir, ignorestatus = true), String)
+            @test count(msg, replace(read(joinpath(dir, "mfsim.lst"), String), r"\s*\n\s*" => " ")) == 1
+        end
+        steady(f) = (r = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn); (count(l -> l.message == msg, r[1]), r[2]))
+        n, sim = steady(() -> initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false))
+        @test n == 0
+        while !(sim.clock.endofperiod && sim.clock.kper == 2)
+            @test steady(() -> ModflowGPU.update(sim))[1] == 0
+        end
+        @test steady(() -> ModflowGPU.update(sim))[1] == 1   # the first step of period 3
+        @test steady(() -> ModflowGPU.update(sim))[1] == 0
+        finalize_simulation(sim)
     end
 end
 

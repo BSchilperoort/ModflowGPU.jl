@@ -138,7 +138,9 @@ periods named in the ATS file, as in MODFLOW 6 (`ats.f90`):
   period 1, as in MODFLOW 6). As in MODFLOW 6 (version 6.8.2), a retried
   step whose first try reached the end of the simulation still ends the run (the run then
   ends before the last period's end time), and the IBOUND of cells that went dry in the
-  failed try is not restored.
+  failed try is not restored: such a cell that cannot rewet (no `REWET`, or `WETDRY` 0)
+  stays inactive with the head it had at the start of the step, and that head, not `HDRY`,
+  is in the head file and the observations for the rest of the run.
 - Output control applies `FIRST`, `LAST`, `FREQUENCY` and `STEPS` to the steps ATS takes
   (their numbers in the period), and the head, budget and observation files have one
   record per step taken, as in MODFLOW 6.
@@ -146,7 +148,7 @@ periods named in the ATS file, as in MODFLOW 6 (`ats.f90`):
   [stepping API](@ref "Time steps with ATS6") and [BMI](@ref "Control and time") for what
   `get_time_step` returns.
 - As in MODFLOW 6, records of periods after `NPER` are ignored with a warning, and a
-  steady-state period with ATS gives a warning.
+  steady-state period with ATS gives a warning when the period starts.
 
 ## Observations (OBS6)
 
