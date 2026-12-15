@@ -1,0 +1,20 @@
+# From MF6 autotest test_gwf_ats02.py (T6.16): ATS6 on a 5-layer column whose cells dry
+# and rewet (REWET, VARIABLECV DEWATERED) as the GHB in the bottom cell drops and rises.
+# Unlike the autotest, the packages save their flows and OC saves the budget (CBC parity).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  gwf_ats02a.tdis
+END timing
+
+BEGIN models
+  gwf6  gwf_ats02a.nam  gwf_ats02a
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  gwf_ats02a.ims  gwf_ats02a
+END solutiongroup  1

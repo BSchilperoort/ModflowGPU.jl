@@ -1,0 +1,8 @@
+BEGIN options
+  DIGITS  20
+END options
+
+BEGIN continuous  FILEOUT  gwf_ats03a.obs.csv
+  obs1  head  1  1  1
+  obs2  head  1  1  10
+END continuous  FILEOUT  gwf_ats03a.obs.csv

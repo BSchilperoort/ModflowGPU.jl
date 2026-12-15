@@ -249,20 +249,20 @@ using ModflowGPU: MF6InputError, InputFile, InputBlock, parse_blocks, read_input
             wel = "BEGIN dimensions\nEND dimensions\n"
             # What MF6 rejects: an error naming file and line.
             cases = [
-                ("unknown", "gwf-wel", "BEGIN options\nEND options\n\nBEGIN griddata\nEND griddata\n", 4, "required block DIMENSIONS not found; found block GRIDDATA"),
+                ("unknown", "gwf-wel", "BEGIN options\nEND options\n\nBEGIN griddata\nEND griddata\n", 4, "Error: Required block \"DIMENSIONS\" not found. Found block \"GRIDDATA\" instead."),
                 ("order", "gwf-wel", "BEGIN dimensions\nEND dimensions\nBEGIN options\nEND options\n", 3, "looking for BEGIN PERIOD; found block OPTIONS"),
                 ("noper", "gwf-wel", wel * "BEGIN period\nEND period\n", 3, "missing stress period number"),
                 ("badper", "gwf-wel", wel * "BEGIN period one\nEND period\n", 3, "stress period number"),
                 ("zeroper", "gwf-wel", wel * "BEGIN period 0\nEND period\n", 3, "not increasing"),
                 ("decper", "gwf-wel", wel * "BEGIN period 3\nEND period\nBEGIN period 2\nEND period\n", 5, "not increasing"),
                 ("strayend", "gwf-wel", "BEGIN options\nEND options\nEND dimensions\nBEGIN dimensions\nEND dimensions\n", 3, "found END DIMENSIONS"),
-                ("required", "gwf-dis", dis, 0, "required block GRIDDATA not found; found end of file"),
-                ("nosg", "sim-nam", sim, 0, "required block SOLUTIONGROUP"),
+                ("required", "gwf-dis", dis, 0, "Required block \"GRIDDATA\" not found.  Found end of file instead."),
+                ("nosg", "sim-nam", sim, 0, "Required block \"SOLUTIONGROUP\""),
                 ("sgnum", "sim-nam", sim * "BEGIN solutiongroup\nEND solutiongroup\n", 10, "group_num"),
                 ("tastime", "utl-tas", "BEGIN attributes\nEND attributes\nBEGIN time x\nEND time\n", 3, "double precision"),
                 ("obsblock", "utl-obs", "BEGIN options\nEND options\nBEGIN single\nEND single\n", 3, "looking for BEGIN CONTINUOUS"),
                 ("obsfileout", "utl-obs", "BEGIN continuous out.csv\nEND continuous\n", 1, "FILEOUT"),
-                ("tsorder", "utl-ts", "BEGIN timeseries\nEND timeseries\n", 1, "required block ATTRIBUTES"),
+                ("tsorder", "utl-ts", "BEGIN timeseries\nEND timeseries\n", 1, "Required block \"ATTRIBUTES\""),
             ]
             for (name, dfn, text, line, msg) in cases
                 path = write_input(dir, name, text)

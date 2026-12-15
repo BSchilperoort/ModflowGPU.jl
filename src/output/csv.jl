@@ -97,27 +97,8 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSol
         outer = isempty(ims.csv_outer_output) ? nothing : open_csv(ims.csv_outer_output)
         inner = isempty(ims.csv_inner_output) ? nothing : open_csv(ims.csv_inner_output)
         bcgs = ims.linear_acceleration !== :cg
-        isnothing(outer) || _csv_row(
-            outer, "total_inner_iterations", "totim", "kper", "kstp", "nouter", "inner_iterations", "solution_outer_dvmax",
-            "solution_outer_dvmax_model", "solution_outer_dvmax_package", "solution_outer_dvmax_node",
-        )
-        trace = nothing
-        if !isnothing(inner)
-            cols = Any[
-                "total_inner_iterations", "totim", "kper", "kstp", "nouter", "ninner", "solution_inner_dvmax",
-                "solution_inner_dvmax_model", "solution_inner_dvmax_node", "solution_inner_rmax", "solution_inner_rmax_model",
-                "solution_inner_rmax_node", "solution_inner_alpha",
-            ]
-            bcgs && push!(cols, "solution_inner_omega")
-            if length(views) > 1
-                for n in names
-                    u = uppercase(n)
-                    append!(cols, (u * "_inner_dvmax", u * "_inner_dvmax_node", u * "_inner_rmax", u * "_inner_rmax_node"))
-                end
-            end
-            _csv_row(inner, cols...)
-            trace = InnerTrace(m.backend, ranges, eltype(ps.krylov.sa))
-        end
+        _csv_headers(outer, inner, bcgs, names)
+        trace = isnothing(inner) ? nothing : InnerTrace(m.backend, ranges, eltype(ps.krylov.sa))
         budget = Union{Nothing, IOStream}[]
         afr = Tuple{Int, Int, IOStream}[]
         for (k, v) in enumerate(views)
@@ -138,6 +119,38 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSol
         rethrow()
     end
 end
+
+# NumericalSolution.f90 `writeCSVHeader`: the outer and inner CSV headers.
+function _csv_headers(outer, inner, bcgs::Bool, names::Vector{String})
+    isnothing(outer) || _csv_row(
+        outer, "total_inner_iterations", "totim", "kper", "kstp", "nouter", "inner_iterations", "solution_outer_dvmax",
+        "solution_outer_dvmax_model", "solution_outer_dvmax_package", "solution_outer_dvmax_node",
+    )
+    if !isnothing(inner)
+        cols = Any[
+            "total_inner_iterations", "totim", "kper", "kstp", "nouter", "ninner", "solution_inner_dvmax",
+            "solution_inner_dvmax_model", "solution_inner_dvmax_node", "solution_inner_rmax", "solution_inner_rmax_model",
+            "solution_inner_rmax_node", "solution_inner_alpha",
+        ]
+        bcgs && push!(cols, "solution_inner_omega")
+        if length(names) > 1
+            for n in names
+                u = uppercase(n)
+                append!(cols, (u * "_inner_dvmax", u * "_inner_dvmax_node", u * "_inner_rmax", u * "_inner_rmax_node"))
+            end
+        end
+        _csv_row(inner, cols...)
+    end
+    return nothing
+end
+
+"""
+    csv_retry_headers!(c::CsvOutput)
+
+The outer and inner CSV headers again, as MF6 writes them in `sln_ad` at every try of
+step 1 of period 1 (T6.16: a retried ATS step).
+"""
+csv_retry_headers!(c::CsvOutput) = _csv_headers(c.outer, c.inner, c.bcgs, c.names)
 
 function Base.close(c::CsvOutput)
     for io in (c.outer, c.inner, c.budget...)

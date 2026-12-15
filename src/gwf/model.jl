@@ -47,6 +47,11 @@ A GWF model ready to run on a device in precision `T` (state and assembly):
   (`(kiter, wet, dry)` with reduced nodes in MF6's order, one entry per call that converted
   a cell; the initial call of the constructor has `kiter` 0), for the listing
   (`write_conversions`).
+- T6.16: `keephead` (host, one per node with convertible cells, else empty): cells that went
+  dry in a failed ATS try and cannot rewet. The retry restores their head (`x ← xold`,
+  gwf.f90 `gwf_ad`) and IBOUND stays 0, so MF6's `x` keeps the start-of-step head for the
+  rest of the run (`npf_ad` sets HDRY only for wettable cells); the output writes that
+  head, not HDRY (`absolute_heads`, observations).
 
 With convertible cells IBOUND changes during the outer iterations (`wetdry!`: dry cells get
 0); `ibound_host` follows it.
@@ -95,6 +100,8 @@ mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <
     # (`(kiter, i, side)`: exchange connection `i` of the solution, in the order of the
     # exchanges, `side` 1 its model-1 cell, 2 its model-2 cell), for the listing.
     const exgrewet::Vector{NTuple{3, Int}}
+    # T6.16: see the docstring.
+    const keephead::Vector{Bool}
 end
 
 function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; variable::Union{Nothing, Bool} = nothing) where {T <: AbstractFloat}
@@ -139,7 +146,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, nothing, nothing, Tuple{Int, Vector{Int32}, Vector{Int32}}[], hfb, tvk,
-        xvar, NTuple{3, Int}[],
+        xvar, NTuple{3, Int}[], zeros(Bool, isnothing(wd) ? 0 : conn.nodes),
     )
     # `preprocess_input`: `wd(0, hnew)` with the starting heads (IBOUND without the
     # constant heads, which `chd_rp` sets later).
@@ -191,7 +198,7 @@ function Adapt.adapt_structure(to, m::GwfModel)
         copy(m.ibound_host), h, adapt(to, m.hold), adapt(to, m.res), adapt(to, m.δ), adapt(to, m.flowja), m.kper,
         nothing, 0, adapt(to, m.wd), m.newton, adapt(to, m.nurbot), adapt(to, m.vol), m.delt, adapt(to, m.xt3d), scsr,
         m.solution, adapt(to, m.exgentry), copy(m.conversions), isnothing(m.hfb) ? nothing : copy(m.hfb),
-        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet),
+        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet), copy(m.keephead),
     )
 end
 
@@ -252,6 +259,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, sol, _device_copy(backend, sol.exgentry),
         Tuple{Int, Vector{Int32}, Vector{Int32}}[], nothing, nothing, nothing, NTuple{3, Int}[],
+        zeros(Bool, isnothing(wd) ? 0 : conn.nodes),
     )
     # `preprocess_input` of every model: `wd(0, hnew)` with the starting heads.
     isnothing(wd) || wetdry!(m, 0)
@@ -426,9 +434,10 @@ absolute heads exist only on the host).
 function absolute_heads(m::GwfModel)
     h = m.setup.r .+ Float64.(Array(m.h))
     if !isnothing(m.wd)
-        # Dry cells (T6.1): HDRY, as MF6 stores in `x` (`sgwf_npf_wetdry`).
+        # Dry cells (T6.1): HDRY, as MF6 stores in `x` (`sgwf_npf_wetdry`); T6.16: not the
+        # cells of `keephead`.
         for n in eachindex(h)
-            m.ibound_host[n] == 0 && (h[n] = HDRY)
+            (m.ibound_host[n] == 0 && !m.keephead[n]) && (h[n] = HDRY)
         end
     end
     return h
@@ -528,14 +537,14 @@ model_views(m::GwfModel) = isnothing(m.solution) ? Any[m] : Any[ModelView(m, k, 
     absolute_heads(v::ModelView) -> Vector{Float64}
 
 The heads of one model of a multi-model solution (its reduced nodes), `r + h'` on the host
-in Float64; T6.15: HDRY for dry cells.
+in Float64; T6.15: HDRY for dry cells (T6.16: not those of `keephead`).
 """
 function absolute_heads(v::ModelView)
     rg = _vrange(v)
     h = v.part.setup.r .+ Float64.(Array(view(v.model.h, rg)))
     if !isnothing(v.model.wd)
         for (i, n) in enumerate(rg)
-            v.model.ibound_host[n] == 0 && (h[i] = HDRY)
+            (v.model.ibound_host[n] == 0 && !v.model.keephead[n]) && (h[i] = HDRY)
         end
     end
     return h

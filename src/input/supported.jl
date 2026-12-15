@@ -83,7 +83,7 @@ DFN name (`"gwf-npf"`) and block. Anything else in that block is
 """
 const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
     ("sim-nam", "OPTIONS") => ["CONTINUE", "NOCHECK", "MEMORY_PRINT_OPTION", "PROFILE_OPTION", "MAXERRORS", "PRINT_INPUT"],
-    ("sim-tdis", "OPTIONS") => ["TIME_UNITS", "START_DATE_TIME"],
+    ("sim-tdis", "OPTIONS") => ["TIME_UNITS", "START_DATE_TIME", "ATS6"],  # T6.16: ATS6
     ("gwf-nam", "OPTIONS") => ["LIST", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "NEWTON"],  # T6.2: NEWTON [UNDER_RELAXATION]
     ("gwf-dis", "OPTIONS") => ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS"],
     # T6.4: vertex and unstructured grids.
@@ -126,7 +126,7 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
         "AUXILIARY", "AUX", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "CELL_AVERAGING", "VARIABLECV", "NEWTON",
         "XT3D", "OBS6", "DEV_INTERFACEMODEL_ON", "GNC6",  # T6.13: GNC6
     ],
-    ("sln-ims", "OPTIONS") => ["PRINT_OPTION", "COMPLEXITY", "NO_PTC", "CSV_OUTER_OUTPUT", "CSV_INNER_OUTPUT"],  # T6.2: NO_PTC; T6.17: CSV
+    ("sln-ims", "OPTIONS") => ["PRINT_OPTION", "COMPLEXITY", "NO_PTC", "CSV_OUTER_OUTPUT", "CSV_INNER_OUTPUT", "ATS_OUTER_MAXIMUM_FRACTION"],  # T6.2: NO_PTC; T6.17: CSV; T6.16: ATS
     ("sln-ims", "NONLINEAR") => [
         "OUTER_DVCLOSE", "OUTER_MAXIMUM", "UNDER_RELAXATION", "UNDER_RELAXATION_GAMMA",
         "UNDER_RELAXATION_THETA", "UNDER_RELAXATION_KAPPA", "UNDER_RELAXATION_MOMENTUM", "LINEAR_SOLVER",
@@ -171,8 +171,8 @@ T6.4), `:convertible` (NPF ICELLTYPE /= 0 in an active cell) and `:convertible_s
 - `:timeseries`: list values given as TS6 time-series names, or TIMEARRAYSERIES arrays
   (supported since T6.3);
 
-ATS6 and HPC6 files are options (`ATS6 FILEIN ...`) and are rejected through
-`SUPPORTED_OPTIONS`; TVK6 and TVS6 are supported since T6.12.
+HPC6 files are options and are rejected through `SUPPORTED_OPTIONS`; TVK6 and TVS6 are
+supported since T6.12, ATS6 (`ATS6 FILEIN ...` in TDIS) since T6.16.
 """
 const SUPPORTED_FEATURES = Set{Symbol}([:timeseries, :disv, :disu, :convertible, :convertible_storage, :newton, :multi_model, :exchange, :multi_solution])
 

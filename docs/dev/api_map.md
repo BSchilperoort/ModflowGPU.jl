@@ -136,6 +136,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.6: `ExchangeSpec.obs` (the exchange's OBS6 file read, or `nothing`).
   T6.11: `GwfSpec.hfb` (`HfbSpec` or `nothing`).
   T6.13: `GwfSpec.gnc`, `ExchangeSpec.gnc` (`GncSpec` or `nothing`).
+  T6.16: `AtsSpec` (ATS6 PERIODDATA columns `iperats`, `dt0`, `dtmin`, `dtmax`, `dtadj`,
+  `dtfailadj`; `file`), `TdisSpec.ats` (`AtsSpec` or `nothing`), `ats_periods(ats, nper)`
+  (`kperats`: the record of each period, 0 for none). Tests: ats.
 - **input/simulation.jl**: simulation loader, mfsim.nam → `SimulationSpec` (TDIS, IMS,
   GWF name files, DIS/DISV/DISU, IC, NPF, STO, OC, boundaries, exchanges).
   `load_simulation`, `LENMODELNAME`, `LENPACKAGENAME`. Tests: simulation_loader (examples
@@ -143,6 +146,8 @@ it. Underscore-prefixed helpers are omitted.
   T6.6: GWF6-GWF6 options checked with `strict`, the exchange OBS6 file read and its
   exchange numbers / boundary names checked (`gwf_gwf_rp_obs`).
   T6.11: `_load_hfb` (HFB6: MAXHFB, PERIOD blocks; one per model, `_GWF_BASE_FTYPES`).
+  T6.16: `_load_ats` (ats.f90 `ats_read_options`/`_dimensions`/`_timing`/`ats_check_timing`
+  with MF6's messages, `_fortran_g15_7`), IMS ATS_OUTER_MAXIMUM_FRACTION. Tests: ats.
   T6.18: READARRAYGRID stress packages read (`read_arraygrid_periods`); records at
   inactive cells dropped (`nodeu_to_nlist`). Tests: arraygrid.
   T6.12: `_load_tv` (TVK6 from NPF, TVS6 from STO: keystring PERIOD records `cellid
@@ -195,6 +200,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.12: TVK6 and TVS6 files with their TS6 files (`_write_tv`, `_write_tv_files`;
   FILEIN options of NPF and STO). Tests: tv (round trip).
   T6.13: GNC6 files of a model and an exchange (`_write_gnc`). Tests: gnc (round trip).
+  T6.16: the ATS6 file (`_write_ats`, `ATS6 FILEIN` in TDIS). Tests: ats (round trip).
   T6.10: TS6 and TAS6 files (`_write_ts`, `_write_tas`, `_series_of_file`: the series of a
   FILEIN name, matched by the path it was read from), their FILEIN options, and linked
   values written as the series name (list) or `TIMEARRAYSERIES <name>` (arrays).
@@ -529,6 +535,13 @@ it. Underscore-prefixed helpers are omitted.
   `TimeStep` (kper, kstp, delt, pertim, totim, endofperiod), `time_steps(tdis)`,
   `time_step_window(steps, i)` (T6.3: `(totimc, totimc + delt)` for the time series). Tests:
   picard, timeseries.
+  T6.16: ATS6. `time_steps` throws an `ArgumentError` with ATS. `TdisClock` (mutable: the
+  TDIS/ATS counters of tdis.f90/ats.f90, `endofperiod`, `endofsimulation`, `dtstable`),
+  `is_adaptive`, `has_next_step`, `current_step`, `step_window`, `peek_step`,
+  `tdis_set_counters!`, `sln_dt!` (NumericalSolution.f90 `sln_dt` + `ats_submit_delt`),
+  `tdis_set_timestep!` (`ats_set_delt`/`ats_set_endofperiod`; without ATS `tdis_set_delt`,
+  bitwise as `time_steps`), `ats_reset_delt!` (`ats_reset_delt` + `tdis_delt_reset`).
+  Tests: ats.
 - **gwf/model.jl**: one model on a device. `GwfModel{T}` (spec, conn, NpfSetup, CSR,
   NpfModel, LinearSystem, boundary packages, STO, ibound, offset heads `h`/`hold`, `res`,
   `δ`, `flowja`; `offdiag_id` (T4.7, session-unique id of the last off-diagonal write); Adapt, e.g. `adapt(backend, m)`, T3.1), `apply_period!(::GwfModel, kper; window)` (once per period: package period
@@ -703,6 +716,8 @@ it. Underscore-prefixed helpers are omitted.
   ex-gwf-u1gwfgwf-s1).
   T6.15: one `CsvOutput(sim, ims, m, ps, outdir)` per IMS solution (its CSV files and its
   models' budget/AFR CSVs); `has_csv_output` over every solution, `_has_model_csv`.
+  T6.16: `_csv_headers`, `csv_retry_headers!` (the outer/inner headers again at each retry
+  of step 1 of period 1, `sln_ad`). Tests: ats.
 
 ## Running a simulation
 
@@ -719,6 +734,8 @@ it. Underscore-prefixed helpers are omitted.
   `_write_step` take a view.
   T6.15: `heads` of every solution's model, one solution after the other (`models[k].nodes`
   shifted); `_failed_result` (the first solution of the step that did not converge).
+  T6.16: the loop runs until `_simulation_ended` (with ATS6 MF6's `endofsimulation`);
+  `RunResult.retried` (the `StepResult`s of the failed tries).
 
 - **stepping.jl** (T3.3): libmf6/XMI-like stepping (PLAN.md 3.6). `Simulation`,
   `initialize`, `prepare_time_step`, `prepare_solve`, `solve` (one outer iteration),
@@ -760,6 +777,19 @@ it. Underscore-prefixed helpers are omitted.
   passes before the last undone) → `_sln_ca!`; addresses per view model (`_variable`,
   `_view_variable`, `_package`, `_sln_index`: `SLN_<k>/MXITER`); `device_writes` holds the
   packages. Tests: multimodel.
+  T6.16: ATS6. `Simulation` fields `clock` (`TdisClock` or `nothing`), `retry` (MF6's
+  `iFailedStepRetry`), `retried`; `steps` grows by one per `prepare_time_step` with ATS
+  (`tdis_set_counters!`, `sln_dt!` per solution, `tdis_set_timestep!`); `do_time_step`
+  holds Mf6DoTimestep's retry loop (`_do_groups!`, `ats_reset_delt!`; drops the failed try's
+  results, budgets and cumulative volumes, `advance_time_series!` for the shorter step);
+  `prepare_solve` with `retry > 0`: `h ← hold` on the device (`gwf_ad`), CSV headers again
+  for step 1 of period 1; `_atsfrac`, `_has_next_step`, `_simulation_ended`;
+  `get_time_step`/`get_end_time` with ATS (`peek_step`, `totalsimtime`); the steady-state
+  ATS warning (gwf.f90 `steady_period_check`). `BMI.update_until` with
+  ATS (bmi.jl). `_keep_dried_heads!` (at a retry: `GwfModel.keephead`, the cells dried in
+  the failed try that cannot rewet keep their head; `absolute_heads` and the observations
+  skip HDRY for them). The steady-state warning in `prepare_time_step` at the first step
+  of a period (`gwf_rp`). Tests: ats.
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`
   reads the TOML configuration file, or takes a directory / mfsim.nam with defaults),

@@ -11,7 +11,7 @@
 # Scope ("small specs"): one or more GWF models on DIS, DISV or DISU grids (T6.9) with the
 # packages of `BOUNDARY_KINDS`, STO, OC, OBS6 (T6.9), TDIS, IMS and GWF6-GWF6 exchanges
 # (T6.9, with their OBS6), and the TS6 and TAS6 files of the stress packages (T6.10).
-# TVK6 and TVS6 files (T6.12) with their TS6 files. ATS input is an `ArgumentError`.
+# TVK6 and TVS6 files (T6.12) with their TS6 files; the ATS6 file of TDIS (T6.16).
 
 "Shortest round-trip decimal representation, readable by Fortran (ModflowCoupling `fmt`)."
 function _mf6_fmt(x::Real)
@@ -495,15 +495,27 @@ end
 const _TIME_UNIT_WORDS = Dict(:seconds => "SECONDS", :minutes => "MINUTES", :hours => "HOURS", :days => "DAYS", :years => "YEARS")
 
 function _write_tdis(io, t::TdisSpec)
-    _check_writable(isempty(t.ats_file), "ATS6")
+    _check_writable(isempty(t.ats_file) == isnothing(t.ats), "an ATS6 file name without ATS6 input (or the reverse)")
     _write_block(io, "OPTIONS") do
         t.time_units === :undefined || _put(io, "TIME_UNITS", _TIME_UNIT_WORDS[t.time_units])
         isempty(t.start_date_time) || _put(io, "START_DATE_TIME", t.start_date_time)
+        isempty(t.ats_file) || _put(io, "ATS6", "FILEIN", t.ats_file)
     end
     _write_block(() -> _put(io, "NPER", nper(t)), io, "DIMENSIONS")
     _write_block(io, "PERIODDATA") do
         for k in 1:nper(t)
             _put(io, _mf6_fmt(t.perlen[k]), t.nstp[k], _mf6_fmt(t.tsmult[k]))
+        end
+    end
+    return nothing
+end
+
+# T6.16: the ATS6 file (ats.f90 `ats_read_dimensions`, `ats_read_timing`).
+function _write_ats(io, a::AtsSpec)
+    _write_block(() -> _put(io, "MAXATS", length(a.iperats)), io, "DIMENSIONS")
+    _write_block(io, "PERIODDATA") do
+        for n in eachindex(a.iperats)
+            _put(io, a.iperats[n], _mf6_fmt(a.dt0[n]), _mf6_fmt(a.dtmin[n]), _mf6_fmt(a.dtmax[n]), _mf6_fmt(a.dtadj[n]), _mf6_fmt(a.dtfailadj[n]))
         end
     end
     return nothing
@@ -622,6 +634,7 @@ function write_simulation(dir::AbstractString, spec::SimulationSpec)
     mkpath(dir)
     open(io -> _write_mfsim(io, spec), joinpath(dir, "mfsim.nam"), "w")
     _write_file(io -> _write_tdis(io, spec.tdis), dir, spec.tdis.file)
+    isnothing(spec.tdis.ats) || _write_file(io -> _write_ats(io, spec.tdis.ats), dir, spec.tdis.ats_file)
     for sg in spec.solution_groups, s in sg.solutions
         _write_file(io -> _write_ims(io, s), dir, s.file)
     end

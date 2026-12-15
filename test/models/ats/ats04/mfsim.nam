@@ -1,0 +1,21 @@
+# ATS6 with periods with and without ATS (T6.16; no MF6 autotest): period 1 has two
+# TDIS steps, period 2 is adaptive with DT0 0 (it starts from the last step of period 1),
+# period 3 adaptive with its own DT0; IMS ATS_OUTER_MAXIMUM_FRACTION; time series on WEL
+# and CHD; OC FIRST, LAST, FREQUENCY and STEPS applied to the steps ATS takes.
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ats04.tdis
+END timing
+
+BEGIN models
+  gwf6  ats04.nam  ats04
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ats04.ims  ats04
+END solutiongroup  1

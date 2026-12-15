@@ -46,6 +46,7 @@ const GROUP_WEIGHTS = Dict{String, Float64}(
     "xt3d_var" => 225,
     "exchange" => 55,
     "multimodel" => 60,
+    "ats" => 30,  # T6.16
     "riv_drn_evt" => 35,
     "assembly" => 160,
     "krylov" => 97,

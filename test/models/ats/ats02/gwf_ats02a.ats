@@ -1,0 +1,8 @@
+BEGIN dimensions
+  MAXATS  2
+END dimensions
+
+BEGIN perioddata
+  1  1.0  1.0e-5  2.0  2.0  5.0
+  2  1.0  1.0e-5  2.0  2.0  5.0
+END perioddata

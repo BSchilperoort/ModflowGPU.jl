@@ -1,0 +1,16 @@
+BEGIN options
+  SAVE_FLOWS
+END options
+
+BEGIN griddata
+  iconvert
+    CONSTANT  1
+  ss
+    CONSTANT  0.0
+  sy
+    CONSTANT  0.1
+END griddata
+
+BEGIN period  1
+  TRANSIENT
+END period  1

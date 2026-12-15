@@ -1,0 +1,14 @@
+BEGIN options
+  TIME_UNITS  days
+  ATS6  FILEIN  ats04.ats
+END options
+
+BEGIN dimensions
+  NPER  3
+END dimensions
+
+BEGIN perioddata
+  10.0  2  1.0
+  30.0  1  1.0
+  50.0  1  1.0
+END perioddata

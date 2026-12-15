@@ -289,44 +289,38 @@ The [GPU guide](gpu.md) explains the presets, their accuracy and memory use in m
 
 ModflowGPU never ignores input silently. Input that it does not support stops the run
 with an [`MF6UnsupportedError`](@ref) that names the file, the package and the option,
-before anything runs. For example, after adding adaptive time stepping (the TDIS option
-`ATS6`, not supported) to the TDIS file:
+before anything runs. For example, after adding the DIS option `EXPORT_ARRAY_ASCII`
+(writing the grid arrays to text files, not supported) to the DIS file:
 
-```jldoctest gs; filter = r"\(/.*flow\.tdis\)" => "(flow.tdis)"
-julia> tdis_file = joinpath(simdir, "flow.tdis");
+```jldoctest gs; filter = r"\(/.*flow\.dis\)" => "(flow.dis)"
+julia> dis_file = joinpath(simdir, "flow.dis");
 
-julia> original = read(tdis_file, String);
+julia> original = read(dis_file, String);
 
-julia> write(tdis_file, replace(original, "BEGIN OPTIONS" => "BEGIN OPTIONS\n  ATS6  FILEIN  flow.ats"));
-
-julia> touch(joinpath(simdir, "flow.ats"));
+julia> write(dis_file, replace(original, "BEGIN OPTIONS" => "BEGIN OPTIONS\n  EXPORT_ARRAY_ASCII"));
 
 julia> run_simulation(simdir)
-ERROR: MF6UnsupportedError: unsupported: TDIS6 option ATS6 (simulation) (/tmp/jl_A1b2C3/flow/flow.tdis)
+ERROR: MF6UnsupportedError: unsupported: DIS6 option EXPORT_ARRAY_ASCII (model 'FLOW') (/tmp/jl_A1b2C3/flow/flow.dis)
 [...]
 ```
 
-Packages outside the scope of ModflowGPU (SFR, LAK, MAW, UZF, MVR, CSUB, the transport
-models, ...) give the same error. [Supported packages](compatibility/packages.md) lists
-what is supported.
+Packages and options outside the scope of ModflowGPU (SFR, LAK, MAW, UZF, MVR, CSUB, the
+transport models, the `MOVER` option of the stress packages, ...) give the same error.
+[Supported packages](compatibility/packages.md) lists what is supported.
 
 Reading is strict by default. [`load_simulation`](@ref) with `strict = false` reads all
 input that ModflowGPU can parse, without checking it against what the engine supports, so
 that you can inspect or change a simulation in Julia (and write it back with
-[`write_simulation`](@ref)). The engine still refuses what it cannot compute, when the
-run starts:
+[`write_simulation`](@ref)). Out-of-scope packages and options are still an error. An
+option that is read but not supported can have no effect in a run (here: no array files are
+written), and the engine still refuses combinations it cannot compute when the run
+starts (for example the NPF option `XT3D` with `ANGLE2` and convertible cells):
 
 ```jldoctest gs
 julia> spec = load_simulation(simdir; strict = false)
 SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 
-julia> run_simulation(spec; write_output = false)
-ERROR: MF6UnsupportedError: unsupported: ATS6 (adaptive time stepping) in TDIS (flow.tdis)
-[...]
-
-julia> write(tdis_file, original);   # restore the TDIS file
-
-julia> rm(joinpath(simdir, "flow.ats"));
+julia> write(dis_file, original);   # restore the DIS file
 ```
 
 ### IMS options that are replaced

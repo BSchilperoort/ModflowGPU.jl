@@ -2,13 +2,35 @@
 # structs, no device arrays; rules in the header of src/spec/grid.jl).
 
 """
+    AtsSpec
+
+The input of an ATS6 file (adaptive time stepping, T6.16; ats.f90 `ats_read_dimensions`,
+`ats_read_timing`): per PERIODDATA record (MAXATS of them, in file order) the stress period
+`iperats`, the initial step `dt0` (0: the last step of the previous period), the smallest
+and largest steps `dtmin` and `dtmax`, the factor `dtadj` by which the step grows or shrinks
+with the outer iteration count (0 or 1: constant), and the divisor `dtfailadj` of a failed
+step that is retried (0 or 1: no retry). `file` is the file name. A period named by several
+records uses the last; records of periods after NPER are ignored (`ats_process_input`).
+"""
+Base.@kwdef struct AtsSpec
+    iperats::Vector{Int32}
+    dt0::Vector{Float64}
+    dtmin::Vector{Float64}
+    dtmax::Vector{Float64}
+    dtadj::Vector{Float64}
+    dtfailadj::Vector{Float64}
+    file::String = ""
+end
+
+"""
     TdisSpec
 
 Time discretization (TDIS6): per stress period the length `perlen`, number of time steps
 `nstp::Vector{Int32}` and step multiplier `tsmult`. `time_units` is `:undefined`,
 `:seconds`, `:minutes`, `:hours`, `:days` or `:years`; `start_date_time` is as given
-(`""` when not given); `ats_file` is the ATS6 FILEIN name (`""` when none). Simulation
-time stays Float64 on the host (PLAN.md section 3.7, rule 4).
+(`""` when not given); `ats_file` is the ATS6 FILEIN name (`""` when none) and `ats` its
+input (`AtsSpec`, T6.16; `nothing` without ATS6). Simulation time stays Float64 on the host
+(PLAN.md section 3.7, rule 4).
 """
 Base.@kwdef struct TdisSpec
     perlen::Vector{Float64}
@@ -17,7 +39,22 @@ Base.@kwdef struct TdisSpec
     time_units::Symbol = :undefined
     start_date_time::String = ""
     ats_file::String = ""
+    ats::Union{Nothing, AtsSpec} = nothing
     file::String = ""
+end
+
+"""
+    ats_periods(ats::AtsSpec, nper) -> Vector{Int}
+
+Per stress period the ATS record that applies to it, 0 for a period without ATS
+(ats.f90 `ats_process_input`: `kperats`).
+"""
+function ats_periods(ats::AtsSpec, np::Integer)
+    k = zeros(Int, np)
+    for (n, kp) in enumerate(ats.iperats)
+        1 <= kp <= np && (k[kp] = n)
+    end
+    return k
 end
 
 """
