@@ -471,13 +471,18 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   or `DEWATERED` that differ from the models'; `PERCHED` on vertical exchange connections.
   Models whose options all agree keep the current kernels and data (a uniform fast path),
   so existing models stay bitwise unchanged.
+- Also (owner, 2026-12-15, "follow MF6"): an exchange between models in different
+  solutions. MF6 does not support it either: `gwf_gwf_df` (`exg-gwfgwf.f90`) stops with
+  "Two models are connected in a GWF exchange but they are in different solutions. GWF
+  models must be in same solution". Raise it as an `MF6InputError` with MF6's message
+  (not `MF6UnsupportedError`, also with `strict = false`), with a test, and move it in
+  packages.md and differences.md from "not supported" to an input error as in MF6.
 - Test models: variants of the T6.15 models (`test/models/`): ifmod_newton with one model
   without `NEWTON`; rewet_exchange with different cell averaging, `THICKSTRT` and rewetting
   parameters per model; an exchange with `VARIABLECV DEWATERED` and `PERCHED` between models
   without it; mf6 6.8.2 at test time, parity in `:single` and `:double`.
 - Done when: those pass parity; T6.6/T6.15 models and all other models bitwise unchanged
   (parity.toml); global5m no regression.
-- Not in scope: XT3D or GNC6 with convertible cells/NEWTON in a multi-model solution, and
-  exchanges between models in different solutions (still open after T6.15; owner has not
-  decided on the latter).
+- Not in scope: XT3D or GNC6 with convertible cells/NEWTON in a multi-model solution
+  (still open after T6.15).
 - Docs: packages.md and differences.md (remove the "must agree" rule), api_map.md.
