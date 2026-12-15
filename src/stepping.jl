@@ -298,6 +298,13 @@ function initialize(
     T, Ts, Tp = resolve_precision(backend, precision)
     # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
     clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)
+    # gwf.f90 `steady_period_check`: MF6's warning for an adaptive steady-state period.
+    if !isnothing(clock)
+        for x in sim.models, kper in 1:nper(sim.tdis)
+            (is_adaptive(clock, kper) && !is_transient(x.sto, kper)) &&
+                @warn "GWF Model ($(uppercase(x.name))) is steady state for period $kper and adaptive time stepping is active.  Adaptive time stepping may not work properly for steady-state conditions."
+        end
+    end
     steps = isnothing(clock) ? time_steps(sim.tdis) : TimeStep[]
     runs = Any[]
     for sol in solspecs

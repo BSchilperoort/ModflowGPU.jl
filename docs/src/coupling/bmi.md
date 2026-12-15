@@ -95,6 +95,16 @@ throws an `ArgumentError` for any other time, for a time before the current time
 a time after the end of the simulation. `time` equal to the current time does nothing.
 To couple at times that are not step ends, give the model matching time steps in TDIS.
 
+With adaptive time stepping (ATS6, see [Adaptive time stepping (ATS6)](@ref)) the ends of
+the steps are not known in advance. `get_time_step` is the length of the current step as
+it was solved (after `update`; the next step can be longer or shorter), and before the
+first `update` the length of the first try. `update` retries a step that does not
+converge with a shorter one, so the current time after it can be earlier than the
+current time plus the step length read before. `update_until(sim, time)` then updates until
+the current time reaches `time` or passes it, so the last step can end after `time`; it
+throws only for a time before the current time or after the end of the simulation. See
+[Time steps with ATS6](@ref) for the stepping API.
+
 ### Variables
 
 Variable names are the addresses of the [stepping API](@ref "Addresses"), e.g.
@@ -429,7 +439,7 @@ installs) and 6.8.2, and compares every result. These differ:
   libmf6's `get_end_time` and gives the end time (and its `get_start_time` calls
   `get_current_time`, which is 0 only before the first step).
 - **Before the first time step**, `TDIS/DELT` and `get_time_step` are the length of the
-  first step (libmf6: 0), `XOLD` is the starting head and `SIMVALS` are 0 (libmf6: not
+  first step (with ATS6 of its first try; libmf6: 0), `XOLD` is the starting head and `SIMVALS` are 0 (libmf6: not
   initialised).
 - **`NODEUSER` and `NODEREDUCED`** of a model without excluded cells are, as in libmf6,
   arrays of length 1; their value is 0 (libmf6: arbitrary).

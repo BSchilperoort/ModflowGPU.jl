@@ -117,6 +117,35 @@ in the stepping API a solution is `SLN_<k>`, numbered in the order of the soluti
 (see [Stepping API](@ref "Several models")). An exchange between models of two solutions
 is not supported.
 
+## Adaptive time stepping (ATS6)
+
+The TDIS option `ATS6 FILEIN` (T6.16) lets the solution choose the time steps of the
+periods named in the ATS file, as in MODFLOW 6 (`ats.f90`):
+
+- A period with an ATS record starts with the step `DT0` (or, with `DT0` 0, the last step
+  of the previous period); its `NSTP` and `TSMULT` are not used. After each step, the step
+  is multiplied by `DTADJ` when the solution needed fewer outer iterations than
+  `OUTER_MAXIMUM` × `ATS_OUTER_MAXIMUM_FRACTION` (IMS option, 1/3 by default), divided by
+  it when it needed more than `OUTER_MAXIMUM` × (1 − that fraction), and kept otherwise;
+  with several solutions the smallest step they ask for. The step stays within `DTMIN`
+  and `DTMAX`, and a step that would leave less than `DTMIN` of the period ends the
+  period. Periods without a record keep their TDIS steps.
+- A step that does not converge is retried with the step divided by `DTFAILADJ`, as long as
+  it stays at least `DTMIN`: the heads go back to those at the start of the step (on the
+  device), time-series values are evaluated for the shorter step, and the failed try
+  leaves nothing in the output or the budget. As in MODFLOW 6 (version 6.8.2), a retried
+  step whose first try reached the end of the simulation still ends the run (the run then
+  ends before the last period's end time), and the IBOUND of cells that went dry in the
+  failed try is not restored.
+- Output control applies `FIRST`, `LAST`, `FREQUENCY` and `STEPS` to the steps ATS takes
+  (their numbers in the period), and the head, budget and observation files have one
+  record per step taken, as in MODFLOW 6.
+- The step length is known only once the step starts: see the
+  [stepping API](@ref "Time steps with ATS6") and [BMI](@ref "Time") for what
+  `get_time_step` returns.
+- As in MODFLOW 6, records of periods after `NPER` are ignored with a warning, and a
+  steady-state period with ATS gives a warning.
+
 ## Observations (OBS6)
 
 Observation files (`OBS6`) are read for the model (`OBS6` in the name file) and for every
@@ -335,6 +364,5 @@ input is accepted.
 | Horizontal flow barriers (HFB6) in a model of a multi-model solution | not planned at the moment |
 | Ghost-node correction (GNC6) with `XT3D` in a model of the same solution; implicit and `EXPLICIT` GNC6 in one solution | not planned at the moment |
 | Time-varying hydraulic conductivity (TVK6) with HFB6; TVK6 or TVS6 in a model of a multi-model solution | not planned at the moment |
-| Adaptive time stepping (ATS6) | not planned at the moment |
 
 The tested models are listed on [Comparing results](results.md).

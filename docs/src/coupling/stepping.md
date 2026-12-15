@@ -54,6 +54,36 @@ says which calls may come before it. After `prepare_time_step`,
 All times are in the time units of the TDIS input (`TIME_UNITS`), from 0 at the start of
 the simulation.
 
+### Time steps with ATS6
+
+With adaptive time stepping (the TDIS option `ATS6`, see
+[Adaptive time stepping (ATS6)](@ref)) the length of a step is not known in advance; it
+depends on the outer iterations of the previous step and on whether the step converges:
+
+- [`prepare_time_step`](@ref) sets the length of the new step (from `DT0`, or from the
+  previous step and its outer iterations); `get_time_step` and `TDIS/DELT` then return the
+  length the step is tried with, and `get_current_time` its end. Before the first step,
+  `get_time_step` is the first step's length as ATS starts it.
+- [`do_time_step`](@ref) (and [`ModflowGPU.update`](@ref)) retries a step that did not
+  converge with a shorter step, as libmf6's `do_time_step` does: afterwards
+  `get_time_step` and `get_current_time` are those of the step as it was solved, which may
+  be shorter than after `prepare_time_step`. Values set after `prepare_time_step` stay
+  set for the retry, except time-series values, which are evaluated again for the shorter
+  step. `sim.retried` (and `RunResult.retried`) holds the failed tries.
+- A step solved with `prepare_solve`, `ModflowGPU.solve` and `finalize_solve` is not
+  retried (as with libmf6's calls of the same names): `finalize_solve` returns `false`.
+  Use `do_time_step` to get the retries.
+- `get_end_time` is the sum of the period lengths. A step never ends after the end of its
+  period, but the end times of the steps are known only as they are taken: loop on
+  `get_current_time(sim) < get_end_time(sim)` (as in the loop above), and read the step
+  length after `prepare_time_step` (or after `do_time_step`), not before.
+- `run_simulation` stops where MODFLOW 6 does. In MODFLOW 6 6.8.2 that can be before the
+  end time: when a retried step's first try reached the end of the simulation, the run ends
+  after the retried step. A loop on `get_current_time` goes on to the end time, as one on
+  libmf6 does.
+
+Without ATS6 nothing of this applies: the steps are TDIS's, known from the start.
+
 Two functions are public but not exported, so write them with the module name:
 `ModflowGPU.update` (CUDA.jl exports an `update` too) and `ModflowGPU.solve` (as do the
 SciML packages, through CommonSolve). libmf6's `finalize` is
@@ -96,7 +126,8 @@ What is different from libmf6:
   see [Host mirrors and device arrays](@ref).
 - IMS solutions with one GWF model or several connected by GWF–GWF exchanges (see
   [Several models](@ref)), and the addresses below. There are no other model types.
-- `prepare_time_step` cannot change the step length (no adaptive time stepping).
+- `prepare_time_step(sim, dt)` ignores `dt`, as libmf6 does: the step length is TDIS's,
+  or ATS's (see [Time steps with ATS6](@ref)).
 - Boundary values written through the API are not checked each time step as in MF6.
   [Differences from MODFLOW 6](../compatibility/differences.md) lists this and the
   other differences in behaviour.
@@ -437,3 +468,8 @@ API, and is the production example of it:
   outputs are computed in kernels from the device heads and `SIMVALS`. A period then
   moves no data between host and device except what the caller reads or sets on the
   host.
+- the coupling exchanges water with mGV at a fixed interval (one MODFLOW period, a day)
+  and checks that the time step is that interval (`get_time_step`). Its writer gives TDIS
+  no `ATS6`, and adaptive time stepping must stay off for it: with ATS a period has steps
+  of varying length, and its engine solves a step with `prepare_solve`, `ModflowGPU.solve`
+  and `finalize_solve`, which do not retry a failed step.
