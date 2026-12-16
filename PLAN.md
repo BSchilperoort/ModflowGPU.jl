@@ -521,7 +521,8 @@ marked; their merge commits on `main` hold the card reports.
   - T6.16 Adaptive time stepping (ATS6) (done 2026-12-15)
   - T6.17 CSV output (budget, IMS outer/inner, WEL flow reduction) (done 2026-11-22)
   - T6.18 Grid-array input (READARRAYGRID) and IMS solver options (done 2026-11-22)
-  - T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6
+  - T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6 (done 2026-12-16)
+  - T6.20 Remaining MF6 mismatches from T6.16 and T6.19 (GNC with ATS keephead, PTC per model, integer truncation)
 - **Phase 7: beyond MF6 parity (build after Milestone B)**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
   - T7.1 Longitude wrap-around for global grids (dropped 2026-11-16)
   - T7.2 Spherical geometry
@@ -564,7 +565,7 @@ T3.1 ─┬─ T3.2 → T3.4 → T4.1 ─┬─ T4.2 ─┬→ T4.4 → T4.5 →
            T6.4 → T6.5 (DISV examples) ; T6.5 → T6.6 (s2–s4)
            T6.1 + T6.3 → advtidal (owned by whichever of the two merges last)
            T6.1 + T6.3 + T6.4 → T6.7
-           backlog: T6.10, T6.11, T6.12, T6.13 ‖ ; T6.11 + T6.12 → T6.14 → T6.15 (XT3D items) ; T6.16, T6.17, T6.18 ‖ ; T6.15 → T6.19 (after T6.16)
+           backlog: T6.10, T6.11, T6.12, T6.13 ‖ ; T6.11 + T6.12 → T6.14 → T6.15 (XT3D items) ; T6.16, T6.17, T6.18 ‖ ; T6.15 → T6.19 (after T6.16) → T6.20
 T4.3 + T4.4 → T7.5 ; T6.4 (done) → T7.2 (validation against DISU)
 ```
 

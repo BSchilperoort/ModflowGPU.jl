@@ -455,7 +455,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 
 ### Follow-up cards (added 2026-12-15)
 
-**T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6 (M)**
+**T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6 (M) (done 2026-12-16)**
 - Depends: T6.15 (merged); queued after T6.16 (owner, 2026-12-15).
 - Why: T6.6/T6.15 merge the models of a solution into one model with one set of NPF
   options, so the models must agree on `NEWTON` and the models with convertible cells on
@@ -497,3 +497,25 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 - Not in scope: XT3D or GNC6 with convertible cells/NEWTON in a multi-model solution
   (still open after T6.15).
 - Docs: packages.md and differences.md (remove the "must agree" rule), api_map.md.
+- Still open after the merge (2026-12-16): carded as T6.20. Unsupported as before: XT3D or
+  GNC6 with convertible cells or NEWTON in a multi-model solution; NEWTON models with STO6
+  next to NEWTON models without it; HFB6, TVK6 and TVS6 in a multi-model solution.
+
+**T6.20 Remaining MF6 mismatches from T6.16 and T6.19 (S)**
+- Depends: T6.16, T6.19 (merged). Owner rule "always match MF6" (CLAUDE.md).
+- Items (WIP commit per item, each with a test against mf6 6.8.2):
+  1. GNC6 contributing cell kept dry by a failed ATS try (`keephead`, T6.16): MF6 uses the
+     cell's old head (the stale `x`) in `gnc_fc`/`gnc_fn`, ModflowGPU uses `HDRY`. Pass the
+     per-cell `keephead` flag to the GNC kernel and use `h[j]` there. Test model: GNC6 with
+     convertible cells and ATS where a contributing cell dries in a failed try.
+  2. PTC with several NEWTON models: MF6 applies the zero-residual fallback
+     (`1/(10·delt)`) per model in model order (`sln_calc_ptc`, the models' `model_ptc`);
+     ModflowGPU applies it once after the maximum. Match MF6's order; test with a NEWTON
+     model whose residual is all zero next to one that is not.
+  3. Integers outside arrays (`parse_int`/`get_int`, list records such as cellids, option
+     values): mf6 6.8.2 truncates a real ("1.0" -> 1) as it does for arrays (T6.19 review
+     fix f983cfd). Do the same, keeping how observations tell a number from a boundname
+     as MF6 does (`urword`); update the tokenizer tests.
+- Done when: each item matches mf6 6.8.2 in `:single` and `:double` (or has a written reason
+  why it cannot); other models bitwise unchanged; global5m no regression.
+- Docs: differences.md (remove the entries these fix), api_map.md.
