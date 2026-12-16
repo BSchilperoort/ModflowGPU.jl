@@ -110,12 +110,16 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
             isempty(names) && input_error(l, "NAME attribute not provided before $k in file: $path")
             if k == "METHOD" || k == "SFAC"
                 w = token(l, 2)
-                isnothing(w) && input_error(l, "missing value after $k")
                 if k == "METHOD"
+                    isnothing(w) && input_error(l, "missing value after $k")
                     fill!(methods, _ts_method(l, w, (:stepwise, :linear, :linearend)))
                     method_set = true
                 else
-                    fill!(sfacs, get_double(l, 2; name = "SFAC"))
+                    # TimeSeries.f90 `read_tsfile`: `read(keyvalue, *, iostat)` of the word
+                    # (T6.21: also a missing one, "").
+                    v = isnothing(w) ? nothing : parse_double(w)
+                    isnothing(v) && input_error(l, "Error reading numeric value from: \"$(something(w, ""))\"")
+                    fill!(sfacs, v)
                 end
             elseif k == "METHODS"
                 ws = collect(Iterators.drop(eachtoken(l), 1))
@@ -126,7 +130,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
                 method_set = true
             else  # SFACS: one GetDouble per series
                 for j in eachindex(names)
-                    sfacs[j] = get_double(l, j + 1; name = "SFACS")
+                    sfacs[j] = get_double(l, j + 1; name = "SFACS", block = attr.name, caps = true)
                 end
             end
         elseif k == "AUTODEALLOCATE"
@@ -143,9 +147,9 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
     times = [Float64[] for _ in 1:n]
     values = [Float64[] for _ in 1:n]
     for l in ts.lines
-        t = get_double(l, 1; name = "time")
+        t = get_double(l, 1; name = "time", block = ts.name)
         for j in 1:n
-            v = get_double(l, j + 1; name = "value of time series $(names[j])")
+            v = get_double(l, j + 1; name = "value of time series $(names[j])", block = ts.name)
             v == DNODATA && continue
             push!(times[j], t)
             push!(values[j], v * sfacs[j])
@@ -172,13 +176,17 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
     for l in attr.lines
         k = keyword(l, 1)
         w = token(l, 2)
-        (isnothing(w) && k != "AUTODEALLOCATE") && input_error(l, "missing value after $k")
+        (isnothing(w) && !(k in ("AUTODEALLOCATE", "SFAC"))) && input_error(l, "missing value after $k")
         if k == "NAME"
             name = uppercase(String(w))
         elseif k == "METHOD"
             method = _ts_method(l, w, (:stepwise, :linear))
         elseif k == "SFAC"
-            sfac = get_double(l, 2; name = "SFAC")
+            # TimeArraySeries.f90 `tas_init`: `read(keyvalue, *, iostat)` (T6.21: also of
+            # a missing word, "").
+            v = isnothing(w) ? nothing : parse_double(w)
+            isnothing(v) && input_error(l, "Error reading numeric SFAC value from \"$(something(w, ""))\"")
+            sfac = v
         elseif k != "AUTODEALLOCATE"
             input_error(l, "Unknown option found in ATTRIBUTES block: \"$k\"")
         end
@@ -188,11 +196,10 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
     times = Float64[]
     arrays = Vector{Float64}[]
     for b in find_blocks(f, "TIME")
-        isempty(b.suffix) && input_error(b.header, "missing time after BEGIN TIME")
-        t = get_double(b.header, 3; name = "TIME")
+        t = get_double(b.header, 3; name = "TIME", block = b.name, caps = true)
         a = zeros(ncpl)
         isempty(b.lines) && input_error(b.header, "missing array in TIME block $t")
-        k = read_array!(a, b.lines, 1; name, simdir)
+        k = read_array!(a, b.lines, 1; name, simdir, block = b.name)
         k <= length(b.lines) && input_error(b.lines[k], "unexpected line after the array of TIME block $t")
         sfac == 1.0 || (a .*= sfac)
         push!(times, t)

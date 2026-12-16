@@ -1,0 +1,9 @@
+BEGIN options
+  DIGITS  10
+END options
+
+BEGIN continuous  FILEOUT  mv.obs.csv
+  h1  HEAD  1  2  3
+  h2  HEAD  1  3  2
+  h3  HEAD  1  1  5
+END continuous

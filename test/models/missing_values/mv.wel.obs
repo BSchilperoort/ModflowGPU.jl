@@ -1,0 +1,10 @@
+BEGIN options
+  DIGITS  12
+END options
+
+BEGIN continuous  FILEOUT  mv.wel.obs.csv
+  qa  WEL  WELL_A
+  qb  WEL  1  3  4
+  qc  WEL  well_b
+  qd  WEL
+END continuous

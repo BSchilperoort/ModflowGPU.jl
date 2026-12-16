@@ -87,7 +87,7 @@ end
         tvk = read(joinpath(dir, "gwf_tvk02.npf.tvk"), String)
         w(txt) = write(joinpath(dir, "gwf_tvk02.npf.tvk"), txt)
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  1  KX  3.0"))
-        @test occursin("Unrecognized TVK setting 'KX'", input_error_of(() -> load_simulation(dir)).msg)
+        @test occursin("Unrecognized keystring keyword \"KX\" in PERIOD block.", input_error_of(() -> load_simulation(dir)).msg)
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  1  K  kser"))
         @test occursin("Expected numeric value for K, but found 'kser'", input_error_of(() -> load_simulation(dir)).msg)
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  4  K  3.0"))

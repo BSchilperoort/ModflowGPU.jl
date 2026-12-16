@@ -16,8 +16,9 @@
 #   `TS6 FILEIN name`, `INNER_RCLOSE 1e-6 STRICT`, `HEAD PRINT_FORMAT COLUMNS 10 ...`)
 #   reads the record's other members in order: a keyword member must be the next word, a
 #   tagged value member is its tag then the value, an untagged one the value alone, and a
-#   nested record (OC `formatrecord`) its own members. Optional members may be missing at
-#   the end of the line. When several records start with the same tag (OC `HEAD FILEOUT`
+#   nested record (OC `formatrecord`) its own members. Members may be missing at the end
+#   of the line (T6.21: `parse_record_tag` stops at a tag that is not there), but a tag
+#   without its number is `ReadScalarError`. When several records start with the same tag (OC `HEAD FILEOUT`
 #   and `HEAD PRINT_FORMAT`), the second word selects the record. A FILEIN name may be
 #   given more than once (several TS6 files); the names are collected in order.
 # - Words after the values a tag needs are ignored (trailing comments).
@@ -71,11 +72,13 @@ function option_line(o::OptionSet, tag::AbstractString)
     return isnothing(i) ? nothing : o.lines[i]
 end
 
-function _dfn_value(l::InputLine, v::DfnVariable, i::Int)
+# T6.21: a number missing at the end of the line is MF6's `ReadScalarError` (`load_tag`
+# reads it with GetInteger/GetDouble; the keywords are upper case in MF6's line).
+function _dfn_value(l::InputLine, v::DfnVariable, i::Int, block::AbstractString)
     if v.type === :integer
-        return get_int(l, i; name = uppercase(v.name))
+        return get_int(l, i; name = uppercase(v.name), block, caps = true)
     elseif v.type === :double
-        return get_double(l, i; name = uppercase(v.name))
+        return get_double(l, i; name = uppercase(v.name), block, caps = true)
     elseif v.type === :string
         t = token(l, i)
         isnothing(t) && input_error(l, "missing value for $(uppercase(v.name))")
@@ -101,6 +104,10 @@ function _set_value!(vals, v::DfnVariable, x, filein::Bool)
 end
 
 # Read the members `names` of a record from word `p` of `l`; returns the next word index.
+# T6.21, LoadMf6File.f90 `parse_record_tag`: the record ends where the line ends (a tag
+# that is not there, `tag == ''`, ends the loop without an error, also for members that are
+# not optional); a tag without its number is `ReadScalarError` (`load_tag`). A nested record (OC `formatrecord`) is read the
+# same way.
 function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
     filein = false
     for m in names
@@ -115,7 +122,7 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
             elseif mv.optional
                 continue
             elseif isempty(w)
-                _record_error(l, db.name, tag)
+                break
             else
                 input_error(l, "Expecting record input tag \"$(uppercase(m))\" but instead found \"$w\".")
             end
@@ -124,17 +131,16 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
         else
             if mv.tagged
                 if w != uppercase(m)
-                    (isempty(w) && mv.optional) && break
-                    isempty(w) && _record_error(l, db.name, tag)
+                    isempty(w) && break
                     input_error(l, "Expecting record input tag \"$(uppercase(m))\" but instead found \"$w\".")
                 end
                 p += 1
-            end
-            if isnothing(token(l, p))
+            elseif isnothing(token(l, p)) && (mv.optional || mv.type === :string)
+                # An untagged member at the end of the line (a FILEIN name: MF6 opens "").
                 mv.optional && break
                 _record_error(l, db.name, tag)
             end
-            _set_value!(vals, mv, _dfn_value(l, mv, p), filein)
+            _set_value!(vals, mv, _dfn_value(l, mv, p, db.name), filein)
             p += 1
         end
     end
@@ -174,9 +180,9 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
                 o.values[v.name] = true
                 p = 2
             else
-                # a value as the first member: INNER_RCLOSE 1e-6 STRICT
-                isnothing(token(l, 2)) && _record_error(l, b.name, tag)
-                o.values[v.name] = _dfn_value(l, v, 2)
+                # a value as the first member: INNER_RCLOSE 1e-6 STRICT (T6.21: without
+                # the value, `ReadScalarError`)
+                o.values[v.name] = _dfn_value(l, v, 2, b.name)
                 p = 3
             end
             _read_members!(o.values, db, r.members[2:end], l, p, tag)
@@ -191,7 +197,7 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             end
             o.values[v.name] = names
         elseif v.type in (:integer, :double, :string)
-            o.values[v.name] = _dfn_value(l, v, 2)
+            o.values[v.name] = _dfn_value(l, v, 2, b.name)
         else
             input_error(l, "$tag of type $(v.type) cannot be read in block $(b.name)")
         end

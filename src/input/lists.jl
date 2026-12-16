@@ -273,8 +273,8 @@ function package_options(f::InputFile)
     if !isnothing(d)
         for l in d.lines
             k = keyword(l, 1)
-            k == "MAXBOUND" && (maxbound = get_int(l, 2; name = "MAXBOUND"))
-            k == "NSEG" && (nseg = get_int(l, 2; name = "NSEG"))
+            k == "MAXBOUND" && (maxbound = get_int(l, 2; name = "MAXBOUND", block = d.name, caps = true))
+            k == "NSEG" && (nseg = get_int(l, 2; name = "NSEG", block = d.name, caps = true))
         end
     end
     return PackageOptions(; auxnames = aux, boundnames = bnames, ts_files = ts, tas_files = tas, surf_rate_specified = srs, maxbound, nseg)
@@ -431,8 +431,15 @@ _records(s::ListSchema, n::Int) = _Records(
 # `nodeu` holds the cellids of each record in turn (`reshape(nodeu, 2, :)`).
 PeriodList(r::_Records) = PeriodList(vec(r.nodes), r.bound, r.auxvar, r.boundname, r.ts)
 
-@noinline _missing_value(l::InputLine, c::ListColumn, irow) =
-    input_error(l, "list record $irow: missing $(c.name) ($(c.kind in (:cellid, :int) ? "integer" : "double precision"))")
+# T6.21: a value missing at the end of a record. StructArray.f90 `read_param` reads it with
+# GetInteger/GetDouble (`ReadScalarError`, `scalar_error`), or, in a time-series column with
+# TS6, as a word: the empty word is no number and no series (TimeSeriesManager.f90
+# `read_value_or_time_series`).
+@noinline function _missing_value(l::InputLine, c::ListColumn, irow, s::ListSchema, block::AbstractString)
+    c.kind in (:double, :aux) && c.time_series && s.ts_active &&
+        input_error(l, "Error in list input. Expected numeric value or time-series name, but found ''.")
+    scalar_error(l, block, c.kind in (:cellid, :int) ? "INTEGER" : "DOUBLE PRECISION")
+end
 
 # MF6's URWORD message (T6.20 review): without TS6 (or in a column without time series)
 # `read_param` reads the word with GetDouble.
@@ -457,14 +464,14 @@ function _boundname!(names::Dict{String, String}, t::SubString{String})
 end
 
 # Read record `irow` from line `l` into `p` (StructArray.read_param per column).
-function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, names::Dict{String, String})
+function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, names::Dict{String, String}, block::AbstractString)
     toks = eachtoken(l)
     st = iterate(toks)
     for c in s.columns
         if c.kind === :cellid
             c1 = c2 = c3 = 0
             for d in 1:c.width
-                isnothing(st) && _missing_value(l, c, irow)
+                isnothing(st) && _missing_value(l, c, irow, s, block)
                 t = st[1]
                 v = parse_int(t)
                 isnothing(v) && _bad_int(l, c, t, irow)
@@ -477,7 +484,7 @@ function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, name
             p.nodes[c.first, irow] = user_node(g, cid)
         elseif c.kind === :int
             for d in 0:(c.width - 1)
-                isnothing(st) && _missing_value(l, c, irow)
+                isnothing(st) && _missing_value(l, c, irow, s, block)
                 t = st[1]
                 v = parse_int(t)
                 (isnothing(v) || v < typemin(Int32) || v > typemax(Int32)) && _bad_int(l, c, t, irow)
@@ -488,7 +495,7 @@ function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, name
             M = c.kind === :double ? p.bound : p.auxvar
             for d in 0:(c.width - 1)
                 if isnothing(st)
-                    c.optional_last || _missing_value(l, c, irow)
+                    c.optional_last || _missing_value(l, c, irow, s, block)
                     M[c.first + d, irow] = DNODATA
                     continue
                 end
@@ -538,15 +545,15 @@ function read_list_block(b::InputBlock, s::ListSchema; simdir::AbstractString = 
     end
     n = length(lines)
     n > s.maxbound && input_error(lines[s.maxbound + 1], "Input error: line count exceeds input dimension. Expected rows=$(s.maxbound)")
-    return PeriodList(_read_records(lines, s))
+    return PeriodList(_read_records(lines, s, b.name))
 end
 
-function _read_records(lines, s::ListSchema)
+function _read_records(lines, s::ListSchema, block::AbstractString)
     n = length(lines)
     p = _records(s, n)
     names = Dict{String, String}()
     for i in 1:n
-        _read_record!(p, s, lines[i], i, names)
+        _read_record!(p, s, lines[i], i, names, block)
     end
     return p
 end
@@ -803,20 +810,20 @@ function read_array_periods(f::InputFile, g::GridDims; simdir::AbstractString = 
             k + 1 <= length(lines) || input_error(l, "missing control record for array $tag")
             if !isnothing(iaux)
                 a = zeros(ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir)
+                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
                 auxcopied || (auxvar = copy(auxvar); auxcopied = true)
                 auxvar[iaux, :] .= a
             elseif v.type === :integer
                 v.name == layername || input_error(l, "integer array $tag is not supported")
                 a = zeros(Int32, ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir)
+                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
                 for j in 1:ncpl
                     1 <= a[j] <= nlay || input_error(l, "Invalid layer number: $(a[j]) (array $tag, cell $j; NLAY = $nlay)")
                 end
                 layer = a
             else
                 a = zeros(ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir)
+                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
                 values[v.name] = a
             end
         end
@@ -901,7 +908,7 @@ function read_arraygrid_periods(f::InputFile, g::GridDims; simdir::AbstractStrin
             else
                 auxvar, iaux
             end
-            A, k = read_grid_array(lines, k, v, g; simdir)
+            A, k = read_grid_array(lines, k, v, g; simdir, block = "PERIOD")
             a = vec(A)
             if nbound > 0
                 for n in 1:nbound
@@ -984,7 +991,11 @@ function _oc_record(l::InputLine)
         setting = :last
     elseif w == "FREQUENCY"
         setting = :frequency
-        push!(steps, get_int(l, 4; name = "FREQUENCY"))
+        # T6.21: urword with ncode 2 and no error (`iout` −1): a missing word or one that
+        # is not an integer is 0 (no step selected).
+        t = token(l, 4)
+        v = isnothing(t) ? nothing : parse_int(t)
+        push!(steps, isnothing(v) ? 0 : v)
     elseif w == "STEPS"
         setting = :steps
         # urword with ncode 2 and no error: stop at the first word that is not a
@@ -1053,9 +1064,9 @@ function read_records(b::InputBlock, dfn::DfnDefinition; nrow::Integer = 0)
     for (r, l) in enumerate(b.lines)
         for (j, v) in enumerate(vars)
             if v.type === :integer
-                cols[j][r] = get_int(l, j; name = v.name)
+                cols[j][r] = get_int(l, j; name = v.name, block = b.name)
             elseif v.type === :double
-                cols[j][r] = get_double(l, j; name = v.name)
+                cols[j][r] = get_double(l, j; name = v.name, block = b.name)
             else
                 t = token(l, j)
                 isnothing(t) && input_error(l, "missing $(v.name)")
@@ -1077,7 +1088,7 @@ function read_tdis_perioddata(f::InputFile)
     nper = 1  # DFN default
     if !isnothing(d)
         for l in d.lines
-            keyword(l, 1) == "NPER" && (nper = get_int(l, 2; name = "NPER"))
+            keyword(l, 1) == "NPER" && (nper = get_int(l, 2; name = "NPER", block = d.name, caps = true))
         end
     end
     b = find_block(f, "PERIODDATA")
@@ -1182,7 +1193,7 @@ function read_exchange_data(f::InputFile, g1::GridDims, g2::GridDims)
     d = find_block(f, "DIMENSIONS")
     if !isnothing(d)
         for l in d.lines
-            keyword(l, 1) == "NEXG" && (nexg = get_int(l, 2; name = "NEXG"))
+            keyword(l, 1) == "NEXG" && (nexg = get_int(l, 2; name = "NEXG", block = d.name, caps = true))
         end
     end
     b = find_block(f, "EXCHANGEDATA")
@@ -1191,7 +1202,7 @@ function read_exchange_data(f::InputFile, g1::GridDims, g2::GridDims)
     n = length(b.lines)
     n > nexg && input_error(b.lines[nexg + 1], "Input error: line count exceeds input dimension. Expected rows=$nexg")
     n < nexg && input_error(b, "found $n exchange records, expected NEXG = $nexg")
-    r = _read_records(b.lines, s)
+    r = _read_records(b.lines, s, b.name)
     col(name) = r.bound[list_column(s, name).first, :]
     return ExchangeData(
         r.nodes[1, :], r.nodes[2, :], r.ints[list_column(s, "ihc").first, :],

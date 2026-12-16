@@ -1,0 +1,17 @@
+BEGIN options
+  BUDGET  FILEOUT  mv.cbc
+  HEAD  FILEOUT  mv.hds
+END options
+
+BEGIN period  1
+  SAVE  HEAD  ALL
+  SAVE  BUDGET  ALL
+  PRINT  BUDGET  STEPS
+  PRINT  HEAD  FREQUENCY
+END period  1
+
+BEGIN period  2
+  SAVE  HEAD  FREQUENCY
+  SAVE  BUDGET  ALL
+  PRINT  BUDGET  LAST
+END period  2

@@ -113,12 +113,10 @@ end
     block_number(b::InputBlock) -> Int
 
 The integer after the block name on the BEGIN line (`BEGIN PERIOD 3` → 3,
-`BEGIN SOLUTIONGROUP 1` → 1); an `MF6InputError` when it is missing or not an integer.
+`BEGIN SOLUTIONGROUP 1` → 1); an `MF6InputError` when it is missing (T6.21: MF6's
+`ReadScalarError`, `scalar_error`) or not an integer.
 """
-function block_number(b::InputBlock)
-    isempty(b.suffix) && input_error(b.header, "missing number after BEGIN $(b.name)")
-    return get_int(b.header, 3; name = "$(b.name) number")
-end
+block_number(b::InputBlock) = get_int(b.header, 3; name = "$(b.name) number", block = b.name, caps = true)
 
 # Whole-block OPEN/CLOSE support without a DFN: as with one, except GRIDDATA (IDM) and
 # the TIME block of time-array series (TimeArraySeries.f90), whose first line is an
@@ -336,9 +334,9 @@ function _check_block_variable(b::InputBlock, dfn::DfnDefinition)
     isnothing(bv) && return nothing
     what = isempty(bv.longname) ? bv.name : bv.longname
     if bv.type === :integer
-        get_int(b.header, 3; name = what)  # GetInteger
+        get_int(b.header, 3; name = what, block = b.name, caps = true)  # GetInteger
     elseif bv.type === :double
-        get_double(b.header, 3; name = what)  # GetDouble (TAS TIME)
+        get_double(b.header, 3; name = what, block = b.name, caps = true)  # GetDouble (TAS TIME)
     elseif dfn.name == "utl-obs"
         # Obs.f90 read_observations: CONTINUOUS FILEOUT fname [BINARY]
         keyword(b.header, 3) == "FILEOUT" ||
@@ -425,7 +423,7 @@ function select_blocks(
             _check_block_variable(b, dfn)
             if plan.tail == "PERIOD"
                 # IdmMf6File.f90 dynamic_read_ionper
-                v = get_int(b.header, 3; name = "stress period number")
+                v = get_int(b.header, 3; name = "stress period number", block = b.name, caps = true)
                 v > last || input_error(b.header, "period numbers not increasing: found $v but last period block was $last")
                 last = v
             end

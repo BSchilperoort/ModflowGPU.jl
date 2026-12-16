@@ -90,14 +90,15 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             # Without BOUNDNAMES the name is a trailing word and ignored.
             s, sp = lists(dir, "b.ghb", "gwf-ghb", header(1) * "BEGIN PERIOD 1\n 1 1 1 10.0 5.0 name\nEND PERIOD\n", G)
             @test isempty(sp.data[1].boundname) && sp.data[1].bound == reshape([10.0, 5.0], 2, 1)
-            # A missing value (an aux column too) is an error.
+            # A missing value (an aux column too) is an error: T6.21, MF6's ReadScalarError.
+            scalar(type, line) = "Error in block PERIOD. Could not read variable of type $type from the following line: '$line'."
             f = pkg(dir, "c.ghb", "gwf-ghb", header(1; options = "AUXILIARY c") * "BEGIN PERIOD 1\n 1 1 1 10.0 5.0\nEND PERIOD\n")
             e = input_error_of(() -> read_list_periods(f, G))
-            @test e.line == 9 && occursin("missing aux", e.msg)
+            @test e.line == 9 && e.msg == scalar("DOUBLE PRECISION", "1 1 1 10.0 5.0")
             f = pkg(dir, "d.riv", "gwf-riv", header(1) * "BEGIN PERIOD 1\n 1 1 1 10.0 5.0\nEND PERIOD\n")
-            @test occursin("missing rbot", input_error_of(() -> read_list_periods(f, G)).msg)
+            @test input_error_of(() -> read_list_periods(f, G)).msg == scalar("DOUBLE PRECISION", "1 1 1 10.0 5.0")
             f = pkg(dir, "e.riv", "gwf-riv", header(1) * "BEGIN PERIOD 1\n 1 1\nEND PERIOD\n")
-            @test occursin("missing cellid", input_error_of(() -> read_list_periods(f, G)).msg)
+            @test input_error_of(() -> read_list_periods(f, G)).msg == scalar("INTEGER", "1 1")
             # More records than MAXBOUND.
             f = pkg(dir, "f.wel", "gwf-wel", header(1) * "BEGIN PERIOD 1\n 1 1 1 1.0\n 1 1 2 1.0\nEND PERIOD\n")
             e = input_error_of(() -> read_list_periods(f, G))
@@ -124,23 +125,26 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             @test sp.data[1].bound[4, :] == [0.7, DNODATA, DNODATA]
             # The optional column is not last with BOUNDNAMES: then it is required.
             text = header(1; options = "SURF_RATE_SPECIFIED\nBOUNDNAMES", dims = "NSEG 1") * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10\nEND PERIOD\n"
-            @test occursin("missing petm0", input_error_of(() -> lists(dir, "c.evt", "gwf-evt", text, G)).msg)
+            scalar(line) = "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '$line'."
+            @test input_error_of(() -> lists(dir, "c.evt", "gwf-evt", text, G)).msg == scalar("1 1 1 50 4e-4 10")
             # Vector columns (petm(nseg-1)) are never "optional last": GetDouble or, with
             # TS6, read_token. A series name in the last petm is a reference, a missing
-            # value an error (with and without TS6).
+            # value an error (with and without TS6: T6.21, MF6's messages, the empty word of
+            # `read_value_or_time_series` with TS6).
             ts = "BEGIN OPTIONS\n TS6 FILEIN e.ts\nEND OPTIONS\nBEGIN DIMENSIONS\n MAXBOUND 1\n NSEG 3\nEND DIMENSIONS\n"
             s, sp = lists(dir, "d.evt", "gwf-evt", ts * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.2 0.5 0.3 petmseries\nEND PERIOD\n", G)
             @test !any(c -> c.optional_last, s.columns)
             @test sp.data[1].ts == [TsRef(1, 7, false, :PETMSERIES)] && isnan(sp.data[1].bound[7, 1]) && sp.data[1].bound[6, 1] == 0.3
             text = "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.2 0.5 0.3\nEND PERIOD\n"
-            @test occursin("missing petm", input_error_of(() -> lists(dir, "e.evt", "gwf-evt", ts * text, G)).msg)
-            @test occursin("missing petm", input_error_of(() -> lists(dir, "f.evt", "gwf-evt", header(1; dims = "NSEG 3") * text, G)).msg)
+            nots = "Error in list input. Expected numeric value or time-series name, but found ''."
+            @test startswith(input_error_of(() -> lists(dir, "e.evt", "gwf-evt", ts * text, G)).msg, nots)
+            @test input_error_of(() -> lists(dir, "f.evt", "gwf-evt", header(1; dims = "NSEG 3") * text, G)).msg == scalar("1 1 1 50 4e-4 10 0.2 0.5 0.3")
             # petm0 with TS6 active: the time-series branch comes first, so it is required
             # and may be a series name.
             ts0 = "BEGIN OPTIONS\n TS6 FILEIN e.ts\n SURF_RATE_SPECIFIED\nEND OPTIONS\nBEGIN DIMENSIONS\n MAXBOUND 1\n NSEG 1\nEND DIMENSIONS\n"
             s, sp = lists(dir, "g.evt", "gwf-evt", ts0 * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 p0series\nEND PERIOD\n", G)
             @test !s.columns[end].optional_last && sp.data[1].ts == [TsRef(1, 4, false, :P0SERIES)]
-            @test occursin("missing petm0", input_error_of(() -> lists(dir, "h.evt", "gwf-evt", ts0 * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10\nEND PERIOD\n", G)).msg)
+            @test startswith(input_error_of(() -> lists(dir, "h.evt", "gwf-evt", ts0 * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10\nEND PERIOD\n", G)).msg, nots)
         end
     end
 
@@ -386,7 +390,7 @@ end
         # T6.20: IHC 1.5 is 1 (mf6 6.8.2).
         @test read_exchange_data(pkg(dir, "g2.gwfgwf", "exg-gwfgwf", replace(plain, "1  1.0 2.0 3.0" => "1.5  1.0 2.0 3.0")), g1, g2).ihc[1] == 1
         bad = replace(plain, "1.0 2.0 3.0 extra" => "1.0 2.0")
-        @test occursin("missing hwva", input_error_of(() -> read_exchange_data(pkg(dir, "h.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
+        @test startswith(input_error_of(() -> read_exchange_data(pkg(dir, "h.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg, "Error in block EXCHANGEDATA. Could not read variable of type DOUBLE PRECISION")
         # The static record reader refuses cellid columns.
         f = pkg(dir, "b.gwfgwf", "exg-gwfgwf", plain)
         @test_throws "unsupported: cellid columns" read_records(find_block(f, "EXCHANGEDATA"), f.dfn)
@@ -569,6 +573,127 @@ end
             chmod(dir, 0o755; recursive = true)
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
             _run_parity("int_reals", dir)
+        end
+    end
+end
+
+# T6.21: a value missing at the end of a line. URWORD returns 0 there; what mf6 6.8.2 then
+# does depends on the reader. BlockParser `GetInteger`/`GetDouble` (options, dimensions,
+# list records, block headers, array control records, GNC, ATS, time series) stop with
+# `ReadScalarError`; Dis.f90 `nodeu_from_string` (observation cellids) takes the 0 and
+# reports the cell as outside of the grid; other readers have their own message. Each case
+# edits one line of a test model; `msg` is mf6 6.8.2's first error (checked against mf6
+# itself when it is available) and must equal the port's message (blanks normalized: MF6
+# wraps its error report).
+const _MV_MODELS = joinpath(@__DIR__, "..", "models")
+const _MV_CASES = [
+    # options and dimensions with a value (keywords in upper case in MF6's line)
+    ("dims NROW", "missing_values", "mv.dis", "NROW  3", "nrow", "Error in block DIMENSIONS. Could not read variable of type INTEGER from the following line: 'NROW'."),
+    ("ims OUTER_DVCLOSE", "missing_values", "mv.ims", "OUTER_DVCLOSE  1.0e-9", "OUTER_DVCLOSE", "Error in block NONLINEAR. Could not read variable of type DOUBLE PRECISION from the following line: 'OUTER_DVCLOSE'."),
+    ("record value", "missing_values", "mv.npf", "REWET  WETFCT  1.0  IWETIT  1", "REWET  WETFCT", "Error in block OPTIONS. Could not read variable of type DOUBLE PRECISION from the following line: 'REWET  WETFCT'."),
+    ("record first value", "missing_values", "mv.ims", "INNER_RCLOSE  1.0e-6", "INNER_RCLOSE", "Error in block LINEAR. Could not read variable of type DOUBLE PRECISION from the following line: 'INNER_RCLOSE'."),
+    ("nested record", "missing_values", "mv.oc", "  HEAD  FILEOUT  mv.hds\n", "  HEAD  FILEOUT  mv.hds\n  HEAD  PRINT_FORMAT  COLUMNS  10  WIDTH\n", "Error in block OPTIONS. Could not read variable of type INTEGER from the following line: 'HEAD  PRINT_FORMAT  COLUMNS  10  WIDTH'."),
+    ("obs DIGITS", "missing_values", "mv.obs", "DIGITS  10", "DIGITS", "Error in block OPTIONS. Could not read variable of type INTEGER from the following line: 'DIGITS'."),
+    ("ats MAXATS", "multimodel/exchange_keephead", "exchange_keephead.ats", "  MAXATS  1", "  MAXATS", "Error in block DIMENSIONS. Could not read variable of type INTEGER from the following line: 'MAXATS'."),
+    ("ts SFAC", "ts_tas", "tsm.ghb.ts", "  SFAC  2.0", "  SFAC", "Error reading numeric value from: \"\""),
+    ("ts SFACS", "ts_tas", "tsm.chd.ts", "  SFACS  1.0  0.5", "  SFACS  1.0", "Error in block ATTRIBUTES. Could not read variable of type DOUBLE PRECISION from the following line: 'SFACS  1.0'."),
+    ("tas SFAC", "ts_tas", "tsm.evt.tas", "  METHOD  stepwise\n", "  METHOD  stepwise\n  SFAC\n", "Error reading numeric SFAC value from \"\""),
+    # list records (the line as written)
+    ("list double", "missing_values", "mv.chd", "  1  3  1  10.0", "  1  3  1", "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '1  3  1'."),
+    ("list cellid", "missing_values", "mv.chd", "  1  3  1  10.0", "  1  3", "Error in block PERIOD. Could not read variable of type INTEGER from the following line: '1  3'."),
+    ("list with boundnames", "missing_values", "mv.wel", "  1  3  4  -20.0  well_b", "  1  3  4", "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '1  3  4'."),
+    ("list time series", "ts_tas", "tsm.chd", "  1 2 1 1.5", "  1 2 1", "Error in list input. Expected numeric value or time-series name, but found ''."),
+    ("tdis perioddata", "missing_values", "mv.tdis", "  10.0  2  1.0", "  10.0", "Error in block PERIODDATA. Could not read variable of type INTEGER from the following line: '10.0'."),
+    ("exchangedata", "multimodel/exchange_keephead", "exchange_keephead.gwfgwf", "  1  1  10  1  1  1  1  50.0  50.0  100.0  0.0  100.0", "  1  1  10  1  1  1  1  50.0  50.0  100.0  0.0", "Error in block EXCHANGEDATA. Could not read variable of type DOUBLE PRECISION from the following line: '1  1  10  1  1  1  1  50.0  50.0  100.0  0.0'."),
+    ("ats perioddata", "multimodel/exchange_keephead", "exchange_keephead.ats", "  2  2000.0  1.0e-3  2200.0  1.0  100.0", "  2  2000.0  1.0e-3  2200.0  1.0", "Error in block PERIODDATA. Could not read variable of type DOUBLE PRECISION from the following line: '2  2000.0  1.0e-3  2200.0  1.0'."),
+    ("gncdata", "gnc/gnc_disv", "gnc_disv.gnc", "  1  10  1  15  1  9  0.3333333333333333", "  1  10  1  15  1", "Error in block GNCDATA. Could not read variable of type INTEGER from the following line: '1  10  1  15  1'."),
+    ("disv vertices", "gnc/gnc_disv", "gnc_disv.disv", "  2  90.0  630.0", "  2  90.0", "Error in block VERTICES. Could not read variable of type DOUBLE PRECISION from the following line: '2  90.0'."),
+    ("hfb", "hfb_conv", "hfbc.hfb", "  1  1  6  1  1  7  1.0e-3", "  1  1  6  1  1  7", "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '1  1  6  1  1  7'."),
+    ("tvk value", "tv/tvk01", "gwf_tvk01.npf.tvk", "  1  1  2  K  1.0", "  1  1  2  k", "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '1  1  2  k'."),
+    ("tvk setting", "tv/tvk01", "gwf_tvk01.npf.tvk", "  1  1  2  K  1.0", "  1  1  2", "Unrecognized keystring keyword \"\" in PERIOD block."),
+    ("ts values", "ts_tas", "tsm.chd.ts", "   250.0   3.0   4.0", "   250.0   3.0", "Error in block TIMESERIES. Could not read variable of type DOUBLE PRECISION from the following line: '250.0   3.0'."),
+    # block headers
+    ("period header", "missing_values", "mv.chd", "BEGIN period  1", "begin period", "Error in block PERIOD. Could not read variable of type INTEGER from the following line: 'BEGIN PERIOD'."),
+    ("solutiongroup header", "missing_values", "mfsim.nam", "BEGIN solutiongroup  1", "BEGIN solutiongroup", "Error in block SOLUTIONGROUP. Could not read variable of type INTEGER from the following line: 'BEGIN SOLUTIONGROUP'."),
+    ("tas time header", "ts_tas", "tsm.evt.tas", "BEGIN time 120.0", "BEGIN time", "Error in block TIME. Could not read variable of type DOUBLE PRECISION from the following line: 'BEGIN TIME'."),
+    # array control records
+    ("array CONSTANT", "missing_values", "mv.dis", "  delr\n    CONSTANT  100.0", "  delr\n    CONSTANT", "Error in block GRIDDATA. Could not read variable of type DOUBLE PRECISION from the following line: 'CONSTANT'."),
+    ("array CONSTANT int", "missing_values", "mv.npf", "  icelltype\n    CONSTANT  0", "  icelltype\n    constant", "Error in block GRIDDATA. Could not read variable of type INTEGER from the following line: 'CONSTANT'."),
+    ("array FACTOR", "multimodel/exchange_keephead", "right.dis", "    INTERNAL  FACTOR  1.0\n", "    INTERNAL  FACTOR\n", "Error in block GRIDDATA. Could not read variable of type DOUBLE PRECISION from the following line: 'INTERNAL  FACTOR'."),
+    ("array IPRN", "multimodel/exchange_keephead", "right.dis", "    INTERNAL  FACTOR  1.0\n", "    INTERNAL  FACTOR  1.0  IPRN\n", "Error in block GRIDDATA. Could not read variable of type INTEGER from the following line: 'INTERNAL  FACTOR  1.0  IPRN'."),
+    # observation cellids (nodeu_from_string: the missing index is 0)
+    ("obs cellid", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  HEAD  1  2", "Column number in list (0) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  2'."),
+    ("obs FLOW-JA-FACE", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  FLOW-JA-FACE  1  2  3  1  2", "Column number in list (0) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  2  3  1  2'."),
+    ("package obs cellid", "missing_values", "mv.wel.obs", "  qb  WEL  1  3  4", "  qb  WEL  1  3", "Column number in list (0) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  3'."),
+    ("obs outside", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  HEAD  2  4  9", "Layer number in list (2) is outside of the grid. Row number in list (4) is outside of the grid. Column number in list (9) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '2  4  9'."),
+    # no ID string: Observe.f90 takes the last letter of the type as the ID string
+    ("obs no ID", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  head", "Error converting \"D\" to an integer in following line:"),
+]
+
+# The first error of mf6's ERROR REPORT, and a message with its blanks normalized (the
+# port's `(line: "...")` suffix removed).
+_mv_norm(s) = replace(strip(s), r"\s+" => " ")
+function _mv_mf6_error(out)
+    i = findfirst("ERROR REPORT:", out)
+    isnothing(i) && return nothing
+    rest = out[(last(i) + 1):end]
+    j = findfirst("UNIT ERROR REPORT", rest)
+    rest = isnothing(j) ? rest : rest[1:(first(j) - 1)]
+    items = split(rest, r"\n\s*\d+\.\s"; keepempty = false)
+    # URWORD's message has the file unit (`fmtmsgout3`), which the port leaves out.
+    return _mv_norm(replace(first(filter(!isempty ∘ strip, items)), r"^\s*File unit \d+: " => ""))
+end
+_mv_port(msg) = _mv_norm(replace(msg, r" \(line: \".*\"\)$"s => ""))
+
+@testset "Values missing at the end of a line: MF6's messages" begin
+    for (name, model, file, old, new, msg) in _MV_CASES
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, model), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, file)
+            t = read(p, String)
+            @test occursin(old, t)
+            write(p, replace(t, old => new; count = 1))
+            e = input_error_of(() -> load_simulation(dir))
+            @testset "$name" begin
+                @test e isa MF6InputError
+                @test _mv_port(e.msg) == _mv_norm(msg)
+                if isfile(RUN_MF6)
+                    out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+                    @test _mv_mf6_error(out) == _mv_norm(msg)
+                end
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the missing-value messages are checked against the recorded ones only"
+end
+
+# T6.21: missing values that mf6 6.8.2 accepts (test/models/missing_values): MXITER without
+# a value keeps the default 1 (`read(fname, *, iostat)`), OC FREQUENCY without one is 0 (no
+# step) and STEPS none (TimeStepSelect.f90, urword without errors), an NPF REWET record
+# ends at the end of the line (IHDWET 0), TS6 without FILEIN is just the keyword, and a
+# package observation without an ID string has the boundary name "L" (Observe.f90: the
+# last letter of the type).
+@testset "Values missing at the end of a line that MF6 accepts: run parity against mf6" begin
+    src = joinpath(_MV_MODELS, "missing_values")
+    sim = load_simulation(src)
+    @test only(sim.solution_groups).mxiter == 1
+    oc = ModflowGPU.period_data(sim.models[1].oc.periods, 1)
+    @test any(r -> r.setting === :frequency && r.steps == [0], oc) && any(r -> r.setting === :steps && isempty(r.steps), oc)
+    @test sim.models[1].npf.rewet && sim.models[1].npf.ihdwet == 0
+    wel = only(b for b in sim.models[1].boundaries if b isa ModflowGPU.BoundarySpec{:WEL})
+    qd = only(filter(e -> e.name == "QD", only(wel.obs.outputs).observations))
+    @test qd.boundname == "L" && isempty(qd.cells)
+    if !isfile(RUN_MF6)
+        @info "Skipping missing_values: mf6 not found at $RUN_MF6"
+    else
+        mktempdir() do tmp
+            dir = joinpath(tmp, "missing_values")
+            cp(src, dir)
+            chmod(dir, 0o755; recursive = true)
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("missing_values", dir)
         end
     end
 end

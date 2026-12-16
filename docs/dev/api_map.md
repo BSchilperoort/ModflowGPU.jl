@@ -49,6 +49,9 @@ it. Underscore-prefixed helpers are omitted.
   toward zero (Int32 range), `_parse_digits` (sign and digits: repeat counts, arrays.jl),
   `_list_value` (repeat count `r*`, a slash ends the read), `_list_real`/`_LIST_REAL`
   (exponent letter without digits, underflow to 0).
+  T6.21: `scalar_error` (BlockParser.f90 `ReadScalarError`: a number missing at the end of
+  a line; `caps` for MF6's in-place upper case of keywords); `get_int`/`get_double(...;
+  block, caps)` throw it when the word is missing.
 - **input/dfn/schema.jl**: DFN schema types. `DfnVariable`, `DfnBlock`, `DfnDefinition`,
   `DFN_DEFINITIONS` (filled by the generated `definitions.jl`), `dfn_definition`,
   `dfn_block`, `dfn_variable`, `dfn_name`, `dfn_tag`. Tests: input_blocks.
@@ -57,13 +60,15 @@ it. Underscore-prefixed helpers are omitted.
 - **input/blocks.jl**: block parser (BlockParser.f90), OPEN/CLOSE, plans of which blocks a
   file has. `InputBlock`, `InputFile`, `parse_blocks`, `read_input_file`, `find_block`,
   `find_blocks`, `block_number`, `ReadPlan` / `read_plan`, `select_blocks`. Tests:
-  input_blocks, input_examples.
+  input_blocks, input_examples. T6.21: a header without its number is `scalar_error`
+  ('BEGIN PERIOD').
 - **input/arrays.jl**: READARRAY (ArrayReaderBase.f90): control records, CONSTANT /
   INTERNAL / OPEN/CLOSE, LAYERED, binary arrays. `GridDims` (`dis_dims`, `disv_dims`,
   `disu_dims`, `grid_dims`), `array_size`, `layered_shape`, `ArrayControl`,
   `read_control_record`, `list_read!`, `read_array!`, `read_grid_array`,
   `read_array_block`, `BinaryArrayHeader`, `read_binary_array` / `write_binary_array`.
-  Tests: input_arrays.
+  Tests: input_arrays. T6.21: `block` keyword of `read_control_record`/`read_array!`/
+  `read_grid_array` (CONSTANT, FACTOR, IPRN without a number: `scalar_error`).
 - **input/lists.jl**: list and period input (IDM): cellids, boundnames, time-series refs,
   binary lists, OC/STO/TDIS period records, exchanges. `ListColumn`, `ListSchema` /
   `list_schema`, `PackageOptions` / `package_options`, `cellid`, `user_node`,
@@ -77,6 +82,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.18: `read_arraygrid_periods` (READARRAYGRID CHDG/WELG/DRNG/RIVG/GHBG,
   Mf6FileGridArray.f90 `param_load`: list schema and `PeriodList`s of the list form;
   `read_period_data` dispatches to it). Tests: input_lists, arraygrid.
+  T6.21: `_missing_value` (a value missing at the end of a record: `scalar_error` with the
+  block name, or with TS6 in a time-series column `read_value_or_time_series`'s message for
+  ''); OC `FREQUENCY` without a number (or not one) is 0 (urword without errors).
 - **input/timeseries.jl** (T6.3): TS6 and TAS6 files and their evaluation on the host in
   Float64 (TimeSeries.f90, TimeArraySeries.f90). `TimeSeries` / `read_time_series_file`
   (NAME(S), METHOD(S), SFAC(S), several series per file, DNODATA), `ts_value(s, t0, t1)`
@@ -85,7 +93,8 @@ it. Underscore-prefixed helpers are omitted.
   Tests: timeseries.
 - **input/options.jl**: OPTIONS / DIMENSIONS / TIMING blocks through the DFN schema.
   `OptionSet`, `read_options`, `option`, `has_option`, `option_line`. Tests:
-  simulation_loader.
+  simulation_loader. T6.21: `_read_members!` as `parse_record_tag` (a record ends at the end
+  of the line; a tag without its number is `scalar_error`).
 - **input/supported.jl**: what the engine supports; the loader checks input against it.
   `MF6UnsupportedError`, `SUPPORTED_OPTIONS`, `SUPPORTED_VALUES`, `SUPPORTED_FEATURES`,
   `UNSUPPORTED_PACKAGES` / `UNSUPPORTED_MODELS`, `check_options`, `check_value`,
@@ -120,6 +129,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.6: owner `:GWFGWF` (`FLOW-JA-FACE`; `cells` holds the exchange number, or a boundary
   name), read for GWF-GWF exchanges. T6.20: a cellid where `parse_int` reads the first word
   (`nodeu_from_cellid`), an exchange number where `_obs_i10` does (`(i10)`: digits).
+  T6.21: `_obs_idstring` (Observe.f90: the line after the type, or its last letter when
+  nothing follows), `_obs_cellid` with missing indices 0 and `_nodeu_error`
+  (`nodeu_from_string`'s messages for DIS, DISV, DISU).
 - **spec/packages.jl**: GWF package specs. `NpfSpec`, `StoSpec` (`is_transient`), `IcSpec`,
   `OcSpec`, `PrintFormat`, `BoundarySpec{Kind}` (T6.3: `timeseries`, `timearrayseries`
   dictionaries by name, read by the loader, `_load_time_series` in input/simulation.jl,
@@ -157,6 +169,9 @@ it. Underscore-prefixed helpers are omitted.
   inactive cells dropped (`nodeu_to_nlist`). Tests: arraygrid.
   T6.12: `_load_tv` (TVK6 from NPF, TVS6 from STO: keystring PERIOD records `cellid
   property value|series`, TS6 files; one file per package). Tests: tv.
+  T6.21: missing values: `MXITER` without a number keeps 1 (`read(fname, *, iostat)`),
+  GNC6 and TVK6/TVS6 records value by value (`scalar_error`; TV: 'Unrecognized keystring
+  keyword "" in PERIOD block.'); TS6/TAS6 `SFAC` as `read(keyvalue, *)` (input/timeseries.jl).
   T6.13: `_load_gnc` (GNC6 of a model, `_GWF_BASE_FTYPES`, and of an exchange,
   `GNC6_FILENAME`; hand-parsed as GhostNode.f90 `read_options`/`read_dimensions`/`read_data`:
   user nodes, active-cell check). Tests: gnc.
@@ -351,6 +366,11 @@ it. Underscore-prefixed helpers are omitted.
   connections in order, IBOUND 30000), `_exchange_rewet!`, `npf_rewet_kernel!(...; skip)`
   (the exchange entries left out, `_skip_entry`), `npf_rewet_apply_kernel!` (30000 → 1);
   `wetdry_device!` returns the exchange rewet flags too. Tests: multimodel, kernel_hygiene.
+- **gwf/convertible.jl** (T6.21): `MixedNpf.keep` (per node, the cells of
+  `GwfModel.keephead`; `mixed_keephead!`, from `_sync_keephead!` in stepping.jl only when
+  keephead changes) and `_cv_keep`: `connection_terms` gives the exchange Jacobian next to
+  such a cell from its kept head (`gwf_gwf_fn`'s stale `x`), not HDRY. Tests: multimodel
+  (exchange_keephead).
 - **gwf/convertible.jl** (T6.19, per-model options): `ConvertibleNpf.mx` (`MixedNpf`:
   per-node `cnewton`, `ictdry`; `nothing` for one set of options), the `ihcx` bits
   `_CV_VARCV`, `_CV_DEWAT`, `_CV_PERCHED`, cell averaging (`_CV_AVGSHIFT`), `_CV_NEWTON`,
@@ -816,7 +836,8 @@ it. Underscore-prefixed helpers are omitted.
   ATS warning (gwf.f90 `steady_period_check`). `BMI.update_until` with
   ATS (bmi.jl). `_keep_dried_heads!` (at a retry: `GwfModel.keephead`, the cells dried in
   the failed try that cannot rewet keep their head; `absolute_heads` and the observations
-  skip HDRY for them; T6.20: `_sync_keephead!` to the device, `xvar_keephead!`). The steady-state warning in `prepare_time_step` at the first step
+  skip HDRY for them; T6.20: `_sync_keephead!` to the device, `xvar_keephead!`; T6.21:
+  also `mixed_keephead!`). The steady-state warning in `prepare_time_step` at the first step
   of a period (`gwf_rp`). Tests: ats.
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`

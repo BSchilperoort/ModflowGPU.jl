@@ -101,23 +101,63 @@ const OBS_TYPES = Dict{Symbol, Vector{String}}(
 # optional sign and digits in the first 10 characters (T6.20).
 _obs_i10(t::AbstractString) = (v = _parse_digits(first(t, 10)); (isnothing(v) || abs(v) > typemax(Int32)) ? nothing : v)
 
-# Dis.f90 `nodeu_from_string` (urword ncode 2) for the cellid at word `i` of `words`:
-# the user node, or an error naming the line.
-function _obs_cellid(words, i, g::GridDims, idom, l::InputLine)
+# Dis.f90 (Disv.f90, Disu.f90) `nodeu_from_string` (urword ncode 2) for the cellid at word
+# `i` of `words`: the user node, or MF6's error. T6.21: a word missing at the end of the ID
+# string is 0 (URWORD's legacy rule), which MF6 then reports as outside of the grid, with
+# the ID string (`idstring`, `_obs_idstring`). A
+# cell outside the active domain: DiscretizationBase.f90 `noder_from_string`, or, for a
+# package observation (`pkg`, a cellid or a boundary name), `DefaultObsIdProcessor`'s
+# "Error reading data from ID string".
+function _obs_cellid(words, i, g::GridDims, idom, l::InputLine, idstring::AbstractString; pkg::Bool = false)
     nd = length(g.mshape)
     c = zeros(Int, nd)
     for d in 1:nd
         t = i + d - 1 <= length(words) ? words[i + d - 1] : nothing
-        isnothing(t) && input_error(l, "Error reading data from ID string: missing cellid ($nd integers expected)")
+        isnothing(t) && continue
         v = parse_int(t)
         isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
         c[d] = v
     end
-    valid_cellid(g, c) || input_error(l, "Error reading data from ID string: cell $(_shape_string(c)) is outside of the grid")
+    msg = _nodeu_error(g, c, idstring)
+    isnothing(msg) || throw(MF6InputError(l.file, l.line, msg))
     n = user_node(g, c)
-    # DiscretizationBase.f90 noder_from_string: a cell outside the active domain.
+    pkg && idom[n] <= 0 && input_error(l, "Error reading data from ID string")
     idom[n] > 0 || input_error(l, "Cell is outside active grid domain: $(_shape_string(c))")
     return n
+end
+
+# Observe.f90 `ConstructObservation`: the ID string is the line after the type word
+# (`defLine(istop + 1:len_trim(defLine))`, here without the blanks around it); when nothing
+# follows the type, `istart = istop` makes it the last character of the line, the last
+# letter of the type in upper case (T6.21: so `H1 HEAD` reads the cellid "D", and a
+# package observation `Q1 WEL` the boundary name "L").
+function _obs_idstring(l::InputLine, typeword::SubString{String})
+    s = typeword.string
+    stop = typeword.offset + ncodeunits(typeword)
+    e = l.text.offset + ncodeunits(l.text)
+    rest = strip(==(' '), SubString(s, nextind(s, stop), e))
+    isempty(rest) || return String(rest)
+    return uppercase(string(last(typeword)))
+end
+
+# The messages of `nodeu_from_string` for cellid `c` (nothing when it is in the grid).
+function _nodeu_error(g::GridDims, c, idstring)
+    s = g.mshape
+    parts = String[]
+    if length(s) == 3
+        (1 <= c[1] <= s[1]) || push!(parts, "Layer number in list ($(c[1])) is outside of the grid.")
+        (1 <= c[2] <= s[2]) || push!(parts, "Row number in list ($(c[2])) is outside of the grid.")
+        (1 <= c[3] <= s[3]) || push!(parts, "Column number in list ($(c[3])) is outside of the grid.")
+    elseif length(s) == 2
+        (1 <= c[1] <= s[1]) || push!(parts, "Layer number in list ($(c[1])) is outside of the grid.")
+        (1 <= c[2] <= s[2]) || push!(parts, "Cell2d number in list ($(c[2])) is outside of the grid.")
+    end
+    valid = all(d -> 1 <= c[d] <= s[d], eachindex(s))
+    valid && return nothing
+    # GeomUtil.f90 `get_node`: -1 for indices outside the grid; DISU the node itself.
+    nodeu = length(s) == 1 ? c[1] : -1
+    push!(parts, "Node number in list ($nodeu) is outside of the grid. Cell number cannot be determined in line '$(strip(==(' '), idstring))'.")
+    return join(parts, " ")
 end
 
 """
@@ -147,7 +187,7 @@ function read_obs_file(
             if k == "DIGITS"
                 seen_digits && input_error(l, "Error in OBS input: DIGITS has already been defined")
                 seen_digits = true
-                d = get_int(l, 2; name = "DIGITS")
+                d = get_int(l, 2; name = "DIGITS", block = ob.name, caps = true)
                 d < 0 && input_error(l, "Error in OBS input: Invalid value for DIGITS option")
                 digits = d == 0 ? 0 : clamp(d, 2, 16)
             elseif k == "PRINT_INPUT"
@@ -175,30 +215,24 @@ function read_obs_file(
             name = first(name, LENOBSNAME)
             type = uppercase(words[2])
             type in types || input_error(l, "Observation type not found: $type")
-            idstring = join(words[3:end], " ")
-            isempty(idstring) && input_error(l, "Error reading data from ID string: no cell or boundary name given")
+            idstring = _obs_idstring(l, words[2])
+            idw = collect(eachtoken(idstring))
             cells = Int[]
             boundname = ""
             if owner === :GWF
-                push!(cells, _obs_cellid(words, 3, g, idom, l))
-                type == "FLOW-JA-FACE" && push!(cells, _obs_cellid(words, 3 + length(g.mshape), g, idom, l))
-            elseif owner === :GWFGWF && !isnothing(_obs_i10(words[3]))
+                push!(cells, _obs_cellid(idw, 1, g, idom, l, idstring))
+                type == "FLOW-JA-FACE" && push!(cells, _obs_cellid(idw, 1 + length(g.mshape), g, idom, l, idstring))
+            elseif owner === :GWFGWF && !isnothing(_obs_i10(idw[1]))
                 # T6.6, exg-gwfgwf.f90 `gwf_gwf_process_obsID`: the exchange number (checked
                 # against NEXG by the loader, `gwf_gwf_rp_obs`), or a boundary name. T6.20:
                 # MF6 reads it with the format `(i10)`, not list-directed: digits only.
-                push!(cells, _obs_i10(words[3]))
-            elseif owner === :GWFGWF || isnothing(parse_int(words[3]))
+                push!(cells, _obs_i10(idw[1]))
+            elseif owner === :GWFGWF || isnothing(parse_int(idw[1]))
                 # DefaultObsIdProcessor: not an integer, a boundary name (upper case); the
                 # same for an exchange ID that is not an `(i10)` integer.
-                boundname = first(uppercase(words[3]), LENOBSNAME)
+                boundname = first(uppercase(idw[1]), LENOBSNAME)
             else
-                n = try
-                    _obs_cellid(words, 3, g, idom, l)
-                catch err
-                    err isa MF6InputError || rethrow()
-                    input_error(l, "Error reading data from ID string")
-                end
-                push!(cells, n)
+                push!(cells, _obs_cellid(idw, 1, g, idom, l, idstring; pkg = true))
             end
             push!(entries, ObsEntry(name, type, idstring, cells, boundname, l.file, l.line))
         end

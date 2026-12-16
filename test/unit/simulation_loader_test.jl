@@ -251,12 +251,21 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
             for (text, msg) in (
                     ("FOO", "Input file tag not found: \"FOO\" in block \"OPTIONS\"."),
                     ("TS6 ex.ts", "Expecting record input tag \"FILEIN\" but instead found \"EX.TS\"."),
-                    ("TS6", "block input record that includes keyword \"TS6\" is not properly formed"),
                 )
                 f = read_input_file(write_input(dir, "b.wel", "BEGIN options\n  $text\nEND options\nBEGIN dimensions\n MAXBOUND 1\nEND dimensions\n"); dfn = "gwf-wel")
                 e = input_error_of(() -> read_options(f, "OPTIONS"))
                 @test e.line == 2 && occursin(msg, e.msg)
             end
+            # T6.21, LoadMf6File.f90 `parse_record_tag`: a record ends at the end of the line
+            # (TS6 alone is the keyword; REWET without IHDWET), but a tag needs its number.
+            f = read_input_file(write_input(dir, "c.wel", "BEGIN options\n  TS6\nEND options\nBEGIN dimensions\n MAXBOUND 1\nEND dimensions\n"); dfn = "gwf-wel")
+            o = read_options(f, "OPTIONS")
+            @test option(o, "ts6", false) && !has_option(o, "ts6_filename")
+            npf(text) = read_input_file(write_input(dir, "c.npf", "BEGIN options\n  $text\nEND options\nBEGIN griddata\nEND griddata\n"); dfn = "gwf-npf")
+            o = read_options(npf("REWET WETFCT 0.5 IWETIT 2"), "OPTIONS")
+            @test option(o, "wetfct", 0.0) == 0.5 && option(o, "iwetit", 0) == 2 && !has_option(o, "ihdwet")
+            e = input_error_of(() -> read_options(npf("rewet wetfct 0.5 iwetit"), "OPTIONS"))
+            @test e.line == 2 && e.msg == "Error in block OPTIONS. Could not read variable of type INTEGER from the following line: 'REWET WETFCT 0.5 IWETIT'."
             f = read_input_file(write_input(dir, "b.npf", "BEGIN options\n  ALTERNATIVE_CELL_AVERAGING geometric\nEND options\nBEGIN griddata\nEND griddata\n"); dfn = "gwf-npf")
             @test occursin("Unrecognized input value for ALTERNATIVE_CELL_AVERAGING option.", input_error_of(() -> read_options(f, "OPTIONS")).msg)
         end

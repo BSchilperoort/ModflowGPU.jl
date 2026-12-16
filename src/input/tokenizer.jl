@@ -350,14 +350,18 @@ end
 _parse_digits(s::AbstractString) = _has_radix_prefix(s) ? nothing : tryparse(Int, s)
 
 """
-    get_double(l::InputLine, i; name = "value") -> Float64
+    get_double(l::InputLine, i; name = "value", block = nothing, caps = false) -> Float64
 
-Word `i` of `l` as a real number; an `MF6InputError` naming `name` and the line when it
-is missing or not a number (`BlockParser%GetDouble`).
+Word `i` of `l` as a real number; an `MF6InputError` when it is not a number (URWORD's
+message) or missing: with `block` (the name of the block `l` is in) MF6's message
+(`BlockParser%GetDouble`, `ReadScalarError`, see `scalar_error`), else one naming `name`.
 """
-function get_double(l::InputLine, i::Integer; name::AbstractString = "value")
+function get_double(l::InputLine, i::Integer; name::AbstractString = "value", block = nothing, caps::Bool = false)
     t = token(l, i)
-    isnothing(t) && input_error(l, "missing $name (double precision)")
+    if isnothing(t)
+        isnothing(block) || scalar_error(l, block, "DOUBLE PRECISION"; caps)
+        input_error(l, "missing $name (double precision)")
+    end
     return _double_or_error(l, t, name)
 end
 
@@ -368,17 +372,39 @@ function _double_or_error(l::InputLine, t::AbstractString, name::AbstractString)
 end
 
 """
-    get_int(l::InputLine, i; name = "value") -> Int
+    get_int(l::InputLine, i; name = "value", block = nothing, caps = false) -> Int
 
-Word `i` of `l` as an integer; an `MF6InputError` naming `name` and the line when it is
-missing or not an integer (`BlockParser%GetInteger`).
+Word `i` of `l` as an integer; an `MF6InputError` when it is not an integer (URWORD's
+message) or missing: with `block` MF6's message (`BlockParser%GetInteger`,
+`ReadScalarError`, see `scalar_error`), else one naming `name`.
 """
-function get_int(l::InputLine, i::Integer; name::AbstractString = "value")
+function get_int(l::InputLine, i::Integer; name::AbstractString = "value", block = nothing, caps::Bool = false)
     t = token(l, i)
-    isnothing(t) && input_error(l, "missing $name (integer)")
+    if isnothing(t)
+        isnothing(block) || scalar_error(l, block, "INTEGER"; caps)
+        input_error(l, "missing $name (integer)")
+    end
     v = parse_int(t)
     isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
     return v
+end
+
+"""
+    scalar_error(l::InputLine, block, vartype; caps = false)
+
+T6.21: a number missing at the end of line `l` of block `block`. URWORD returns 0 there
+(its legacy rule), and BlockParser.f90 `GetInteger`/`GetDouble` then stop with
+`ReadScalarError`: "Error in block BLOCK. Could not read variable of type INTEGER (or
+DOUBLE PRECISION) from the following line: 'LINE'.", which this throws as an
+`MF6InputError`. LINE is `trim(adjustl(line))` (leading and trailing blanks removed, not
+tabs); MF6 has converted the words it read as keywords to upper case in the line itself
+(URWORD with `ncode` 1), which `caps = true` reproduces for lines of keywords and numbers
+(options, dimensions, block headers, array control records).
+"""
+@noinline function scalar_error(l::InputLine, block::AbstractString, vartype::AbstractString; caps::Bool = false)
+    text = strip(==(' '), l.text)
+    caps && (text = uppercase(text))
+    throw(MF6InputError(l.file, l.line, "Error in block $(uppercase(block)). Could not read variable of type $vartype from the following line: '$text'."))
 end
 
 # InputOutput.f90 `URWORD`: MF6's message for a word it cannot convert (`fmtmsgout3`, without

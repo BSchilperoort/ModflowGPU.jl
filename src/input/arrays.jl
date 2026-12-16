@@ -110,7 +110,7 @@ function grid_dims(f::InputFile)
     d = Dict{String, Int}()
     for l in b.lines
         tag = keyword(l, 1)
-        d[tag] = get_int(l, 2; name = tag)
+        d[tag] = get_int(l, 2; name = tag, block = b.name, caps = true)
     end
     function need(n)
         v = get(d, n, 0)
@@ -201,20 +201,26 @@ end
 _typename(::Type{Float64}) = "a double precision real"
 _typename(::Type{Int32}) = "an integer"
 
-function _control_number(::Type{T}, l::InputLine, t, what, name) where {T}
-    isnothing(t) && input_error(l, "missing $what for array $name")
+# T6.21: a number missing at the end of the control record is MF6's `ReadScalarError` in
+# block `block` (ArrayReaderBase.f90, Double1dReader.f90 ...: GetDouble/GetInteger).
+function _control_number(::Type{T}, l::InputLine, t, what, name, block) where {T}
+    if isnothing(t)
+        isnothing(block) || scalar_error(l, block, T === Int32 ? "INTEGER" : "DOUBLE PRECISION"; caps = true)
+        input_error(l, "missing $what for array $name")
+    end
     v = _parse_number(T, t)
     isnothing(v) && input_error(l, "could not read $what of array $name as $(_typename(T)) from \"$t\"")
     return v
 end
 
 """
-    read_control_record(T, l::InputLine; name = "array") -> ArrayControl{T}
+    read_control_record(T, l::InputLine; name = "array", block = nothing) -> ArrayControl{T}
 
 Parse the control record `l` of an array of element type `T` (`Float64` or `Int32`);
-`name` is used in error messages.
+`name` is used in error messages, `block` (the block of the array) in MF6's message for
+a number missing at the end of the line.
 """
-function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "array") where {T}
+function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "array", block = nothing) where {T}
     toks = eachtoken(l)
     st = iterate(toks)
     kw = isnothing(st) ? "" : uppercase(st[1])
@@ -225,7 +231,7 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
     file = ""
     if kw == "CONSTANT"
         st = iterate(toks, st[2])
-        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name)
+        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name, block)
         return ArrayControl{T}(:constant, constant, factor, iprn, binary, file)
     elseif kw == "INTERNAL"
         form = :internal
@@ -242,10 +248,10 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
         w = uppercase(st[1])
         if w == "FACTOR"
             st = iterate(toks, st[2])
-            factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name)
+            factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name, block)
         elseif w == "IPRN"
             st = iterate(toks, st[2])
-            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name))
+            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name, block))
         elseif w == "(BINARY)"
             binary = true
         end
@@ -477,22 +483,23 @@ end
 # ---------------------------------------------------------------------------------------
 
 """
-    read_array!(out, lines, k; name = "array", simdir = ".", rowlen = 0) -> next k
+    read_array!(out, lines, k; name = "array", simdir = ".", rowlen = 0, block = nothing) -> next k
 
 Read one array with its control record `lines[k]` into `out` (element type `Float64`
 or `Int32`), as `ArrayReaderBase.read_array` does, and return the index of the line
 after the array. `rowlen = 0` reads the values as one list-directed read (MF6's 1-D
 readers); `rowlen > 0` reads rows of `rowlen` values, each starting on a new line (2-D
 readers, `length(out)` a multiple of `rowlen`). OPEN/CLOSE files are relative to
-`simdir`, the simulation directory.
+`simdir`, the simulation directory. `block`: the block name, for MF6's message of a number
+missing from the control record (`read_control_record`).
 """
 function read_array!(
         out::AbstractArray{T}, lines::AbstractVector{InputLine}, k::Integer;
-        name::AbstractString = "array", simdir::AbstractString = ".", rowlen::Integer = 0,
+        name::AbstractString = "array", simdir::AbstractString = ".", rowlen::Integer = 0, block = nothing,
     ) where {T <: Union{Float64, Int32}}
     k <= length(lines) || throw(ArgumentError("read_array!: no control record for array $name (line index $k)"))
     ctrl = lines[k]
-    c = read_control_record(T, ctrl; name)
+    c = read_control_record(T, ctrl; name, block)
     v = vec(out)
     n = length(v)
     rowlen > 0 && n % rowlen != 0 && throw(ArgumentError("array $name: $n values are not rows of $rowlen"))
@@ -525,7 +532,7 @@ function read_array!(
 end
 
 """
-    read_grid_array(lines, k, v::DfnVariable, g::GridDims; simdir = ".") -> (A, next k)
+    read_grid_array(lines, k, v::DfnVariable, g::GridDims; simdir = ".", block = nothing) -> (A, next k)
 
 Read the array variable `v` (a DFN variable with `reader == :readarray`) whose name is on
 line `lines[k]` (`K`, `BOTM LAYERED`), as MF6's input data model does (`load_double1d_type`,
@@ -538,7 +545,7 @@ after the name is an error here (period data, `read_array_periods`).
 """
 function read_grid_array(
         lines::AbstractVector{InputLine}, k::Integer, v::DfnVariable, g::GridDims;
-        simdir::AbstractString = ".",
+        simdir::AbstractString = ".", block = nothing,
     )
     l = lines[k]
     T = _array_eltype(v)
@@ -564,14 +571,14 @@ function read_grid_array(
         for lay in 1:nlay
             k <= length(lines) || input_error(l, "LAYERED array $name: missing control record for layer $lay of $nlay")
             seg = view(vec(A), ((lay - 1) * ncpl + 1):(lay * ncpl))
-            k = read_array!(seg, lines, k; name = "$name (layer $lay)", simdir, rowlen)
+            k = read_array!(seg, lines, k; name = "$name (layer $lay)", simdir, rowlen, block)
         end
         return A, k
     end
     k += 1
     k <= length(lines) || input_error(l, "missing control record for array $name")
     rowlen = ndims(A) == 2 ? size(A, 1) : 0
-    k = read_array!(A, lines, k; name, simdir, rowlen)
+    k = read_array!(A, lines, k; name, simdir, rowlen, block)
     return A, k
 end
 
@@ -599,7 +606,7 @@ function read_array_block(b::InputBlock, dfn::DfnDefinition, g::GridDims; simdir
         isnothing(v) && input_error(l, "input tag \"$tag\" not found in block $(b.name) of a $(dfn.name) file")
         v.reader === :readarray || input_error(l, "$tag is not array input")
         haskey(out, v.name) && input_error(l, "array $tag is given more than once in block $(b.name)")
-        A, k = read_grid_array(lines, k, v, g; simdir)
+        A, k = read_grid_array(lines, k, v, g; simdir, block = b.name)
         out[v.name] = A
     end
     return out
