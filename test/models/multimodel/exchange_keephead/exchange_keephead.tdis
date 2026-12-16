@@ -1,0 +1,14 @@
+BEGIN options
+  TIME_UNITS  days
+  ATS6  FILEIN  exchange_keephead.ats
+END options
+
+BEGIN dimensions
+  NPER  3
+END dimensions
+
+BEGIN perioddata
+  1.0  1  1.0
+  2200.0  1  1.0
+  200.0  10  1.0
+END perioddata

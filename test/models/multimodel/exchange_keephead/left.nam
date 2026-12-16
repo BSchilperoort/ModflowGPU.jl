@@ -1,0 +1,13 @@
+BEGIN options
+  NEWTON
+END options
+
+BEGIN packages
+  DIS6  left.dis  dis
+  IC6  left.ic  ic
+  NPF6  left.npf  npf
+  STO6  left.sto  sto
+  CHD6  left.chd  chd_0
+  DRN6  left.drn  drn_0
+  OC6  left.oc  oc
+END packages

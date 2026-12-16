@@ -36,6 +36,11 @@
 # - two_solutions_mxiter: the same with MXITER 2 in the solution group (the group's Picard
 #   loop, SolutionGroup.f90 `sgp_ca`).
 #
+# - exchange_keephead (T6.21): a NEWTON model (left, 1 × 1 × 10) and a model without NEWTON
+#   (right, its first cell with a higher bottom), an exchange with NEWTON, STO6 and ATS6: the
+#   first 2000-day try of period 2 fails (OUTER_MAXIMUM 6) with the right model's first cell
+#   dried in it (no REWET: it cannot rewet), which then keeps the head of the start of the
+#   step (`keephead`); exg-gwfgwf.f90 `gwf_gwf_fn` uses that head, not HDRY.
 # - ptc_zero_first, ptc_zero_last (T6.20): two NEWTON models in one solution without an
 #   exchange, steady state: `flat` (3 × 3, STRT 0 and a CHD of 0: its residual is exactly
 #   zero) and `drain` (5 × 5, K 0.01, CHD 5 on column 1, a well of 1 m³/d: max |res|/V is
@@ -509,6 +514,58 @@ function two_solutions_case(case; mxiter)
     return write_case(case, files)
 end
 
+# --- exchange_keephead (T6.21)
+
+# The steady heads of period 1 (mf6 6.8.2, 12 digits) as starting heads: period 1 converges in
+# one outer iteration, so OUTER_MAXIMUM can be set for period 2.
+const KH_STRT = (
+    left = [8.0, 8.04911784804, 8.09793956899, 8.14647044467, 8.19471560194, 8.24268001893, 8.29036853106, 8.33778583663, 8.38493650228, 8.43182496803],
+    right = [8.54074908403, 8.64142761273, 8.68705863111, 8.73245120352, 8.77760902946, 8.82253571373, 8.8672347698, 8.91170962302, 8.9559636137, 9.0],
+)
+
+function exchange_keephead_case(case = "exchange_keephead")
+    files = Pair{String, String}[]
+    for (name, newton) in (("left", true), ("right", false))
+        pk = [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), ("STO6", "$name.sto", "sto"), ("CHD6", "$name.chd", "chd_0"), ("DRN6", "$name.drn", "drn_0"), ("OC6", "$name.oc", "oc")]
+        push!(files, "$name.nam" => namfile(name, pk; newton))
+        # The right model's first cell (next to the exchange) is the only one with its bottom
+        # at 6 m: it dries in the failed 2000-day try.
+        bot = name == "right" ? [6.0; zeros(9)] : zeros(10)
+        dis = disfile(; nlay = 1, nrow = 1, ncol = 10, delr = 100.0, delc = 100.0, top = 10.0, botm = [0.0], xorigin = name == "right" ? 1000.0 : 0.0)
+        push!(files, "$name.dis" => replace(dis, "  botm  LAYERED\n    CONSTANT  0.0\n" => arr("botm", bot)))
+        push!(files, "$name.ic" => icfile(getproperty(KH_STRT, Symbol(name))))
+        push!(files, "$name.npf" => npffile(; icelltype = 1, k = 500.0))
+        push!(
+            files, "$name.sto" => "BEGIN options\n  SAVE_FLOWS\nEND options\n\nBEGIN griddata\n" * arr("iconvert", 1) * arr("ss", 1.0e-5) * arr("sy", 0.1) *
+                "END griddata\n\nBEGIN period  1\n  STEADY-STATE\nEND period  1\n\nBEGIN period  2\n  TRANSIENT\nEND period  2\n",
+        )
+        # Left: CHD 8 at column 1, raised to 8.8 in period 3 (its heads then rise above the
+        # kept head of the right model's first cell: that cell is upstream in `gwf_gwf_fn` in
+        # period 2, the left one in period 3); a drain at column 9, weaker in period 3.
+        # Right: CHD 9 at column 10, lowered to 8 in period 2; a drain at column 2 from period 2.
+        chd = name == "left" ? Dict(1 => ["1  1  1  8.0"], 3 => ["1  1  1  8.8"]) : Dict(1 => ["1  1  10  9.0"], 2 => ["1  1  10  8.0"])
+        drn = name == "left" ? Dict(2 => ["1  1  9  2.0  200.0"], 3 => ["1  1  9  2.0  10.0"]) : Dict(2 => ["1  1  2  2.0  300.0"])
+        push!(files, "$name.chd" => listfile(chd))
+        push!(files, "$name.drn" => listfile(drn))
+        push!(files, "$name.oc" => ocfile(name))
+    end
+    push!(files, "$case.gwfgwf" => exgfile(["1  1  10  1  1  1  1  50.0  50.0  100.0  0.0  100.0"]; options = ["SAVE_FLOWS", "NEWTON"]))
+    td = tdis([(1.0, 1, 1.0), (2200.0, 1, 1.0), (200.0, 10, 1.0)])
+    push!(files, "$case.tdis" => replace(td, "TIME_UNITS  days\n" => "TIME_UNITS  days\n  ATS6  FILEIN  $case.ats\n"))
+    # Period 2: the 2000-day try fails (OUTER_MAXIMUM 6), the right model's first cell dried in
+    # it and cannot rewet (no REWET); the retry of 20 days and the later steps converge.
+    push!(files, "$case.ats" => "BEGIN dimensions\n  MAXATS  1\nEND dimensions\n\nBEGIN perioddata\n  2  2000.0  1.0e-3  2200.0  1.0  100.0\nEND perioddata\n")
+    push!(
+        files, "$case.ims" => imsfile(;
+            options = ["PRINT_OPTION  SUMMARY", "COMPLEXITY  SIMPLE"], nonlinear = ["OUTER_DVCLOSE  5.0e-6", "OUTER_MAXIMUM  6"],
+            linear = ["INNER_DVCLOSE  1.0e-8", "INNER_RCLOSE  1.0e-6", "LINEAR_ACCELERATION  BICGSTAB"],
+        ),
+    )
+    comment = "A NEWTON model and a model without NEWTON, exchange NEWTON, ATS6: a cell next to the exchange dries in a failed try and keeps its head (T6.21)."
+    push!(files, "mfsim.nam" => mfsim(comment, "$case.tdis", [("left.nam", "left"), ("right.nam", "right")], [("$case.gwfgwf", "left", "right")], [(1, [("$case.ims", ["left", "right"])])]))
+    return write_case(case, files)
+end
+
 # --- ptc_zero_first, ptc_zero_last
 
 function ptc_zero_case(case; zero_first::Bool)
@@ -579,3 +636,5 @@ vertical_case(
 # T6.20: the PTC zero-residual fallback per NEWTON model, in model order.
 ptc_zero_case("ptc_zero_first"; zero_first = true)
 ptc_zero_case("ptc_zero_last"; zero_first = false)
+# T6.21: the exchange Newton term next to a cell kept at its head by a failed ATS try.
+exchange_keephead_case()

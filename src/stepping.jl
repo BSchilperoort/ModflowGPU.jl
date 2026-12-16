@@ -721,8 +721,15 @@ function _keep_dried_heads!(m::GwfModel, ib0::Vector{Int32})
 end
 
 # T6.20: `keephead` on the device where a kernel reads it (GNC6 on the head-dependent path:
-# MF6's `x` of such a contributing cell in `gnc_fc`).
-_sync_keephead!(m::GwfModel) = (m.xt3d isa Xt3dVarNpf && xvar_keephead!(m.xt3d, m.keephead); m)
+# MF6's `x` of such a contributing cell in `gnc_fc`; T6.21: the models of a solution with
+# different options, `MixedNpf.keep`, MF6's `x` next to an exchange with NEWTON in
+# `gwf_gwf_fn`). Only when `keephead` changes (a retry, the start of a step), never in the
+# outer loop.
+function _sync_keephead!(m::GwfModel)
+    m.xt3d isa Xt3dVarNpf && xvar_keephead!(m.xt3d, m.keephead)
+    mixed_keephead!(m.npf.cv, m.keephead)
+    return m
+end
 
 # Every solution group once (`sgp_ca` of each): whether all converged, and whether the last
 # group did (MF6's `lastStepFailed`).

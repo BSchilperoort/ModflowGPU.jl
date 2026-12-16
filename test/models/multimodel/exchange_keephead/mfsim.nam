@@ -1,0 +1,20 @@
+# A NEWTON model and a model without NEWTON, exchange NEWTON, ATS6: a cell next to the exchange dries in a failed try and keeps its head (T6.21).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  exchange_keephead.tdis
+END timing
+
+BEGIN models
+  gwf6  left.nam  left
+  gwf6  right.nam  right
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  exchange_keephead.gwfgwf  left  right
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  exchange_keephead.ims  left  right
+END solutiongroup  1

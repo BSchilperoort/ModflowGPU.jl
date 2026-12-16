@@ -17,6 +17,9 @@
 #    two IMS solutions in one solution group (MXITER 1 and 2).
 # 5. T6.20: the PTC zero-residual fallback per NEWTON model in the solution's model order
 #    (`sln_calc_ptc`), first outer iteration against libmf6 and run parity.
+# 6. T6.21: exchange_keephead, a NEWTON model and a model without NEWTON with an exchange
+#    with NEWTON and ATS6: a cell next to the exchange dries in a failed try and keeps the head
+#    of the start of the step (`keephead`), which `gwf_gwf_fn` uses (run parity).
 using ModflowGPU: load_simulation, solution_setup, simulation_solutions, GwfModel, MF6UnsupportedError, MF6InputError, MF6Model
 
 const MM_MODELS = joinpath(@__DIR__, "..", "models", "multimodel")
@@ -27,6 +30,8 @@ const MM_CASES = [
     "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto", "rewet_exchange_mixed", "vertical_exchange", "vertical_exchange_cv",
     # T6.20: the PTC zero-residual fallback per NEWTON model.
     "ptc_zero_first", "ptc_zero_last",
+    # T6.21: the exchange Newton term next to a cell kept at its head by a failed ATS try.
+    "exchange_keephead",
 ]
 
 # A copy of test case `case` in `dst` with `edit(file, text)` applied.
@@ -245,7 +250,16 @@ end
                     # 1e-4 m apart, conductances of 1e4 m²/d), as for the reference model alone
                     # in its own simulation (docs/dev/precision.md).
                     sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto") ? 2.0e-4 : 1.0e-4
-                    _run_parity(name, dir; single_budget_tol = sbt)
+                    # T6.21: the 2000-day try of period 2 fails (as MF6, in both presets) and
+                    # the right model's first cell (merged node 11), dried in it, keeps its
+                    # head; `gwf_gwf_fn` uses that head next to the exchange (with HDRY, the
+                    # code before T6.21, the left model's heads are 2.3 m off).
+                    onrun = name != "exchange_keephead" ? nothing : (r, p) -> begin
+                            @test length(r.retried) == 1 && count("will be retried", read(joinpath(dir, "mfsim.lst"), String)) == 1
+                            @test only(r.retried).step.delt == 2000.0
+                            @test findall(r.model.keephead) == [11]
+                        end
+                    _run_parity(name, dir; single_budget_tol = sbt, onrun)
                 end
             end
         end
