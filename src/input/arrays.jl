@@ -315,10 +315,11 @@ function list_read!(
             end
             q = p
             star = 0
+            star2 = false
             while q <= e
                 cq = codeunit(s, q)
                 _ld_end(cq) && break
-                (cq == UInt8('*') && star == 0) && (star = q)
+                cq == UInt8('*') && (star == 0 ? (star = q) : (star2 = true))
                 q += 1
             end
             if star == 0
@@ -330,7 +331,9 @@ function list_read!(
                 r = star > p ? _parse_digits(SubString(s, p, star - 1)) : nothing
                 (isnothing(r) || r < 1) && _ld_error(l, name, i - first + 1, n, "bad repeat count in \"$(SubString(s, p, prevind(s, q)))\"")
                 star + 1 < q || _ld_error(l, name, i - first + 1, n, "null value \"$(SubString(s, p, prevind(s, q)))\"; MF6 does not allow null values")
-                v = _parse_number(T, SubString(s, star + 1, prevind(s, q)))
+                # A second `*` (`3*4*5`) is a list-directed syntax error in mf6 6.8.2, not
+                # the repeat count `parse_double` takes from a word (T6.20 review).
+                v = star2 ? nothing : _parse_number(T, SubString(s, star + 1, prevind(s, q)))
                 isnothing(v) && _ld_error(l, name, i - first + 1, n, "could not read \"$(SubString(s, star + 1, prevind(s, q)))\" as $(_typename(T))")
                 m = min(r, stop - i + 1)
                 for j in i:(i + m - 1)

@@ -110,7 +110,7 @@ function _obs_cellid(words, i, g::GridDims, idom, l::InputLine)
         t = i + d - 1 <= length(words) ? words[i + d - 1] : nothing
         isnothing(t) && input_error(l, "Error reading data from ID string: missing cellid ($nd integers expected)")
         v = parse_int(t)
-        isnothing(v) && input_error(l, "Error reading data from ID string: could not read an integer from \"$t\"")
+        isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
         c[d] = v
     end
     valid_cellid(g, c) || input_error(l, "Error reading data from ID string: cell $(_shape_string(c)) is outside of the grid")

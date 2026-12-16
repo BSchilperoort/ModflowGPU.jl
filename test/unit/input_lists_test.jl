@@ -60,7 +60,7 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             end
             # A cellid must be integers; T6.20: a real is truncated toward zero (mf6 6.8.2).
             f = pkg(dir, "bad.chd", "gwf-chd", header(1) * "BEGIN PERIOD 1\n 1 1x 1 2.0\nEND PERIOD\n")
-            @test occursin("could not read cellid as an integer from \"1x\"", input_error_of(() -> read_list_periods(f, G)).msg)
+            @test occursin("Error converting \"1x\" to an integer in following line:", input_error_of(() -> read_list_periods(f, G)).msg)
             f = pkg(dir, "real.chd", "gwf-chd", header(1) * "BEGIN PERIOD 1.0\n 1.0 2.9 3e0 2.0\nEND PERIOD\n")
             @test read_list_periods(f, G)[2].data[1].nodeu == Int32[user_node(G, (1, 2, 3))]
         end
@@ -157,9 +157,9 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             # Without TS6 a name is an error; a cellid is never a time series.
             f = pkg(dir, "b.wel", "gwf-wel", header(1) * "BEGIN PERIOD 1\n 1 1 1 tides\nEND PERIOD\n")
             e = input_error_of(() -> read_list_periods(f, G))
-            @test occursin("could not read q as a double precision real from \"tides\"", e.msg) && occursin("TS6 FILEIN", e.msg)
+            @test occursin("Error converting \"tides\" to a real number in following line:", e.msg)
             f = pkg(dir, "c.wel", "gwf-wel", ts * "BEGIN DIMENSIONS\n MAXBOUND 1\nEND DIMENSIONS\nBEGIN PERIOD 1\n lay 1 1 1.0 2.0\nEND PERIOD\n")
-            @test occursin("cellid", input_error_of(() -> read_list_periods(f, G)).msg)
+            @test occursin("Error converting \"lay\" to an integer", input_error_of(() -> read_list_periods(f, G)).msg)
             # EVT surface/rate/depth may be time series.
             s, sp = lists(dir, "d.evt", "gwf-evt", "BEGIN OPTIONS\n TS6 FILEIN e.ts\nEND OPTIONS\n" * "BEGIN DIMENSIONS\n MAXBOUND 1\n NSEG 1\nEND DIMENSIONS\nBEGIN PERIOD 1\n 1 1 1 surf rate 10\nEND PERIOD\n", G)
             @test sp.data[1].ts == [TsRef(1, 1, false, :SURF), TsRef(1, 2, false, :RATE)]
@@ -333,7 +333,7 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             bad = replace(tdis, "NPER 2" => "NPER 1")
             @test occursin("Expected rows=1", input_error_of(() -> read_tdis_perioddata(pkg(dir, "c.tdis", "sim-tdis", bad))).msg)
             bad = replace(tdis, " 1.0 1 1.0" => " 1.0 1x 1.0")
-            @test occursin("nstp", input_error_of(() -> read_tdis_perioddata(pkg(dir, "d.tdis", "sim-tdis", bad))).msg)
+            @test occursin("Error converting \"1x\" to an integer", input_error_of(() -> read_tdis_perioddata(pkg(dir, "d.tdis", "sim-tdis", bad))).msg)
             # T6.20: NSTP 2.7 is 2 (mf6 6.8.2 truncates a real).
             @test read_tdis_perioddata(pkg(dir, "e.tdis", "sim-tdis", replace(tdis, " 1.0 1 1.0" => " 1.0 2.7 1.0"))).nstp == [2, 5]
             # READARRAYGRID (T6.18): the list data of the list form; an empty block, no records.
@@ -382,7 +382,7 @@ end
         bad = replace(plain, "1 1 1  1 1  1" => "1 4 1  1 1  1")
         @test occursin("cellidm1 (1,4,1)", input_error_of(() -> read_exchange_data(pkg(dir, "f.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
         bad = replace(plain, "1  1.0 2.0 3.0" => "1x  1.0 2.0 3.0")
-        @test occursin("could not read ihc as an integer", input_error_of(() -> read_exchange_data(pkg(dir, "g.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
+        @test occursin("Error converting \"1x\" to an integer", input_error_of(() -> read_exchange_data(pkg(dir, "g.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
         # T6.20: IHC 1.5 is 1 (mf6 6.8.2).
         @test read_exchange_data(pkg(dir, "g2.gwfgwf", "exg-gwfgwf", replace(plain, "1  1.0 2.0 3.0" => "1.5  1.0 2.0 3.0")), g1, g2).ihc[1] == 1
         bad = replace(plain, "1.0 2.0 3.0 extra" => "1.0 2.0")

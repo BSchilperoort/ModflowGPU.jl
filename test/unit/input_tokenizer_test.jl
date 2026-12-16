@@ -155,8 +155,9 @@ end
             @test err.file == path && err.line == 9
             msg = sprint(showerror, err)
             @test occursin("$path:9:", msg)
-            @test occursin("NLAY", msg)
-            @test occursin("abc", msg)
+            # InputOutput.f90 URWORD's message, then the line (T6.20 review).
+            @test occursin("Error converting \"abc\" to an integer in following line: (line: \"x 12 3.5 abc 4.0\")", msg)
+            @test occursin("Error converting \"abc\" to a real number in following line:", input_error_of(() -> get_double(l, 4)).msg)
             @test_throws MF6InputError input_error(l, "bad")
 
             bad = write_input(dir, "cr.txt", "BEGIN options\nA\rB\nEND options\n")

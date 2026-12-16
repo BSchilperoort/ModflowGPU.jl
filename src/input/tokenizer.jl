@@ -363,7 +363,7 @@ end
 
 function _double_or_error(l::InputLine, t::AbstractString, name::AbstractString)
     v = parse_double(t)
-    isnothing(v) && input_error(l, "could not read $name as a double precision real from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, "a real number"))
     return v
 end
 
@@ -377,9 +377,13 @@ function get_int(l::InputLine, i::Integer; name::AbstractString = "value")
     t = token(l, i)
     isnothing(t) && input_error(l, "missing $name (integer)")
     v = parse_int(t)
-    isnothing(v) && input_error(l, "could not read $name as an integer from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
     return v
 end
+
+# InputOutput.f90 `URWORD`: MF6's message for a word it cannot convert (`fmtmsgout3`, without
+# the file unit; the line follows, as MF6's next error line).
+_conversion_error(t::AbstractString, what::AbstractString) = "Error converting \"$t\" to $what in following line:"
 
 """
     each_double(l::InputLine; first = 1, name = "value")

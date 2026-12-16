@@ -88,7 +88,7 @@ end
         @test occursin("outside of the grid", bad("BEGIN continuous FILEOUT b.csv\n  x head 3 1 1\nEND continuous\n"))
         @test occursin("Cell is outside active grid domain: (1,3,4)", bad("BEGIN continuous FILEOUT b.csv\n  x head 1 3 4\nEND continuous\n"))
         @test occursin("Error reading data from ID string", bad("BEGIN continuous FILEOUT b.csv\n  x wel 1 3 4\nEND continuous\n", :WEL))
-        @test occursin("could not read an integer", bad("BEGIN continuous FILEOUT b.csv\n  x head 1 a 1\nEND continuous\n"))
+        @test occursin("Error converting \"a\" to an integer in following line:", bad("BEGIN continuous FILEOUT b.csv\n  x head 1 a 1\nEND continuous\n"))
         @test occursin("provided more than once", bad("BEGIN continuous FILEOUT b.csv\n  x head 1 1 1\nEND continuous\nBEGIN continuous FILEOUT b.csv\n  y head 1 1 2\nEND continuous\n"))
         @test occursin("Unrecognized option: PRECISION", bad("BEGIN options\n  PRECISION double\nEND options\n"))
         @test occursin("Invalid value for DIGITS", bad("BEGIN options\n  DIGITS -1\nEND options\n"))
