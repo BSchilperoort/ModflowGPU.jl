@@ -197,13 +197,15 @@ function workload(dir)
     M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_xt3d"))
     # T6.14: head-dependent XT3D and GNC (src/gwf/xt3d_var.jl): convertible XT3D with drying
     # and rewetting (the scatter kernel), with NEWTON, with HFB6; GNC6 with NEWTON.
-    for name in ("xt3d_conv", "xt3d_conv_newton", "xt3d_hfb_conv", "gnc_disv_conv_newton")
+    # T6.19: GNC6 with a dry contributing cell (HDRY in the formulation).
+    for name in ("xt3d_conv", "xt3d_conv_newton", "xt3d_hfb_conv", "gnc_disv_conv_newton", "gnc_disv_dry")
         d = xt3d_var_case(name, joinpath(dir, name))
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_$name"))
     end
     # T6.15: rewetting across a GWF-GWF exchange (`npf_exchange_rewet_kernel!`), and an
-    # exchange without NEWTON between NEWTON models (test/models/multimodel).
-    for name in ("rewet_exchange", "ifmod_newton")
+    # exchange without NEWTON between NEWTON models (test/models/multimodel). T6.19: models
+    # with different options (per-connection options, per-cell NEWTON, REWET and storage).
+    for name in ("rewet_exchange", "ifmod_newton", "par_newton_mixed", "ifmod_newton_mixed_sto", "rewet_exchange_mixed", "vertical_exchange")
         d = joinpath(dir, name)
         cp(joinpath(MODELS, "multimodel", name), d)
         chmod(d, 0o755; recursive = true)

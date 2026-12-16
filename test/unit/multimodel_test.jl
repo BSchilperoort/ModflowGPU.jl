@@ -22,7 +22,7 @@ const MM_CASES = [
     "ifmod_newton", "par_newton", "ifmod_rewet", "ifmod_rewet_h", "rewet_exchange", "ifmod_mult_exg", "disu_noverts_no",
     "disu_noverts_left", "disu_noverts_right", "disu_noverts_all", "disu_xt3d_all", "two_solutions", "two_solutions_mxiter",
     # T6.19: models with different options in one solution.
-    "ifmod_newton_mixed", "par_newton_mixed", "rewet_exchange_mixed", "vertical_exchange", "vertical_exchange_cv",
+    "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto", "rewet_exchange_mixed", "vertical_exchange", "vertical_exchange_cv",
 ]
 
 # A copy of test case `case` in `dst` with `edit(file, text)` applied.
@@ -198,7 +198,7 @@ end
                     # differ by up to 1.1e-4 × total in (1.4e-4 in par_newton_mixed; heads
                     # 1e-4 m apart, conductances of 1e4 m²/d), as for the reference model alone
                     # in its own simulation (docs/dev/precision.md).
-                    sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed") ? 2.0e-4 : 1.0e-4
+                    sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto") ? 2.0e-4 : 1.0e-4
                     _run_parity(name, dir; single_budget_tol = sbt)
                 end
             end

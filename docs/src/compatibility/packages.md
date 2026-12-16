@@ -77,20 +77,24 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
 - `XT3D` on the exchange gives the same coefficients as MODFLOW 6's interface model,
   also next to models with or without XT3D themselves.
 - Convertible cells (`ICELLTYPE` ≠ 0, `THICKSTRT`), convertible storage (`ICONVERT`),
-  wetting and drying (`REWET`) and `NEWTON` (T6.15). The models of a solution must agree
-  on `NEWTON`, and the models with convertible cells on the NPF options that act on them
-  (`VARIABLECV`, `DEWATERED`, `PERCHED`, `REWET` with its settings,
-  `HIGHEST_CELL_SATURATION`, `ALTERNATIVE_CELL_AVERAGING`) and on `NEWTON UNDER_RELAXATION`;
-  with `NEWTON`, either every model has storage or none. An exchange connection with a
-  convertible cell is formulated as MODFLOW 6's exchange does: with the exchange's
-  `NEWTON` the upstream conductance and its Newton terms; without it, between `NEWTON`
-  models, the standard conductance (from the Newton saturations, no Newton terms); its
-  `CELL_AVERAGING` (horizontal) and `VARIABLECV`/`DEWATERED` (vertical) must equal the
-  models' options. A dry cell is rewetted across an exchange before the models' own
-  rewetting, with MODFLOW 6's message in the listing (`CELL ... REWET FROM GWF MODEL ...`).
-  Not supported with these: `XT3D` (in a model or on an exchange), GNC6, `NEWTON` on an
-  exchange between models without `NEWTON`, and a vertical exchange connection with a
-  convertible cell in models with `PERCHED`.
+  wetting and drying (`REWET`) and `NEWTON` (T6.15). Each model keeps its own `NEWTON`
+  (with `UNDER_RELAXATION`), its own NPF options (`VARIABLECV`, `DEWATERED`, `PERCHED`,
+  `THICKSTRT`, `REWET` with its settings, `HIGHEST_CELL_SATURATION`,
+  `ALTERNATIVE_CELL_AVERAGING`) and its own STO `SS_CONFINED_ONLY`, as in MODFLOW 6
+  (T6.19): the connections within a model are formulated with its options, the cells of
+  a model without `NEWTON` dry and rewet with its settings while those of a `NEWTON` model
+  never dry, and the pseudo-transient continuation of steady-state periods comes from the
+  `NEWTON` models. An exchange connection with a convertible cell is formulated as
+  MODFLOW 6's exchange does, with the exchange's own options: with its `NEWTON` the
+  upstream conductance (from the saturations of each model's formulation) and its Newton
+  terms (also between models without `NEWTON`; next to a dry cell MODFLOW 6's term with
+  the dry cell's head `HDRY` keeps the other cell's head in that iteration); without it
+  the standard conductance with its `CELL_AVERAGING` (horizontal), or with its
+  `VARIABLECV`/`DEWATERED` (vertical; the models' `PERCHED` does not act on exchange
+  connections). A dry cell is rewetted across an exchange before the models' own
+  rewetting, with its model's settings and MODFLOW 6's message in the listing
+  (`CELL ... REWET FROM GWF MODEL ...`). Not supported with these: `XT3D` (in a model or
+  on an exchange), GNC6, and `NEWTON` models with STO6 next to `NEWTON` models without it.
 - Models with storage must agree on the steady-state and transient periods. Movers
   (`MVR6`) on exchanges are not supported.
 - Ghost-node correction on the exchange (`GNC6 FILEIN` in its OPTIONS; MODFLOW 6's
@@ -115,7 +119,8 @@ the solution group, in which each pass starts from the heads of the previous one
 the old heads of the storage term). Each solution writes its own outer-iteration CSV file;
 in the stepping API a solution is `SLN_<k>`, numbered in the order of the solution groups
 (see [Stepping API](@ref "Several models")). An exchange between models of two solutions
-is not supported.
+is an input error, as in MODFLOW 6 (`Two models are connected in a GWF exchange but they
+are in different solutions. GWF models must be in same solution: ...`).
 
 ## Adaptive time stepping (ATS6)
 
@@ -326,7 +331,9 @@ GNC6 works with convertible cells (`ICELLTYPE` ≠ 0), with `NEWTON` (the Newton
 the correction, from the upstream cell by head, as in MODFLOW 6), with HFB6 and with TVK6:
 the conductance in the correction is the one of the current outer iteration, with the
 barrier and the current `K`, as MODFLOW 6 takes it from the matrix. A contributing cell
-that is dry is left out of the correction. GNC6 together with `XT3D` in a model of the same
+that is dry enters the matrix with its head `HDRY` (−1e30), as in MODFLOW 6 (`gnc_fc`; a
+weight of usual size then makes the correction about 1e30, and the results follow
+MODFLOW 6's), and is left out of the flow (`deltaQgnc`) and of the Newton terms. GNC6 together with `XT3D` in a model of the same
 solution, and implicit and `EXPLICIT` GNC6 packages in one solution, are rejected (see
 below).
 
@@ -364,7 +371,7 @@ input is accepted.
 | Feature | Status |
 | :-- | :-- |
 | XT3D with convertible cells (`ICELLTYPE` ≠ 0) and `ANGLE2` | not planned at the moment |
-| An exchange between models of different solutions; in a multi-model solution with convertible cells or `NEWTON`: `XT3D`, GNC6, NPF options that differ between the models (see [Several models and GWF–GWF exchanges](@ref)) | not planned at the moment |
+| In a multi-model solution with convertible cells or `NEWTON`: `XT3D`, GNC6, `NEWTON` models with and without STO6 (see [Several models and GWF–GWF exchanges](@ref)) | not planned at the moment |
 | Horizontal flow barriers (HFB6) in a model of a multi-model solution | not planned at the moment |
 | Ghost-node correction (GNC6) with `XT3D` in a model of the same solution; implicit and `EXPLICIT` GNC6 in one solution | not planned at the moment |
 | Time-varying hydraulic conductivity (TVK6) with HFB6; TVK6 or TVS6 in a model of a multi-model solution | not planned at the moment |

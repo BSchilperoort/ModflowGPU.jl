@@ -137,7 +137,7 @@ Base.eltype(::ConvertibleNpf{T}) where {T} = T
 
 # The ConvertibleNpf of a setup, or `nothing` for a confined model (or without options).
 # T6.19: `mixed` (host), the per-connection option bits and per-cell NEWTON of a merged
-# model whose models differ (`(; bits, cnewton)`, see `_mixed_npf_options` in
+# model whose models differ (`(; bits, cnewton)`, see `_mixed_options` in
 # src/gwf/exchange.jl), or `nothing`.
 function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
