@@ -20,7 +20,9 @@ Each row is one block of one input file, with the options ModflowGPU accepts in 
 an option selects a method, only the values in brackets are accepted. Grid data, initial
 conditions, package data and stress-period data (`GRIDDATA`, `PACKAGEDATA`, `PERIOD` and
 similar blocks) are read as MODFLOW 6 reads them, including `OPEN/CLOSE` files, binary
-arrays and lists, `LAYERED` arrays, `CONSTANT` and `FACTOR`.
+arrays and lists, `LAYERED` arrays, `CONSTANT` and `FACTOR`. Numbers are read as
+MODFLOW 6 6.8.2 reads them: an integer may be written as a real (`2.0`, `1e2`), which is
+truncated toward zero, also in dimensions, options and list records.
 
 ```@eval
 Main.CompatTables.options_table()
@@ -218,7 +220,8 @@ supported as in MODFLOW 6:
 - `NEWTON UNDER_RELAXATION` limits heads that fall below the bottom of the lowest
   convertible cell;
 - in steady-state stress periods the pseudo-transient continuation of IMS is applied
-  (turned off with the IMS option `NO_PTC ALL`, or `NO_PTC FIRST` for the first period);
+  (turned off with the IMS option `NO_PTC ALL`, or `NO_PTC FIRST` for the first period),
+  with several models its factor taken model by model as in MODFLOW 6;
 - the matrix is not symmetric: IMS must use `LINEAR_ACCELERATION BICGSTAB` (the default of
   `COMPLEXITY MODERATE` and `COMPLEX`); `CG` is an input error, as in MODFLOW 6.
 
@@ -326,7 +329,7 @@ the correction, from the upstream cell by head, as in MODFLOW 6), with HFB6 and 
 the conductance in the correction is the one of the current outer iteration, with the
 barrier and the current `K`, as MODFLOW 6 takes it from the matrix. A contributing cell
 that is dry enters the matrix with its head `HDRY` (−1e30) and is left out of the flow, as
-in MODFLOW 6. GNC6 together with `XT3D` in a model of the same
+in MODFLOW 6 (one dried in a failed ATS6 try with its head of the start of the step). GNC6 together with `XT3D` in a model of the same
 solution, and implicit and `EXPLICIT` GNC6 packages in one solution, are rejected (see
 below).
 

@@ -45,6 +45,10 @@ it. Underscore-prefixed helpers are omitted.
   `input_error`, `read_input_lines`, `is_comment_line`, `tokenize_line`, `tokens` /
   `ntokens` / `token` / `eachtoken` (non-allocating words), `keyword`, `parse_double` /
   `parse_int`, `get_double` / `get_int`, `each_double`. Tests: input_tokenizer.
+  T6.20: numbers as mf6 6.8.2's Intel runtime reads them: `parse_int` takes a real truncated
+  toward zero (Int32 range), `_parse_digits` (sign and digits: repeat counts, arrays.jl),
+  `_list_value` (repeat count `r*`, a slash ends the read), `_list_real`/`_LIST_REAL`
+  (exponent letter without digits, underflow to 0).
 - **input/dfn/schema.jl**: DFN schema types. `DfnVariable`, `DfnBlock`, `DfnDefinition`,
   `DFN_DEFINITIONS` (filled by the generated `definitions.jl`), `dfn_definition`,
   `dfn_block`, `dfn_variable`, `dfn_name`, `dfn_tag`. Tests: input_blocks.
@@ -114,7 +118,8 @@ it. Underscore-prefixed helpers are omitted.
   owner, dis)`. Loaded into `GwfSpec.obs` and `BoundarySpec.obs` by input/simulation.jl.
   Tests: obs.
   T6.6: owner `:GWFGWF` (`FLOW-JA-FACE`; `cells` holds the exchange number, or a boundary
-  name), read for GWF-GWF exchanges.
+  name), read for GWF-GWF exchanges. T6.20: a cellid where `parse_int` reads the first word
+  (`nodeu_from_cellid`), an exchange number where `_obs_i10` does (`(i10)`: digits).
 - **spec/packages.jl**: GWF package specs. `NpfSpec`, `StoSpec` (`is_transient`), `IcSpec`,
   `OcSpec`, `PrintFormat`, `BoundarySpec{Kind}` (T6.3: `timeseries`, `timearrayseries`
   dictionaries by name, read by the loader, `_load_time_series` in input/simulation.jl,
@@ -294,6 +299,8 @@ it. Underscore-prefixed helpers are omitted.
   (`xvar_formulate_kernel!`), `xvar_flowja!` (`xvar_flowja_kernel!`), host updates
   `xvar_recompute!` (connections of given nodes, scatter of changed values,
   `xvar_scatter_kernel!`), `xvar_ibound!` (IBOUND changes), `xvar_hfb!` (barriers).
+  T6.20: `Xt3dVarNpf.keep` and `xvar_keephead!` (GNC6: a contributing cell of
+  `GwfModel.keephead` has its head, not HDRY, in `gnc_fc`).
   Tests: xt3d_var (factorization vs qconds, forced path on confined models vs T6.5/T6.13,
   libmf6 oracle, run parity of test/models/xt3d_var/variants.jl), kernel_hygiene.
 - **gwf/exchange.jl** (T6.6; included after gwf/xt3d.jl): multi-model solutions and GWF-GWF
@@ -611,7 +618,8 @@ it. Underscore-prefixed helpers are omitted.
 - **solver/newton.jl** (T6.2): outer-iteration parts of Newton–Raphson. `PtcState`
   (`ptcdel`, `l2norm0`, kept across steps), `ptc_allowed` (IMS NO_PTC), `apply_ptc!`
   (`sln_calc_ptc`/`gwf_ptc`/`sln_ls`: one reduction of max |res|/V and the L2 norm, then
-  `−1/ptcdel` on the active diagonal), `newton_ur!` (`npf_nur` + `sln_nur_has_converged` in one
+  `−1/ptcdel` on the active diagonal; T6.20: `_ptc_first_zero`, the zero-residual fallback
+  of the first NEWTON model of a multi-model solution, one more reduction when needed), `newton_ur!` (`npf_nur` + `sln_nur_has_converged` in one
   reduction). Tests: newton, run.
 - **solver/picard.jl**: outer loop (`sln_ca`/`solve`; PLAN.md 3.7 rule 3). `PicardSettings`
   (from `ImsSpec`, `closures` overrides, Float32 floors `FLOAT32_CLOSURES`),
@@ -808,7 +816,7 @@ it. Underscore-prefixed helpers are omitted.
   ATS warning (gwf.f90 `steady_period_check`). `BMI.update_until` with
   ATS (bmi.jl). `_keep_dried_heads!` (at a retry: `GwfModel.keephead`, the cells dried in
   the failed try that cannot rewet keep their head; `absolute_heads` and the observations
-  skip HDRY for them). The steady-state warning in `prepare_time_step` at the first step
+  skip HDRY for them; T6.20: `_sync_keephead!` to the device, `xvar_keephead!`). The steady-state warning in `prepare_time_step` at the first step
   of a period (`gwf_rp`). Tests: ats.
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`
@@ -854,7 +862,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.6: Tier 7 (several models, exchanges) in `parity_examples`.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
   `run_libmf6_script` (validation/libmf6_connectivity.jl, libmf6_first_solve.jl), `libmf6_connectivity`, `write_dis_simulation` (synthetic DIS sims; DISV/DISU since T6.4),
-  `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve).
+  `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve; T6.20: PTCDEL).
 - **grids.jl**: `_synthetic_coupling_dis`, `_synthetic_passthrough_dis`, `_rel_close`,
   `_dis`, `_Lcg`/`_next!`; T6.4: `_dis_as_disv`, `_dis_as_disu` (the DISV/DISU description of
   a DIS grid, same user node numbers).
@@ -905,7 +913,8 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   `xt3dnr_conv_std` (MF6 autotest test_gwf_xt3d_newton_upstream.py) and `xt3d_conv`
   (convertible DIS with drying and rewetting); `variants.jl` (`xt3d_var_cases`,
   `xt3d_var_case`: the T6.14 cases as edits of these and of models/xt3d, gnc/gnc_disv,
-  hfb_conv, tv/tv_conv: NEWTON, RHS, DISV, HFB6, TVK6, GNC6 with convertible cells); run
+  hfb_conv, tv/tv_conv: NEWTON, RHS, DISV, HFB6, TVK6, GNC6 with convertible cells; T6.20:
+  `gnc_disv_dry_ats`(`_explicit`), ATS6 with a contributing cell dried in a failed try); run
   with mf6 at test time (group xt3d_var; four cases in the kernel-hygiene workload).
 - **models/multimodel/** (T6.15): `generate.jl` writes `ifmod_newton`, `par_newton`,
   `ifmod_rewet`, `ifmod_rewet_h` (MF6 autotests test_gwf_ifmod_newton.py,
@@ -914,8 +923,13 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   `rewet_exchange` (rewetting across the exchange), `ifmod_mult_exg` (test_gwf_ifmod_mult_exg.py:
   two exchanges between the same models, one with XT3D), `disu_noverts_{no,left,right,all}`
   (test_par_gwf_disu_noverts.py serially), `two_solutions` and `two_solutions_mxiter` (two
-  IMS solutions, MXITER 1 and 2); run with mf6 at test time (group multimodel; two in the
+  IMS solutions, MXITER 1 and 2); T6.20: `ptc_zero_first`, `ptc_zero_last` (two NEWTON
+  models without an exchange, one with a zero residual: the PTC factor per model, also
+  against libmf6's SLN_1/PTCDEL); run with mf6 at test time (group multimodel; two in the
   kernel-hygiene workload). run_parity.jl (T6.15): Newton bottoms per model.
+- **models/int_reals/** (T6.20): integers written as reals (NROW 3.9, NSTP 2.9, `PERIOD 2.5`,
+  cellids such as `3.7`, `1e0`, OBS DIGITS 10.0, observation cellids and boundnames), read
+  truncated as mf6 6.8.2 does; run with mf6 at test time (group input_lists).
 - **models/ts_tas/** (T6.3, replaces models/fhb_const): synthetic time-series model (1×5×10,
   3 transient periods): TS6 LINEAR/STEPWISE/LINEAREND with SFACS, DNODATA and several series
   per file (CHD heads, WEL rate and AUXMULTNAME multiplier, GHB conductance), TAS6 RCHA
