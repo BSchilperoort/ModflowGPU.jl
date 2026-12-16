@@ -45,6 +45,29 @@ function _xv_dry_well(f, t)
     return t
 end
 
+# T6.20: gnc_disv_dry with ATS6 in period 2 (30 days, DT0 10, DTADJ 1: no adjustment, so
+# the steps do not follow the outer counts; DTFAILADJ 3), period 1 transient (1 day),
+# OUTER_DVCLOSE 1e-4 and OUTER_MAXIMUM 5. MF6 6.8.2: the 10-day try needs 7 outer
+# iterations and fails, cell (1, 9) dried in its 4th; the retry of 10/3 days and the
+# later steps need 3. The dry cell cannot rewet, so it keeps the head of the start of
+# period 2 (`keephead`), and MF6's `gnc_fc` uses that head (its `x`), not HDRY, in the
+# records 10–15 and 25–15 for the rest of the run (HDRY instead: 0.4 m off).
+function _xv_dry_ats(f, t)
+    endswith(f, ".tdis") && return replace(t, "TIME_UNITS  days\n" => "TIME_UNITS  days\n  ATS6  FILEIN  gnc_disv.ats\n", "10.0  3  1.5" => "30.0  1  1.0")
+    endswith(f, ".ims") && return replace(t, "OUTER_MAXIMUM  100" => "OUTER_MAXIMUM  5", "OUTER_DVCLOSE  1.0e-9" => "OUTER_DVCLOSE  1.0e-4")
+    endswith(f, ".sto") && return replace(t, "STEADY-STATE" => "TRANSIENT")
+    return t
+end
+const _XV_DRY_ATS = "gnc_disv.ats" => """
+    BEGIN dimensions
+      MAXATS  1
+    END dimensions
+
+    BEGIN perioddata
+      2  10.0  1.0e-5  10.0  1.0  3.0
+    END perioddata
+    """
+
 _xv_nognc(f, t) = _xv_model_file(f) ? replace(t, r"\n *GNC6 [^\n]*"i => "") : t
 
 _xv_bicgstab(f, t) = endswith(f, ".ims") ? replace(t, r"LINEAR_ACCELERATION +CG"i => "LINEAR_ACCELERATION  BICGSTAB") : t
@@ -137,6 +160,8 @@ function xt3d_var_cases()
         "gnc_disv_conv_explicit" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_explicit], []),
         "gnc_disv_dry" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well], []),
         "gnc_disv_dry_explicit" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well, _xv_explicit], []),
+        "gnc_disv_dry_ats" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well, _xv_dry_ats], [_XV_DRY_ATS]),
+        "gnc_disv_dry_ats_explicit" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well, _xv_dry_ats, _xv_explicit], [_XV_DRY_ATS]),
         "gnc_disv_hfb" => ("gnc/gnc_disv", [_xv_gnc_conv, hfbg[1]], [hfbg[2]]),
         "gnc_disv_tvk" => ("gnc/gnc_disv", [_xv_gnc_conv, tvk], ["gnc_disv.npf.tvk" => _XV_GNC_TVK]),
     ]
