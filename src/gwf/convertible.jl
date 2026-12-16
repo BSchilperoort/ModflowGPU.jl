@@ -58,7 +58,8 @@ Device data of the saturation-dependent NPF conductances of a model with convert
   bits 10–11, `_CV_NEWTON`, `_CV_HCS`, `_CV_TIELO`): those of the connection's model, or of
   the exchange for an exchange connection (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`); NEWTON
   and the drying per cell in `mx`. The scalar `newton` is then "some connection or cell has
-  NEWTON".
+  NEWTON". `_CV_TIELO` (an exchange connection with NEWTON whose model-2 cell is the
+  lower-numbered one: upstream on equal heads) is also set with `mx = nothing`.
 
 Moved to a device with Adapt.
 """
@@ -139,7 +140,7 @@ Base.eltype(::ConvertibleNpf{T}) where {T} = T
 # T6.19: `mixed` (host), the per-connection option bits and per-cell NEWTON of a merged
 # model whose models differ (`(; bits, cnewton)`, see `_mixed_options` in
 # src/gwf/exchange.jl), or `nothing`.
-function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing) where {T}
+function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing, tielo = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
     p = s.properties
     all(==(0), p.icelltype) && return nothing
@@ -154,6 +155,7 @@ function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton
         ihcx[j] = conn.ihc[j] + (bot[n] > bot[m] ? 4 : 0) + (abs(bot[m] - bot[n]) >= 1.0e-2 ? 8 : 0)
         # T6.15: an exchange connection with the standard formulation in a Newton model.
         (newton && !isnothing(standard) && standard[j]) && (ihcx[j] += 32)
+        (newton && !isnothing(tielo) && tielo[j]) && (ihcx[j] |= _CV_TIELO)
         isnothing(mixed) || (ihcx[j] |= mixed.bits[j])
     end
     mx = nothing
@@ -414,9 +416,9 @@ end
             # exactly for equal starting heads; the offsets carry their rounding, so a
             # difference at that level is a tie (the same test in both rows). T6.19: on a
             # tie an exchange connection has its model-2 cell upstream (`gwf_gwf_fn`,
-            # `convertible_upstream`), `lo` with `_CV_TIELO`.
+            # `convertible_upstream`), `lo` with `_CV_TIELO` (also with uniform options).
             tol = T(4) * eps(T) * (abs(h[n]) + abs(h[m]) + abs(dr))
-            uplo = (_mixed(cv) && (code & _CV_TIELO) != Int32(0)) ? dlh <= tol : dlh < -tol
+            uplo = (code & _CV_TIELO) != Int32(0) ? dlh <= tol : dlh < -tol
             c = _newton_conductance(cv, ibound, h, lo, hi, j, dlh, uplo)
             a, dd, sb = c, c, -(c * dr)
             if jac && ibound[lo] != 0 && ibound[hi] != 0

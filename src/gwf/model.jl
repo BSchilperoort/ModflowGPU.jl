@@ -222,11 +222,16 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
     # The horizontal exchange connections of an exchange without NEWTON in a Newton
     # solution (`condcalc`: `hcond` with `iupstream = 0`).
     standard = falses(conn.njas)
+    # T6.19 review: on equal heads the model-2 cell of an exchange with NEWTON is upstream
+    # (`gwf_gwf_fn`); `_CV_TIELO` where it is the lower-numbered cell (the mixed options
+    # set it in `_mixed_options`).
+    tielo = falses(conn.njas)
     for ex in sol.exchanges, (i, p) in enumerate(ex.pos)
         (newton && isnothing(mx) && !ex.spec.newton && ex.spec.data.ihc[i] != 0) && (standard[conn.jas[p]] = true)
+        (newton && isnothing(mx) && ex.spec.newton && ex.g2[i] < ex.g1[i]) && (tielo[conn.jas[p]] = true)
     end
     mixed = isnothing(mx) ? nothing : (; bits = mx.bits, cnewton = mx.newton)
-    npf = NpfModel(backend, T, setup; options, conn, newton, standard, mixed)
+    npf = NpfModel(backend, T, setup; options, conn, newton, standard, mixed, tielo)
     xs = sol.xt3d
     xt3d = isnothing(xs) ? nothing : Xt3dNpf(backend, T, xs)
     scsr = (isnothing(xs) || xs.rhs) ? csr : CsrStructure(backend, xs)

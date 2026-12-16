@@ -38,14 +38,18 @@ END DIMENSIONS
         @test c.form === :open_close && c.file == "Data Dir/K.bin" && c.factor == 2.0 && c.binary && c.iprn == -1
         c = read_control_record(Int32, l("open/close ib.txt factor 2"))
         @test c.form === :open_close && c.file == "ib.txt" && c.factor === Int32(2) && !c.binary
-        # Errors: unknown form, missing or bad values, real FACTOR for an integer array.
+        # An integer array reads a real FACTOR or CONSTANT truncated, as mf6 6.8.2 (T6.19 review).
+        @test read_control_record(Int32, l("CONSTANT 1.0")).constant === Int32(1)
+        @test read_control_record(Int32, l("INTERNAL FACTOR 1.0")).factor === Int32(1)
+        @test read_control_record(Int32, l("INTERNAL FACTOR 2.7")).factor === Int32(2)
+        @test read_control_record(Int32, l("INTERNAL FACTOR 1e2")).factor === Int32(100)
+        # Errors: unknown form, missing or bad values.
         @test_throws MF6InputError read_control_record(Float64, l("CONSTNT 1.0"))
         @test_throws MF6InputError read_control_record(Float64, l("CONSTANT"))
         @test_throws MF6InputError read_control_record(Float64, l("CONSTANT abc"))
-        @test_throws MF6InputError read_control_record(Int32, l("CONSTANT 1.0"))
         @test_throws MF6InputError read_control_record(Int32, l("CONSTANT 3000000000"))
         @test_throws MF6InputError read_control_record(Float64, l("INTERNAL FACTOR"))
-        @test_throws MF6InputError read_control_record(Int32, l("INTERNAL FACTOR 1.5"))
+        @test_throws MF6InputError read_control_record(Int32, l("INTERNAL FACTOR x"))
         @test_throws MF6InputError read_control_record(Float64, l("INTERNAL IPRN x"))
         @test_throws MF6InputError read_control_record(Float64, l("OPEN/CLOSE"))
         e = input_error_of(() -> read_control_record(Float64, l("BOGUS 1"); name = "K"))
@@ -70,8 +74,8 @@ END DIMENSIONS
         @test occursin("null value", bad(Float64, "1 2*", 3).msg)
         @test occursin("'/'", bad(Float64, "1 2 / 9", 3).msg)
         @test occursin("repeat count", bad(Float64, "0*1 2", 2).msg)
-        @test occursin("an integer", bad(Int32, "1 2 5.", 3).msg)
-        @test occursin("an integer", bad(Int32, "1 2 1e2", 3).msg)
+        @test rd(Int32, "1 2 5. 2.7 -2.7 1e2", 6)[1] == Int32[1, 2, 5, 2, -2, 100]  # mf6 6.8.2: truncated
+        @test occursin("an integer", bad(Int32, "1 2 x", 3).msg)
         @test occursin("an integer", bad(Int32, "1 99999999999", 2).msg)
         @test_throws MF6InputError rd(Float64, "1 2 0x10", 3)
         e = bad(Float64, "1 2\n3 x", 4)

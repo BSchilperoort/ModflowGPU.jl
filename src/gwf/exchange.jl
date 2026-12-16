@@ -491,23 +491,18 @@ function simulation_solutions(sim::SimulationSpec)
         push!(out, (; group = ig, ims, models = GwfSpec[model_spec(sim, n) for n in names], exchanges = Int[]))
     end
     where = Dict(m.name => k for (k, s) in enumerate(out) for m in s.models)
-    # T6.19: exg-gwfgwf.f90 `gwf_gwf_df` (MF6's input error, every exchange checked; the
-    # error names the file of the first).
-    errs = String[]
-    efile = ""
+    # T6.19: exg-gwfgwf.f90 `gwf_gwf_df`, MF6's input error (`store_error_filename` stops
+    # at the first such exchange).
     for (id, ex) in enumerate(sim.exchanges)
         k1, k2 = get(where, ex.model1, 0), get(where, ex.model2, 0)
-        if k1 != k2
-            isempty(errs) && (efile = isempty(ex.file) ? "GWF6-GWF6" : ex.file)
-            push!(
-                errs,
+        k1 == k2 || throw(
+            MF6InputError(
+                isempty(ex.file) ? "GWF6-GWF6" : ex.file, 0,
                 "Two models are connected in a GWF exchange but they are in different solutions. GWF models must be in same solution: $(ex.model1) $(ex.model2)",
-            )
-            continue
-        end
+            ),
+        )
         k1 > 0 && push!(out[k1].exchanges, id)
     end
-    isempty(errs) || throw(MF6InputError(efile, 0, join(errs, "\n")))
     return out
 end
 

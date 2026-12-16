@@ -59,6 +59,19 @@ end
         for case in ("ifmod_newton", "par_newton", "ifmod_rewet", "rewet_exchange", "ifmod_mult_exg")
             @test isnothing(solution_setup(load_simulation(joinpath(MM_MODELS, case))).mixed)
         end
+        # T6.19 review: an exchange with NEWTON whose model-2 cells come first in the merged
+        # model (uniform options) has them upstream on equal heads (`_CV_TIELO`), as MF6.
+        for (order, tie) in (("leftmodel  rightmodel", false), ("rightmodel  leftmodel", true))
+            d = _mm_copy("par_newton", joinpath(tmp, "tie_$tie"); edit = (f, t) -> f == "mfsim.nam" ? replace(t, "refmodel  leftmodel  rightmodel" => "refmodel  $order") : t)
+            sol = solution_setup(load_simulation(d))
+            @test isnothing(sol.mixed)
+            s = initialize(load_simulation(d); write_output = false)
+            ihcx = Array(only(s.sols).model.npf.cv.ihcx)
+            ex = only(sol.exchanges)
+            @test all(p -> ((ihcx[sol.conn.jas[p]] & ModflowGPU._CV_TIELO) != 0) == tie, ex.pos)
+            @test count(x -> (x & ModflowGPU._CV_TIELO) != 0, ihcx) == (tie ? length(ex.pos) : 0)
+            finalize_simulation(s)
+        end
         # NEWTON models with STO6 next to NEWTON models without it (the pseudo-transient
         # continuation per model): still unsupported.
         d = _mm_copy("par_newton", joinpath(tmp, "nwsto"); edit = (f, t) -> f == "leftmodel.nam" ? replace(t, "  OC6" => "  STO6  leftmodel.sto  sto\n  OC6") : t)
