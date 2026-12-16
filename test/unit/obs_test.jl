@@ -71,6 +71,15 @@ end
         @test e[1].cells == [1] && e[1].boundname == ""
         @test isempty(e[2].cells) && e[2].boundname == "MY-NAME"
         @test e[3].type == "TO-MVR"
+        # T6.20: as mf6 6.8.2, a word its runtime reads as an integer (a real, `2*1`) starts a
+        # cellid, any other word is a boundary name; an exchange ID is a number only when
+        # `(i10)` reads it (`gwf_gwf_process_obsID`: digits), so `1.0` there is a name.
+        write_input(dir, "r.obs", "BEGIN continuous FILEOUT r.csv\n  g1 ghb 1.0 2*1 1e0\n  g2 GHB 1x\n  g3 GHB Inf\nEND continuous\n")
+        e = read_obs_file(joinpath(dir, "r.obs"), :GHB, dis).outputs[1].observations
+        @test e[1].cells == [1] && e[1].boundname == "" && e[2].boundname == "1X" && e[3].boundname == "INF"
+        write_input(dir, "x.obs", "BEGIN continuous FILEOUT x.csv\n  q1 FLOW-JA-FACE 1\n  q2 FLOW-JA-FACE 1.0\n  q3 FLOW-JA-FACE 01\nEND continuous\n")
+        e = read_obs_file(joinpath(dir, "x.obs"), :GWFGWF, dis).outputs[1].observations
+        @test e[1].cells == [1] && e[2].boundname == "1.0" && isempty(e[2].cells) && e[3].cells == [1]
         # Errors, with MF6's messages where it has one.
         bad(text, owner = :GWF) = (write_input(dir, "b.obs", text); input_error_of(() -> read_obs_file(joinpath(dir, "b.obs"), owner, dis)).msg)
         @test occursin("Observation type not found: CHD", bad("BEGIN continuous FILEOUT b.csv\n  x chd 1 1 1\nEND continuous\n"))

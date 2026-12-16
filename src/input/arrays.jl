@@ -191,18 +191,12 @@ struct ArrayControl{T}
 end
 
 _parse_number(::Type{Float64}, s) = parse_double(s)
+# mf6 6.8.2 (its Fortran runtime) reads a real in an integer array, its FACTOR or CONSTANT
+# and truncates it toward zero: `1.0` is 1, `2.7` is 2, `1e2` is 100 (checked with libmf6's
+# ICELLTYPE; T6.19 review); `parse_int` does so (T6.20).
 function _parse_number(::Type{Int32}, s)
     v = parse_int(s)
-    if isnothing(v)
-        # mf6 6.8.2 (its Fortran runtime) reads a real in an integer array, its FACTOR or
-        # CONSTANT and truncates it toward zero: `1.0` is 1, `2.7` is 2, `1e2` is 100
-        # (checked with libmf6's ICELLTYPE; T6.19 review).
-        d = parse_double(s)
-        (isnothing(d) || !isfinite(d)) && return nothing
-        v = trunc(d)
-    end
-    (v < typemin(Int32) || v > typemax(Int32)) && return nothing
-    return Int32(v)
+    return isnothing(v) ? nothing : Int32(v)
 end
 _typename(::Type{Float64}) = "a double precision real"
 _typename(::Type{Int32}) = "an integer"
@@ -333,7 +327,7 @@ function list_read!(
                 out[i] = v
                 i += 1
             else
-                r = star > p ? parse_int(SubString(s, p, star - 1)) : nothing
+                r = star > p ? _parse_digits(SubString(s, p, star - 1)) : nothing
                 (isnothing(r) || r < 1) && _ld_error(l, name, i - first + 1, n, "bad repeat count in \"$(SubString(s, p, prevind(s, q)))\"")
                 star + 1 < q || _ld_error(l, name, i - first + 1, n, "null value \"$(SubString(s, p, prevind(s, q)))\"; MF6 does not allow null values")
                 v = _parse_number(T, SubString(s, star + 1, prevind(s, q)))

@@ -91,9 +91,28 @@ end
         @test parse_int("5") == 5
         @test parse_int("+5") == 5
         @test parse_int("-12") == -12
-        @test isnothing(parse_int("5.0"))
-        @test isnothing(parse_int("1e3"))
         @test isnothing(parse_int("x"))
+        # T6.20: mf6 6.8.2's runtime (Intel Fortran) reads a real as an integer, truncated
+        # toward zero, with the list-directed forms; each value checked with mf6 6.8.2 (a
+        # WEL cellid).
+        for (t, v) in (
+                "5.0" => 5, "3.7" => 3, "-0.4" => 0, "-3.7" => -3, "1e3" => 1000, "3.5d0" => 3, "3.5+0" => 3,
+                ".35e1" => 3, "3." => 3, "3e" => 3, "3.0d" => 3, "3q0" => 3, "30.0-1" => 3, "3.0-1" => 0, "2*3" => 3,
+                "0*3" => 3, "2*3.7" => 3, "3/" => 3, "0003" => 3, "2147483647" => 2147483647, "2147483647.9" => 2147483647,
+                "-2147483648" => -2147483648, "1.5e9" => 1500000000,
+            )
+            @test parse_int(t) === v
+        end
+        # Not integers in MF6 (a conversion error; `2.5e9` and `Inf` stop mf6 with a
+        # floating-point exception); null values (`3*`) leave MF6's variable undefined.
+        for t in ("T", "3_4", "3abc", "e3", "--3", "3.0.0", "3.0e+", "3.0+", "3e0x", "3h", "2147483648", "-2147483649", "2.5e9", "Inf", "NaN", "3*", "/", "*3")
+            @test isnothing(parse_int(t))
+        end
+        # Reals in the same forms (mf6 6.8.2, a WEL rate).
+        @test parse_double("-1e") == -1.0 && parse_double("-1.0d") == -1.0 && parse_double("-1.0q") == -1.0
+        @test parse_double("2*-0.1") == -0.1 && parse_double("-0.1/") == -0.1 && parse_double("1e-400") == 0.0
+        @test isnothing(parse_double("-1.0e+")) && isnothing(parse_double("-1e400")) && isnothing(parse_double("-1_8"))
+        @test isnothing(parse_double("-1.0e0.5")) && isnothing(parse_double("2*0x10")) && isnothing(parse_double("2*"))
         # Fortran has no radix prefixes or hexadecimal floats.
         for h in ("0x10", "-0x10", "0b1", "0o7", "0x1p3", "+0X1")
             @test isnothing(parse_int(h))
@@ -123,7 +142,8 @@ end
             @test get_int(l, 2) == 12
             @test get_double(l, 3) == 3.5
             @test get_double(l, 2) == 12.0
-            @test_throws MF6InputError get_int(l, 5)       # 4.0 is not an integer
+            @test get_int(l, 5) == 4                        # T6.20: a real, truncated (mf6 6.8.2)
+            @test_throws MF6InputError get_int(l, 4)       # abc is not an integer
             @test_throws MF6InputError get_double(l, 4)
             @test_throws MF6InputError get_int(l, 6)       # missing
             err = try
