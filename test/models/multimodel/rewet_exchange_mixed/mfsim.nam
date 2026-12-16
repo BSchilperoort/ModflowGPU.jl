@@ -1,0 +1,20 @@
+# rewet_exchange with other cell averaging, THICKSTRT and REWET parameters per model and on the exchange (T6.19).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  rewet_exchange_mixed.tdis
+END timing
+
+BEGIN models
+  gwf6  left.nam  left
+  gwf6  right.nam  right
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  rewet_exchange_mixed.gwfgwf  left  right
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  rewet_exchange_mixed.ims  left  right
+END solutiongroup  1

@@ -21,6 +21,8 @@ const MM_MODELS = joinpath(@__DIR__, "..", "models", "multimodel")
 const MM_CASES = [
     "ifmod_newton", "par_newton", "ifmod_rewet", "ifmod_rewet_h", "rewet_exchange", "ifmod_mult_exg", "disu_noverts_no",
     "disu_noverts_left", "disu_noverts_right", "disu_noverts_all", "disu_xt3d_all", "two_solutions", "two_solutions_mxiter",
+    # T6.19: models with different options in one solution.
+    "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto", "rewet_exchange_mixed", "vertical_exchange", "vertical_exchange_cv",
 ]
 
 # A copy of test case `case` in `dst` with `edit(file, text)` applied.
@@ -41,22 +43,41 @@ end
 
 @testset "Multi-model, convertible and NEWTON: checks" begin
     mktempdir() do tmp
-        # NEWTON in one model only.
-        d = _mm_copy("par_newton", joinpath(tmp, "nw"); edit = (f, t) -> f == "rightmodel.nam" ? replace(t, "  NEWTON\n" => "") : t)
+        # T6.19: what T6.15 rejected is supported with per-model options (`mixed`): NEWTON in
+        # one model only, NEWTON on an exchange between models without NEWTON, an exchange
+        # CELL_AVERAGING other than the models', NPF options that differ between the models.
+        # The cases that agree keep one set of options (`mixed === nothing`).
+        for (case, file, a, b) in (
+                ("par_newton", "rightmodel.nam", "  NEWTON\n", ""),
+                ("ifmod_rewet", ".gwfgwf", "  SAVE_FLOWS\n", "  SAVE_FLOWS\n  NEWTON\n"),
+                ("ifmod_rewet", ".gwfgwf", "  SAVE_FLOWS\n", "  SAVE_FLOWS\n  CELL_AVERAGING LOGARITHMIC\n"),
+                ("ifmod_rewet", "rightmodel.npf", "IHDWET  1", "IHDWET  0"),
+            )
+            d = _mm_copy(case, joinpath(tmp, "mixed_$(case)_$(hash(b))"); edit = (f, t) -> endswith(f, file) ? replace(t, a => b) : t)
+            @test !isnothing(solution_setup(load_simulation(d)).mixed)
+        end
+        for case in ("ifmod_newton", "par_newton", "ifmod_rewet", "rewet_exchange", "ifmod_mult_exg")
+            @test isnothing(solution_setup(load_simulation(joinpath(MM_MODELS, case))).mixed)
+        end
+        # T6.19 review: an exchange with NEWTON whose model-2 cells come first in the merged
+        # model (uniform options) has them upstream on equal heads (`_CV_TIELO`), as MF6.
+        for (order, tie) in (("leftmodel  rightmodel", false), ("rightmodel  leftmodel", true))
+            d = _mm_copy("par_newton", joinpath(tmp, "tie_$tie"); edit = (f, t) -> f == "mfsim.nam" ? replace(t, "refmodel  leftmodel  rightmodel" => "refmodel  $order") : t)
+            sol = solution_setup(load_simulation(d))
+            @test isnothing(sol.mixed)
+            s = initialize(load_simulation(d); write_output = false)
+            ihcx = Array(only(s.sols).model.npf.cv.ihcx)
+            ex = only(sol.exchanges)
+            @test all(p -> ((ihcx[sol.conn.jas[p]] & ModflowGPU._CV_TIELO) != 0) == tie, ex.pos)
+            @test count(x -> (x & ModflowGPU._CV_TIELO) != 0, ihcx) == (tie ? length(ex.pos) : 0)
+            finalize_simulation(s)
+        end
+        # NEWTON models with STO6 next to NEWTON models without it (the pseudo-transient
+        # continuation per model): still unsupported.
+        d = _mm_copy("par_newton", joinpath(tmp, "nwsto"); edit = (f, t) -> f == "leftmodel.nam" ? replace(t, "  OC6" => "  STO6  leftmodel.sto  sto\n  OC6") : t)
+        write(joinpath(d, "leftmodel.sto"), "BEGIN griddata\n  iconvert\n    CONSTANT  1\n  ss\n    CONSTANT  1.0e-5\n  sy\n    CONSTANT  0.1\nEND griddata\n\nBEGIN period  1\n  STEADY-STATE\nEND period  1\n")
         e = _mm_error(() -> solution_setup(load_simulation(d)))
-        @test e isa MF6UnsupportedError && occursin("must agree on NEWTON", e.msg)
-        # NEWTON on an exchange between models without NEWTON.
-        d = _mm_copy("ifmod_rewet", joinpath(tmp, "xn"); edit = (f, t) -> endswith(f, ".gwfgwf") ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  NEWTON\n") : t)
-        e = _mm_error(() -> solution_setup(load_simulation(d)))
-        @test e isa MF6UnsupportedError && occursin("NEWTON on an exchange between models without NEWTON", e.msg)
-        # CELL_AVERAGING of an exchange other than the models' (convertible cells).
-        d = _mm_copy("ifmod_rewet", joinpath(tmp, "avg"); edit = (f, t) -> endswith(f, ".gwfgwf") ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  CELL_AVERAGING LOGARITHMIC\n") : t)
-        e = _mm_error(() -> solution_setup(load_simulation(d)))
-        @test e isa MF6UnsupportedError && occursin("CELL_AVERAGING LOGARITHMIC", e.msg)
-        # NPF options that differ between the convertible models.
-        d = _mm_copy("ifmod_rewet", joinpath(tmp, "opt"); edit = (f, t) -> f == "rightmodel.npf" ? replace(t, "IHDWET  1" => "IHDWET  0") : t)
-        e = _mm_error(() -> solution_setup(load_simulation(d)))
-        @test e isa MF6UnsupportedError && occursin("differ between the models with convertible cells", e.msg)
+        @test e isa MF6UnsupportedError && occursin("NEWTON models with STO6 and NEWTON models without it", e.msg)
         # XT3D with convertible cells in a multi-model solution.
         d = _mm_copy("ifmod_rewet", joinpath(tmp, "x3"); edit = (f, t) -> f == "leftmodel.npf" ? replace(t, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  XT3D\n") : t)
         e = _mm_error(() -> solution_setup(load_simulation(d)))
@@ -69,12 +90,12 @@ end
             e = _mm_error(() -> solution_setup(load_simulation(d)))
             @test e isa MF6InputError && occursin("Vertices not specified for discretization package, but XT3D is active: GWFIM1_1/XT3D", e.msg)
         end
-        # An exchange between models of two solutions.
+        # An exchange between models of two solutions: MF6's input error (T6.19).
         d = _mm_copy("two_solutions", joinpath(tmp, "xs"); edit = (f, t) -> f == "mfsim.nam" ? replace(t, "  ims6  pair.ims  left  right" => "  ims6  pair.ims  left\n  ims6  pair.ims  right") : t)
         sim = load_simulation(d)   # strict: several solutions are supported (T6.15)
         @test length(only(sim.solution_groups).solutions) == 3
         e = _mm_error(() -> initialize(sim; write_output = false))
-        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
+        @test e isa MF6InputError && occursin("Two models are connected in a GWF exchange but they are in different solutions. GWF models must be in same solution: LEFT RIGHT", e.msg)
         # Several solutions without `strict` (T6.9 raised an ArgumentError).
         s = initialize(load_simulation(joinpath(MM_MODELS, "two_solutions"); strict = false); write_output = false)
         @test length(s.sols) == 2 && s.models == ["LEFT", "RIGHT", "CONV"]
@@ -186,10 +207,11 @@ end
                 out = read(Cmd(`$RUN_MF6`; dir), String)
                 @test occursin("Normal termination", out)
                 @testset "$name" begin
-                    # ifmod_newton, par_newton: the `:single` budgets differ by up to 1.1e-4 ×
-                    # total in (heads 1e-4 m apart, conductances of 1e4 m²/d), as for the
-                    # reference model alone in its own simulation (docs/dev/precision.md).
-                    sbt = name in ("ifmod_newton", "par_newton") ? 2.0e-4 : 1.0e-4
+                    # ifmod_newton, par_newton (and their T6.19 variants): the `:single` budgets
+                    # differ by up to 1.1e-4 × total in (1.4e-4 in par_newton_mixed; heads
+                    # 1e-4 m apart, conductances of 1e4 m²/d), as for the reference model alone
+                    # in its own simulation (docs/dev/precision.md).
+                    sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto") ? 2.0e-4 : 1.0e-4
                     _run_parity(name, dir; single_budget_tol = sbt)
                 end
             end

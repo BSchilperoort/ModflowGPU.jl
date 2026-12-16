@@ -58,7 +58,7 @@ const FEATURE_NAMES = Dict(
     :convertible => "Convertible cells (NPF `ICELLTYPE` ≠ 0), with wetting and drying (`REWET`, `WETDRY`)",
     :convertible_storage => "Convertible storage (STO `ICONVERT` ≠ 0, specific yield) in transient periods",
     :newton => "Newton–Raphson formulation (`NEWTON` and `NEWTON UNDER_RELAXATION` in the model name file)",
-    :multi_model => "Several GWF models in one IMS solution, also with convertible cells, `REWET` and `NEWTON` (the models agree on `NEWTON` and on the NPF options of their convertible cells)",
+    :multi_model => "Several GWF models in one IMS solution, also with convertible cells, `REWET` and `NEWTON` (each model with its own `NEWTON` and NPF options)",
     :exchange => "GWF–GWF exchanges (`GWF6-GWF6`) between models of a solution, and of a model with itself (periodic boundary)",
     :multi_solution => "Several IMS solutions, in one or more solution groups (`MXITER` of a group: its Picard loop), without exchanges between the solutions",
 )

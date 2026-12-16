@@ -1,0 +1,20 @@
+# Stacked models: VARIABLECV and PERCHED per model, VARIABLECV on the exchange (T6.19).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  vertical_exchange_cv.tdis
+END timing
+
+BEGIN models
+  gwf6  upper.nam  upper
+  gwf6  lower.nam  lower
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  vertical_exchange_cv.gwfgwf  upper  lower
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  vertical_exchange_cv.ims  upper  lower
+END solutiongroup  1

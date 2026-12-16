@@ -110,10 +110,6 @@ The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15
   arithmetic as MODFLOW 6's up to rounding. The outer iteration counts on the test models
   are within a few of MODFLOW 6's (mostly the same or lower; one more on the Newton
   autotest model).
-- **GNC6 with a dry contributing cell.** MODFLOW 6 uses the head of a dry contributing cell
-  (`HDRY`) in the matrix and leaves the cell out of the flow; ModflowGPU leaves it out of
-  both. With MODFLOW 6 such a correction multiplies `HDRY` (−1e30 by default), so its
-  results are not meaningful in this case.
 - **The matrix couples each cell to the neighbours of its neighbours**, so on a DIS grid
   the multicolour ILU0 preconditioner uses more colours than the red–black ordering of
   the standard formulation.
@@ -144,16 +140,17 @@ reported:
   the steps whose budget OC saves, after the step's summary); the exchange rate summary
   that MODFLOW 6 writes to `mfsim.lst` is not written (there is no `mfsim.lst`). The budget file of a model with an exchange with
   `SAVE_FLOWS` has MODFLOW 6's `FLOW-JA-FACE` list of the exchange.
-- **Convertible cells and NEWTON (T6.15).** The merged model has one set of NPF options,
-  so the models must agree on `NEWTON` and the models with convertible cells on their NPF
-  options (MODFLOW 6 keeps them per model). The exchange connections follow MODFLOW 6's
+- **Convertible cells and NEWTON (T6.15, T6.19).** Each model keeps its own `NEWTON` and
+  NPF options, as in MODFLOW 6. The exchange connections follow MODFLOW 6's
   classical exchange (`condcalc`, `gwf_gwf_fn`, `rewet`), which MODFLOW 6 uses in serial
   runs without `XT3D` on the exchange: `DEV_INTERFACEMODEL_ON` (a developer option that
   release builds of MODFLOW 6 reject) is accepted and changes nothing. MODFLOW 6's
   `condcalc` passes `ANGLDEGX` in degrees to `cos`/`sin` for the K of convertible cells
   with `K22` (its `calc_cond_sat` converts it); ModflowGPU does the same. On the tested
   Newton models the outer iteration counts differ by a few (ifmod_newton: 18 against
-  MODFLOW 6's 17 in the second period, par_newton 15 against 17).
+  MODFLOW 6's 17 in the second period, par_newton 15 against 17; in total over the run
+  ifmod_rewet 23 against 25, and with models of different options par_newton_mixed 43
+  against 38, ifmod_newton_mixed_sto 91 against 88, vertical_exchange_cv 7 against 8).
 - **Several solutions (T6.15).** Solved one after the other per solution group, with the
   group's Picard loop for `MXITER` > 1 as MODFLOW 6. The outer-iteration summaries of the
   passes of that loop before the last are not written (MODFLOW 6 writes them to
@@ -163,9 +160,9 @@ reported:
   exchanges of the solution; their DATA-SPDIS edges use the distance between the cell
   centres (not `CDIST`).
 - **Scope.** `MVR6` on exchanges is not supported (`GNC6` on exchanges is, see
-  [Ghost-node correction (GNC6)](@ref)); neither is an exchange between models of
-  different solutions, nor, in a multi-model solution with convertible cells or `NEWTON`,
-  `XT3D` and GNC6.
+  [Ghost-node correction (GNC6)](@ref)); neither are, in a multi-model solution with
+  convertible cells or `NEWTON`, `XT3D` and GNC6. An exchange between models of
+  different solutions is MODFLOW 6's input error.
 
 ## Precision
 

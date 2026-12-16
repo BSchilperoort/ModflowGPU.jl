@@ -125,16 +125,18 @@ Adapt.adapt_structure(to, t::TvsStorage) = TvsStorage(
 Device data of the convertible cells of STO6 (T6.1): `iconvert` (`Int32` by node),
 `topoff`, `botoff` (`top − r`, `bot − r`), `thk` (`top − bot`), `rho2` (`sy · area / delt`,
 set by `set_timestep!`), the option `iconf_ss` (SS_CONFINED_ONLY) and `newton` (T6.2: the
-model's NEWTON option; quadratic saturations and the Jacobian terms).
+model's NEWTON option; quadratic saturations and the Jacobian terms). T6.19: in a merged
+model whose models differ in them, `iconf_ss` and `newton` are `Int32` per node (those of
+the cell's model, as MF6's STO of each model) instead of a `Bool`.
 """
-struct ConvertibleStorage{T <: AbstractFloat, V <: AbstractVector{T}, VI <: AbstractVector{Int32}}
+struct ConvertibleStorage{T <: AbstractFloat, V <: AbstractVector{T}, VI <: AbstractVector{Int32}, IB, NB}
     iconvert::VI
     topoff::V
     botoff::V
     thk::V
     rho2::V
-    iconf_ss::Bool
-    newton::Bool
+    iconf_ss::IB
+    newton::NB
 end
 
 Adapt.@adapt_structure ConvertibleStorage
@@ -174,7 +176,7 @@ end
 
 function StoragePackage{T}(
         backend::Backend, sto::StoSpec, conn::Connectivity, nper::Integer; r::Union{Nothing, AbstractVector{Float64}} = nothing,
-        newton::Bool = false, dis::Union{Nothing, AbstractDisSpec} = nothing,
+        newton::Bool = false, dis::Union{Nothing, AbstractDisSpec} = nothing, mixed = nothing,
     ) where {T <: AbstractFloat}
     check_storage_spec(sto, conn, nper)
     z(k) = KernelAbstractions.zeros(backend, T, k)
@@ -187,9 +189,9 @@ function StoragePackage{T}(
         isnothing(sto.sy) && throw(MF6InputError(sto.file, 0, "Error in GRIDDATA block: SY not found."))
         top, bot = conn.top, conn.bot
         dev(x) = _device_copy(backend, x)
-        conv = ConvertibleStorage(
-            dev(iconvert), dev(T.(top .- r)), dev(T.(bot .- r)), dev(T.(top .- bot)), z(nodes), sto.ss_confined_only, newton,
-        )
+        # T6.19: `mixed`, `(; iconf_ss, newton)` per reduced node (host), or `nothing`.
+        iconf, nwt = isnothing(mixed) ? (sto.ss_confined_only, newton) : (dev(Int32.(mixed.iconf_ss)), dev(Int32.(mixed.newton)))
+        conv = ConvertibleStorage(dev(iconvert), dev(T.(top .- r)), dev(T.(bot .- r)), dev(T.(top .- bot)), z(nodes), iconf, nwt)
         sc2 = Float64[sto.sy[conn.nodeuser[n]] * conn.area[n] for n in 1:nodes]  # SyCapacity
     end
     sc = storage_capacity(sto, conn)
@@ -466,14 +468,14 @@ end
     @inbounds begin
         r = rho[n]
         cs.iconvert[n] == Int32(0) && return -r, -r * hold[n], zero(T), zero(T)
-        cs.newton && return _newton_storage_terms(r, hold, cs, h, n, jac)
+        _cellflag(cs.newton, n) && return _newton_storage_terms(r, hold, cs, h, n, jac)
         tp, bt, tthk = cs.topoff[n], cs.botoff[n], cs.thk[n]
         ho = hold[n]
         snold = storage_saturation(ho, tp, bt, tthk)
         snnew = storage_saturation(h[n], tp, bt, tthk)
         # SsTerms (iorig_ss = 0; rho1old = rho1)
         aterm = -r * snnew
-        if !cs.iconf_ss
+        if !_cellflag(cs.iconf_ss, n)
             zold = bt + T(0.5) * tthk * snold
             znew = bt + T(0.5) * tthk * snnew
             rhsterm = -r * snold * (ho - zold) - r * snnew * znew
@@ -517,7 +519,7 @@ end
         snold = newton_saturation(tp, bt, ho)
         snnew = newton_saturation(tp, bt, hn)
         aterm = -r * snnew
-        if !cs.iconf_ss
+        if !_cellflag(cs.iconf_ss, n)
             zold = bt + T(0.5) * tthk * snold
             znew = bt + T(0.5) * tthk * snnew
             rhsterm = -r * snold * (ho - zold) - r * snnew * znew
@@ -561,7 +563,7 @@ right-hand side gets `old.sdr` (see the header of src/gwf/sto.jl). `conv` is `no
         tp, bt, tthk = conv.topoff[n], conv.botoff[n], conv.thk[n]
         ho = hold[n]
         hn = h[n]
-        if conv.newton
+        if _cellflag(conv.newton, n)
             snold = newton_saturation(tp, bt, ho)
             snnew = newton_saturation(tp, bt, hn)
         else
@@ -570,7 +572,7 @@ right-hand side gets `old.sdr` (see the header of src/gwf/sto.jl). `conv` is `no
         end
         # SsTerms (iorig_ss = 0)
         aterm = -r * snnew
-        if !conv.iconf_ss
+        if !_cellflag(conv.iconf_ss, n)
             zold = bt + T(0.5) * tthk * snold
             znew = bt + T(0.5) * tthk * snnew
             rhsterm = -ro * snold * (ho - zold) - r * snnew * znew
@@ -586,7 +588,7 @@ right-hand side gets `old.sdr` (see the header of src/gwf/sto.jl). `conv` is `no
         # SyTerms with `thk·sn` as in `storage_terms` (clamped heads; Newton: `newton_satthk`).
         rho2 = conv.rho2[n]
         ro2 = old.rho2old[n]
-        if conv.newton
+        if _cellflag(conv.newton, n)
             sold = newton_satthk(tp, bt, tthk, ho)
             if jac || !(zero(T) < snnew < one(T))
                 ya = zero(T)
@@ -624,14 +626,14 @@ formulation or for a confined cell. Device-safe.
 @inline storage_jacobian(rho, ::Nothing, h, n) = zero(eltype(rho))
 @inline function storage_jacobian(rho, cs::ConvertibleStorage{T}, h, n) where {T}
     @inbounds begin
-        (cs.newton && cs.iconvert[n] != Int32(0)) || return zero(T)
+        (_cellflag(cs.newton, n) && cs.iconvert[n] != Int32(0)) || return zero(T)
         tp, bt, tthk = cs.topoff[n], cs.botoff[n], cs.thk[n]
         hn = h[n]
         snnew = newton_saturation(tp, bt, hn)
         derv = newton_saturation_derivative(tp, bt, hn)
         r = rho[n]
         j = zero(T)
-        cs.iconf_ss || (j = -r * derv * (hn - bt) + r * tthk * snnew * derv)
+        _cellflag(cs.iconf_ss, n) || (j = -r * derv * (hn - bt) + r * tthk * snnew * derv)
         (zero(T) < snnew < one(T)) && (j = j - cs.rho2[n] * tthk * derv)
         return j
     end
@@ -688,7 +690,7 @@ end
                 q = a1 * hnew[n] - r1
                 if conv !== nothing && conv.iconvert[n] != Int32(0)
                     tp, bt = conv.topoff[n], conv.botoff[n]
-                    if conv.newton
+                    if _cellflag(conv.newton, n)
                         tk = conv.thk[n]
                         qy = old.rho2old[n] * newton_satthk(tp, bt, tk, hold[n]) - conv.rho2[n] * newton_satthk(tp, bt, tk, hnew[n])
                     else
@@ -704,7 +706,7 @@ end
                 # (the same, without the cancellation near sn = 1 in Float32; T6.1); with
                 # the Newton formulation from the quadratic saturations (T6.2).
                 tp, bt = conv.topoff[n], conv.botoff[n]
-                if conv.newton
+                if _cellflag(conv.newton, n)
                     tk = conv.thk[n]
                     qy = conv.rho2[n] * (newton_satthk(tp, bt, tk, hold[n]) - newton_satthk(tp, bt, tk, hnew[n]))
                 else

@@ -472,11 +472,22 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
             chi = connection_terms(cond, Δr, jas, ibound, h, hi, lo, ii, false)[1]
             for t in (t1 + Int32(1)):t2
                 ta, tb = x.ta[t], x.tb[t]
-                (ibound[ta] == Int32(0) || ibound[tb] == Int32(0)) && continue
+                ha, hb = h[ta], h[tb]
+                dry = ibound[ta] == Int32(0) || ibound[tb] == Int32(0)
+                if dry
+                    # T6.19, GhostNode.f90: `gnc_fc` keeps a dry contributing cell, whose `x`
+                    # is HDRY in MF6 (`sgwf_npf_wetdry`), in the matrix and so in the
+                    # residual; `deltaQgnc` (the flow) and `gnc_fn` leave it out. The row's
+                    # cells are active here, so the dry cell is the contributing one. The
+                    # head difference is ±HDRY: next to 1e30 the other head and the
+                    # references vanish in rounding, as in MF6's Float64 `x(n) − x(j)`.
+                    asm || continue
+                    ibound[ta] == Int32(0) ? (ha = T(HDRY)) : (hb = T(HDRY))
+                end
                 w = x.tc[t]
                 cf = w * (x.tside[t] == Int32(0) ? clo : chi)
                 dt = x.tdr[t]
-                d = h[ta] - h[tb] + dt
+                d = dry ? ha - hb : ha - hb + dt
                 v = cf * d
                 s, c = _sum_add(s, c, v)
                 qa += abs(v)
@@ -489,7 +500,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     else
                         sadd -= σ * v
                     end
-                    if jac
+                    if jac && !dry
                         dsum, sj = _xvar_gnc_jac(cond, x, Δr, h, n, m, lo, hi, j, t, w, d, ii, sid, amat, offdiag, dsum)
                         sadd += sj
                     end

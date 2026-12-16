@@ -231,7 +231,8 @@ starting heads and no period data is applied. End with [`finalize_simulation`](@
 which closes the output files and frees the device memory.
 
 Throws an [`ModflowGPU.MF6InputError`](@ref) or [`MF6UnsupportedError`](@ref) for invalid
-or unsupported input (also for an exchange between models of different solutions).
+or unsupported input (an `MF6InputError`, as in MF6, for an exchange between models of
+different solutions).
 
 # Example
 ```julia
@@ -704,7 +705,8 @@ end
 # T6.16: cells with IBOUND 0 now and not at the start of the step (`ib0`) that cannot rewet
 # (no REWET, or WETDRY 0: `npf_ad` sets HDRY only for the others).
 function _keep_dried_heads!(m::GwfModel, ib0::Vector{Int32})
-    wet = m.setup.properties.wetdry
+    # T6.19: per-model REWET (`wd.mx`): the WETDRY in force (0 for models without REWET).
+    wet = isnothing(m.wd.mx) ? m.setup.properties.wetdry : Array(m.wd.wetdry)
     rewet = m.wd.rewet
     for n in eachindex(ib0)
         (m.ibound_host[n] == 0 && ib0[n] != 0) || continue

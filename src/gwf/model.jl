@@ -214,16 +214,24 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
     setup = sol.setup
     csr = CsrStructure(backend, conn)
     spec = first(sol.models).spec
-    newton = spec.newton
+    mx = sol.mixed
+    # T6.19: with per-model options (`mx`) `newton` is "a model or an exchange has NEWTON".
+    newton = isnothing(mx) ? spec.newton : mx.anynewton
     kc = findfirst(p -> _any_convertible(p.setup), sol.models)
     options = (isnothing(kc) ? spec : sol.models[kc].spec).npf
     # The horizontal exchange connections of an exchange without NEWTON in a Newton
     # solution (`condcalc`: `hcond` with `iupstream = 0`).
     standard = falses(conn.njas)
+    # T6.19 review: on equal heads the model-2 cell of an exchange with NEWTON is upstream
+    # (`gwf_gwf_fn`); `_CV_TIELO` where it is the lower-numbered cell (the mixed options
+    # set it in `_mixed_options`).
+    tielo = falses(conn.njas)
     for ex in sol.exchanges, (i, p) in enumerate(ex.pos)
-        (newton && !ex.spec.newton && ex.spec.data.ihc[i] != 0) && (standard[conn.jas[p]] = true)
+        (newton && isnothing(mx) && !ex.spec.newton && ex.spec.data.ihc[i] != 0) && (standard[conn.jas[p]] = true)
+        (newton && isnothing(mx) && ex.spec.newton && ex.g2[i] < ex.g1[i]) && (tielo[conn.jas[p]] = true)
     end
-    npf = NpfModel(backend, T, setup; options, conn, newton, standard)
+    mixed = isnothing(mx) ? nothing : (; bits = mx.bits, cnewton = mx.newton)
+    npf = NpfModel(backend, T, setup; options, conn, newton, standard, mixed, tielo)
     xs = sol.xt3d
     xt3d = isnothing(xs) ? nothing : Xt3dNpf(backend, T, xs)
     scsr = (isnothing(xs) || xs.rhs) ? csr : CsrStructure(backend, xs)
@@ -233,14 +241,18 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         BoundaryPackage(backend, T, b, conn, part.spec.dis; icelltype = ict, uoffset = part.uoffset)
             for part in sol.models for b in part.spec.boundaries
     ]
-    sto = isnothing(sol.sto) ? nothing : StoragePackage(backend, T, sol.sto, conn, nper; r = setup.r, newton)
+    smixed = isnothing(mx) ? nothing : (; iconf_ss = mx.iconf_ss, newton = mx.newton)
+    sto = isnothing(sol.sto) ? nothing : StoragePackage(backend, T, sol.sto, conn, nper; r = setup.r, newton, mixed = smixed)
     z(k = conn.nodes) = KernelAbstractions.zeros(backend, T, k)
     ibh = ones(Int32, conn.nodes)
     h = initial_heads(backend, T, sol.ic, conn, setup.r)
     hold = _device_copy(backend, Array(h))
     # T6.15: wetting and drying; the exchange connections for `gwf_gwf_cf`'s rewetting.
+    # T6.19: with per-model options, when a model without NEWTON has convertible cells (the
+    # NEWTON models never dry, `MixedNpf.ictdry`), each cell with its model's REWET.
     wd = nothing
-    if !isnothing(npf.cv) && !newton
+    drying = isnothing(mx) ? !newton : any(p -> !p.spec.newton && _any_convertible(p.setup), sol.models)
+    if !isnothing(npf.cv) && drying
         xn1, xn2, xihc, xdr = Int32[], Int32[], Int32[], Float64[]
         for ex in sol.exchanges, i in eachindex(ex.g1)
             push!(xn1, ex.g1[i])
@@ -248,12 +260,21 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
             push!(xihc, ex.spec.data.ihc[i])
             push!(xdr, setup.r[ex.g2[i]] - setup.r[ex.g1[i]])
         end
-        wd = WetDry(backend, T, setup.properties, options, conn.nodes; exchange = (xn1, xn2, xihc, xdr, sol.exgentry))
+        wmixed = isnothing(mx) ? nothing : (; mx.wetdry, mx.wetfct, mx.ihdwet, mx.iwetit, mx.iwetits)
+        wd = WetDry(backend, T, setup.properties, options, conn.nodes; exchange = (xn1, xn2, xihc, xdr, sol.exgentry), mixed = wmixed)
     end
-    # NEWTON UNDER_RELAXATION (`npf_nur`): the bottoms of each model's own grid.
-    nurbot = newton && spec.newton_under_relaxation ?
-        _device_copy(backend, T.(reduce(vcat, (newton_ur_bottoms(p.conn, p.setup) for p in sol.models)))) : z(0)
-    vol = newton ? _device_copy(backend, T.(conn.area .* (conn.top .- conn.bot))) : z(0)
+    # NEWTON UNDER_RELAXATION (`npf_nur`): the bottoms of each model's own grid (T6.19: −Inf,
+    # never applied, in the models without NEWTON UNDER_RELAXATION).
+    nur(p) = p.spec.newton && p.spec.newton_under_relaxation
+    nurbot = (isnothing(mx) ? newton && spec.newton_under_relaxation : any(nur, sol.models)) ?
+        _device_copy(backend, T.(reduce(vcat, (nur(p) ? newton_ur_bottoms(p.conn, p.setup) : fill(-Inf, Int(p.conn.nodes)) for p in sol.models)))) : z(0)
+    # gwf_ptc: the volumes of the cells of the NEWTON models (T6.19: Inf elsewhere, so that
+    # `|res|/V` leaves them out of the PTC factor).
+    vols = conn.area .* (conn.top .- conn.bot)
+    if !isnothing(mx)
+        vols[.!mx.newton] .= Inf
+    end
+    vol = (isnothing(mx) ? newton : mx.ptc) ? _device_copy(backend, T.(vols)) : z(0)
     m = GwfModel(
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
@@ -391,8 +412,8 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     # did it in a kernel of its own). Records without a cell keep their `hcof`/`rhs`; no
     # reader uses them (`calc_simvals!` skips them).
     pkgs = Tuple(
-        (record_kind(p, m.npf.cv; newton = m.newton), p.bound, m.area, p.hcof, p.rhs, p.nodeptr, p.noderec)
-            for p in m.packages if boundary_kind(p) !== :CHD && p.nbound > 0
+        (record_kind(p, m.npf.cv; newton = _package_newton(m, i)), p.bound, m.area, p.hcof, p.rhs, p.nodeptr, p.noderec)
+            for (i, p) in enumerate(m.packages) if boundary_kind(p) !== :CHD && p.nbound > 0
     )
     storage = nothing
     if !isnothing(m.sto) && m.sto.transient
@@ -482,6 +503,29 @@ function wetdry!(m::GwfModel, kiter::Integer)
     end
     _xvar_ibound!(m)
     return true
+end
+
+# T6.19: the per-model options of a merged model (`SolutionSetup.mixed`), or `nothing`.
+_model_mixed(m::GwfModel) = isnothing(m.solution) ? nothing : m.solution.mixed
+
+# T6.19: the NEWTON of stress package `i` (its model's; `record_kind`).
+function _package_newton(m::GwfModel, i::Integer)
+    mx = _model_mixed(m)
+    return isnothing(mx) ? m.newton : mx.pnewton[i]
+end
+
+"""
+    ptc_period(m::GwfModel) -> Bool
+
+Whether the pseudo-transient continuation applies in the current period (`gwf_ptc`, T6.2):
+a NEWTON model in a steady-state period (no STO6, or a steady-state STO6 period). T6.19: in
+a merged model with per-model options, a model with NEWTON (always, when the NEWTON models
+have no STO6).
+"""
+function ptc_period(m::GwfModel)
+    mx = _model_mixed(m)
+    steady = isnothing(m.sto) || !m.sto.transient
+    return isnothing(mx) ? m.newton && steady : mx.ptc && (steady || mx.ptcalways)
 end
 
 # T6.14: the NPF properties in force (TVK6 changes K).

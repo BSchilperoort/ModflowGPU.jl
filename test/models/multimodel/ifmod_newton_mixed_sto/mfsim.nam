@@ -1,0 +1,21 @@
+# par_newton_mixed with STO6 (a transient period; SS_CONFINED_ONLY in the right model) (T6.19).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ifmod_newton_mixed_sto.tdis
+END timing
+
+BEGIN models
+  gwf6  refmodel.nam  refmodel
+  gwf6  leftmodel.nam  leftmodel
+  gwf6  rightmodel.nam  rightmodel
+END models
+
+BEGIN exchanges
+  GWF6-GWF6  ifmod_newton_mixed_sto.gwfgwf  leftmodel  rightmodel
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ifmod_newton_mixed_sto.ims  refmodel  leftmodel  rightmodel
+END solutiongroup  1

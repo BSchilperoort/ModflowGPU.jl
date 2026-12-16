@@ -105,6 +105,7 @@ end
 function arr(name, v)
     v isa Integer && return "  $name\n    CONSTANT  $v\n"
     v isa Real && return "  $name\n    CONSTANT  $(fmt(v))\n"
+    eltype(v) <: Integer && return "  $name\n    INTERNAL  FACTOR  1\n      " * join(string.(v), "  ") * "\n"
     return "  $name\n    INTERNAL  FACTOR  1.0\n      " * join(fmt.(v), "  ") * "\n"
 end
 
@@ -205,7 +206,10 @@ const IF_TOPS = [150.0, 50.0, 0.0, -50.0]
 const IF_HLEFT = [150.0, 20.0]
 const IF_HRIGHT = 60.0
 
-function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1)
+# T6.19: `newton_right` (the right model's NEWTON, default `newton`) and `strt_right`.
+# `sto` (T6.19): STO6 in every model (ICONVERT 1, a steady-state then a transient period),
+# with SS_CONFINED_ONLY in the right model.
+function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1, newton_right = newton, strt_right = -40.0, comment = "", sto = false)
     files = Pair{String, String}[]
     function chdrecords(cols_heads)
         d = Dict{Int, Vector{String}}()
@@ -228,9 +232,18 @@ function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1
             ("leftmodel", IF_NLEFT, 0.0, [(1, IF_HLEFT)]),
             ("rightmodel", IF_NRIGHT, IF_NLEFT * IF_DELR, [(IF_NRIGHT, [IF_HRIGHT, IF_HRIGHT])]),
         )
-        push!(files, "$name.nam" => namfile(name, [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), ("CHD6", "$name.chd", "chd_0"), ("OC6", "$name.oc", "oc")]; newton))
+        right = name == "rightmodel"
+        pk = [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), ("CHD6", "$name.chd", "chd_0"), ("OC6", "$name.oc", "oc")]
+        if sto
+            insert!(pk, 4, ("STO6", "$name.sto", "sto"))
+            push!(
+                files, "$name.sto" => "BEGIN options\n  SAVE_FLOWS\n" * (right ? "  SS_CONFINED_ONLY\n" : "") * "END options\n\nBEGIN griddata\n" *
+                    arr("iconvert", 1) * arr("ss", 1.0e-5) * arr("sy", 0.1) * "END griddata\n\nBEGIN period  1\n  STEADY-STATE\nEND period  1\n\nBEGIN period  2\n  TRANSIENT\nEND period  2\n",
+            )
+        end
+        push!(files, "$name.nam" => namfile(name, pk; newton = right ? newton_right : newton))
         push!(files, "$name.dis" => disfile(; nlay = IF_NLAY, nrow = 1, ncol, delr = IF_DELR, delc = IF_DELC, top = IF_TOPS[1], botm = IF_TOPS[2:end], xorigin))
-        push!(files, "$name.ic" => icfile(-40.0))
+        push!(files, "$name.ic" => icfile(right ? strt_right : -40.0))
         push!(files, "$name.npf" => npffile(; icelltype = 1, k = 10.0, extra_options = npfopts, extra_griddata = npfgrid))
         push!(files, "$name.chd" => listfile(chdrecords(chds)))
         push!(files, "$name.oc" => ocfile(name))
@@ -239,7 +252,7 @@ function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1
     exg_newton && push!(opts, "NEWTON")
     rows = ["$l  1  $IF_NLEFT  $l  1  1  1  $(fmt(IF_DELR / 2))  $(fmt(IF_DELR / 2))  $(fmt(IF_DELC))  0.0  $(fmt(IF_DELR))" for l in 1:IF_NLAY]
     push!(files, "$case.gwfgwf" => exgfile(rows; options = opts))
-    push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0), (1.0, 1, 1.0)]))
+    push!(files, "$case.tdis" => tdis(sto ? [(1.0, 1, 1.0), (10.0, 4, 1.2)] : [(1.0, 1, 1.0), (1.0, 1, 1.0)]))
     ims = newton ? imsfile(; options = ["PRINT_OPTION  SUMMARY", "COMPLEXITY  COMPLEX"], nonlinear = ["OUTER_DVCLOSE  1.0e-9"], linear = ["INNER_DVCLOSE  1.0e-9"]) :
         imsfile(;
             options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  100", "UNDER_RELAXATION  NONE"],
@@ -248,7 +261,8 @@ function ifmod_case(case; newton, rewet, exg_newton, wetdry = -0.001, ihdwet = 1
     push!(files, "$case.ims" => ims)
     names = ["refmodel", "leftmodel", "rightmodel"]
     src = rewet ? "test_gwf_ifmod_rewet.py" : case == "par_newton" ? "test_par_gwf_newton.py (serial, classical exchange with NEWTON)" : "test_gwf_ifmod_newton.py"
-    push!(files, "mfsim.nam" => mfsim("MF6 autotest $src (T6.15).", "$case.tdis", [("$n.nam", n) for n in names], [("$case.gwfgwf", "leftmodel", "rightmodel")], [(1, [("$case.ims", names)])]))
+    head = isempty(comment) ? "MF6 autotest $src (T6.15)." : comment
+    push!(files, "mfsim.nam" => mfsim(head, "$case.tdis", [("$n.nam", n) for n in names], [("$case.gwfgwf", "leftmodel", "rightmodel")], [(1, [("$case.ims", names)])]))
     return write_case(case, files)
 end
 
@@ -373,19 +387,24 @@ end
 
 # --- rewet_exchange: rewetting across the exchange (exg-gwfgwf.f90 `rewet`)
 
-function rewet_exchange_case()
-    case = "rewet_exchange"
+# T6.19 (`rewet_exchange_mixed`): `options` per model (NPF options besides SAVE_FLOWS),
+# `icelltype` per model, and the exchange's `exg_options`.
+const _REWET = ["REWET  WETFCT  1.0  IWETIT  1  IHDWET  0"]
+function rewet_exchange_case(
+        case = "rewet_exchange"; options = (left = _REWET, right = _REWET), icelltype = (left = 1, right = 1), exg_options = String[],
+        comment = "Rewetting across a GWF-GWF exchange (T6.15).",
+    )
     files = Pair{String, String}[]
     for (name, ncol, xo, strt, bnd) in (("left", 10, 0.0, 5.0, ("CHD6", "chd", Dict(1 => ["1  1  1  8.0"]))), ("right", 5, 1000.0, -1.0, ("GHB6", "ghb", Dict(1 => ["1  1  5  3.0  50.0"]))))
         ftype, ext, recs = bnd
         push!(files, "$name.nam" => namfile(name, [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), (ftype, "$name.$ext", "$(ext)_0"), ("OC6", "$name.oc", "oc")]))
         push!(files, "$name.dis" => disfile(; nlay = 1, nrow = 1, ncol, delr = 100.0, delc = 100.0, top = 10.0, botm = [0.0], xorigin = xo))
         push!(files, "$name.ic" => icfile(strt))
-        push!(files, "$name.npf" => npffile(; icelltype = 1, k = 5.0, extra_options = ["REWET  WETFCT  1.0  IWETIT  1  IHDWET  0"], extra_griddata = arr("wetdry", 0.1)))
+        push!(files, "$name.npf" => npffile(; icelltype = icelltype[Symbol(name)], k = 5.0, extra_options = options[Symbol(name)], extra_griddata = arr("wetdry", 0.1)))
         push!(files, "$name.$ext" => listfile(recs))
         push!(files, "$name.oc" => ocfile(name))
     end
-    push!(files, "$case.gwfgwf" => exgfile(["1  1  10  1  1  1  1  50.0  50.0  100.0  0.0  100.0"]; options = ["SAVE_FLOWS"]))
+    push!(files, "$case.gwfgwf" => exgfile(["1  1  10  1  1  1  1  50.0  50.0  100.0  0.0  100.0"]; options = ["SAVE_FLOWS"; exg_options]))
     push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0)]))
     push!(
         files, "$case.ims" => imsfile(;
@@ -393,7 +412,45 @@ function rewet_exchange_case()
             linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-10", "INNER_RCLOSE  1.0e-8", "LINEAR_ACCELERATION  CG"],
         ),
     )
-    push!(files, "mfsim.nam" => mfsim("Rewetting across a GWF-GWF exchange (T6.15).", "$case.tdis", [("left.nam", "left"), ("right.nam", "right")], [("$case.gwfgwf", "left", "right")], [(1, [("$case.ims", ["left", "right"])])]))
+    push!(files, "mfsim.nam" => mfsim(comment, "$case.tdis", [("left.nam", "left"), ("right.nam", "right")], [("$case.gwfgwf", "left", "right")], [(1, [("$case.ims", ["left", "right"])])]))
+    return write_case(case, files)
+end
+
+# --- vertical_exchange (T6.19): two convertible models stacked, joined by vertical exchange
+# connections (exg-gwfgwf.f90 `condcalc` → `vcond` with the exchange's VARIABLECV and
+# DEWATERED; no PERCHED on the exchange).
+
+function vertical_case(case; upper_options, lower_options = String[], exg_options, comment)
+    files = Pair{String, String}[]
+    ncol = 6
+    # The upper model: recharge on layer 1, which is perched over layer 2 (heads below its
+    # top, fed by a CHD in its first cell); the lower model drained by a CHD (layer 1
+    # partly saturated under the exchange).
+    for (name, top, botm, k, pk) in (
+            ("upper", 20.0, [10.0, 0.0], 50.0, [("CHD6", "upper.chd", "chd_0"), ("RCH6", "upper.rch", "rch_0")]),
+            ("lower", 0.0, [-10.0, -20.0], 5.0, [("CHD6", "lower.chd", "chd_0")]),
+        )
+        pkgs = [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), pk..., ("OC6", "$name.oc", "oc")]
+        push!(files, "$name.nam" => namfile(name, pkgs))
+        push!(files, "$name.dis" => disfile(; nlay = 2, nrow = 1, ncol, delr = 100.0, delc = 100.0, top, botm))
+        push!(files, "$name.ic" => icfile(name == "upper" ? 12.0 : -2.0))
+        opts = name == "upper" ? upper_options : lower_options
+        push!(files, "$name.npf" => npffile(; icelltype = 1, k, extra_options = opts, extra_griddata = arr("k33", 0.001)))
+        push!(files, "$name.oc" => ocfile(name))
+    end
+    push!(files, "upper.rch" => listfile(Dict(1 => ["1  1  $c  $(c <= 3 ? "4.0e-4" : "1.0e-4")" for c in 1:ncol])))
+    push!(files, "upper.chd" => listfile(Dict(1 => ["2  1  1  8.0"])))
+    push!(files, "lower.chd" => listfile(Dict(1 => ["2  1  $ncol  -6.0"])))
+    rows = ["2  1  $c  1  1  $c  0  5.0  5.0  10000.0  0.0  10.0" for c in 1:ncol]
+    push!(files, "$case.gwfgwf" => exgfile(rows; options = ["SAVE_FLOWS"; exg_options]))
+    push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0)]))
+    push!(
+        files, "$case.ims" => imsfile(;
+            options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  200", "UNDER_RELAXATION  NONE"],
+            linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-10", "INNER_RCLOSE  1.0e-8", "LINEAR_ACCELERATION  BICGSTAB"],
+        ),
+    )
+    push!(files, "mfsim.nam" => mfsim(comment, "$case.tdis", [("upper.nam", "upper"), ("lower.nam", "lower")], [("$case.gwfgwf", "upper", "lower")], [(1, [("$case.ims", ["upper", "lower"])])]))
     return write_case(case, files)
 end
 
@@ -457,3 +514,29 @@ end
 disu_noverts_case("disu_xt3d_all", true, true; xt3d = true)
 two_solutions_case("two_solutions"; mxiter = 1)
 two_solutions_case("two_solutions_mxiter"; mxiter = 2)
+# T6.19: models of one solution with different options.
+ifmod_case(
+    "ifmod_newton_mixed"; newton = true, rewet = false, exg_newton = false, newton_right = false, strt_right = 70.0,
+    comment = "test_gwf_ifmod_newton.py with a right model without NEWTON (T6.19).",
+)
+ifmod_case(
+    "par_newton_mixed"; newton = true, rewet = false, exg_newton = true, newton_right = false, strt_right = 70.0,
+    comment = "test_par_gwf_newton.py (serial, exchange NEWTON) with a right model without NEWTON (T6.19).",
+)
+rewet_exchange_case(
+    "rewet_exchange_mixed"; options = (left = ["ALTERNATIVE_CELL_AVERAGING  LOGARITHMIC", "THICKSTRT", "REWET  WETFCT  1.0  IWETIT  3  IHDWET  0"], right = ["REWET  WETFCT  0.5  IWETIT  1  IHDWET  1"]),
+    icelltype = (left = [-1, -1, 1, 1, 1, 1, 1, 1, 1, 1], right = 1), exg_options = ["CELL_AVERAGING  AMT-LMK"],
+    comment = "rewet_exchange with other cell averaging, THICKSTRT and REWET parameters per model and on the exchange (T6.19).",
+)
+ifmod_case(
+    "ifmod_newton_mixed_sto"; newton = true, rewet = false, exg_newton = true, newton_right = false, strt_right = 70.0, sto = true,
+    comment = "par_newton_mixed with STO6 (a transient period; SS_CONFINED_ONLY in the right model) (T6.19).",
+)
+vertical_case(
+    "vertical_exchange"; upper_options = ["PERCHED"], exg_options = ["VARIABLECV  DEWATERED"],
+    comment = "Stacked models: PERCHED in the upper one, VARIABLECV DEWATERED on the exchange only (T6.19).",
+)
+vertical_case(
+    "vertical_exchange_cv"; upper_options = ["VARIABLECV", "PERCHED"], lower_options = ["VARIABLECV  DEWATERED"], exg_options = ["VARIABLECV"],
+    comment = "Stacked models: VARIABLECV and PERCHED per model, VARIABLECV on the exchange (T6.19).",
+)

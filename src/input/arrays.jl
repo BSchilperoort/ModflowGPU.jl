@@ -12,7 +12,7 @@
 #   INTERNAL [FACTOR f] [IPRN n]
 #   OPEN/CLOSE fname [FACTOR f] [(BINARY)] [IPRN n]
 # The words after INTERNAL / OPEN/CLOSE fname are read in any order; FACTOR and IPRN take
-# the next word as their value (an integer FACTOR for integer arrays), unknown words are
+# the next word as their value (an integer FACTOR for integer arrays; a real is truncated), unknown words are
 # ignored (so are trailing comments). FACTOR 0 means no scaling (`apply_factor` skips
 # it). CONSTANT takes no FACTOR. IPRN is parsed but nothing is printed.
 #
@@ -21,7 +21,8 @@
 # or at the top of the file (OPEN/CLOSE). Checked against gfortran:
 # - values are separated by blanks, tabs or a comma with optional blanks; blank lines
 #   are skipped; numbers are Fortran numbers (`parse_double`, `parse_int`: `1.0d0`,
-#   `1.5+3`; an integer array rejects `5.` and `1e2`);
+#   `1.5+3`; an integer array reads a real as mf6 6.8.2 does, truncated: `5.` is 5,
+#   `1e2` is 100, although gfortran rejects them);
 # - `r*c` repeats the value c r times;
 # - one `read` statement takes as many lines as it needs and skips the rest of its last
 #   line, so extra values at the end of the last line are ignored; extra lines are not
@@ -192,7 +193,15 @@ end
 _parse_number(::Type{Float64}, s) = parse_double(s)
 function _parse_number(::Type{Int32}, s)
     v = parse_int(s)
-    (isnothing(v) || v < typemin(Int32) || v > typemax(Int32)) && return nothing
+    if isnothing(v)
+        # mf6 6.8.2 (its Fortran runtime) reads a real in an integer array, its FACTOR or
+        # CONSTANT and truncates it toward zero: `1.0` is 1, `2.7` is 2, `1e2` is 100
+        # (checked with libmf6's ICELLTYPE; T6.19 review).
+        d = parse_double(s)
+        (isnothing(d) || !isfinite(d)) && return nothing
+        v = trunc(d)
+    end
+    (v < typemin(Int32) || v > typemax(Int32)) && return nothing
     return Int32(v)
 end
 _typename(::Type{Float64}) = "a double precision real"

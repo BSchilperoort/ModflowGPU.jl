@@ -51,10 +51,19 @@ Device data of the saturation-dependent NPF conductances of a model with convert
 - T6.15 (multi-model solutions): `ihcx` bit 32, a GWF-GWF exchange connection without the
   exchange's NEWTON in a Newton model: the standard conductance (exg-gwfgwf.f90 `condcalc`,
   `hcond` with `iupstream = 0`, from the Newton saturations) and no Jacobian terms.
+- T6.19 (multi-model solutions whose models differ in NEWTON or in the NPF options of their
+  convertible cells, or whose exchanges differ from the models): `mx`, a `MixedNpf` (else
+  `nothing`, and the scalar options above hold for every connection). The options are then
+  per connection in `ihcx` (`_CV_VARCV`, `_CV_DEWAT`, `_CV_PERCHED`, the cell averaging in
+  bits 10–11, `_CV_NEWTON`, `_CV_HCS`, `_CV_TIELO`): those of the connection's model, or of
+  the exchange for an exchange connection (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`); NEWTON
+  and the drying per cell in `mx`. The scalar `newton` is then "some connection or cell has
+  NEWTON". `_CV_TIELO` (an exchange connection with NEWTON whose model-2 cell is the
+  lower-numbered one: upstream on equal heads) is also set with `mx = nothing`.
 
 Moved to a device with Adapt.
 """
-struct ConvertibleNpf{T <: AbstractFloat, V <: AbstractVector{T}, VI <: AbstractVector{Int32}}
+struct ConvertibleNpf{T <: AbstractFloat, V <: AbstractVector{T}, VI <: AbstractVector{Int32}, M}
     icelltype::VI
     topoff::V
     botoff::V
@@ -75,18 +84,63 @@ struct ConvertibleNpf{T <: AbstractFloat, V <: AbstractVector{T}, VI <: Abstract
     newton::Bool
     ihighcellsat::Bool
     hfb::V
+    mx::M
 end
 
-# Without HFB6 (T6.11): an empty `hfb`.
+# Without HFB6 (T6.11): an empty `hfb`; T6.19: uniform options (`mx = nothing`).
 ConvertibleNpf(icelltype, topoff, botoff, thk, sat, condsat, Δr, hyl, hyh, cl1, cl2, hwva, ihcx, ivarcv, idewatcv, iperched, icellavg, newton, ihighcellsat) =
-    ConvertibleNpf(icelltype, topoff, botoff, thk, sat, condsat, Δr, hyl, hyh, cl1, cl2, hwva, ihcx, ivarcv, idewatcv, iperched, icellavg, newton, ihighcellsat, similar(thk, 0))
+    ConvertibleNpf(icelltype, topoff, botoff, thk, sat, condsat, Δr, hyl, hyh, cl1, cl2, hwva, ihcx, ivarcv, idewatcv, iperched, icellavg, newton, ihighcellsat, similar(thk, 0), nothing)
+ConvertibleNpf(icelltype, topoff, botoff, thk, sat, condsat, Δr, hyl, hyh, cl1, cl2, hwva, ihcx, ivarcv, idewatcv, iperched, icellavg, newton, ihighcellsat, hfb::AbstractVector) =
+    ConvertibleNpf(icelltype, topoff, botoff, thk, sat, condsat, Δr, hyl, hyh, cl1, cl2, hwva, ihcx, ivarcv, idewatcv, iperched, icellavg, newton, ihighcellsat, hfb, nothing)
 
 Adapt.@adapt_structure ConvertibleNpf
+
+"""
+    MixedNpf
+
+T6.19: the per-cell data of a `ConvertibleNpf` whose models differ in their options:
+`cnewton` (`Int32` per node: the cell's model has NEWTON, quadratic saturations) and `ictdry`
+(ICELLTYPE of the cells that can dry: 0 for confined cells and for the cells of NEWTON
+models, which MF6 never dries, gwf-npf.f90 `npf_cf`). Moved with Adapt.
+"""
+struct MixedNpf{VI <: AbstractVector{Int32}}
+    cnewton::VI
+    ictdry::VI
+end
+
+Adapt.@adapt_structure MixedNpf
+
+# T6.19: the per-connection option bits of `ihcx` with `MixedNpf` (bits 1–2 `ihc`, 4 the
+# lower-numbered cell's bottom is higher, 8 the bottoms differ by 0.01, 16 HFB6, 32 T6.15).
+const _CV_VARCV = Int32(64)
+const _CV_DEWAT = Int32(128)
+const _CV_PERCHED = Int32(256)
+const _CV_AVGSHIFT = 9  # cell averaging (CCOND_*) in bits 10–11
+const _CV_NEWTON = Int32(2048)  # upstream conductance and Jacobian (horizontal)
+const _CV_HCS = Int32(4096)  # HIGHEST_CELL_SATURATION
+const _CV_TIELO = Int32(8192)  # equal heads: the lower-numbered cell is upstream (exchange)
+const _CV_EXCHANGE = Int32(16384)  # a GWF-GWF exchange connection
+
+# The option of connection `code` (`ihcx`): per connection with `MixedNpf` (resolved at
+# compile time from the type of `cv.mx`), else the scalar option.
+@inline _mixed(cv::ConvertibleNpf) = !(cv.mx isa Nothing)
+@inline _cv_varcv(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_VARCV) != Int32(0) : cv.ivarcv
+@inline _cv_dewat(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_DEWAT) != Int32(0) : cv.idewatcv
+@inline _cv_perched(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_PERCHED) != Int32(0) : cv.iperched
+@inline _cv_cellavg(cv::ConvertibleNpf, code) = _mixed(cv) ? (code >> _CV_AVGSHIFT) & Int32(3) : cv.icellavg
+@inline _cv_newton(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_NEWTON) != Int32(0) : cv.newton
+@inline _cv_hcs(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_HCS) != Int32(0) : cv.ihighcellsat
+# Newton saturations of cell `n` (`npf_sat_kernel!`): a scalar flag or one per cell.
+@inline _cellflag(x::Bool, n) = x
+@inline _cellflag(x::AbstractVector, n) = @inbounds x[n] != zero(eltype(x))
 
 Base.eltype(::ConvertibleNpf{T}) where {T} = T
 
 # The ConvertibleNpf of a setup, or `nothing` for a confined model (or without options).
-function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing) where {T}
+# T6.19: `mixed` (host), the per-connection option bits and per-cell NEWTON of a merged
+# model whose models differ (`(; bits, cnewton)`, see `_mixed_options` in
+# src/gwf/exchange.jl), or `nothing`.
+function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing, tielo = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
     p = s.properties
     all(==(0), p.icelltype) && return nothing
@@ -101,12 +155,19 @@ function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton
         ihcx[j] = conn.ihc[j] + (bot[n] > bot[m] ? 4 : 0) + (abs(bot[m] - bot[n]) >= 1.0e-2 ? 8 : 0)
         # T6.15: an exchange connection with the standard formulation in a Newton model.
         (newton && !isnothing(standard) && standard[j]) && (ihcx[j] += 32)
+        (newton && !isnothing(tielo) && tielo[j]) && (ihcx[j] |= _CV_TIELO)
+        isnothing(mixed) || (ihcx[j] |= mixed.bits[j])
+    end
+    mx = nothing
+    if !isnothing(mixed)
+        cn = Int32.(mixed.cnewton)
+        mx = MixedNpf(dev(cn), dev(Int32[cn[n] != 0 ? Int32(0) : p.icelltype[n] for n in eachindex(cn)]))
     end
     return ConvertibleNpf(
         dev(p.icelltype), dev(T.(top .- r)), dev(T.(bot .- r)), dev(T.(top .- bot)), dev(T.(p.sat0)),
         dev(T.(s.condsat)), dev(T.(s.Δr)), dev(T.(s.hyl)), dev(T.(s.hyh)), dev(T.(conn.cl1)), dev(T.(conn.cl2)),
         dev(T.(conn.hwva)), dev(ihcx), options.variablecv, options.dewatered, options.perched, Int32(p.icellavg), newton,
-        newton && options.highest_cell_saturation, dev(zeros(T, hfb && !newton ? conn.njas : 0)),
+        newton && options.highest_cell_saturation, dev(zeros(T, hfb && !newton ? conn.njas : 0)), mx,
     )
 end
 
@@ -222,11 +283,11 @@ end
         ihc = code & Int32(3)
         if ihc == Int32(0)
             c = csat
-            if cv.ivarcv && (ictl != Int32(0) || icth != Int32(0)) && !(h[lo] >= cv.topoff[lo] && h[hi] >= cv.topoff[hi])
+            if _cv_varcv(cv, code) && (ictl != Int32(0) || icth != Int32(0)) && !(h[lo] >= cv.topoff[lo] && h[hi] >= cv.topoff[hi])
                 satn = cv.sat[lo]
                 satm = cv.sat[hi]
                 lobot_higher = (code & Int32(4)) != Int32(0)
-                if !cv.idewatcv
+                if !_cv_dewat(cv, code)
                     lobot_higher ? (satm = one(T)) : (satn = one(T))
                 else
                     # T6.2 (from T6.1): a saturation below eps(T) is a cell at its bottom.
@@ -245,7 +306,7 @@ end
                 denom = bovk1 + bovk2
                 c = denom != zero(T) ? cv.hwva[j] / denom : zero(T)
             end
-            perched = cv.iperched && icth != Int32(0) && h[hi] < cv.topoff[hi]
+            perched = _cv_perched(cv, code) && icth != Int32(0) && h[hi] < cv.topoff[hi]
             return c, perched
         else
             (ictl == Int32(0) && icth == Int32(0)) && return csat, false
@@ -262,7 +323,7 @@ end
                 thn = satn * cv.thk[lo]
                 thm = satm * cv.thk[hi]
             end
-            return condmean(cv.hyl[j], cv.hyh[j], thn, thm, cv.cl1[j], cv.cl2[j], cv.hwva[j], cv.icellavg), false
+            return condmean(cv.hyl[j], cv.hyh[j], thn, thm, cv.cl1[j], cv.cl2[j], cv.hwva[j], _cv_cellavg(cv, code)), false
         end
     end
 end
@@ -280,7 +341,7 @@ end
         code = cv.ihcx[j]
         (code & Int32(3)) == Int32(0) && return csat
         (cv.icelltype[lo] == Int32(0) && cv.icelltype[hi] == Int32(0)) && return csat
-        if cv.ihighcellsat && (code & Int32(8)) != Int32(0)
+        if _cv_hcs(cv, code) && (code & Int32(8)) != Int32(0)
             # In the frame of `lo`: `hi`'s head is h_lo + dlh.
             if (code & Int32(4)) != Int32(0)
                 tp, bt = cv.topoff[lo], cv.botoff[lo]
@@ -342,17 +403,22 @@ end
         j = jas[ii]
         dr = m > n ? Δr[j] : -Δr[j]
         lo, hi = n < m ? (n, m) : (m, n)
-        if cv.newton && (cv.ihcx[j] & Int32(32)) != Int32(0)
+        code = cv.ihcx[j]
+        nwt = _cv_newton(cv, code)
+        if nwt && (code & Int32(32)) != Int32(0)
             # T6.15: an exchange without NEWTON (`condcalc`): the standard conductance.
             c, _ = _cv_npf_conductance(cv, ibound, h, lo, hi, j)
             return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
-        elseif cv.newton
+        elseif nwt
             d = h[m] - h[n] + dr
             dlh = n == lo ? d : -d
             # Upstream: `lo` when its head is higher. MF6 compares absolute heads, which tie
             # exactly for equal starting heads; the offsets carry their rounding, so a
-            # difference at that level is a tie (the same test in both rows).
-            uplo = dlh < -(T(4) * eps(T) * (abs(h[n]) + abs(h[m]) + abs(dr)))
+            # difference at that level is a tie (the same test in both rows). T6.19: on a
+            # tie an exchange connection has its model-2 cell upstream (`gwf_gwf_fn`,
+            # `convertible_upstream`), `lo` with `_CV_TIELO` (also with uniform options).
+            tol = T(4) * eps(T) * (abs(h[n]) + abs(h[m]) + abs(dr))
+            uplo = (code & _CV_TIELO) != Int32(0) ? dlh <= tol : dlh < -tol
             c = _newton_conductance(cv, ibound, h, lo, hi, j, dlh, uplo)
             a, dd, sb = c, c, -(c * dr)
             if jac && ibound[lo] != 0 && ibound[hi] != 0
@@ -365,6 +431,16 @@ end
                     a += t
                     sb += t * h[m]
                 end
+            elseif _mixed(cv) && jac && ibound[n] != 0 && (code & _CV_EXCHANGE) != Int32(0)
+                # T6.19, exg-gwfgwf.f90 `gwf_gwf_fn`: with NEWTON on an exchange, a dry cell
+                # (only in a model without NEWTON) has MF6's `x` HDRY, so the active cell is
+                # upstream and its Jacobian term is `condsat·S'(h_n)·(HDRY − h_n)` on its
+                # diagonal (a huge diagonal: the cell keeps its head in this iteration). The
+                # head difference is HDRY in both precisions (the head and the references
+                # vanish next to 1e30, as in MF6's Float64).
+                t = _newton_jacobian(cv, h, n, m, j, n, T(HDRY))
+                dd -= t
+                sb += t * h[n]
             end
             return a, dd, sb, c * d, c, dr
         end
@@ -384,18 +460,21 @@ end
 # The conductance argument of the row kernels: `condsat` (confined) or the ConvertibleNpf.
 _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
 
-@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton::Bool)
+# `newton`: the NEWTON option, or (T6.19) per cell the NEWTON of the cell's model.
+@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton)
     n = @index(Global)
     @inbounds if icelltype[n] != Int32(0)
         sat[n] = if ibound[n] == Int32(0)
             zero(eltype(sat))
-        elseif newton
+        elseif _cellflag(newton, n)
             newton_saturation(topoff[n], botoff[n], h[n])
         else
             thksat(h[n], topoff[n], botoff[n], thk[n])
         end
     end
 end
+
+_cell_newton(cv::ConvertibleNpf) = _mixed(cv) ? cv.mx.cnewton : cv.newton
 
 """
     npf_cf!(cv::ConvertibleNpf, h, ibound) -> cv
@@ -406,7 +485,7 @@ The saturation `cv.sat` of every convertible cell from the offset heads `h`
 saturation. One work item per node.
 """
 function npf_cf!(cv::ConvertibleNpf, h, ibound)
-    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, cv.newton; ndrange = length(h))
+    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, _cell_newton(cv); ndrange = length(h))
     return cv
 end
 
@@ -428,8 +507,13 @@ connections in the order of the exchanges, `xn1`, `xn2` (the merged nodes of the
 model-2 cell), `xihc`, `xdr` (`r_2 − r_1`), and `xflag` (per connection the cells it rewetted:
 `2i − 1` the model-1 cell, `2i` the model-2 cell), and `skip` (device Bool per CSR entry: the
 exchange entries, left out of the models' own rewetting); empty and `nothing` otherwise.
+
+T6.19: `mx`, a `MixedWetDry` when the models of a merged model differ in their REWET
+parameters (each cell rewets with those of its model, gwf-npf.f90 `rewet_check`), else
+`nothing` (the scalar `wetfct`, `iwetit`, `ihdwet` hold for every cell; with `mx` they are
+those of the first model with REWET and unused).
 """
-struct WetDry{V, VI, S}
+struct WetDry{V, VI, S, M}
     wetdry::V
     flag::VI
     flag2::VI
@@ -446,26 +530,53 @@ struct WetDry{V, VI, S}
     xdr::V
     xflag::VI
     skip::S
+    mx::M
 end
 
 Adapt.@adapt_structure WetDry
 
+"""
+    MixedWetDry
+
+T6.19: the REWET parameters per cell of a merged model whose models differ in them: device
+`wetfct`, `ihdwet` (`Int32`), `iwetit` (`Int32`; 1 for the cells of models without REWET,
+whose WETDRY is 0), and on the host `iwetits`, the IWETIT of the models with REWET.
+"""
+struct MixedWetDry{V, VI}
+    wetfct::V
+    ihdwet::VI
+    iwetit::VI
+    iwetits::Vector{Int}
+end
+
+Adapt.adapt_structure(to, x::MixedWetDry) = MixedWetDry(adapt(to, x.wetfct), adapt(to, x.ihdwet), adapt(to, x.iwetit), x.iwetits)
+
+# A scalar option or its value for cell `n`; whether cell `n` tries to rewet in this outer
+# iteration (`gate`: `nothing`, or the per-cell IWETIT and the iteration).
+@inline _cellval(x::Number, n) = x
+@inline _cellval(x::AbstractVector, n) = @inbounds x[n]
+@inline _rewet_now(::Nothing, n) = true
+@inline _rewet_now(gate::Tuple, n) = @inbounds gate[2] % gate[1][n] == zero(gate[2])
+
 # `exchange` (T6.15): `(n1, n2, ihc, dr, skip)` of the exchange connections of a merged model
-# (host vectors), or `nothing`.
-function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, nodes::Integer; exchange = nothing) where {T}
-    rewet = npf.rewet && !isnothing(p.wetdry)
+# (host vectors), or `nothing`. `mixed` (T6.19): `(; wetdry, wetfct, ihdwet, iwetit,
+# iwetits)` per cell (host; WETDRY 0 for the cells of models without REWET), or `nothing`.
+function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, nodes::Integer; exchange = nothing, mixed = nothing) where {T}
+    rewet = isnothing(mixed) ? npf.rewet && !isnothing(p.wetdry) : !isempty(mixed.iwetits)
     nw = rewet ? Int(nodes) : 0
     zi(k) = KernelAbstractions.zeros(backend, Int32, k)
     zt(k) = KernelAbstractions.zeros(backend, T, k)
-    wd = rewet ? _device_copy(backend, T.(p.wetdry)) : zt(0)
+    wd = rewet ? _device_copy(backend, T.(isnothing(mixed) ? p.wetdry : mixed.wetdry)) : zt(0)
+    dev(x) = _device_copy(backend, x)
+    mx = isnothing(mixed) ? nothing :
+        MixedWetDry(dev(T.(mixed.wetfct)), dev(Int32.(mixed.ihdwet)), dev(Int32.(mixed.iwetit)), collect(Int, mixed.iwetits))
     if rewet && !isnothing(exchange) && !isempty(exchange[1])
         n1, n2, ihc, dr, skip = exchange
-        dev(x) = _device_copy(backend, x)
         x = (dev(Int32.(n1)), dev(Int32.(n2)), dev(Int32.(ihc)), dev(T.(dr)), zi(2 * length(n1)), dev(Vector{Bool}(skip)))
     else
         x = (zi(0), zi(0), zi(0), zt(0), zi(0), nothing)
     end
-    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet), x...)
+    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet), x..., mx)
 end
 
 # One Jacobi pass of `rewet_check` over all dry wettable cells. MF6 loops over the nodes in
@@ -479,17 +590,21 @@ end
 #
 # T6.15: `skip` (a device Bool per CSR entry, or `nothing`) leaves out the exchange entries
 # of a merged model: MF6 rewets across an exchange in `gwf_gwf_cf` (`rewet`, before the
-# models' `sgwf_npf_wetdry`), `npf_exchange_rewet_kernel!`.
+# models' `sgwf_npf_wetdry`), `npf_exchange_rewet_kernel!`. T6.19: `wetfct_` and `ihdwet_`
+# are scalars or per cell, and `gate` (`nothing`, or `(iwetit, kiter)` per cell) the
+# IWETIT of each cell's model.
 @kernel function npf_rewet_kernel!(
         flagout, hwetout, count, @Const(flagin), @Const(hwetin), @Const(ia), @Const(ja), @Const(jas), @Const(ihcx),
-        @Const(Δr), @Const(h), @Const(ibound), @Const(wetdry), @Const(botoff), wetfct, ihdwet::Bool, skip,
+        @Const(Δr), @Const(h), @Const(ibound), @Const(wetdry), @Const(botoff), wetfct_, ihdwet_, skip, gate,
     )
     n = @index(Global)
     T = eltype(hwetout)
     @inbounds begin
         f = Int32(0)
         hw = zero(T)
-        if ibound[n] == Int32(0) && wetdry[n] != zero(T)
+        if ibound[n] == Int32(0) && wetdry[n] != zero(T) && _rewet_now(gate, n)
+            wetfct = _cellval(wetfct_, n)
+            ihdwet = _cellflag(ihdwet_, n)
             wd = wetdry[n]
             awd = abs(wd)
             bb = botoff[n]
@@ -537,7 +652,7 @@ end
 # matters (a cell rewetted by an earlier connection is active for the later ones).
 @kernel function npf_exchange_rewet_kernel!(
         h, ibound, xflag, count, @Const(xn1), @Const(xn2), @Const(xihc), @Const(xdr), @Const(wetdry), @Const(botoff), wetfct,
-        ihdwet::Bool,
+        ihdwet, gate,
     )
     @inbounds for i in eachindex(xn1)
         n = xn1[i]
@@ -548,21 +663,24 @@ end
         ibdm = ibound[m]
         dr = xdr[i]
         vert = xihc[i] == Int32(0)
-        f1 = _exchange_rewet!(h, ibound, n, hm + dr, ibdm, vert, wetdry, botoff, wetfct, ihdwet)
-        f2 = _exchange_rewet!(h, ibound, m, hn - dr, ibdn, vert, wetdry, botoff, wetfct, ihdwet)
+        f1 = _exchange_rewet!(h, ibound, n, hm + dr, ibdm, vert, wetdry, botoff, wetfct, ihdwet, gate)
+        f2 = _exchange_rewet!(h, ibound, m, hn - dr, ibdn, vert, wetdry, botoff, wetfct, ihdwet, gate)
         xflag[2 * i - 1] = f1
         xflag[2 * i] = f2
         (f1 != Int32(0) || f2 != Int32(0)) && (count[2] = Int32(1))
     end
 end
 
-# `rewet_check` of cell `n` with the neighbour head `hm` (in `n`'s frame) and IBOUND `ibdm`.
-@inline function _exchange_rewet!(h, ibound, n, hm, ibdm, vert::Bool, wetdry, botoff, wetfct, ihdwet::Bool)
+# `rewet_check` of cell `n` with the neighbour head `hm` (in `n`'s frame) and IBOUND `ibdm`
+# (T6.19: with the REWET parameters of `n`'s model).
+@inline function _exchange_rewet!(h, ibound, n, hm, ibdm, vert::Bool, wetdry, botoff, wetfct_, ihdwet_, gate)
     T = eltype(h)
     return @inbounds begin
         wd = wetdry[n]
         f = Int32(0)
-        if ibound[n] == Int32(0) && wd != zero(T)
+        if ibound[n] == Int32(0) && wd != zero(T) && _rewet_now(gate, n)
+            wetfct = _cellval(wetfct_, n)
+            ihdwet = _cellflag(ihdwet_, n)
             awd = abs(wd)
             bb = botoff[n]
             if (vert || wd > zero(T)) && ibdm > Int32(0) && hm >= bb + awd
@@ -649,10 +767,16 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
     rewetted = nothing
     xrewetted = nothing
     xchanged = false
-    if wd.rewet && kiter % wd.iwetit == 0
+    # T6.19: with per-model REWET parameters (`wd.mx`) the pass runs when one model's IWETIT
+    # divides `kiter`, each cell gated by its own.
+    mx = wd.mx
+    wetfct, ihdwet = isnothing(mx) ? (T(wd.wetfct), wd.ihdwet != 0) : (mx.wetfct, mx.ihdwet)
+    gate = isnothing(mx) ? nothing : (mx.iwetit, Int32(kiter))
+    now = isnothing(mx) ? kiter % wd.iwetit == 0 : any(it -> kiter % it == 0, mx.iwetits)
+    if wd.rewet && now
         if kiter > 0 && !isempty(wd.xn1)
             npf_exchange_rewet_kernel!(backend, 1)(
-                h, ibound, wd.xflag, wd.count, wd.xn1, wd.xn2, wd.xihc, wd.xdr, wd.wetdry, cv.botoff, T(wd.wetfct), wd.ihdwet != 0;
+                h, ibound, wd.xflag, wd.count, wd.xn1, wd.xn2, wd.xihc, wd.xdr, wd.wetdry, cv.botoff, wetfct, ihdwet, gate;
                 ndrange = 1,
             )
             xrewetted = wd.xflag
@@ -665,7 +789,7 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
             fill!(wd.count, Int32(0))
             npf_rewet_kernel!(backend, _WG)(
                 fout, hout, wd.count, fin, hin, csr.ia, csr.ja, csr.jas, cv.ihcx, Δr, h, ibound, wd.wetdry, cv.botoff,
-                T(wd.wetfct), wd.ihdwet != 0, wd.skip; ndrange = nodes,
+                wetfct, ihdwet, wd.skip, gate; ndrange = nodes,
             )
             fin, hin, fout, hout = fout, hout, fin, hin
             Array(wd.count)[1] == 0 && break
@@ -674,7 +798,8 @@ function wetdry_device!(wd::WetDry, cv::ConvertibleNpf, csr::CsrStructure, Δr, 
         npf_rewet_apply_kernel!(backend, _WG)(h, ibound, wd.count, fin, hin; ndrange = nodes)
         rewetted = fin
     end
-    npf_dry_kernel!(backend, _WG)(h, ibound, wd.count, cv.icelltype, cv.topoff, cv.botoff; ndrange = nodes)
+    # T6.19: the cells of NEWTON models never dry (`ictdry`).
+    npf_dry_kernel!(backend, _WG)(h, ibound, wd.count, _mixed(cv) ? cv.mx.ictdry : cv.icelltype, cv.topoff, cv.botoff; ndrange = nodes)
     c = Array(wd.count)
     return c[2] != 0 || xchanged, c[3] != 0, rewetted, xrewetted
 end

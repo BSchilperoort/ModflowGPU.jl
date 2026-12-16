@@ -396,8 +396,8 @@ end
         s = initialize(_write_two_models(joinpath(tmp, "conv"); icelltype = 1); write_output = false)
         @test !isnothing(s.model.npf.cv)
         finalize_simulation(s)
-        # T6.15: several solutions are supported, but not an exchange between two of them
-        # (loaded with and without `strict`).
+        # T6.15: several solutions are supported; an exchange between two of them is MF6's
+        # input error (T6.19, `gwf_gwf_df`), loaded with and without `strict`.
         sim2 = load_simulation(_write_two_models(joinpath(tmp, "two_sol"); solutions = 2))
         @test length(only(sim2.solution_groups).solutions) == 2
         e = try
@@ -405,13 +405,13 @@ end
         catch err
             err
         end
-        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
+        @test e isa MF6InputError && occursin("they are in different solutions. GWF models must be in same solution", e.msg)
         e = try
             initialize(load_simulation(_write_two_models(joinpath(tmp, "two_sol2"); solutions = 2); strict = false); write_output = false)
         catch err
             err
         end
-        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
+        @test e isa MF6InputError && occursin("they are in different solutions. GWF models must be in same solution", e.msg)
         # MVR6 on an exchange is out of scope (GNC6 is supported since T6.13, group gnc).
         e = try
             load_simulation(_write_two_models(joinpath(tmp, "mvr"); exg_options = "  MVR6 FILEIN sim.mvr"))

@@ -273,7 +273,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::GwfModel{T}, k
     bt && _backtracking!(state, ps, m, it, scale)
     m.newton && bt && @timed_section :assembly formulate!(m; symmetric = st.symmetric, terms = false, scale)
     # Pseudo-transient continuation of a steady-state Newton period (T6.2).
-    if m.newton && (isnothing(m.sto) || !m.sto.transient) && ptc_allowed(st.ims.no_ptc, m.kper)
+    if ptc_period(m) && ptc_allowed(st.ims.no_ptc, m.kper)
         @timed_section :assembly apply_ptc!(ps.ptc, ps.reducer, m, it, kstp)
     end
     if floor_step

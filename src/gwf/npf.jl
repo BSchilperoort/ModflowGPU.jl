@@ -545,10 +545,10 @@ T6.11: `hfb`, the model has HFB6, sizes `cv.hfb`); otherwise `cv = nothing`.
 """
 function NpfModel(
         backend::Backend, ::Type{T}, s::NpfSetup; options = nothing, conn = nothing, newton::Bool = false, hfb::Bool = false,
-        standard = nothing,
+        standard = nothing, mixed = nothing, tielo = nothing,
     ) where {T <: AbstractFloat}
     dev(x) = _device_copy(backend, x)
-    return NpfModel(dev(T.(s.condsat)), dev(T.(s.Δr)), _convertible_npf(backend, T, s, options, conn; newton, hfb, standard))
+    return NpfModel(dev(T.(s.condsat)), dev(T.(s.Δr)), _convertible_npf(backend, T, s, options, conn; newton, hfb, standard, mixed, tielo))
 end
 
 Adapt.@adapt_structure NpfModel

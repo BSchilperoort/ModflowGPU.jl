@@ -31,6 +31,20 @@ function _xv_gnc_conv(f, t)
     return t
 end
 
+# T6.19: a well of 5000 m³/d in the coarse cell (1, 9) from period 2 dries it (no REWET).
+# It is the contributing cell of the GNC records 10–15 and 25–15, and MF6 keeps its head
+# (HDRY = −1e30) in the matrix (`gnc_fc`). Their weight α is 1e-30 here, so that this term
+# is `cond·(h_n − HDRY)·α ≈ cond` (1 m of head difference) rather than the 1e30-sized
+# term of a usual weight, whose solution is rounding noise in MF6 too.
+function _xv_dry_well(f, t)
+    endswith(f, ".wel") && return replace(
+        replace(t, "MAXBOUND  2" => "MAXBOUND  3"),
+        "END period  1" => "END period  1\n\nBEGIN period  2\n  2  38  -150.0\n  2  84  40.0\n  1  9  -5000.0\nEND period  2",
+    )
+    endswith(f, ".gnc") && return replace(t, "  1  9  0.3333333333333333" => "  1  9  1.0e-30")
+    return t
+end
+
 _xv_nognc(f, t) = _xv_model_file(f) ? replace(t, r"\n *GNC6 [^\n]*"i => "") : t
 
 _xv_bicgstab(f, t) = endswith(f, ".ims") ? replace(t, r"LINEAR_ACCELERATION +CG"i => "LINEAR_ACCELERATION  BICGSTAB") : t
@@ -121,6 +135,8 @@ function xt3d_var_cases()
         "gnc_disv_conv" => ("gnc/gnc_disv", [_xv_gnc_conv], []),
         "gnc_disv_conv_newton" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_newton], []),
         "gnc_disv_conv_explicit" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_explicit], []),
+        "gnc_disv_dry" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well], []),
+        "gnc_disv_dry_explicit" => ("gnc/gnc_disv", [_xv_gnc_conv, _xv_dry_well, _xv_explicit], []),
         "gnc_disv_hfb" => ("gnc/gnc_disv", [_xv_gnc_conv, hfbg[1]], [hfbg[2]]),
         "gnc_disv_tvk" => ("gnc/gnc_disv", [_xv_gnc_conv, tvk], ["gnc_disv.npf.tvk" => _XV_GNC_TVK]),
     ]

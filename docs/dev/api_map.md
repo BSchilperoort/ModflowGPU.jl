@@ -328,6 +328,14 @@ it. Underscore-prefixed helpers are omitted.
   ANGLDEGX in degrees as MF6 passes it), `_exchange_condsat` with the THICKSTRT
   saturations, `_merge_sto` with ICONVERT, SY and SS_CONFINED_ONLY; exchanges with XT3D last
   in `SolutionSetup.exchanges` (`setConnectionsToSolution`). Tests: multimodel.
+  T6.19: `simulation_solutions` raises `gwf_gwf_df`'s `MF6InputError` for an exchange
+  between solutions; `_uniform_options` (the T6.15 case: one set of options, unchanged
+  kernels and data), else `SolutionSetup.mixed`, a `MixedOptions` (`_mixed_options`:
+  per merged connection the `ConvertibleNpf.ihcx` option bits of the connection's model or
+  exchange, per node NEWTON, SS_CONFINED_ONLY and the REWET parameters, per package
+  NEWTON, `anynewton`, `ptc`, `ptcalways`); `_check_solution_convertible` keeps XT3D/GNC6
+  with convertible cells or NEWTON and NEWTON models with and without STO6 unsupported.
+  Tests: multimodel.
 - **gwf/convertible.jl** (T6.15, multi-model solutions): `ConvertibleNpf.ihcx` bit 32 (an
   exchange connection without the exchange's NEWTON in a Newton model: the standard
   conductance, no Jacobian; `_convertible_npf(...; standard)`, `NpfModel(...; standard)`);
@@ -336,6 +344,18 @@ it. Underscore-prefixed helpers are omitted.
   connections in order, IBOUND 30000), `_exchange_rewet!`, `npf_rewet_kernel!(...; skip)`
   (the exchange entries left out, `_skip_entry`), `npf_rewet_apply_kernel!` (30000 → 1);
   `wetdry_device!` returns the exchange rewet flags too. Tests: multimodel, kernel_hygiene.
+- **gwf/convertible.jl** (T6.19, per-model options): `ConvertibleNpf.mx` (`MixedNpf`:
+  per-node `cnewton`, `ictdry`; `nothing` for one set of options), the `ihcx` bits
+  `_CV_VARCV`, `_CV_DEWAT`, `_CV_PERCHED`, cell averaging (`_CV_AVGSHIFT`), `_CV_NEWTON`,
+  `_CV_HCS`, `_CV_TIELO`, `_CV_EXCHANGE` and their accessors `_cv_varcv`, ... (scalar option
+  without `mx`, resolved at compile time); `connection_terms` with the exchange Jacobian
+  next to a dry cell (`gwf_gwf_fn` with HDRY); `npf_sat_kernel!` per-cell NEWTON
+  (`_cellflag`, `_cell_newton`); `WetDry.mx` (`MixedWetDry`: per-cell WETFCT, IHDWET,
+  IWETIT, host `iwetits`), `_cellval`, `_rewet_now` (the rewet kernels gated per cell).
+  gwf/sto.jl: `ConvertibleStorage` `newton`/`iconf_ss` a `Bool` or per node
+  (`StoragePackage(...; mixed)`). gwf/model.jl: `_model_mixed`, `_package_newton`,
+  `ptc_period` (picard.jl). gwf/xt3d_var.jl: GNC6 with a dry contributing cell, HDRY in the
+  formulation (`gnc_fc`), left out of the flow and `gnc_fn`. Tests: multimodel, xt3d_var.
 - **gwf/tv.jl** (T6.12; included after gwf/npf.jl): TVK6 and the settings of TVK6/TVS6
   (TvBase.f90 `rp`/`ad`/`sync_node_changes`, gwf-tvk.f90, gwf-npf.f90 `npf_ad` →
   `calc_condsat`). `TvSource` (tracked user nodes, per node and property the value or the
