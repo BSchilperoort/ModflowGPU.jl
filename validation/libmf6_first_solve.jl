@@ -10,7 +10,9 @@
 #   IA.bin, JA.bin             SLN_1/IA, SLN_1/JA (Int32)
 #   AMAT.bin, RHS.bin, X.bin   SLN_1/AMAT, SLN_1/RHS and SLN_1/X after the solve (Float64)
 #
-# plus `index.toml` with the lengths, the time step length `delt` (TDIS/DELT) and the model names.
+# plus `index.toml` with the lengths, the time step length `delt` (TDIS/DELT), the model names
+# and `ptcdel` (SLN_1/PTCDEL after the solve: the pseudo-time step of `sln_ls`, 0 without PTC;
+# T6.20).
 # AMAT and RHS after the solve hold the system that iteration assembled, after the
 # adjustments of `sln_ls` (docs/dev/reference_tooling.md, section 3); parity runs use no IMS
 # scaling.
@@ -47,6 +49,7 @@ function main(simdir, outdir)
         write(joinpath(outdir, "$a.bin"), v)
         index[a] = Dict("type" => string(eltype(v)), "length" => length(v))
     end
+    index["ptcdel"] = Float64(only(BMI.get_value_ptr(mf, "SLN_1/PTCDEL")))
     BMI.finalize(mf)
     open(io -> TOML.print(io, index; sorted = true), joinpath(outdir, "index.toml"), "w")
     return index

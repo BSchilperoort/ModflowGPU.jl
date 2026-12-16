@@ -1,0 +1,10 @@
+BEGIN options
+  BUDGET  FILEOUT  flat.cbc
+  HEAD  FILEOUT  flat.hds
+END options
+
+BEGIN period  1
+  SAVE  HEAD  ALL
+  SAVE  BUDGET  ALL
+  PRINT  BUDGET  ALL
+END period  1

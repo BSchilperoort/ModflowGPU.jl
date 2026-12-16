@@ -1,0 +1,11 @@
+BEGIN options
+  NEWTON
+END options
+
+BEGIN packages
+  DIS6  flat.dis  dis
+  IC6  flat.ic  ic
+  NPF6  flat.npf  npf
+  CHD6  flat.chd  chd_0
+  OC6  flat.oc  oc
+END packages

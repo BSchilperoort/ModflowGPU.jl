@@ -15,6 +15,8 @@
 #    test_par_gwf_disu_noverts.py (serial, four cases, and with XT3D on the exchange),
 #    rewetting across an exchange, and
 #    two IMS solutions in one solution group (MXITER 1 and 2).
+# 5. T6.20: the PTC zero-residual fallback per NEWTON model in the solution's model order
+#    (`sln_calc_ptc`), first outer iteration against libmf6 and run parity.
 using ModflowGPU: load_simulation, solution_setup, simulation_solutions, GwfModel, MF6UnsupportedError, MF6InputError, MF6Model
 
 const MM_MODELS = joinpath(@__DIR__, "..", "models", "multimodel")
@@ -23,6 +25,8 @@ const MM_CASES = [
     "disu_noverts_left", "disu_noverts_right", "disu_noverts_all", "disu_xt3d_all", "two_solutions", "two_solutions_mxiter",
     # T6.19: models with different options in one solution.
     "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto", "rewet_exchange_mixed", "vertical_exchange", "vertical_exchange_cv",
+    # T6.20: the PTC zero-residual fallback per NEWTON model.
+    "ptc_zero_first", "ptc_zero_last",
 ]
 
 # A copy of test case `case` in `dst` with `edit(file, text)` applied.
@@ -146,6 +150,35 @@ end
     # The right model starts dry (STRT below the bottoms), the left one wet.
     @test all(==(0), m3.ibound_host[11:15]) && all(==(1), m3.ibound_host[1:10])
     @test only(m3.conversions)[1] == 0 && only(m3.conversions)[3] == Int32.(11:15)
+end
+
+# T6.20: `sln_calc_ptc` calls `gwf_ptc` per model in the solution's order with one running
+# maximum; a NEWTON model whose maximum is still zero sets it to 1/(10·delt). The first
+# outer iteration's pseudo-time step against libmf6's SLN_1/PTCDEL: 10 (the fallback) with
+# the zero-residual model first, 1/5e-6 (the other model's |res|/V) with it last.
+@testset "Multi-model: PTC zero-residual fallback per model (libmf6)" begin
+    if !libmf6_available()
+        @info "Skipping the PTC oracle vs libmf6: libmf6 environment not found at $LIBMF6_ENV"
+    else
+        for (name, ptcdel) in (("ptc_zero_first", 10.0), ("ptc_zero_last", 2.0e5))
+            dir = joinpath(MM_MODELS, name)
+            o = _libmf6_first_solve(dir)
+            @test o.ptcdel ≈ ptcdel rtol = 1.0e-12
+            sol = solution_setup(load_simulation(dir))
+            for_each_precision() do p
+                m = GwfModel(TEST_BACKEND, p.T, sol, 1)
+                ModflowGPU.apply_period!(m, 1)
+                ModflowGPU.start_timestep!(m, o.delt)
+                ModflowGPU.formulate!(m)
+                red = ModflowGPU.Reducer(TEST_BACKEND, Int(m.conn.nodes), ModflowGPU.accumulation_type(TEST_BACKEND, p.T))
+                ptc = ModflowGPU.PtcState()
+                v = ModflowGPU.apply_ptc!(ptc, red, m, 1, 1)
+                @test ptc.ptcdel ≈ o.ptcdel rtol = (p.T === Float64 ? 1.0e-12 : 1.0e-6)
+                @test v ≈ 1 / o.ptcdel rtol = (p.T === Float64 ? 1.0e-12 : 1.0e-6)
+                @info "PTC vs libmf6: $name, :$(p.preset): ptcdel $(ptc.ptcdel) (MF6 $(o.ptcdel))"
+            end
+        end
+    end
 end
 
 @testset "Several solutions: stepping API" begin

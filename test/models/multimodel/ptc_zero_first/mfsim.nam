@@ -1,0 +1,19 @@
+# Two NEWTON models without an exchange, flat first: the PTC zero-residual fallback per model (T6.20).
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ptc_zero_first.tdis
+END timing
+
+BEGIN models
+  gwf6  flat.nam  flat
+  gwf6  drain.nam  drain
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  ims6  ptc_zero_first.ims  flat  drain
+END solutiongroup  1
