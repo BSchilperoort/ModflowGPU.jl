@@ -58,9 +58,11 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
                 e = input_error_of(() -> read_list_periods(f, g))
                 @test e.line == 10 && occursin("List entry 2 contains cellid $msg but this cellid is invalid for model with shape", e.msg)
             end
-            # A cellid must be integers.
-            f = pkg(dir, "bad.chd", "gwf-chd", header(1) * "BEGIN PERIOD 1\n 1 1.0 1 2.0\nEND PERIOD\n")
-            @test occursin("could not read cellid as an integer from \"1.0\"", input_error_of(() -> read_list_periods(f, G)).msg)
+            # A cellid must be integers; T6.20: a real is truncated toward zero (mf6 6.8.2).
+            f = pkg(dir, "bad.chd", "gwf-chd", header(1) * "BEGIN PERIOD 1\n 1 1x 1 2.0\nEND PERIOD\n")
+            @test occursin("Error converting \"1x\" to an integer in following line:", input_error_of(() -> read_list_periods(f, G)).msg)
+            f = pkg(dir, "real.chd", "gwf-chd", header(1) * "BEGIN PERIOD 1.0\n 1.0 2.9 3e0 2.0\nEND PERIOD\n")
+            @test read_list_periods(f, G)[2].data[1].nodeu == Int32[user_node(G, (1, 2, 3))]
         end
     end
 
@@ -155,9 +157,9 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             # Without TS6 a name is an error; a cellid is never a time series.
             f = pkg(dir, "b.wel", "gwf-wel", header(1) * "BEGIN PERIOD 1\n 1 1 1 tides\nEND PERIOD\n")
             e = input_error_of(() -> read_list_periods(f, G))
-            @test occursin("could not read q as a double precision real from \"tides\"", e.msg) && occursin("TS6 FILEIN", e.msg)
+            @test occursin("Error converting \"tides\" to a real number in following line:", e.msg)
             f = pkg(dir, "c.wel", "gwf-wel", ts * "BEGIN DIMENSIONS\n MAXBOUND 1\nEND DIMENSIONS\nBEGIN PERIOD 1\n lay 1 1 1.0 2.0\nEND PERIOD\n")
-            @test occursin("cellid", input_error_of(() -> read_list_periods(f, G)).msg)
+            @test occursin("Error converting \"lay\" to an integer", input_error_of(() -> read_list_periods(f, G)).msg)
             # EVT surface/rate/depth may be time series.
             s, sp = lists(dir, "d.evt", "gwf-evt", "BEGIN OPTIONS\n TS6 FILEIN e.ts\nEND OPTIONS\n" * "BEGIN DIMENSIONS\n MAXBOUND 1\n NSEG 1\nEND DIMENSIONS\nBEGIN PERIOD 1\n 1 1 1 surf rate 10\nEND PERIOD\n", G)
             @test sp.data[1].ts == [TsRef(1, 1, false, :SURF), TsRef(1, 2, false, :RATE)]
@@ -330,8 +332,10 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             @test occursin("expected 3", input_error_of(() -> read_tdis_perioddata(pkg(dir, "b.tdis", "sim-tdis", bad))).msg)
             bad = replace(tdis, "NPER 2" => "NPER 1")
             @test occursin("Expected rows=1", input_error_of(() -> read_tdis_perioddata(pkg(dir, "c.tdis", "sim-tdis", bad))).msg)
-            bad = replace(tdis, " 1.0 1 1.0" => " 1.0 1.5 1.0")
-            @test occursin("nstp", input_error_of(() -> read_tdis_perioddata(pkg(dir, "d.tdis", "sim-tdis", bad))).msg)
+            bad = replace(tdis, " 1.0 1 1.0" => " 1.0 1x 1.0")
+            @test occursin("Error converting \"1x\" to an integer", input_error_of(() -> read_tdis_perioddata(pkg(dir, "d.tdis", "sim-tdis", bad))).msg)
+            # T6.20: NSTP 2.7 is 2 (mf6 6.8.2 truncates a real).
+            @test read_tdis_perioddata(pkg(dir, "e.tdis", "sim-tdis", replace(tdis, " 1.0 1 1.0" => " 1.0 2.7 1.0"))).nstp == [2, 5]
             # READARRAYGRID (T6.18): the list data of the list form; an empty block, no records.
             f = pkg(dir, "a.chdg", "gwf-chd", "BEGIN OPTIONS\n READARRAYGRID\nEND OPTIONS\nBEGIN PERIOD 1\nEND PERIOD\n")
             s, sp = read_period_data(f, G)
@@ -377,8 +381,10 @@ end
         @test occursin("List entry 1 contains cellidm2 (3,1) but this cellid is invalid for model with shape (2,5)", err.msg)
         bad = replace(plain, "1 1 1  1 1  1" => "1 4 1  1 1  1")
         @test occursin("cellidm1 (1,4,1)", input_error_of(() -> read_exchange_data(pkg(dir, "f.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
-        bad = replace(plain, "1  1.0 2.0 3.0" => "1.5  1.0 2.0 3.0")
-        @test occursin("could not read ihc as an integer", input_error_of(() -> read_exchange_data(pkg(dir, "g.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
+        bad = replace(plain, "1  1.0 2.0 3.0" => "1x  1.0 2.0 3.0")
+        @test occursin("Error converting \"1x\" to an integer", input_error_of(() -> read_exchange_data(pkg(dir, "g.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
+        # T6.20: IHC 1.5 is 1 (mf6 6.8.2).
+        @test read_exchange_data(pkg(dir, "g2.gwfgwf", "exg-gwfgwf", replace(plain, "1  1.0 2.0 3.0" => "1.5  1.0 2.0 3.0")), g1, g2).ihc[1] == 1
         bad = replace(plain, "1.0 2.0 3.0 extra" => "1.0 2.0")
         @test occursin("missing hwva", input_error_of(() -> read_exchange_data(pkg(dir, "h.gwfgwf", "exg-gwfgwf", bad), g1, g2)).msg)
         # The static record reader refuses cellid columns.
@@ -541,6 +547,28 @@ end
             e = exchanges["ex-gwf-lgrv-lgr"]
             @test length(e.ihc) == 8400 && (e.nodem1[2], e.nodem2[2]) == (18 * 49 + 16, 1)
             @test (e.cl1[2], e.cl2[2], e.hwva[2]) == (37.5, 12.5, 35.0) && e.auxvar[:, 2] == [270.0, 61.03277808]
+        end
+    end
+end
+
+# T6.20: integers written as reals outside arrays (dimensions, option values, block
+# headers, list records, observation cellids; test/models/int_reals): mf6 6.8.2 reads them
+# truncated toward zero (NROW 3.9 is 3, NSTP 2.9 is 2, PERIOD 2.5 is period 2, cellid
+# (1, 3, 4.5) is (1, 3, 4)); a boundary name in an observation stays a name.
+@testset "Integers written as reals: run parity against mf6" begin
+    src = joinpath(@__DIR__, "..", "models", "int_reals")
+    sim = load_simulation(src)
+    @test (sim.models[1].dis.nrow, sim.models[1].dis.ncol) == (3, 5)
+    @test sim.tdis.nstp == [1, 2]
+    if !isfile(RUN_MF6)
+        @info "Skipping int_reals: mf6 not found at $RUN_MF6"
+    else
+        mktempdir() do tmp
+            dir = joinpath(tmp, "int_reals")
+            cp(src, dir)
+            chmod(dir, 0o755; recursive = true)
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("int_reals", dir)
         end
     end
 end

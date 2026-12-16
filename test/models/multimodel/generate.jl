@@ -36,6 +36,13 @@
 # - two_solutions_mxiter: the same with MXITER 2 in the solution group (the group's Picard
 #   loop, SolutionGroup.f90 `sgp_ca`).
 #
+# - ptc_zero_first, ptc_zero_last (T6.20): two NEWTON models in one solution without an
+#   exchange, steady state: `flat` (3 × 3, STRT 0 and a CHD of 0: its residual is exactly
+#   zero) and `drain` (5 × 5, K 0.01, CHD 5 on column 1, a well of 1 m³/d: max |res|/V is
+#   5e-6, below 1/(10·delt) = 0.1). MF6 calls `gwf_ptc` per model in the solution's order
+#   (`sln_calc_ptc`): with `flat` first its zero-residual fallback sets the PTC factor to
+#   0.1, with `drain` first the factor is drain's 5e-6.
+#
 #   julia test/models/multimodel/generate.jl
 const ROOT = @__DIR__
 
@@ -502,6 +509,35 @@ function two_solutions_case(case; mxiter)
     return write_case(case, files)
 end
 
+# --- ptc_zero_first, ptc_zero_last
+
+function ptc_zero_case(case; zero_first::Bool)
+    files = Pair{String, String}[]
+    for (name, n, k, strt) in (("flat", 3, 1.0, 0.0), ("drain", 5, 0.01, 5.0))
+        pk = [("DIS6", "$name.dis", "dis"), ("IC6", "$name.ic", "ic"), ("NPF6", "$name.npf", "npf"), ("CHD6", "$name.chd", "chd_0")]
+        name == "drain" && push!(pk, ("WEL6", "$name.wel", "wel_0"))
+        push!(pk, ("OC6", "$name.oc", "oc"))
+        push!(files, "$name.nam" => namfile(name, pk; newton = true))
+        push!(files, "$name.dis" => disfile(; nlay = 1, nrow = n, ncol = n, delr = 100.0, delc = 100.0, top = 10.0, botm = [-10.0], xorigin = name == "flat" ? 0.0 : 1000.0))
+        push!(files, "$name.ic" => icfile(strt))
+        push!(files, "$name.npf" => npffile(; icelltype = 1, k))
+        push!(files, "$name.chd" => listfile(Dict(1 => name == "flat" ? ["1  1  1  0.0"] : ["1  $r  1  5.0" for r in 1:n])))
+        name == "drain" && push!(files, "$name.wel" => listfile(Dict(1 => ["1  3  4  -1.0"])))
+        push!(files, "$name.oc" => ocfile(name))
+    end
+    push!(files, "$case.tdis" => tdis([(1.0, 1, 1.0)]))
+    push!(
+        files, "$case.ims" => imsfile(;
+            options = ["PRINT_OPTION  SUMMARY"], nonlinear = ["OUTER_DVCLOSE  1.0e-9", "OUTER_MAXIMUM  200", "UNDER_RELAXATION  NONE"],
+            linear = ["INNER_MAXIMUM  300", "INNER_DVCLOSE  1.0e-10", "INNER_RCLOSE  1.0e-10", "LINEAR_ACCELERATION  BICGSTAB"],
+        ),
+    )
+    order = zero_first ? ["flat", "drain"] : ["drain", "flat"]
+    comment = "Two NEWTON models without an exchange, $(order[1]) first: the PTC zero-residual fallback per model (T6.20)."
+    push!(files, "mfsim.nam" => mfsim(comment, "$case.tdis", [("$o.nam", o) for o in order], Tuple{String, String, String}[], [(1, [("$case.ims", order)])]))
+    return write_case(case, files)
+end
+
 ifmod_case("ifmod_newton"; newton = true, rewet = false, exg_newton = false)
 ifmod_case("par_newton"; newton = true, rewet = false, exg_newton = true)
 ifmod_case("ifmod_rewet"; newton = false, rewet = true, exg_newton = false)
@@ -540,3 +576,6 @@ vertical_case(
     "vertical_exchange_cv"; upper_options = ["VARIABLECV", "PERCHED"], lower_options = ["VARIABLECV  DEWATERED"], exg_options = ["VARIABLECV"],
     comment = "Stacked models: VARIABLECV and PERCHED per model, VARIABLECV on the exchange (T6.19).",
 )
+# T6.20: the PTC zero-residual fallback per NEWTON model, in model order.
+ptc_zero_case("ptc_zero_first"; zero_first = true)
+ptc_zero_case("ptc_zero_last"; zero_first = false)

@@ -1,0 +1,12 @@
+BEGIN options
+  NEWTON
+END options
+
+BEGIN packages
+  DIS6  drain.dis  dis
+  IC6  drain.ic  ic
+  NPF6  drain.npf  npf
+  CHD6  drain.chd  chd_0
+  WEL6  drain.wel  wel_0
+  OC6  drain.oc  oc
+END packages

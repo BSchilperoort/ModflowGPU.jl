@@ -247,7 +247,7 @@ function write_dis_simulation(
 end
 
 # libmf6's system after the first `solve` call of `simdir` (validation/libmf6_first_solve.jl):
-# SLN_1 `ia`, `ja`, `amat`, `rhs`, the heads `x0` it was assembled with and `delt`. Used by
+# SLN_1 `ia`, `ja`, `amat`, `rhs`, the heads `x0` it was assembled with, `delt` and `ptcdel`. Used by
 # the assembly oracle tests (groups assembly and xt3d).
 function _libmf6_first_solve(simdir)
     return mktempdir() do tmp
@@ -257,6 +257,6 @@ function _libmf6_first_solve(simdir)
         rd(a, T) = (v = Vector{T}(undef, index[a]["length"]); read!(joinpath(outdir, "$a.bin"), v); v)
         x0 = Vector{Float64}(undef, index["X"]["length"])
         read!(joinpath(outdir, "X0.bin"), x0)
-        (; ia = rd("IA", Int32), ja = rd("JA", Int32), amat = rd("AMAT", Float64), rhs = rd("RHS", Float64), x0, delt = index["delt"])
+        (; ia = rd("IA", Int32), ja = rd("JA", Int32), amat = rd("AMAT", Float64), rhs = rd("RHS", Float64), x0, delt = index["delt"], ptcdel = index["ptcdel"])
     end
 end

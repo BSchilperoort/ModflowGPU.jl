@@ -336,6 +336,7 @@ struct Xt3dVarNpf{T <: AbstractFloat, V <: AbstractVector{T}, VI <: AbstractVect
     thk::V
     icelltype::VI
     sat0::V
+    keep::VI
 end
 
 Adapt.@adapt_structure Xt3dVarNpf
@@ -346,8 +347,21 @@ function Xt3dVarNpf(backend::Backend, ::Type{T}, s::Xt3dVarSetup) where {T <: Ab
     return Xt3dVarNpf(
         s.gnc, s.rhs, s.newton, di(s.tptr), di(s.ta), di(s.tb), di(s.tside), dt(s.tc), dt(s.tdr), dt(s.xa0), dt(s.xa1),
         dt(s.xA), dt(s.xhw), di(s.xflag), dt(s.xhyd), di(s.kptr), di(s.posa), di(s.posb), di(s.spos), dt(s.topoff),
-        dt(s.botoff), dt(s.thk), di(s.icelltype), dt(s.sat0),
+        dt(s.botoff), dt(s.thk), di(s.icelltype), dt(s.sat0), di(zeros(Int32, s.gnc ? length(s.ibound) : 0)),
     )
+end
+
+"""
+    xvar_keephead!(x::Xt3dVarNpf, keephead::AbstractVector{Bool})
+
+T6.20: the cells of `GwfModel.keephead` (dry after a failed ATS try, with the head of the
+start of the step) to the device (`keep`, GNC6 only): MF6's `x` of such a cell is that head,
+not HDRY, in `gnc_fc`.
+"""
+function xvar_keephead!(x::Xt3dVarNpf, keephead::AbstractVector{Bool})
+    (x.gnc && length(keephead) == length(x.keep)) || return x
+    copyto!(x.keep, Int32.(keephead))
+    return x
 end
 
 # --- Device functions -------------------------------------------------------------------
@@ -474,6 +488,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 ta, tb = x.ta[t], x.tb[t]
                 ha, hb = h[ta], h[tb]
                 dry = ibound[ta] == Int32(0) || ibound[tb] == Int32(0)
+                hdry = false
                 if dry
                     # T6.19, GhostNode.f90: `gnc_fc` keeps a dry contributing cell, whose `x`
                     # is HDRY in MF6 (`sgwf_npf_wetdry`), in the matrix and so in the
@@ -481,13 +496,18 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     # cells are active here, so the dry cell is the contributing one. The
                     # head difference is ±HDRY: next to 1e30 the other head and the
                     # references vanish in rounding, as in MF6's Float64 `x(n) − x(j)`.
+                    # T6.20: a cell dried in a failed ATS try that cannot rewet (`keep`)
+                    # has MF6's `x` of the start of the step (`gwf_ad` after the retry),
+                    # which `h` holds: its head, not HDRY.
                     asm || continue
-                    ibound[ta] == Int32(0) ? (ha = T(HDRY)) : (hb = T(HDRY))
+                    jd = ibound[ta] == Int32(0) ? ta : tb
+                    hdry = x.keep[jd] == Int32(0)
+                    hdry && (jd == ta ? (ha = T(HDRY)) : (hb = T(HDRY)))
                 end
                 w = x.tc[t]
                 cf = w * (x.tside[t] == Int32(0) ? clo : chi)
                 dt = x.tdr[t]
-                d = dry ? ha - hb : ha - hb + dt
+                d = hdry ? ha - hb : ha - hb + dt
                 v = cf * d
                 s, c = _sum_add(s, c, v)
                 qa += abs(v)

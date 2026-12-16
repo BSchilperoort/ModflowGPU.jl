@@ -13,7 +13,8 @@
 #   missing closing quote extends the word to the end of the line. Case is preserved in
 #   the tokens; keywords are compared in upper case (`keyword`).
 # - Numbers are read like Fortran list-directed `read(word, *)`, which URWORD uses for
-#   `ncode` 2 and 3 (`parse_int`, `parse_double`).
+#   `ncode` 2 and 3 (`parse_int`, `parse_double`), as mf6 6.8.2's Intel Fortran runtime
+#   reads them (T6.20: an integer may be written as a real, which is truncated).
 #
 # Memory: a file is read into one `String`; each `InputLine` is a view of it (`text`),
 # and its words are found on demand (`eachtoken`, no allocation) instead of being
@@ -275,29 +276,78 @@ end
     parse_double(s) -> Union{Float64, Nothing}
 
 Parse a real number like Fortran's list-directed `read(s, *) r` (as `URWORD` with
-`ncode = 3`): also `1.0d0`, `1.0D-3` and `1.5+3`; not `0x10`. Returns `nothing` when `s`
-is not a number.
+`ncode = 3`) in mf6 6.8.2's runtime (Intel Fortran): also `1.0d0`, `1.0D-3`, `1.5+3`, an
+exponent letter without digits (`1e`, `1.0d`: the exponent is 0), a repeat count (`2*1.5`
+is 1.5) and a slash that ends the read (`1.5/`); not `0x10`, not `1.0e+`. A value below
+the smallest subnormal is 0, one above `floatmax` is not a number (as in MF6). Returns
+`nothing` when `s` is not a number.
 """
 function parse_double(s::AbstractString)
     _has_radix_prefix(s) && return nothing
     v = tryparse(Float64, s)
     isnothing(v) || return v
-    t = replace(strip(s), r"[dDqQ]" => "e")
-    v = tryparse(Float64, t)
-    isnothing(v) || return v
-    m = match(_FORTRAN_EXPONENT, t)
+    return _list_real(strip(s))
+end
+
+# Intel Fortran list-directed real (checked with mf6 6.8.2, T6.20): mantissa, then an
+# exponent letter d/D/e/E/q/Q with an optional exponent (a sign needs digits), or a signed
+# exponent without a letter.
+const _LIST_REAL = r"^([+-]?(?:\d+\.?\d*|\.\d+))(?:[eEdDqQ]([+-]?\d+)?|([+-]\d+))?$"
+
+# The value of the word `s` in a list-directed read: the text before a slash (which ends
+# the read) without a repeat count (`r*`); `nothing` for a null value (`r*`, `/`), which
+# leaves MF6's variable undefined.
+function _list_value(s::AbstractString)
+    i = findfirst('/', s)
+    t = isnothing(i) ? s : SubString(s, firstindex(s), prevind(s, i))
+    k = findfirst('*', t)
+    if !isnothing(k)
+        r = SubString(t, firstindex(t), prevind(t, k))
+        (!isempty(r) && all(isdigit, r)) || return nothing
+        t = SubString(t, nextind(t, k))
+    end
+    return isempty(t) ? nothing : t
+end
+
+function _list_real(s::AbstractString)
+    t = _list_value(s)
+    isnothing(t) && return nothing
+    _has_radix_prefix(t) && return nothing
+    if t != s
+        v = tryparse(Float64, t)
+        isnothing(v) || return v
+    end
+    m = match(_LIST_REAL, t)
     isnothing(m) && return nothing
-    return tryparse(Float64, string(m[1], "e", m[2]))
+    x = string(m[1], "e", something(m[2], m[3], "0"))
+    v = tryparse(Float64, x)
+    isnothing(v) || return v
+    # Out of the Float64 range: underflow gives 0 (a subnormal), overflow is an error.
+    b = parse(BigFloat, x)
+    return abs(b) > floatmax(Float64) ? nothing : Float64(b)
 end
 
 """
     parse_int(s) -> Union{Int, Nothing}
 
 Parse an integer like Fortran's list-directed `read(s, *) n` (as `URWORD` with
-`ncode = 2`): an optional sign and digits only (`"5.0"` and `"0x10"` are not integers).
-Returns `nothing` when `s` is not an integer.
+`ncode = 2`) in mf6 6.8.2's runtime (Intel Fortran, T6.20): an optional sign and digits,
+or a real number (`parse_double`: `5.0`, `1e2`, `2*3.7`), truncated toward zero (`5.0` is
+5, `2.7` is 2, `-0.4` is 0); in the range of a 32-bit integer (MF6's I4B); not `0x10`,
+`Inf` or `NaN`. Returns `nothing` when `s` is not an integer. MF6 tells a cellid from a
+boundary name in an observation the same way (`nodeu_from_cellid`: `read(..., iostat)`).
 """
-parse_int(s::AbstractString) = _has_radix_prefix(s) ? nothing : tryparse(Int, s)
+function parse_int(s::AbstractString)
+    v = _parse_digits(s)
+    isnothing(v) || return typemin(Int32) <= v <= typemax(Int32) ? v : nothing
+    d = parse_double(s)
+    (isnothing(d) || !isfinite(d)) && return nothing
+    d = trunc(d)
+    return typemin(Int32) <= d <= typemax(Int32) ? Int(d) : nothing
+end
+
+# An optional sign and digits only (a repeat count, an integer of READARRAY data: arrays.jl).
+_parse_digits(s::AbstractString) = _has_radix_prefix(s) ? nothing : tryparse(Int, s)
 
 """
     get_double(l::InputLine, i; name = "value") -> Float64
@@ -313,7 +363,7 @@ end
 
 function _double_or_error(l::InputLine, t::AbstractString, name::AbstractString)
     v = parse_double(t)
-    isnothing(v) && input_error(l, "could not read $name as a double precision real from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, "a real number"))
     return v
 end
 
@@ -327,9 +377,13 @@ function get_int(l::InputLine, i::Integer; name::AbstractString = "value")
     t = token(l, i)
     isnothing(t) && input_error(l, "missing $name (integer)")
     v = parse_int(t)
-    isnothing(v) && input_error(l, "could not read $name as an integer from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
     return v
 end
+
+# InputOutput.f90 `URWORD`: MF6's message for a word it cannot convert (`fmtmsgout3`, without
+# the file unit; the line follows, as MF6's next error line).
+_conversion_error(t::AbstractString, what::AbstractString) = "Error converting \"$t\" to $what in following line:"
 
 """
     each_double(l::InputLine; first = 1, name = "value")

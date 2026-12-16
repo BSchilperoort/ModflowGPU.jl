@@ -1,0 +1,14 @@
+BEGIN options
+  SAVE_FLOWS
+END options
+
+BEGIN packages
+  DIS6  ir.dis  dis
+  NPF6  ir.npf  npf
+  IC6  ir.ic  ic
+  STO6  ir.sto  sto
+  CHD6  ir.chd  chd
+  WEL6  ir.wel  wel
+  OBS6  ir.obs  head_obs
+  OC6  ir.oc  oc
+END packages

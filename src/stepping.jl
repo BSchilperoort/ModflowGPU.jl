@@ -665,7 +665,10 @@ function do_time_step(s::Simulation)
     # has MF6's `x` again; should it go dry later, `x` is HDRY (`sgwf_npf_wetdry`).
     for sol in s.sols
         m = sol.model
-        any(m.keephead) && (m.keephead .&= m.ibound_host .== 0)
+        if any(m.keephead)
+            m.keephead .&= m.ibound_host .== 0
+            _sync_keephead!(m)
+        end
     end
     while true
         ok, last = _do_groups!(s)
@@ -713,8 +716,13 @@ function _keep_dried_heads!(m::GwfModel, ib0::Vector{Int32})
         (rewet && wet[n] != 0) && continue
         m.keephead[n] = true
     end
+    _sync_keephead!(m)
     return m
 end
+
+# T6.20: `keephead` on the device where a kernel reads it (GNC6 on the head-dependent path:
+# MF6's `x` of such a contributing cell in `gnc_fc`).
+_sync_keephead!(m::GwfModel) = (m.xt3d isa Xt3dVarNpf && xvar_keephead!(m.xt3d, m.keephead); m)
 
 # Every solution group once (`sgp_ca` of each): whether all converged, and whether the last
 # group did (MF6's `lastStepFailed`).

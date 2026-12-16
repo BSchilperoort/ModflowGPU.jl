@@ -434,13 +434,11 @@ PeriodList(r::_Records) = PeriodList(vec(r.nodes), r.bound, r.auxvar, r.boundnam
 @noinline _missing_value(l::InputLine, c::ListColumn, irow) =
     input_error(l, "list record $irow: missing $(c.name) ($(c.kind in (:cellid, :int) ? "integer" : "double precision"))")
 
-@noinline function _bad_double(l::InputLine, c::ListColumn, t, irow, s::ListSchema)
-    hint = c.time_series && !s.ts_active ? " (a time-series name needs TS6 FILEIN in the OPTIONS block)" : ""
-    return input_error(l, "list record $irow: could not read $(c.name) as a double precision real from \"$t\"$hint")
-end
+# MF6's URWORD message (T6.20 review): without TS6 (or in a column without time series)
+# `read_param` reads the word with GetDouble.
+@noinline _bad_double(l::InputLine, c::ListColumn, t, irow, s::ListSchema) = input_error(l, _conversion_error(t, "a real number"))
 
-@noinline _bad_int(l::InputLine, c::ListColumn, t, irow) =
-    input_error(l, "list record $irow: could not read $(c.name) as an integer from \"$t\"")
+@noinline _bad_int(l::InputLine, c::ListColumn, t, irow) = input_error(l, _conversion_error(t, "an integer"))
 
 @noinline _cellid_error(l::InputLine, c::ListColumn, irow, cid) = input_error(
     l, "List entry $irow contains $(c.name) $(_shape_string(cid)) but this cellid is invalid for model with shape $(_shape_string(c.grid.mshape))",

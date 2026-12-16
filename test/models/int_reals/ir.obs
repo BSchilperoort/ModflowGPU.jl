@@ -1,0 +1,9 @@
+BEGIN options
+  DIGITS  10.0
+END options
+
+BEGIN continuous  FILEOUT  ir.obs.csv
+  h1  HEAD  1  2.0  3
+  h2  HEAD  1.0  3  2.5
+  h3  HEAD  1  1  5e0
+END continuous

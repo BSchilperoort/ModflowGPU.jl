@@ -1,0 +1,19 @@
+# T6.20: integers written as reals (mf6 6.8.2 reads them truncated toward zero) in
+# dimensions, option values, block headers, list records and observation cellids.
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  ir.tdis
+END timing
+
+BEGIN models
+  gwf6  ir.nam  ir
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1.0
+  ims6  ir.ims  ir
+END solutiongroup  1.0

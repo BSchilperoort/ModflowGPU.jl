@@ -1,0 +1,9 @@
+BEGIN options
+  DIGITS  12.0
+END options
+
+BEGIN continuous  FILEOUT  ir.wel.obs.csv
+  qa  WEL  WELL_A
+  qb  WEL  1.0  3  4.9
+  qc  WEL  well_b
+END continuous

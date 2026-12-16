@@ -74,6 +74,9 @@ END DIMENSIONS
         @test occursin("null value", bad(Float64, "1 2*", 3).msg)
         @test occursin("'/'", bad(Float64, "1 2 / 9", 3).msg)
         @test occursin("repeat count", bad(Float64, "0*1 2", 2).msg)
+        # T6.20 review: a second `*` is a syntax error in mf6 6.8.2 ("list-directed I/O syntax error").
+        @test occursin("could not read \"4*5\"", bad(Float64, "3*4*5", 3).msg)
+        @test occursin("could not read \"4*5\"", bad(Int32, "3*4*5", 3).msg)
         @test rd(Int32, "1 2 5. 2.7 -2.7 1e2", 6)[1] == Int32[1, 2, 5, 2, -2, 100]  # mf6 6.8.2: truncated
         @test occursin("an integer", bad(Int32, "1 2 x", 3).msg)
         @test occursin("an integer", bad(Int32, "1 99999999999", 2).msg)

@@ -14,7 +14,8 @@
 #    test_gwf_xt3d_newton_upstream.py (xt3dnr_*), convertible XT3D on DIS (drying and
 #    rewetting; NEWTON; RHS) and DISV (with and without NEWTON), XT3D with HFB6 (convertible,
 #    NEWTON, confined) and with TVK6, GNC6 with convertible cells (implicit, EXPLICIT,
-#    NEWTON), with HFB6 and with TVK6.
+#    NEWTON), with HFB6 and with TVK6; T6.20: GNC6 with a contributing cell dried in a
+#    failed ATS try (`keephead`).
 using ModflowGPU: load_simulation, build_connectivity, npf_setup, GwfModel, apply_period!, start_timestep!, formulate!,
     calc_flows!, time_steps, time_step_window, backend_name, xt3d_var_setup, Xt3dVarSetup, Xt3dVarNpf
 
@@ -195,8 +196,14 @@ end
                 dir = xt3d_var_case(name, joinpath(tmp, name))
                 out = read(Cmd(`$XV_MF6`; dir), String)
                 @test occursin("Normal termination", out)
+                # T6.20: the ATS cases retry period 2 once (as MF6), cell 9 dried in the
+                # failed try keeps its head (`keephead`).
+                onrun = !occursin("_ats", name) ? nothing : (r, p) -> begin
+                        @test length(r.retried) == 1 && count("will be retried", read(joinpath(dir, "mfsim.lst"), String)) == 1
+                        @test findall(r.model.keephead) == [9]
+                    end
                 @testset "$name" begin
-                    _run_parity(name, dir)
+                    _run_parity(name, dir; onrun)
                 end
             end
         end

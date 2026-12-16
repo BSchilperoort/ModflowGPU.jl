@@ -1,0 +1,10 @@
+BEGIN options
+  BUDGET  FILEOUT  ir.cbc
+  HEAD  FILEOUT  ir.hds
+END options
+
+BEGIN period  1.0
+  SAVE  HEAD  ALL
+  SAVE  BUDGET  FREQUENCY  1.0
+  PRINT  BUDGET  STEPS  1.0  2.0
+END period  1.0

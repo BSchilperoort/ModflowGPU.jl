@@ -97,6 +97,10 @@ const OBS_TYPES = Dict{Symbol, Vector{String}}(
     :GWFGWF => ["FLOW-JA-FACE"],
 )
 
+# exg-gwfgwf.f90 `gwf_gwf_process_obsID`: `read(string, '(i10)', iostat=istat)`, an
+# optional sign and digits in the first 10 characters (T6.20).
+_obs_i10(t::AbstractString) = (v = _parse_digits(first(t, 10)); (isnothing(v) || abs(v) > typemax(Int32)) ? nothing : v)
+
 # Dis.f90 `nodeu_from_string` (urword ncode 2) for the cellid at word `i` of `words`:
 # the user node, or an error naming the line.
 function _obs_cellid(words, i, g::GridDims, idom, l::InputLine)
@@ -106,7 +110,7 @@ function _obs_cellid(words, i, g::GridDims, idom, l::InputLine)
         t = i + d - 1 <= length(words) ? words[i + d - 1] : nothing
         isnothing(t) && input_error(l, "Error reading data from ID string: missing cellid ($nd integers expected)")
         v = parse_int(t)
-        isnothing(v) && input_error(l, "Error reading data from ID string: could not read an integer from \"$t\"")
+        isnothing(v) && input_error(l, _conversion_error(t, "an integer"))
         c[d] = v
     end
     valid_cellid(g, c) || input_error(l, "Error reading data from ID string: cell $(_shape_string(c)) is outside of the grid")
@@ -178,12 +182,14 @@ function read_obs_file(
             if owner === :GWF
                 push!(cells, _obs_cellid(words, 3, g, idom, l))
                 type == "FLOW-JA-FACE" && push!(cells, _obs_cellid(words, 3 + length(g.mshape), g, idom, l))
-            elseif owner === :GWFGWF && !isnothing(parse_int(words[3]))
+            elseif owner === :GWFGWF && !isnothing(_obs_i10(words[3]))
                 # T6.6, exg-gwfgwf.f90 `gwf_gwf_process_obsID`: the exchange number (checked
-                # against NEXG by the loader, `gwf_gwf_rp_obs`), or a boundary name.
-                push!(cells, parse_int(words[3]))
-            elseif isnothing(parse_int(words[3]))
-                # DefaultObsIdProcessor: not an integer, a boundary name (upper case).
+                # against NEXG by the loader, `gwf_gwf_rp_obs`), or a boundary name. T6.20:
+                # MF6 reads it with the format `(i10)`, not list-directed: digits only.
+                push!(cells, _obs_i10(words[3]))
+            elseif owner === :GWFGWF || isnothing(parse_int(words[3]))
+                # DefaultObsIdProcessor: not an integer, a boundary name (upper case); the
+                # same for an exchange ID that is not an `(i10)` integer.
                 boundname = first(uppercase(words[3]), LENOBSNAME)
             else
                 n = try
