@@ -501,7 +501,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   GNC6 with convertible cells or NEWTON in a multi-model solution; NEWTON models with STO6
   next to NEWTON models without it; HFB6, TVK6 and TVS6 in a multi-model solution.
 
-**T6.20 Remaining MF6 mismatches from T6.16 and T6.19 (S)**
+**T6.20 Remaining MF6 mismatches from T6.16 and T6.19 (S) (done 2026-12-16)**
 - Depends: T6.16, T6.19 (merged). Owner rule "always match MF6" (CLAUDE.md).
 - Items (WIP commit per item, each with a test against mf6 6.8.2):
   1. GNC6 contributing cell kept dry by a failed ATS try (`keephead`, T6.16): MF6 uses the
@@ -519,3 +519,23 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 - Done when: each item matches mf6 6.8.2 in `:single` and `:double` (or has a written reason
   why it cannot); other models bitwise unchanged; global5m no regression.
 - Docs: differences.md (remove the entries these fix), api_map.md.
+- Still open after the merge (2026-12-16): carded as T6.21. Kept as unavoidable: null
+  values (`3*`, `/`), Inf/NaN and reals beyond Int32 where an integer is expected are
+  `MF6InputError`s (MF6 leaves the variable undefined or crashes).
+
+**T6.21 Exchange Newton term next to a kept-head cell; missing trailing values (S)**
+- Depends: T6.20 (merged). Owner rule "always match MF6" (CLAUDE.md).
+- Items (WIP commit per item, each with a test against mf6 6.8.2):
+  1. A cell kept at its old head after a failed ATS try (`keephead`, T6.16) next to a
+     GWF-GWF exchange with NEWTON: MF6's `gwf_gwf_fn` uses the cell's old head (the stale
+     `x`), ModflowGPU uses `HDRY` (`connection_terms` in `src/gwf/convertible.jl`). Pass a
+     device keep flag and use the real head there (about 15-20 lines). Test model: two
+     convertible NEWTON models with an exchange and ATS, where a cell next to the exchange
+     dries in a failed try and cannot rewet.
+  2. A value missing at the end of a line: `urword` returns 0 (legacy behaviour) where the
+     port reports "missing X". Probe mf6 6.8.2 for the places this reaches (options with a
+     value, list records, block headers) and match what MF6 then does (the value 0, or
+     MF6's later error message); a test per kind of place.
+- Done when: both match mf6 6.8.2 in `:single` and `:double` (or have a written reason);
+  other models bitwise unchanged; global5m no regression.
+- Docs: differences.md if an entry changes, api_map.md.
