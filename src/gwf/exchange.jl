@@ -399,8 +399,7 @@ The IMS solutions of `sim` in the order of the solution groups (T6.15): per solu
 `group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s in the order of
 the solution's model list; every model when the only solution lists none) and `exchanges`
 (the numbers of the GWF-GWF exchanges between its models). An exchange between models of
-two solutions is an `MF6UnsupportedError` (MF6 adds such an exchange to both solutions,
-`assign_exchanges`, which cannot build a matrix for it).
+two solutions is MF6's input error (`gwf_gwf_df`, T6.19), an `MF6InputError`.
 """
 function simulation_solutions(sim::SimulationSpec)
     nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
@@ -410,14 +409,23 @@ function simulation_solutions(sim::SimulationSpec)
         push!(out, (; group = ig, ims, models = GwfSpec[model_spec(sim, n) for n in names], exchanges = Int[]))
     end
     where = Dict(m.name => k for (k, s) in enumerate(out) for m in s.models)
+    # T6.19: exg-gwfgwf.f90 `gwf_gwf_df` (MF6's input error, every exchange checked; the
+    # error names the file of the first).
+    errs = String[]
+    efile = ""
     for (id, ex) in enumerate(sim.exchanges)
         k1, k2 = get(where, ex.model1, 0), get(where, ex.model2, 0)
-        k1 == k2 || unsupported(
-            isempty(ex.file) ? "GWF6-GWF6" : ex.file,
-            "GWF-GWF_$id between models $(ex.model1) and $(ex.model2) of different solutions (an exchange must connect models of one solution)",
-        )
+        if k1 != k2
+            isempty(errs) && (efile = isempty(ex.file) ? "GWF6-GWF6" : ex.file)
+            push!(
+                errs,
+                "Two models are connected in a GWF exchange but they are in different solutions. GWF models must be in same solution: $(ex.model1) $(ex.model2)",
+            )
+            continue
+        end
         k1 > 0 && push!(out[k1].exchanges, id)
     end
+    isempty(errs) || throw(MF6InputError(efile, 0, join(errs, "\n")))
     return out
 end
 

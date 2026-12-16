@@ -231,7 +231,8 @@ starting heads and no period data is applied. End with [`finalize_simulation`](@
 which closes the output files and frees the device memory.
 
 Throws an [`ModflowGPU.MF6InputError`](@ref) or [`MF6UnsupportedError`](@ref) for invalid
-or unsupported input (also for an exchange between models of different solutions).
+or unsupported input (an `MF6InputError`, as in MF6, for an exchange between models of
+different solutions).
 
 # Example
 ```julia

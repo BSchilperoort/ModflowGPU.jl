@@ -69,12 +69,12 @@ end
             e = _mm_error(() -> solution_setup(load_simulation(d)))
             @test e isa MF6InputError && occursin("Vertices not specified for discretization package, but XT3D is active: GWFIM1_1/XT3D", e.msg)
         end
-        # An exchange between models of two solutions.
+        # An exchange between models of two solutions: MF6's input error (T6.19).
         d = _mm_copy("two_solutions", joinpath(tmp, "xs"); edit = (f, t) -> f == "mfsim.nam" ? replace(t, "  ims6  pair.ims  left  right" => "  ims6  pair.ims  left\n  ims6  pair.ims  right") : t)
         sim = load_simulation(d)   # strict: several solutions are supported (T6.15)
         @test length(only(sim.solution_groups).solutions) == 3
         e = _mm_error(() -> initialize(sim; write_output = false))
-        @test e isa MF6UnsupportedError && occursin("of different solutions", e.msg)
+        @test e isa MF6InputError && occursin("Two models are connected in a GWF exchange but they are in different solutions. GWF models must be in same solution: LEFT RIGHT", e.msg)
         # Several solutions without `strict` (T6.9 raised an ArgumentError).
         s = initialize(load_simulation(joinpath(MM_MODELS, "two_solutions"); strict = false); write_output = false)
         @test length(s.sols) == 2 && s.models == ["LEFT", "RIGHT", "CONV"]
