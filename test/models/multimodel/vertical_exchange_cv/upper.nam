@@ -1,0 +1,11 @@
+BEGIN options
+END options
+
+BEGIN packages
+  DIS6  upper.dis  dis
+  IC6  upper.ic  ic
+  NPF6  upper.npf  npf
+  CHD6  upper.chd  chd_0
+  RCH6  upper.rch  rch_0
+  OC6  upper.oc  oc
+END packages

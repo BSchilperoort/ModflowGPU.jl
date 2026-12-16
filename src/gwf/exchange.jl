@@ -88,6 +88,41 @@ struct ExchangeSetup
 end
 
 """
+    MixedOptions
+
+T6.19: the per-connection and per-cell options of a merged model whose models differ in
+NEWTON or in the NPF/STO options of their convertible cells (`SolutionSetup.mixed`; host):
+
+- `bits` per merged symmetric connection, the option bits of `ConvertibleNpf.ihcx`
+  (`_CV_*`): a model's own connections carry its VARIABLECV, DEWATERED, PERCHED,
+  ALTERNATIVE_CELL_AVERAGING, NEWTON (horizontal) and HIGHEST_CELL_SATURATION; an exchange
+  connection the exchange's VARIABLECV, DEWATERED, CELL_AVERAGING and NEWTON (horizontal;
+  exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`), and `_CV_TIELO` when the model-2 cell is the
+  lower-numbered one;
+- per node `newton` (the cell's model has NEWTON), `iconf_ss` (its STO SS_CONFINED_ONLY),
+  and the REWET parameters `wetdry` (0 in models without REWET), `wetfct`, `ihdwet`,
+  `iwetit` (1 there); `iwetits`, the IWETIT of the models with REWET;
+- per stress package `pnewton` (its model's NEWTON: WEL AUTO_FLOW_REDUCE, DRN);
+- `newton` (a model or an exchange has NEWTON: the Newton terms of the solve), `ptc` (a
+  model has NEWTON: `gwf_ptc`) and `ptcalways` (the NEWTON models have no STO6: steady state
+  in every period).
+"""
+struct MixedOptions
+    bits::Vector{Int32}
+    newton::Vector{Bool}
+    iconf_ss::Vector{Bool}
+    wetdry::Vector{Float64}
+    wetfct::Vector{Float64}
+    ihdwet::Vector{Int32}
+    iwetit::Vector{Int32}
+    iwetits::Vector{Int}
+    pnewton::Vector{Bool}
+    anynewton::Bool
+    ptc::Bool
+    ptcalways::Bool
+end
+
+"""
     SolutionSetup
 
 The host setup of a multi-model solution (`solution_setup`): the `models` (`ModelPart`),
@@ -95,7 +130,9 @@ the `exchanges` (`ExchangeSetup`), the merged connectivity `conn` and NPF setup 
 (condsat of the model and exchange connections, reference heads of every model), `exgentry`
 (per merged CSR entry: an exchange connection), `xt3d` (`Xt3dSetup` of the merged model when
 a model or an exchange uses XT3D or GNC6 (T6.13), else `nothing`), and the merged `ic` and `sto` (`nothing`
-when no model has STO).
+when no model has STO). T6.19: `mixed`, the per-connection and per-cell options
+(`MixedOptions`) when the models differ in NEWTON or in the options of their convertible
+cells, else `nothing` (one set of options, `_uniform_options`).
 """
 struct SolutionSetup
     models::Vector{ModelPart}
@@ -106,6 +143,7 @@ struct SolutionSetup
     xt3d::Union{Nothing, Xt3dSetup}
     ic::IcSpec
     sto::Union{Nothing, StoSpec}
+    mixed::Union{Nothing, MixedOptions}
 end
 
 nmodels(s::SolutionSetup) = length(s.models)
@@ -198,51 +236,62 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
     return nothing
 end
 
-# T6.15: convertible cells, ICONVERT, REWET and NEWTON in a multi-model solution. The merged
-# model has one set of NPF and STO options (one `ConvertibleNpf`, one `WetDry`), so the
-# models must agree on the options that act on convertible cells, and on NEWTON (MF6's
-# interface model takes them from the owning model, GwfInterfaceModel.f90 `setNpfOptions`).
-# An exchange connection with a convertible cell is formulated as MF6's classical exchange
-# does (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`): with its own NEWTON, CELL_AVERAGING,
-# VARIABLECV and DEWATERED. Supported where that equals the models' formulation, and for
-# an exchange without NEWTON between NEWTON models (the standard conductance with the
-# Newton saturations, no Jacobian terms: `ConvertibleNpf` code bit 32). Otherwise an
-# `MF6UnsupportedError`, as for XT3D, GNC6, HFB6, TVK6 and TVS6 with these.
+# T6.15: convertible cells, ICONVERT, REWET and NEWTON in a multi-model solution. An exchange
+# connection with a convertible cell is formulated as MF6's classical exchange does
+# (exg-gwfgwf.f90 `condcalc`, `gwf_gwf_fn`): with its own NEWTON, CELL_AVERAGING, VARIABLECV
+# and DEWATERED. T6.19: the models keep their own NEWTON and NPF options (MF6 keeps them per
+# model). When they agree (`_uniform_options`: the T6.15 case) the merged model has one set
+# of options (one `ConvertibleNpf`, one `WetDry`, the T6.15 kernels and data, bitwise as
+# before); otherwise the options are per connection and per cell (`_mixed_options`:
+# `MixedNpf`, `MixedWetDry`, per-cell storage). Still an `MF6UnsupportedError`: XT3D or GNC6
+# with convertible cells or NEWTON (as HFB6, TVK6 and TVS6 in any multi-model solution), and
+# NEWTON models with STO6 next to NEWTON models without it (the pseudo-transient
+# continuation of steady-state periods per model).
 _any_convertible(s::NpfSetup) = any(!=(0), s.properties.icelltype)
 _any_iconvert(m::GwfSpec) = !isnothing(m.sto) && any(!=(0), m.sto.iconvert)
 
 function _check_solution_convertible(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids)
     file = isempty(models[1].file) ? models[1].name : models[1].file
-    allequal(m.newton for m in models) || unsupported(
-        file, "NEWTON in some models of a solution and not in others ($(join([m.name for m in models if m.newton], ", ")) with NEWTON); the models of a solution must agree on NEWTON",
-    )
-    newton = models[1].newton
-    # `gwf_ptc`: pseudo-transient continuation in the steady-state periods of each model; a
-    # model without STO is steady state in every period.
-    newton && !allequal(isnothing(m.sto) for m in models) && unsupported(
-        file, "NEWTON with STO6 in some models of a solution and not in others (the pseudo-transient continuation of steady-state periods)",
+    # `gwf_ptc`: pseudo-transient continuation in the steady-state periods of each NEWTON
+    # model; a model without STO is steady state in every period.
+    nm = [m for m in models if m.newton]
+    allequal(isnothing(m.sto) for m in nm) || unsupported(
+        file, "NEWTON models with STO6 and NEWTON models without it in one solution (the pseudo-transient continuation of steady-state periods)",
     )
     conv = [_any_convertible(s) for s in setups]
-    any(conv) || newton || any(_any_iconvert, models) || return nothing
+    any(conv) || any(m -> m.newton, models) || any(_any_iconvert, models) || return nothing
     xt3d = any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)
     gnc = any(m -> !isnothing(m.gnc), models) || any(ex -> !isnothing(ex.gnc), exchanges)
     (xt3d || gnc) && unsupported(file, "$(xt3d ? "XT3D" : "GNC6") with convertible cells or NEWTON in a multi-model solution")
-    # NPF options of the convertible cells (gwf-npf.f90 `npf_df` options).
+    return nothing
+end
+
+# Whether the models of a solution and its exchanges agree on the options that act on
+# convertible cells and on NEWTON (the T6.15 merged model: one set of options). The NPF
+# options of the convertible models, NEWTON UNDER_RELAXATION and SS_CONFINED_ONLY agree, and
+# per exchange connection with a convertible cell the exchange's options give the models'
+# formulation, or the exchange has no NEWTON between NEWTON models (`ConvertibleNpf` bit 32).
+function _uniform_options(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec})
+    allequal(m.newton for m in models) || return false
+    newton = models[1].newton
+    conv = [_any_convertible(s) for s in setups]
+    if !(any(conv) || newton || any(_any_iconvert, models))
+        # Confined models: NEWTON on an exchange has no effect (`hcond`, `gwf_gwf_fn`).
+        return true
+    end
     opts(m) = (
         m.npf.variablecv, m.npf.dewatered, m.npf.perched, m.npf.rewet, m.npf.wetfct, m.npf.iwetit, m.npf.ihdwet,
         m.npf.highest_cell_saturation, m.npf.cell_averaging,
     )
     cm = [m for (m, c) in zip(models, conv) if c]
-    allequal(opts(m) for m in cm) || unsupported(
-        file, "NPF options VARIABLECV, DEWATERED, PERCHED, REWET, HIGHEST_CELL_SATURATION or ALTERNATIVE_CELL_AVERAGING that differ between the models with convertible cells of a solution ($(join([m.name for m in cm], ", ")))",
-    )
-    allequal(m.newton_under_relaxation for m in models) || unsupported(file, "NEWTON UNDER_RELAXATION in some models of a solution and not in others")
+    allequal(opts(m) for m in cm) || return false
+    allequal(m.newton_under_relaxation for m in models) || return false
     stos = [m.sto for m in models if _any_iconvert(m)]
-    allequal(s.ss_confined_only for s in stos) || unsupported(file, "STO SS_CONFINED_ONLY in some models of a solution and not in others")
-    o = isempty(cm) ? nothing : cm[1].npf
+    allequal(s.ss_confined_only for s in stos) || return false
+    isempty(cm) && return true
+    o = cm[1].npf
     byname = Dict(m.name => i for (i, m) in enumerate(models))
-    for (id, ex) in zip(ids, exchanges)
-        efile = isempty(ex.file) ? "GWF6-GWF6" : ex.file
+    for ex in exchanges
         k1, k2 = byname[ex.model1], byname[ex.model2]
         c1, c2 = build_connectivity(models[k1]), build_connectivity(models[k2])
         ict1, ict2 = setups[k1].properties.icelltype, setups[k2].properties.icelltype
@@ -251,22 +300,55 @@ function _check_solution_convertible(models::Vector{GwfSpec}, setups, exchanges:
             n, m = c1.nodereduced[d.nodem1[i]], c2.nodereduced[d.nodem2[i]]
             (ict1[n] != 0 || ict2[m] != 0) || continue
             if d.ihc[i] == 0
-                (ex.variablecv == o.variablecv && ex.dewatered == o.dewatered) || unsupported(
-                    efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell and exchange VARIABLECV/DEWATERED options that differ from the models' NPF options",
-                )
-                o.perched && unsupported(efile, "GWF-GWF_$id: a vertical exchange connection with a convertible cell in models with the NPF PERCHED option")
-                (newton && ex.variablecv) && unsupported(efile, "GWF-GWF_$id: VARIABLECV on an exchange between NEWTON models")
+                (ex.variablecv == o.variablecv && ex.dewatered == o.dewatered) || return false
+                o.perched && return false
+                (newton && ex.variablecv) && return false
             else
-                (!newton && ex.newton) && unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models without NEWTON (convertible cells)")
-                (!(newton && ex.newton) && ex.cell_averaging != o.cell_averaging) && unsupported(
-                    efile, "GWF-GWF_$id: CELL_AVERAGING $(uppercase(String(ex.cell_averaging))) on an exchange with convertible cells, other than the models' $(uppercase(String(o.cell_averaging)))",
-                )
-                (newton && ex.newton && o.highest_cell_saturation) &&
-                    unsupported(efile, "GWF-GWF_$id: NEWTON on an exchange between models with HIGHEST_CELL_SATURATION")
+                (!newton && ex.newton) && return false
+                (!(newton && ex.newton) && ex.cell_averaging != o.cell_averaging) && return false
+                (newton && ex.newton && o.highest_cell_saturation) && return false
             end
         end
     end
-    return nothing
+    return true
+end
+
+function _mixed_options(parts, exchanges::Vector{ExchangeSetup}, conn::Connectivity)
+    bits = zeros(Int32, conn.njas)
+    avg(sym) = Int32(_ICELLAVG[sym]) << _CV_AVGSHIFT
+    for part in parts
+        c = part.conn
+        npf = part.spec.npf
+        nwt = part.spec.newton
+        b = (npf.variablecv ? _CV_VARCV : Int32(0)) | (npf.dewatered ? _CV_DEWAT : Int32(0)) | (npf.perched ? _CV_PERCHED : Int32(0)) |
+            avg(npf.cell_averaging) | (nwt && npf.highest_cell_saturation ? _CV_HCS : Int32(0))
+        for n in 1:c.nodes, ii in (c.ia[n] + 1):(c.ia[n + 1] - 1)
+            c.ja[ii] > n || continue
+            jj = conn.jas[part.jamap[ii]]
+            bits[jj] = b | ((nwt && c.ihc[c.jas[ii]] != 0) ? _CV_NEWTON : Int32(0))
+        end
+    end
+    for ex in exchanges
+        e = ex.spec
+        b = (e.variablecv ? _CV_VARCV : Int32(0)) | (e.dewatered ? _CV_DEWAT : Int32(0)) | avg(e.cell_averaging) | _CV_EXCHANGE
+        for (i, p) in enumerate(ex.pos)
+            ihc = e.data.ihc[i]
+            bits[conn.jas[p]] = b | ((e.newton && ihc != 0) ? _CV_NEWTON : Int32(0)) | (ex.g2[i] < ex.g1[i] ? _CV_TIELO : Int32(0))
+        end
+    end
+    pernode(f) = reduce(vcat, (fill(f(k), Int(parts[k].conn.nodes)) for k in eachindex(parts)))
+    # gwf-npf.f90 `rewet_check`: only the models with REWET rewet their cells.
+    rw = [p.spec.npf.rewet && !isnothing(p.setup.properties.wetdry) for p in parts]
+    wetdry = reduce(vcat, (rw[k] ? parts[k].setup.properties.wetdry : zeros(Int(parts[k].conn.nodes)) for k in eachindex(parts)))
+    npf(k) = parts[k].spec.npf
+    nw = [p for p in parts if p.spec.newton]
+    return MixedOptions(
+        bits, pernode(k -> parts[k].spec.newton), pernode(k -> !isnothing(parts[k].spec.sto) && parts[k].spec.sto.ss_confined_only),
+        wetdry, pernode(k -> rw[k] ? Float64(npf(k).wetfct) : 1.0), pernode(k -> rw[k] ? Int32(npf(k).ihdwet) : Int32(0)),
+        pernode(k -> rw[k] ? Int32(npf(k).iwetit) : Int32(1)), unique(Int[npf(k).iwetit for k in eachindex(parts) if rw[k]]),
+        Bool[p.spec.newton for p in parts for _ in p.packages], any(p -> p.spec.newton, parts) || any(ex -> ex.spec.newton, exchanges),
+        !isempty(nw), !isempty(nw) && all(p -> isnothing(p.spec.sto), nw),
+    )
 end
 
 # exg-gwfgwf.f90 `read_gnc` and GwfGwfConnection.f90 `validateGwfExchange`: the checks of
@@ -585,7 +667,9 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
     end
     xt3d = _solution_xt3d(parts, xsetups, conn, setup)
     ic = IcSpec(; strt = reduce(vcat, (m.ic.strt for m in models)))
-    return SolutionSetup(parts, xsetups, conn, setup, Vector{Bool}(exgentry), xt3d, ic, _merge_sto(models))
+    # T6.19: options per model and exchange where they differ.
+    mixed = _uniform_options(models, setups, exchanges) ? nothing : _mixed_options(parts, xsetups, conn)
+    return SolutionSetup(parts, xsetups, conn, setup, Vector{Bool}(exgentry), xt3d, ic, _merge_sto(models), mixed)
 end
 
 # One StoSpec over the merged user nodes: each model's SS (times the cell thickness when

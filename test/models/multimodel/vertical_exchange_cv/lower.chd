@@ -1,0 +1,11 @@
+BEGIN options
+END options
+
+BEGIN dimensions
+  MAXBOUND  1
+END dimensions
+
+BEGIN period  1
+  2  1  6  -6.0
+END period  1
+

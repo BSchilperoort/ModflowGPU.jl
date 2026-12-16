@@ -1,0 +1,17 @@
+BEGIN options
+  SAVE_FLOWS
+  SAVE_SPECIFIC_DISCHARGE
+  ALTERNATIVE_CELL_AVERAGING  LOGARITHMIC
+  THICKSTRT
+  REWET  WETFCT  1.0  IWETIT  3  IHDWET  0
+END options
+
+BEGIN griddata
+  icelltype
+    INTERNAL  FACTOR  1
+      -1  -1  1  1  1  1  1  1  1  1
+  k
+    CONSTANT  5.0
+  wetdry
+    CONSTANT  0.1
+END griddata
