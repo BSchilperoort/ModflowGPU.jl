@@ -346,6 +346,59 @@ no message to match:
   (`forrtl: error (72): floating overflow`) and no message; ModflowGPU does not converge
   and stops with a `ConvergenceError` (checked in `:double` and `:single`).
 
+## Spherical geometry
+
+MODFLOW 6 computes the geometry of a DIS grid in a plane: the cell area is `DELR · DELC`,
+the face widths are `DELC` and `DELR`, and the distances from a cell centre to its faces
+are half of `DELR` and `DELC`. On a latitude–longitude grid, such as a global model at 5′,
+the true cells shrink toward the poles. MODFLOW 6 models of such grids make up for this
+with an area factor on the recharge and ET rates (ModflowCoupling does this), but the
+horizontal conductances keep the plane geometry.
+
+ModflowGPU can use the geometry of the sphere instead. This is a deliberate extension
+that MODFLOW 6 does not have. It is off by default, and no MODFLOW 6 input keyword turns it
+on (none was added), so every MODFLOW 6 model reads and runs exactly as before. It is
+an option of a grid built in memory: [`build_dis`](@ref) with
+`spherical = SphericalGeometry(; latitude, northward = false, radius = EARTH_RADIUS)`
+(see [`SphericalGeometry`](@ref)). `DELR` and `DELC` are then in degrees of longitude and
+latitude. `latitude` is the latitude of the outer edge of row 1, and `northward` says
+whether the rows run south (as MODFLOW 6's row numbers do) or north. For cell `(j, i)`
+between latitudes `φs` and `φn` (centre `φc`), with `Δλ = DELR[j]` and `Δφ = DELC[i]` in
+radians and radius `R`:
+
+| | Plane (MODFLOW 6) | Sphere |
+| :-- | :-- | :-- |
+| cell area, area of a vertical connection | `DELR · DELC` | `R² Δλ (sin φn − sin φs)` |
+| east–west face width | `DELC` | `R Δφ` |
+| east–west distance to the face | `DELR / 2` | `R cos φc Δλ / 2` |
+| north–south face width | `DELR` | `R cos φf Δλ` (`φf`: latitude of the shared edge) |
+| north–south distance to the face | `DELC / 2` | `R Δφ / 2` |
+
+Everything else stays as MODFLOW 6 computes it from these values. RCH and EVT rates stay
+per unit area and are multiplied by the true cell area, and so are the storage
+capacities. A model that scaled its rates with an area factor passes them unscaled.
+
+MODFLOW 6 can run the same model as a DISU grid with these values: `AREA` the cell
+areas, and per connection `IHC` (0 vertical, 1 horizontal), `CL12` the distances, `HWVA`
+the face widths (the cell area for vertical connections) and `ANGLDEGX` 0, 90, 180 or 270.
+The tests run such a model (8 × 6 × 2 cells of 2° to 4° by 6° to 10°, from 75°N to 27°N,
+with CHD, WEL, GHB, RCH, RIV, DRN, EVT and STO) with mf6 6.8.2 and compare: heads agree
+within 2e-12 m in `:double` and `:mixed` and 1.3e-5 m in `:single`, and budgets within
+3e-14 (`:double`) and 4e-6 (`:single`) of the total inflow.
+
+What else to know:
+
+- The head and budget files are those of a DIS grid. The binary grid file is the DIS
+  file, with `DELR` and `DELC` in degrees, so a program that computes plane areas from it
+  gets them wrong. Use the true areas from `<MODEL>/DIS/AREA` (stepping API).
+- The cell centres and the grid coordinates of the BMI are in degrees.
+- `DATA-SPDIS` is computed as on a DIS grid, from the true face areas. It agrees with
+  MODFLOW 6 on the DISU grid above with its vertices in degrees.
+- XT3D is not supported on a spherical grid ([`MF6UnsupportedError`](@ref)): it needs the
+  plane cell coordinates.
+- [`write_simulation`](@ref) rejects a spherical grid, because MODFLOW 6 would read the DIS
+  file with plane geometry.
+
 ## Recharge rates and older MODFLOW 6 versions
 
 RCH rates are per unit area, and ModflowGPU multiplies them by the cell area, as MODFLOW 6

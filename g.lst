@@ -1,0 +1,5 @@
+ModflowGPU listing file (MODFLOW 6 groundwater flow on KernelAbstractions)
+ MODEL: G, 24 active cells, 100 connections
+ BACKEND: ROCBackend, PRECISION: T = Float64, Ts = Float64, Tp = Float32
+ OUTER_DVCLOSE = 1.0000e-09, OUTER_MAXIMUM = 100, UNDER_RELAXATION = NONE
+ LINEAR_ACCELERATION = BICGSTAB (mc_ilu0), INNER_MAXIMUM = 500, INNER_DVCLOSE = 1.0000e-10, INNER_RCLOSE = 1.0000e-06 (option 0)

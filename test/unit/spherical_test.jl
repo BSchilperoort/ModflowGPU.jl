@@ -202,6 +202,10 @@ _spherical_sim(d; kw...) = build_simulation([_spherical_model(d; kw...)]; tdis =
             @test t("EVT").rate_out ≈ sum(rate .* cg.area) rtol = tol
             @test t("EVT").rate_in == 0
         end
+        # The stepping API gives the true areas.
+        sg = ModflowGPU.initialize(build_simulation([m]; tdis = build_tdis(; perlen = 1.0), ims = _SPH_IMS); backend = TEST_BACKEND)
+        @test ModflowGPU.get_value(sg, "G/DIS/AREA") == cg.area
+        ModflowGPU.finalize(sg)
     end
 
     @testset "runs: the DISU description, bitwise (Jacobi)" begin

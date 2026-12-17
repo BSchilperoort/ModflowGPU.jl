@@ -334,6 +334,18 @@ in MODFLOW 6 (one dried in a failed ATS6 try with its head of the start of the s
 solution, and implicit and `EXPLICIT` GNC6 packages in one solution, are rejected (see
 below).
 
+## Spherical geometry of DIS grids
+
+A DIS grid built in memory can have the geometry of the sphere: [`build_dis`](@ref) with
+`spherical = SphericalGeometry(...)`, `DELR` and `DELC` in degrees. The cell areas, face
+widths and distances are then those of a latitude–longitude grid, row by row. This is a
+ModflowGPU extension that MODFLOW 6 does not have. No MODFLOW 6 input keyword turns it on,
+so MODFLOW 6 input files always give the plane geometry. Recharge and ET then act on the
+true cell areas. The formulas, how to check a model against MODFLOW 6 (a DISU grid with
+the same geometry) and what it means for the output are on
+[Differences from MODFLOW 6](@ref "Spherical geometry"). XT3D is not supported on such a
+grid.
+
 ## Packages and models that are rejected
 
 These file types always give an [`MF6UnsupportedError`](@ref), also when reading with
