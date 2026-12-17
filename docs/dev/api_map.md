@@ -201,7 +201,10 @@ it. Underscore-prefixed helpers are omitted.
   the `readarray` packages CHD/DRN/EVT/GHB/RCH/RIV/WEL; TDIS6 'does not exist'; then
   `check_openfile`), `_filein` through it, `_fileout` (HEAD/BUDGET/BUDGETCSV FILEOUT,
   GRB6, LIST, AUTO_FLOW_REDUCE_CSV; IMS CSV_OUTER/INNER_OUTPUT in `_ims_fileout`), no
-  mfsim.nam: comarg.f90's message. Tests: input_lists (`_OF_CASES` vs mf6), input_tokenizer.
+  mfsim.nam: comarg.f90's message; mfsim.nam MODELS/EXCHANGES/SOLUTIONGROUP records with
+  missing words as '' (a model without a file: 'File unspecified', IMS6: openfile; an
+  exchange model name not found: IdmLoad.f90's 'Exchange has invalid (unrecognized) model
+  name(s):'). Tests: input_lists (`_OF_CASES` vs mf6), input_tokenizer.
   T6.13: `_load_gnc` (GNC6 of a model, `_GWF_BASE_FTYPES`, and of an exchange,
   `GNC6_FILENAME`; hand-parsed as GhostNode.f90 `read_options`/`read_dimensions`/`read_data`:
   user nodes, active-cell check). Tests: gnc.
