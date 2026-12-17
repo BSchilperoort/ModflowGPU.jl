@@ -529,7 +529,7 @@ marked; their merge commits on `main` hold the card reports.
   - T6.24 Input edge cases left from T6.23 (package file spelling in messages, IDM binary arrays, null r* in list words) (done 2026-12-17)
 - **Phase 7: beyond MF6 parity (build after Milestone B)**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
   - T7.1 Longitude wrap-around for global grids (dropped 2026-11-16)
-  - T7.2 Spherical geometry
+  - T7.2 Spherical geometry (done 2026-12-17)
   - T7.3 Regional 30″ on one GPU (dropped 2026-11-16)
   - T7.4 30″ design note (dropped 2026-11-16)
   - T7.5 Multi-GPU domain decomposition (at 5′; includes its own design section)

@@ -16,12 +16,18 @@ limitation "a domain that crosses the edge of the input maps cannot be cut" stay
 The self-exchange of `ex-gwf-spbc` is still part of T6.6 (Milestone C); it is just no
 longer the base for a wrap.
 
-**T7.2 Spherical geometry (M).** Row-dependent cell width and area (true
+**T7.2 Spherical geometry (M) (done 2026-12-17).** Row-dependent cell width and area (true
 geometry instead of RCH/EVT area-factor scaling). This deviates from MF6 DIS;
 validate against an mf6 DISU model with the same geometry (DISU is supported since
 T6.4).
 
 **Docs:** update `docs/src/compatibility/differences.md` (spherical geometry deviates from MF6 DIS) and `compatibility/packages.md`; no gallery example (no MF6 counterpart).
+
+- Still open after the merge (2026-12-17): owner decisions on whether ModflowCoupling
+  adopts the option (changes E-W conductances by 1/cos φ and N-S by cos φ, drops the K33
+  ratio and the RCH/EVT area factor; the mf6 engine would need a DISU writer) and on a
+  public DIS-to-DISU converter (only the tests have one). Minor: SPDIS connection vectors
+  between models of an exchange use centres in degrees (diagonal exchange connections only).
 
 **T7.3 Regional 30″ on one GPU: dropped (2026-11-16).** 30″ is not relevant for now.
 The `regional30s` and `global30s` synthetic sizes (T3.4) and the 30″ memory estimate
