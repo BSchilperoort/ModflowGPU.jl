@@ -1177,12 +1177,14 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     models_in = Tuple{String, String}[]  # (file, name)
     for l in mb.lines
         mtype = keyword(l, 1)
-        fname = token(l, 2)
-        isnothing(fname) || _name!(ld, fname, l)
+        # T6.22: missing words are '' (IDM): a model without a file is `open_mf6file`'s
+        # 'File unspecified' (SourceLoad.F90 `load_modelnam`), one without a name is ''.
+        fname = String(something(token(l, 2), ""))
         mname = uppercase(something(token(l, 3), ""))
-        (isnothing(fname) || isempty(mname)) && input_error(l, "MODELS record must be: mtype mfname mname")
         mtype in UNSUPPORTED_MODELS && unsupported(sim.path, "$mtype model '$mname' (only GWF6 models are in scope)")
         mtype == "GWF6" || input_error(l, "Unknown simulation model type: $mtype")
+        isempty(fname) && _check_input_file(ld, fname, mtype; at = l)
+        _name!(ld, fname, l)
         _check_model_name(l, mname, last.(models_in))
         push!(models_in, (String(fname), mname))
     end
@@ -1193,14 +1195,14 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     exg_in = Tuple{String, String, String}[]
     for l in eb.lines
         etype = keyword(l, 1)
-        fname = token(l, 2)
-        isnothing(fname) || _name!(ld, fname, l)
+        # T6.22: missing words are '' (IDM); IdmLoad.f90 `load_exchanges` checks the model
+        # names first, then the file is opened (a blank one: 'File unspecified').
+        fname = String(something(token(l, 2), ""))
         n1 = uppercase(something(token(l, 3), ""))
         n2 = uppercase(something(token(l, 4), ""))
-        (isnothing(fname) || isempty(n1) || isempty(n2)) && input_error(l, "EXCHANGES record must be: exgtype exgfile exgmnamea exgmnameb")
-        for n in (n1, n2)
-            n in last.(models_in) || input_error(l, "Error in simulation control file.  Could not find model: $n")
-        end
+        bad = filter(n -> !(n in last.(models_in)), [n1, n2])
+        isempty(bad) || input_error(l, join(["Exchange has invalid (unrecognized) model name(s):"; filter(!isempty, bad)], ' '))
+        _name!(ld, fname, l)
         if etype != "GWF6-GWF6"
             occursin(r"^[A-Z]+6-[A-Z]+6$", etype) || input_error(l, "Unknown simulation exchange type: $etype")
             unsupported(sim.path, "$etype exchange (only GWF6-GWF6 exchanges are in scope)")
@@ -1228,8 +1230,9 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
                 v = isnothing(t) ? nothing : parse_int(t)
                 isnothing(v) || (mxiter = v)
             elseif stype == "IMS6"
-                fname = token(l, 2)
-                isnothing(fname) && input_error(l, "missing IMS6 file name")
+                # T6.22: a missing name is '', which `openfile` cannot open
+                fname = String(something(token(l, 2), ""))
+                isempty(fname) && _check_input_file(ld, fname, "IMS6"; at = l)
                 _name!(ld, fname, l)
                 names = [uppercase(t) for t in Iterators.drop(eachtoken(l), 2)]
                 for m in names
