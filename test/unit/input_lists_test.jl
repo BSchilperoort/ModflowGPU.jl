@@ -118,11 +118,16 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             @test list_column(s, "petm").first == 6
             @test vec(sp.data[1].bound) == [50, 4.0e-4, 10, 0.2, 0.5, 0.3, 0.1]
             # NSEG 1: no pxdp/petm; SURF_RATE_SPECIFIED: petm0 (optional, last: TryGetDouble).
+            # T6.24: a null value keeps the row's value of the block before (0 at first);
+            # a word that is not a number is URWORD's error (mf6 6.8.2), also a comment.
             text = header(3; options = "SURF_RATE_SPECIFIED", dims = "NSEG 1") *
-                "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.7\n 1 1 2 50 4e-4 10\n 1 1 3 50 4e-4 10 # no petm0\nEND PERIOD\n"
+                "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.7\n 1 1 2 50 4e-4 10\n 1 1 3 50 4e-4 10 3*\nEND PERIOD\n" *
+                "BEGIN PERIOD 2\n 1 1 1 50 4e-4 10 2*\n 1 1 2 50 4e-4 10 /\nEND PERIOD\n"
             s, sp = lists(dir, "b.evt", "gwf-evt", text, G)
             @test [c.name for c in s.columns] == ["cellid", "surface", "rate", "depth", "petm0"] && s.columns[end].optional_last
-            @test sp.data[1].bound[4, :] == [0.7, DNODATA, DNODATA]
+            @test sp.data[1].bound[4, :] == [0.7, DNODATA, 0.0] && sp.data[2].bound[4, :] == [0.7, DNODATA]
+            text = header(1; options = "SURF_RATE_SPECIFIED", dims = "NSEG 1") * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 # no petm0\nEND PERIOD\n"
+            @test startswith(input_error_of(() -> lists(dir, "b2.evt", "gwf-evt", text, G)).msg, "Error converting \"#\" to a real number in following line:")
             # The optional column is not last with BOUNDNAMES: then it is required.
             text = header(1; options = "SURF_RATE_SPECIFIED\nBOUNDNAMES", dims = "NSEG 1") * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10\nEND PERIOD\n"
             scalar(line) = "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '$line'."
@@ -1147,6 +1152,124 @@ const _BIN_CASES = [
             end
         end
     end
+end
+
+# T6.24: null values (`3*`, `2*3*`, `/`: repeat counts without a value, or nothing before
+# a slash). A list-directed read of a null succeeds and leaves the variable as it was.
+# Where the variable has a value before, mf6 6.8.2 keeps it (checked here: the same specs,
+# the same mf6 output as the value written out, run parity): EVT PETM0 as the optional
+# last column (TryGetDouble into the struct array: the row's value of the block read
+# before, 0 at first), TAS6 SFAC (1, or the SFAC before), TS6 SFAC after an earlier SFAC
+# or SFACS (`sfaclocal`), MXITER after an earlier MXITER (one local for all groups), OC
+# STEPS after a step (`ival`: the step again), TAS6 FACTOR and IPRN (1 and -1, set first).
+# Elsewhere (BlockParser GetInteger/GetDouble results, `read_token`, locals not set
+# before) MF6 goes on with an undefined value; ModflowGPU stops with its own message.
+_nv_msg(t, what = "the value") = "Null value \"$t\" for $what: MF6 leaves $what undefined here (a repeat count without a value or a slash)"
+const _NV_WEL = "  1  2  5  -20.0  well_a\nEND period  1"
+const _NV_ERRORS = [
+    (name = "list value (GetDouble)", file = "mv.wel", old = _NV_WEL, new = "  1  2  5  3*  well_a\nEND period  1", msg = _nv_msg("3*")),
+    (name = "list cellid (GetInteger)", file = "mv.wel", old = _NV_WEL, new = "  1  2*  5  -20.0  well_a\nEND period  1", msg = _nv_msg("2*")),
+    (name = "time-series column (read_token)", model = "ts_tas", file = "tsm.ghb", old = "  1 1 10 5.0 gcond", new = "  1 1 10 3* gcond", msg = _nv_msg("3*")),
+    (name = "first MXITER", file = "mfsim.nam", old = "  MXITER\n", new = "  MXITER  3*\n", msg = _nv_msg("3*", "MXITER")),
+    (name = "OC FREQUENCY", file = "mv.oc", old = "  SAVE  HEAD  ALL", new = "  SAVE  HEAD  FREQUENCY  3*", msg = _nv_msg("3*", "FREQUENCY")),
+    (name = "OC STEPS, first step", file = "mv.oc", old = "  SAVE  HEAD  ALL", new = "  SAVE  HEAD  STEPS  /  2", msg = _nv_msg("/", "STEPS")),
+    (name = "first TS6 SFAC", model = "ts_tas", file = "tsm.ghb.ts", old = "  SFAC  2.0", new = "  SFAC  3*", msg = _nv_msg("3*", "SFAC")),
+    (name = "TAS6 CONSTANT", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.1", new = "  CONSTANT  3*", msg = _nv_msg("3*")),
+    (name = "array CONSTANT", file = "mv.ic", old = _AR_STRT, new = "  strt\n    CONSTANT  3*", msg = _nv_msg("3*")),
+    (name = "array FACTOR", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL  FACTOR  /\n" * _AR_ROWS, msg = _nv_msg("/")),
+    (name = "dimension", file = "mv.dis", old = "NROW  3", new = "NROW  2*", msg = _nv_msg("2*")),
+    (name = "observation cellid", file = "mv.obs", old = "  h1  HEAD  1  2  3", new = "  h1  HEAD  1  3*  3", msg = _nv_msg("3*")),
+    (name = "package observation ID", file = "mv.wel.obs", old = "  qb  WEL  1  3  4", new = "  qb  WEL  3*  3  4", msg = _nv_msg("3*")),
+    (name = "TVK value", model = "tv/tvk01", file = "gwf_tvk01.npf.tvk", old = "  1  1  2  K  1.0", new = "  1  1  2  K  3*", msg = _nv_msg("3*", "K")),
+    (name = "ATS period data", model = "multimodel/exchange_keephead", file = "exchange_keephead.ats", old = "  2  2000.0  1.0e-3", new = "  2  2000.0  3*", msg = _nv_msg("3*")),
+]
+
+@testset "Null values: MF6's previous value, or an error where it is undefined" begin
+    for c in _NV_ERRORS
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, c.file)
+            t = read(p, String)
+            @test occursin(c.old, t)
+            write(p, replace(t, c.old => c.new; count = 1))
+            @testset "$(c.name)" begin
+                @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == _mv_norm(c.msg)
+            end
+        end
+    end
+    # Defined previous values: each variant has the spec and the mf6 output of its
+    # reference (the values written out); run parity of the variants.
+    function nv_model(tmp, name, model, edits)
+        dir = joinpath(tmp, name)
+        cp(joinpath(_MV_MODELS, model), dir)
+        chmod(dir, 0o755; recursive = true)
+        for (f, old, new) in edits
+            p = joinpath(dir, f)
+            t = read(p, String)
+            @test occursin(old, t)
+            write(p, replace(t, old => new; count = 1))
+        end
+        return dir
+    end
+    tas400 = "  INTERNAL\n    0.06"
+    ts_cases = (
+        variant = [
+            ("tsm.rch.tas", "  SFAC  1.0e-3", "  SFAC  1.0e-3\n  SFAC  3*"), ("tsm.rch.tas", tas400, "  INTERNAL  FACTOR  3*  IPRN  /\n    0.06"),
+            ("tsm.evt.tas", "  METHOD  stepwise", "  METHOD  stepwise\n  SFAC  2*3*"),
+            ("tsm.ghb.ts", "  SFAC  2.0", "  SFAC  2.0\n  SFAC  3*"), ("tsm.chd.ts", "  SFACS  1.0  0.5", "  SFACS  1.0  0.5\n  SFAC  2*"),
+            ("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  1\n  MXITER  3*\n  ims6  tsm.ims  tsm"),
+            ("tsm.oc", "  SAVE  HEAD  ALL", "  SAVE  HEAD  STEPS  1  3*  3  /  5"),
+        ],
+        ref = [("tsm.chd.ts", "  SFACS  1.0  0.5", "  SFAC  0.5"), ("tsm.oc", "  SAVE  HEAD  ALL", "  SAVE  HEAD  STEPS  1  1  3  3  5")],
+        outs = ("tsm.hds", "tsm.cbc"),
+    )
+    # EVT PETM0 (SURF_RATE_SPECIFIED, the last column): cell (1, 1, 2) with its surface
+    # below the head, so that PETM0 acts; period 3 keeps the 0.9 of period 1.
+    evt1 = "  1 1 2  22.6603  0.0022  3.0  0.25 0.6  0.65 0.3  0.9"
+    evt3 = "  1 1 2  22.6603  0.0022  3.0  0.25 0.6  0.65 0.3  1.0"
+    low = "  1 1 2  -50.0  0.0022  3.0  0.25 0.6  0.65 0.3  "
+    evt_cases = (
+        variant = [("rde.evt", evt1, low * "0.9"), ("rde.evt", evt3, low * "3*")],
+        ref = [("rde.evt", evt1, low * "0.9"), ("rde.evt", evt3, low * "0.9")],
+        outs = ("rde.hds", "rde.cbc"),
+    )
+    mf6 = isfile(RUN_MF6)
+    for (name, model, c) in (("null_values", "ts_tas", ts_cases), ("null_petm0", "coupling_rde", evt_cases))
+        mktempdir() do tmp
+            a = nv_model(tmp, name, model, c.variant)
+            b = nv_model(tmp, name * "_ref", model, c.ref)
+            @testset "$name" begin
+                @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+                if mf6
+                    for d in (a, b)
+                        @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))
+                    end
+                    @test all(o -> read(joinpath(a, o)) == read(joinpath(b, o)), c.outs)
+                    _run_parity(name, a)
+                end
+            end
+        end
+    end
+    # The first PETM0 read as a null is 0 (StructArray: DZERO at allocation).
+    mktempdir() do tmp
+        a = nv_model(tmp, "a", "coupling_rde", [("rde.evt", evt1, low * "2*")])
+        b = nv_model(tmp, "b", "coupling_rde", [("rde.evt", evt1, low * "0.0")])
+        @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+        if mf6
+            foreach(d -> @test(occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))), (a, b))
+            @test read(joinpath(a, "rde.cbc")) == read(joinpath(b, "rde.cbc"))
+        end
+    end
+    # MXITER after an earlier MXITER: that value (here MF6's error for MXITER 5).
+    mktempdir() do tmp
+        a = nv_model(tmp, "a", "ts_tas", [("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  5\n  MXITER  3*\n  ims6  tsm.ims  tsm")])
+        msg = "MXITER is set to 5 but there is only one solution in SOLUTION GROUP 1. Set MXITER to 1 in simulation control file."
+        @test startswith(input_error_of(() -> load_simulation(a)).msg, msg)  # the port adds the block
+        mf6 && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir = a)); stderr = devnull), String)) == _mv_norm(msg)
+    end
+    mf6 || @info "mf6 not found at $RUN_MF6: the null values that MF6 keeps are checked against the port's specs only"
 end
 
 # T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero

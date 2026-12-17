@@ -96,6 +96,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
     methods = Symbol[]
     sfacs = Float64[]
     method_set = false
+    sfaclocal = nothing
     for l in attr.lines
         k = keyword(l, 1)
         k == "NAMES" && (k = "NAME")
@@ -122,8 +123,16 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
                 else
                     # TimeSeries.f90 `read_tsfile`: `read(keyvalue, *, iostat)` of the word
                     # (T6.21: also a missing one, "").
-                    v = isnothing(w) ? nothing : parse_double(w)
-                    isnothing(v) && input_error(l, "Error reading numeric value from: \"$(something(w, ""))\"")
+                    # T6.24: a null value (`3*`) keeps `sfaclocal`, the SFAC (or last SFACS)
+                    # value read before in this block (undefined before the first).
+                    if !isnothing(w) && is_null_value(w)
+                        isnothing(sfaclocal) && null_value_error(l, w, "SFAC")
+                        v = sfaclocal
+                    else
+                        v = isnothing(w) ? nothing : parse_double(w)
+                        isnothing(v) && input_error(l, "Error reading numeric value from: \"$(something(w, ""))\"")
+                    end
+                    sfaclocal = v
                     fill!(sfacs, v)
                 end
             elseif k == "METHODS"
@@ -135,7 +144,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
                 method_set = true
             else  # SFACS: one GetDouble per series
                 for j in eachindex(names)
-                    sfacs[j] = get_double(l, j + 1; name = "SFACS", block = attr.name, caps = true)
+                    sfacs[j] = sfaclocal = get_double(l, j + 1; name = "SFACS", block = attr.name, caps = true)
                 end
             end
         elseif k == "AUTODEALLOCATE"
@@ -191,6 +200,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         elseif k == "SFAC"
             # TimeArraySeries.f90 `tas_init`: `read(keyvalue, *, iostat)` (T6.21: also of
             # a missing word, "").
+            # T6.24: a null value (`3*`) keeps `this%sfac` (1, or the SFAC before).
+            is_null_value(w) && !isempty(w) && continue
             v = isempty(w) ? nothing : parse_double(w)
             isnothing(v) && input_error(l, "Error reading numeric SFAC value from \"$w\"")
             sfac = v

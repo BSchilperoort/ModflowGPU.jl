@@ -119,6 +119,13 @@ end
             @test isnothing(parse_double(h))
         end
         @test parse_int("0") == 0 && parse_double("0") == 0.0 && parse_double("-0.5") == -0.5
+        # T6.24: null values (the read succeeds and leaves the variable as it was).
+        for t in ("3*", "2*3*", "/", "3*/", "0*", "-1*", "/5")
+            @test ModflowGPU.is_null_value(t)
+        end
+        for t in ("3*5", "1.5/", "*", "*5", "3**", "x*", "99999999999*", "abc", "0x1*")
+            @test !ModflowGPU.is_null_value(t)
+        end
     end
 
     @testset "lines and errors" begin

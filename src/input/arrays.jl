@@ -286,7 +286,9 @@ function _legacy_options(::Type{T}, l::InputLine, toks, st, form, file, name) wh
     binary = false
     if !isnothing(st) && uppercase(st[1]) == "FACTOR"
         st = iterate(toks, st[2])
-        factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name, nothing; legacy = true)
+        # T6.24: a null value (`3*`) keeps `cnstnt`, set to 1 before (`read_control_dbl`).
+        w = isnothing(st) ? nothing : st[1]
+        factor = !isnothing(w) && is_null_value(w) ? one(T) : _control_number(T, l, w, "FACTOR", name, nothing; legacy = true)
         iszero(factor) && (factor = one(T))
         isnothing(st) || (st = iterate(toks, st[2]))
     end
@@ -298,7 +300,9 @@ function _legacy_options(::Type{T}, l::InputLine, toks, st, form, file, name) wh
             binary = true
         elseif w == "IPRN"
             st = iterate(toks, st[2])
-            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name, nothing; legacy = true))
+            # T6.24: a null value keeps IPRN at -1 (`read_control_2`; printing only).
+            w = isnothing(st) ? nothing : st[1]
+            iprn = !isnothing(w) && is_null_value(w) ? 0 : Int(_control_number(Int32, l, w, "IPRN", name, nothing; legacy = true))
             break
         else
             input_error(l, "Invalid option found in array-control record: \"$w\"")

@@ -386,6 +386,37 @@ function _list_value(s::AbstractString)
     return isempty(t) ? nothing : t
 end
 
+"""
+    is_null_value(s) -> Bool
+
+T6.24: whether the word `s` is a null value of a Fortran list-directed read (mf6 6.8.2's
+Intel runtime, as URWORD and `read(word, *)` read it): repeat counts without a value
+(`3*`, `2*3*`; each count a 32-bit integer) or nothing before a slash (`/`, `3*/`). The
+read succeeds and leaves the variable as it was: MF6 keeps the previous value where the
+variable has one, and its value is undefined elsewhere (`null_value_error`).
+"""
+function is_null_value(s::AbstractString)
+    i = findfirst('/', s)
+    t = isnothing(i) ? s : SubString(s, firstindex(s), prevind(s, i))
+    while true
+        k = findfirst('*', t)
+        isnothing(k) && return isempty(t)
+        r = SubString(t, firstindex(t), prevind(t, k))
+        c = isempty(r) || _has_radix_prefix(r) ? nothing : tryparse(Int, r)
+        (!isnothing(c) && typemin(Int32) <= c <= typemax(Int32)) || return false
+        t = SubString(t, nextind(t, k))
+    end
+end
+
+"""
+    null_value_error(l::InputLine, t, what)
+
+T6.24: a null value (`is_null_value`) where MF6's variable has no previous value: MF6
+reads it without an error and goes on with an undefined value (whatever is in memory).
+ModflowGPU stops with this error (docs: compatibility/differences.md, "Input errors").
+"""
+@noinline null_value_error(l::InputLine, t, what) = input_error(l, _null_message(t, what))
+
 function _list_real(s::AbstractString)
     t = _list_value(s)
     isnothing(t) && return nothing
@@ -486,7 +517,11 @@ end
 
 # InputOutput.f90 `URWORD`: MF6's message for a word it cannot convert (`fmtmsgout3`, without
 # the file unit; the line follows, as MF6's next error line).
-_conversion_error(t::AbstractString, what::AbstractString) = "Error converting \"$t\" to $what in following line:"
+# T6.24: a null value (`is_null_value`) is no conversion error in MF6 (the read succeeds and
+# leaves the variable undefined where it has no value before): ModflowGPU's message.
+_conversion_error(t::AbstractString, what::AbstractString) =
+    is_null_value(t) ? _null_message(t, "the value") : "Error converting \"$t\" to $what in following line:"
+_null_message(t, what) = "Null value \"$t\" for $what: MF6 leaves $what undefined here (a repeat count without a value or a slash)"
 
 """
     each_double(l::InputLine; first = 1, name = "value")

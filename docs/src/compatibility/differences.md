@@ -324,6 +324,19 @@ no message to match:
   value in a row other than the last of an array MODFLOW 6 reads row by row (a layer of
   a DIS grid, DIS `TOP`): MODFLOW 6 checks only the last row's read and runs on.
   ModflowGPU stops with an error there.
+- A null value given for one number (`3*`, `2*3*`, `/`: a repeat count without a value,
+  or nothing before a slash) is read by MODFLOW 6 without an error and leaves the
+  variable as it was. Where the variable has a value, ModflowGPU keeps that value as
+  MODFLOW 6 does: EVT `PETM0` as the last column (the value of the same row in the
+  PERIOD block read before, 0 in the first), TAS6 `SFAC` (1, or an earlier `SFAC`), TS6
+  `SFAC` after an earlier `SFAC` or `SFACS` line, `MXITER` after an earlier `MXITER`, a
+  step of an OC `STEPS` list after the first (the step before, again), TAS6 `FACTOR` (1)
+  and `IPRN`. Everywhere else MODFLOW 6's value is undefined (whatever is in memory: it
+  runs on with it, or stops with a message about that value): list values and cellids,
+  time-series columns, options, dimensions, array control records, block headers,
+  observation cellids, the first `MXITER`, OC `FREQUENCY`, the first step of `STEPS`, the
+  first TS6 `SFAC`, TAS6 `CONSTANT`, TVK6/TVS6 values, ATS6 and GNC6 data. ModflowGPU
+  stops there with `Null value "3*" for ...: MF6 leaves ... undefined here`.
 - A real number too large for an integer array (`1e20`) stops MODFLOW 6 with a
   floating-point exception and no message; ModflowGPU reports `input conversion error`.
 

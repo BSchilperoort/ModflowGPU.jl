@@ -228,9 +228,11 @@ function read_obs_file(
                 # against NEXG by the loader, `gwf_gwf_rp_obs`), or a boundary name. T6.20:
                 # MF6 reads it with the format `(i10)`, not list-directed: digits only.
                 push!(cells, _obs_i10(idw[1]))
-            elseif owner === :GWFGWF || isnothing(parse_int(idw[1]))
+            elseif owner === :GWFGWF || (isnothing(parse_int(idw[1])) && !is_null_value(idw[1]))
                 # DefaultObsIdProcessor: not an integer, a boundary name (upper case); the
-                # same for an exchange ID that is not an `(i10)` integer.
+                # same for an exchange ID that is not an `(i10)` integer. T6.24: a null value
+                # (`3*`) reads as an integer (`iostat` 0): a cellid, whose index MF6 leaves
+                # undefined (the conversion error here).
                 boundname = first(uppercase(idw[1]), LENOBSNAME)
             else
                 push!(cells, _obs_cellid(idw, 1, g, idom, l, idstring; pkg = true))
