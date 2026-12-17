@@ -86,16 +86,16 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSol
     nodeuser = Vector{Int32}[_vconn(v).nodeuser for v in views]
     paths = String[]
     ios = IOStream[]
-    function open_csv(name)
-        p = _output_path(sim.simdir, outdir, name)
+    function open_csv(name, file)
+        p = _output_path(sim.simdir, outdir, name; at = _input_name(sim.simdir, file))
         io = open(p, "w")
         push!(paths, p)
         push!(ios, io)
         return io
     end
     try
-        outer = isempty(ims.csv_outer_output) ? nothing : open_csv(ims.csv_outer_output)
-        inner = isempty(ims.csv_inner_output) ? nothing : open_csv(ims.csv_inner_output)
+        outer = isempty(ims.csv_outer_output) ? nothing : open_csv(ims.csv_outer_output, ims.file)
+        inner = isempty(ims.csv_inner_output) ? nothing : open_csv(ims.csv_inner_output, ims.file)
         bcgs = ims.linear_acceleration !== :cg
         _csv_headers(outer, inner, bcgs, names)
         trace = isnothing(inner) ? nothing : InnerTrace(m.backend, ranges, eltype(ps.krylov.sa))
@@ -103,11 +103,11 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSol
         afr = Tuple{Int, Int, IOStream}[]
         for (k, v) in enumerate(views)
             oc = _vspec(v).oc
-            push!(budget, (isnothing(oc) || isempty(oc.budgetcsv_file)) ? nothing : open_csv(oc.budgetcsv_file))
+            push!(budget, (isnothing(oc) || isempty(oc.budgetcsv_file)) ? nothing : open_csv(oc.budgetcsv_file, oc.file))
             for ip in _vpackages(v)
                 pkg = m.packages[ip]
                 (boundary_kind(pkg) === :WEL && !isempty(pkg.spec.afrcsv_file)) || continue
-                io = open_csv(pkg.spec.afrcsv_file)
+                io = open_csv(pkg.spec.afrcsv_file, pkg.spec.file)
                 println(io, "time,period,step,boundnumber,cellnumber,rate-requested,rate-actual,wel-reduction")
                 push!(afr, (k, ip, io))
             end

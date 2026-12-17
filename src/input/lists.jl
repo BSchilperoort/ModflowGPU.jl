@@ -259,9 +259,8 @@ function package_options(f::InputFile)
             elseif k == "BOUNDNAMES"
                 bnames = true
             elseif (k == "TS6" || k == "TAS6") && keyword(l, 2) == "FILEIN"
-                fname = token(l, 3)
-                isnothing(fname) && input_error(l, "missing file name after $k FILEIN")
-                push!(k == "TS6" ? ts : tas, String(fname))
+                # T6.22: a missing name is '' (`load_io_tag`), which `openfile` cannot open
+                push!(k == "TS6" ? ts : tas, String(something(token(l, 3), "")))
             elseif k == "SURF_RATE_SPECIFIED"
                 srs = true
             end
@@ -589,10 +588,12 @@ end
 # StructArray.read_from_binary: records until MAXBOUND or the end of the file.
 function _read_binary_list(l::InputLine, s::ListSchema, simdir)
     s.boundnames && input_error(l, "List style binary inputs not supported for text columns, tag=BOUNDNAME (remove BOUNDNAMES from the OPTIONS block)")
-    fname = token(l, 2)
-    isnothing(fname) && input_error(l, "missing file name after OPEN/CLOSE")
+    # LoadMf6File.f90 `read_control_record`: `inquire(exist)` (false for a directory), then
+    # `openfile` (T6.22).
+    fname = String(something(token(l, 2), ""))
     path = _resolve_path(fname, simdir)
-    isfile(path) || input_error(l, "Specified OPEN/CLOSE file $fname does not exist ($path)")
+    (!isempty(fname) && isfile(path)) || input_error(l, "Specified OPEN/CLOSE file $fname does not exist")
+    check_openfile(path, fname; binary = true, at = l)
     nd = ncelldim(s.grid)
     recsize = 4 * nd * s.ncellid + 8 * (s.nbound_rows + length(s.auxnames))
     n = min(s.maxbound, div(filesize(path), recsize))

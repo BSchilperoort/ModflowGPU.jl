@@ -20,7 +20,10 @@
 #   of the line (T6.21: `parse_record_tag` stops at a tag that is not there), but a tag
 #   without its number is `ReadScalarError`. When several records start with the same tag (OC `HEAD FILEOUT`
 #   and `HEAD PRINT_FORMAT`), the second word selects the record. A FILEIN name may be
-#   given more than once (several TS6 files); the names are collected in order.
+#   given more than once (several TS6 files); the names are collected in order. T6.22: a
+#   FILEIN or FILEOUT name missing at the end of the line is '' (`load_io_tag`), which
+#   the reader then cannot open (MF6's `openfile` error); a keyword alone on a line is
+#   just that keyword (`FILEIN`, `FILEOUT`: no effect), as in `parse_record_tag`.
 # - Words after the values a tag needs are ignored (trailing comments).
 #
 # The result is an `OptionSet`: the values by DFN variable name, plus the tags in input
@@ -119,6 +122,7 @@ end
 # same way.
 function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
     filein = false
+    io = false
     for m in names
         mv = dfn_variable(db, m)
         isnothing(mv) && throw(ArgumentError("record member $m is not a variable of block $(db.name)"))
@@ -126,6 +130,7 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
         if mv.type === :keyword
             if w == uppercase(m)
                 m == "filein" && (filein = true)
+                m in ("filein", "fileout") && (io = true)
                 m in ("filein", "fileout") || (vals[m] = true)
                 p += 1
             elseif mv.optional
@@ -145,9 +150,13 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
                 end
                 p += 1
             elseif isnothing(token(l, p)) && (mv.optional || mv.type === :string)
-                # An untagged member at the end of the line (a FILEIN name: MF6 opens "").
-                mv.optional && break
-                _record_error(l, db.name, tag)
+                # An untagged member at the end of the line. T6.22, LoadMf6File.f90
+                # `parse_io_tag`/`load_io_tag`: a FILEIN or FILEOUT name is '' (GetString),
+                # which the reader then tries to open (`openfile`).
+                if !io
+                    mv.optional && break
+                    _record_error(l, db.name, tag)
+                end
             end
             _set_value!(vals, mv, _dfn_value(l, mv, p, db.name), filein)
             p += 1
@@ -180,15 +189,18 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             # word selects one when there are several.
             recs = filter(r -> r.type === :record && !r.in_record && !isempty(r.members) && r.members[1] == v.name, db.variables)
             w2 = keyword(l, 2)
+            # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line is
+            # the keyword alone (OC `HEAD`, `TS6`; T6.22: also a member keyword such as
+            # `FILEIN` or `FILEOUT`, which starts no record).
+            if v.type === :keyword && isempty(w2)
+                o.values[v.name] = true
+                continue
+            end
             if v.type === :keyword && !isempty(recs) && all(r -> _second_is_tag(db, r), recs)
-                # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line
-                # is the keyword alone (OC `HEAD`, `TS6`); a second word that is not the tag
-                # of a record's second member (`split_record_dfn_tag2`) is looked up as a
-                # tag of the block ('Input file tag not found').
-                if isempty(w2)
-                    o.values[v.name] = true
-                    continue
-                elseif !any(r -> r.members[2] == lowercase(w2), recs) && isnothing(dfn_variable(db, lowercase(w2)))
+                # A second word that is not the tag of a record's second member
+                # (`split_record_dfn_tag2`) is looked up as a tag of the block ('Input file
+                # tag not found').
+                if !any(r -> r.members[2] == lowercase(w2), recs) && isnothing(dfn_variable(db, lowercase(w2)))
                     input_error(l, "Input file tag not found: \"$w2\" in block \"$(b.name)\".")
                 end
             end

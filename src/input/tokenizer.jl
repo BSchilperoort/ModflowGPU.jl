@@ -74,6 +74,76 @@ Throw an `MF6InputError` for line `l`, quoting the line.
 input_error(l::InputLine, msg::AbstractString) =
     throw(MF6InputError(l.file, l.line, string(msg, " (line: \"", strip(l.text), "\")")))
 
+# ---------------------------------------------------------------------------------------
+# Opening files (T6.22): InputOutput.f90 `openfile`
+# ---------------------------------------------------------------------------------------
+
+"""
+    openfile_iostat(path, fname; status = "OLD") -> Int
+
+The IOSTAT number with which mf6 6.8.2's Fortran `OPEN` (Intel runtime, Linux) fails to
+open the file named `fname` in the input (`path` once resolved against the simulation
+directory), or 0 when it opens. `status` is `"OLD"` (input files) or `"REPLACE"`
+(output files). Checked with mf6 6.8.2: 43 for a blank name; OLD: 29 when there is no
+such file, 9 when it may not be read (a directory opens, reading it fails); REPLACE: 29
+when its directory does not exist, 30 when it is a directory, 9 when it may not be
+written.
+"""
+function openfile_iostat(path::AbstractString, fname::AbstractString; status::AbstractString = "OLD")
+    isempty(strip(fname)) && return 43
+    if status == "OLD"
+        ispath(path) || return 29
+        return isdir(path) || isreadable(path) ? 0 : 9
+    end
+    isdir(path) && return 30
+    d = dirname(abspath(path))
+    isdir(d) || return 29
+    return iswritable(d) && (!ispath(path) || iswritable(path)) ? 0 : 9
+end
+
+"""
+    openfile_error(fname, iostat; status = "OLD", binary = false, at = nothing)
+
+Throw MF6's error for a file its Fortran `OPEN` could not open (InputOutput.f90
+`openfile`) as an `MF6InputError`: 'Could not open "fname". Specified file status OLD.
+Specified file format FORMATTED. Specified file access SEQUENTIAL. Specified file action
+READ. IOSTAT error number 29. STOP EXECUTION in subroutine openfile().' `fname` is the
+name as given in the input, `iostat` from [`openfile_iostat`](@ref ModflowGPU.openfile_iostat),
+`status` `"OLD"` (input, action READ) or `"REPLACE"` (output, action READWRITE), and
+`binary` gives MF6's UNFORMATTED STREAM files (OpenSpec.f90 `FORM`, `ACCESS`). MF6's
+message also names the Fortran unit ('on unit 1004'), an internal number that ModflowGPU
+leaves out (differences.md, "Input errors"). `at` is where the file is named: an
+`InputLine` (quoted as with `input_error`), the path of a file, or `nothing` (the file
+itself).
+"""
+@noinline function openfile_error(
+        fname::AbstractString, iostat::Integer; status::AbstractString = "OLD", binary::Bool = false, at = nothing,
+    )
+    form, access = binary ? ("UNFORMATTED", "STREAM") : ("FORMATTED", "SEQUENTIAL")
+    action = status == "OLD" ? "READ" : "READWRITE"
+    msg = "Could not open \"$(rstrip(fname))\". Specified file status $status. Specified file format $form. " *
+        "Specified file access $access. Specified file action $action. IOSTAT error number $iostat. " *
+        "STOP EXECUTION in subroutine openfile()."
+    at isa InputLine && input_error(at, msg)
+    throw(MF6InputError(isnothing(at) ? String(fname) : String(at), 0, msg))
+end
+
+"""
+    check_openfile(path, fname; status = "OLD", binary = false, at = nothing)
+
+T6.22: open the file named `fname` (resolved to `path`) as MF6's `openfile` would, and
+throw its error (`openfile_error`) when that fails; returns `nothing` otherwise. The one
+check made wherever ModflowGPU opens a file MF6 opens with `openfile` (input files,
+OPEN/CLOSE files, FILEIN and FILEOUT names); keywords as in `openfile_error`.
+"""
+function check_openfile(
+        path::AbstractString, fname::AbstractString; status::AbstractString = "OLD", binary::Bool = false, at = nothing,
+    )
+    iostat = openfile_iostat(path, fname; status)
+    iostat == 0 || openfile_error(fname, iostat; status, binary, at)
+    return nothing
+end
+
 # URWORD separators: blank, comma, tab.
 @inline _is_separator(c::UInt8) = c == UInt8(' ') || c == UInt8(',') || c == UInt8('\t')
 @inline _is_separator(c::Char) = c == ' ' || c == ',' || c == '\t'
@@ -213,10 +283,13 @@ end
 
 Read the non-comment lines of a text file (`u9rdcom`). The file is read into one string
 and the lines are views of it. A trailing carriage return (CRLF files) is removed;
-another carriage return in a line is an error, as in MF6's `get_line`.
+another carriage return in a line is an error, as in MF6's `get_line`. T6.22: a file
+that cannot be opened is MF6's `openfile` error (`check_openfile`, named `fname`, at
+`at`); a directory opens but cannot be read (`u9rdcom`'s message, without the unit).
 """
-function read_input_lines(path::AbstractString)
-    isfile(path) || throw(MF6InputError(path, 0, "file not found"))
+function read_input_lines(path::AbstractString; fname::AbstractString = path, at = nothing)
+    check_openfile(path, fname; at)
+    isdir(path) && throw(MF6InputError(String(path), 0, "u9rdcom: Could not read from unit:"))
     file = String(path)
     buf = read(file, String)
     n = ncodeunits(buf)

@@ -180,12 +180,15 @@ const SUPPORTED_FEATURES = Set{Symbol}([:timeseries, :disv, :disu, :convertible,
     check_options(o::OptionSet, dfn_name, ftype, ctx)
 
 With strict loading: throw "unsupported: <ftype> option <TAG> (<context>)" for the first
-tag of `o` that is not in `SUPPORTED_OPTIONS[(dfn_name, o.block)]`.
+tag of `o` that is not in `SUPPORTED_OPTIONS[(dfn_name, o.block)]`. T6.22: `FILEIN` and
+`FILEOUT` alone on a line (keywords of a file record that `read_options` accepts, as MF6
+does) have no effect and are supported wherever the block has them.
 """
 function check_options(o::OptionSet, dfn_name::AbstractString, ftype::AbstractString, ctx::AbstractString)
     isempty(o.tags) && return nothing
     ok = get(SUPPORTED_OPTIONS, (String(dfn_name), o.block), String[])
     for t in o.tags
+        (t == "FILEIN" || t == "FILEOUT") && continue
         t in ok || unsupported(o.file, "$ftype option $t ($ctx)")
     end
     return nothing

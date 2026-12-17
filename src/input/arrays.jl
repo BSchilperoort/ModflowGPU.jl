@@ -238,7 +238,8 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
     elseif kw == "OPEN/CLOSE"
         form = :open_close
         st = iterate(toks, st[2])
-        isnothing(st) && input_error(l, "missing file name after OPEN/CLOSE for array $name")
+        # T6.22: a missing name is '' (GetString), which `openfile` then cannot open.
+        isnothing(st) && return ArrayControl{T}(form, constant, factor, iprn, binary, file)
         file = String(st[1])
     else
         input_error(l, "error reading control record for $name: use CONSTANT, INTERNAL, or OPEN/CLOSE")
@@ -372,7 +373,7 @@ end
 # All lines of a text file as records (comment and blank lines included; a trailing
 # carriage return is removed), for list-directed reading of OPEN/CLOSE files.
 function _raw_lines(path::String)
-    isfile(path) || throw(MF6InputError(path, 0, "file not found"))
+    check_openfile(path, path)
     buf = read(path, String)
     n = ncodeunits(buf)
     lines = InputLine[]
@@ -427,7 +428,7 @@ file size must be exactly the header plus `n` values (`check_binary_filesize`).
 """
 function read_binary_array(path::AbstractString, ::Type{T}, n::Integer; name::AbstractString = "array") where {T}
     path = String(path)
-    isfile(path) || throw(MF6InputError(path, 0, "binary file for array $name not found"))
+    check_openfile(path, path; binary = true)
     D = _binary_eltype(T)
     expected = BINARY_HEADER_BYTES + n * sizeof(D)
     found = filesize(path)
@@ -511,11 +512,13 @@ function read_array!(
         k = _read_ascii!(v, 1, n, rowlen, lines, k, ctrl, name, "end of block")
     else
         path = _resolve_path(c.file, simdir)
+        # ArrayReaderBase.f90 `open_file` (T6.22: MF6's `openfile` error)
+        check_openfile(path, c.file; binary = c.binary, at = ctrl)
+        isdir(path) && input_error(ctrl, "OPEN/CLOSE file \"$(c.file)\" of array $name is a directory")
         if c.binary
             _, data = read_binary_array(path, T, n; name)
             copyto!(v, data)
         else
-            isfile(path) || input_error(ctrl, "OPEN/CLOSE file \"$(c.file)\" of array $name not found ($path)")
             flines = _raw_lines(path)
             isempty(flines) && input_error(ctrl, "OPEN/CLOSE file \"$(c.file)\" of array $name is empty")
             _read_ascii!(v, 1, n, rowlen, flines, 1, flines[1], name, "end of file")

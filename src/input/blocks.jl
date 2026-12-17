@@ -129,6 +129,16 @@ end
 
 _resolve_path(fname, simdir) = isabspath(fname) ? String(fname) : normpath(joinpath(simdir, fname))
 
+# T6.22: whether MF6 could open output file `fname` (status REPLACE) in the simulation
+# directory: a blank name, a directory that does not exist or a name that is a directory
+# is `openfile`'s error, thrown at load. Whether the file may be written is checked where
+# the output is opened (`_output_path`, which may write elsewhere: `outdir`).
+function _check_fileout(simdir, fname; binary = false, at = nothing)
+    iostat = openfile_iostat(_resolve_path(fname, simdir), fname; status = "REPLACE")
+    iostat in (29, 30, 43) && openfile_error(fname, iostat; status = "REPLACE", binary, at)
+    return nothing
+end
+
 _eof_error(l::InputLine, name) =
     throw(MF6InputError(l.file, l.line, "unexpected end of file: BEGIN $name has no END $name"))
 
@@ -166,8 +176,8 @@ function _check_end(bl::InputLine, name)
 end
 
 # Split into blocks; also returns the stray END lines after the last block.
-function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn)
-    lines = read_input_lines(path)
+function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn; fname::AbstractString = path, at = nothing)
+    lines = read_input_lines(path; fname, at)
     blocks = InputBlock[]
     strays = InputLine[]
     n = length(lines)
@@ -190,12 +200,12 @@ function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn)
         if i <= n && _keyword_is(lines[i], 1, "OPEN/CLOSE") && _supports_open_close(dfn, name) &&
                 !any(t -> uppercase(t) in ("(BINARY)", "SFAC"), Iterators.drop(eachtoken(lines[i]), 2))
             ocl = lines[i]
-            fname = token(ocl, 2)
-            isnothing(fname) && input_error(ocl, "missing file name after OPEN/CLOSE")
-            oc = _resolve_path(fname, simdir)
-            isfile(oc) || input_error(ocl, "OPEN/CLOSE file not found: $oc")
+            # BlockParser.f90 `uget_block`: the name (a missing one is '') is opened with
+            # `openfile` (T6.22).
+            ocname = String(something(token(ocl, 2), ""))
+            oc = _resolve_path(ocname, simdir)
             i += 1
-            for el in read_input_lines(oc)
+            for el in read_input_lines(oc; fname = ocname, at = ocl)
                 if _check_end(el, name)
                     ended = true
                     break
@@ -340,8 +350,10 @@ function _check_block_variable(b::InputBlock, dfn::DfnDefinition)
     elseif dfn.name == "utl-obs"
         # Obs.f90 read_observations: CONTINUOUS FILEOUT fname [BINARY]
         keyword(b.header, 3) == "FILEOUT" ||
-            input_error(b.header, "CONTINUOUS keyword must be followed by \"FILEOUT\" then by filename")
-        isnothing(token(b.header, 4)) && input_error(b.header, "missing observation output file name")
+            input_error(b.header, "CONTINUOUS keyword must be followed by \"FILEOUT\" then by filename.")
+        # T6.22: a missing name (GetString: '') or ''
+        isempty(something(token(b.header, 4), "")) &&
+            input_error(b.header, "Error reading OBS input file, likely due to bad block or missing file name.")
     end
     return nothing
 end
@@ -463,20 +475,23 @@ file with `ftype` (`"NPF6"`, `"TDIS6"`, `"GWF6-GWF6"`, `"TS6"`; see `dfn_name`),
 `component` is the model type. For CHD, DRN, EVT, GHB, RCH, RIV, SPC and WEL the
 READASARRAYS / READARRAYGRID variant (`gwf-rcha`, ...) is selected from the OPTIONS
 block, as in MF6. Whole-block OPEN/CLOSE files are read relative to `simdir`, the
-simulation directory.
+simulation directory. T6.22: a file that cannot be opened is MF6's `openfile` error
+(`check_openfile`) for the name `fname` as given in the input, at `at` (the line or file
+that names it).
 
 Errors are `MF6InputError`s naming the file and line; input MF6 ignores gives a warning.
 """
 function read_input_file(
         path::AbstractString; dfn = nothing, ftype = nothing,
         component::AbstractString = "GWF", simdir::AbstractString = dirname(path),
+        fname::AbstractString = path, at = nothing,
     )
     if dfn isa AbstractString
         dfn = dfn_definition(dfn)
     elseif isnothing(dfn) && !isnothing(ftype)
         dfn = dfn_definition(dfn_name(ftype; component))
     end
-    blocks, trailing = _parse_blocks(path, simdir, dfn)
+    blocks, trailing = _parse_blocks(path, simdir, dfn; fname, at)
     if isnothing(dfn)
         foreach(b -> _warn_strays(b.stray_ends), blocks)
         _warn_strays(trailing)
