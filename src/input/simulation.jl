@@ -512,7 +512,10 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
             end
         end
     end
-    pf = has_option(o, "print_format") ?
+    # OutputControl.f90 `source_options`: a print format only when COLUMNS, WIDTH, DIGITS
+    # and FORMAT are all given (T6.23: not for `PRINT_FORMAT` alone, nor a record that
+    # ends early).
+    pf = all(k -> has_option(o, k), ("columns", "width", "digits", "format")) ?
         PrintFormat(option(o, "columns", 10), option(o, "width", 15), option(o, "digits", 6), option(o, "format", "GENERAL")) : nothing
     return OcSpec(;
         head_file, budget_file, budgetcsv_file, head_print_format = pf, periods,

@@ -993,3 +993,72 @@ end
         end
     end
 end
+
+# T6.23: record members alone on a line (LoadMf6File.f90 `parse_record_tag` with no second
+# word: `load_tag` of the tag by itself). mf6 6.8.2 runs OC `PRINT_FORMAT` and `FORMAT`
+# alone (no effect: OutputControl.f90 sets a print format only with COLUMNS, WIDTH, DIGITS
+# and FORMAT, also not for `HEAD PRINT_FORMAT COLUMNS 10`) and name-file
+# `UNDER_RELAXATION` alone (it acts with NEWTON only, also on another line): run parity.
+# A member with a second word that is no tag of the block, a nested record without its
+# tag and a number member alone are MF6's errors (`msg`, checked against mf6).
+const _RK_CASES = [
+    (file = "mv.oc", new = "COLUMNS  10", msg = "Input file tag not found: \"10\" in block \"OPTIONS\"."),
+    (file = "mv.oc", new = "FORMAT  GENERAL", msg = "Input file tag not found: \"GENERAL\" in block \"OPTIONS\"."),
+    (file = "mv.oc", new = "PRINT_FORMAT  X", msg = "Input file tag not found: \"X\" in block \"OPTIONS\"."),
+    (file = "mv.oc", new = "HEAD  PRINT_FORMAT", msg = "Input file tag not found: \"\" in block \"OPTIONS\"."),
+    (file = "mv.oc", new = "COLUMNS", msg = "Error in block OPTIONS. Could not read variable of type INTEGER from the following line: 'COLUMNS'."),
+    (file = "mv.nam", new = "UNDER_RELAXATION  X", msg = "Input file tag not found: \"X\" in block \"OPTIONS\"."),
+]
+
+@testset "Record members alone on a line" begin
+    for c in _RK_CASES
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, "missing_values"), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, c.file)
+            write(p, replace(read(p, String), "BEGIN options" => "BEGIN options\n  $(c.new)"; count = 1))
+            @testset "$(c.file) $(c.new)" begin
+                @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == _mv_norm(c.msg)
+                isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == _mv_norm(c.msg)
+            end
+        end
+    end
+    mktempdir() do tmp
+        dir = joinpath(tmp, "members_alone")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        for (f, new) in (("mv.oc", "PRINT_FORMAT\n  FORMAT\n  HEAD  PRINT_FORMAT  COLUMNS  10"), ("mv.nam", "UNDER_RELAXATION"))
+            p = joinpath(dir, f)
+            write(p, replace(read(p, String), "BEGIN options" => "BEGIN options\n  $new"; count = 1))
+        end
+        sim = load_simulation(dir)
+        m = sim.models[1]
+        @test isnothing(m.oc.head_print_format) && !m.newton && m.newton_under_relaxation
+        if !isfile(RUN_MF6)
+            @info "Skipping members_alone: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("members_alone", dir)
+        end
+    end
+    # NEWTON and UNDER_RELAXATION on two lines: Newton under-relaxation, as NEWTON
+    # UNDER_RELAXATION (test/models/newton).
+    mktempdir() do tmp
+        dir = joinpath(tmp, "newton_ur_lines")
+        cp(joinpath(_MV_MODELS, "newton"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "nwt.nam")
+        t = read(p, String)
+        @test occursin("NEWTON  UNDER_RELAXATION", t)
+        write(p, replace(t, "NEWTON  UNDER_RELAXATION" => "UNDER_RELAXATION\n  NEWTON"))
+        m = load_simulation(dir).models[1]
+        @test m.newton && m.newton_under_relaxation
+        if !isfile(RUN_MF6)
+            @info "Skipping newton_ur_lines: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("newton_ur_lines", dir; backtracking = true)  # as test/models/newton
+        end
+    end
+end

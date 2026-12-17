@@ -184,11 +184,18 @@ tag of `o` that is not in `SUPPORTED_OPTIONS[(dfn_name, o.block)]`. T6.22: `FILE
 `FILEOUT` alone on a line (keywords of a file record that `read_options` accepts, as MF6
 does) have no effect and are supported wherever the block has them.
 """
+# Record members that may start a line alone (LoadMf6File.f90 `parse_record_tag` loads the
+# tag by itself): `FILEIN`/`FILEOUT` (T6.22) have no effect; OC `PRINT_FORMAT` and
+# `FORMAT` none either (OutputControl.f90 `source_options` sets a print format only with
+# COLUMNS, WIDTH, DIGITS and FORMAT); name file `UNDER_RELAXATION` acts only with NEWTON
+# (gwf.f90 `gwf_nur`), also on another line (T6.23).
+const _MEMBERS_ALONE = ("FILEIN", "FILEOUT", "PRINT_FORMAT", "FORMAT", "UNDER_RELAXATION")
+
 function check_options(o::OptionSet, dfn_name::AbstractString, ftype::AbstractString, ctx::AbstractString)
     isempty(o.tags) && return nothing
     ok = get(SUPPORTED_OPTIONS, (String(dfn_name), o.block), String[])
     for t in o.tags
-        (t == "FILEIN" || t == "FILEOUT") && continue
+        t in _MEMBERS_ALONE && continue
         t in ok || unsupported(o.file, "$ftype option $t ($ctx)")
     end
     return nothing

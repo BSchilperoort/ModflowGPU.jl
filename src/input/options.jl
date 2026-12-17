@@ -23,7 +23,10 @@
 #   given more than once (several TS6 files); the names are collected in order. T6.22: a
 #   FILEIN or FILEOUT name missing at the end of the line is '' (`load_io_tag`), which
 #   the reader then cannot open (MF6's `openfile` error); a keyword alone on a line is
-#   just that keyword (`FILEIN`, `FILEOUT`: no effect), as in `parse_record_tag`.
+#   just that keyword (`FILEIN`, `FILEOUT`: no effect), as in `parse_record_tag`. T6.23:
+#   also a record member that is a value (OC `FORMAT` alone is ''); a member followed by
+#   a word that is no tag of the block is 'Input file tag not found', and so is a nested
+#   record without its first tag (`HEAD PRINT_FORMAT`).
 # - A value given twice keeps the first (T6.22 review: each `load_*_type` adds a new entry
 #   to the memory store with `mem_allocate`, and `mem_setptr` finds the first; mf6 6.8.2
 #   writes `HEAD FILEOUT a.hds` of `a.hds` then `b.hds`, and reads `NROW 1` of `NROW 1`
@@ -149,6 +152,10 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
                 input_error(l, "Expecting record input tag \"$(uppercase(m))\" but instead found \"$w\".")
             end
         elseif mv.type === :record
+            # T6.23, `parse_record_tag`: a nested record (OC `formatrecord`) starts with a
+            # tag of the block; none at the end of the line is 'Input file tag not found:
+            # ""' (`HEAD PRINT_FORMAT` alone).
+            isnothing(dfn_variable(db, lowercase(w))) && input_error(l, "Input file tag not found: \"$w\" in block \"$(db.name)\".")
             p = _read_members!(vals, db, mv.members, l, p, tag)
         else
             if mv.tagged
@@ -198,11 +205,22 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             recs = filter(r -> r.type === :record && !r.in_record && !isempty(r.members) && r.members[1] == v.name, db.variables)
             w2 = keyword(l, 2)
             # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line is
-            # the keyword alone (OC `HEAD`, `TS6`; T6.22: also a member keyword such as
-            # `FILEIN` or `FILEOUT`, which starts no record).
-            if v.type === :keyword && isempty(w2)
-                o.values[v.name] = true
+            # the tag alone (`load_tag`): a keyword (OC `HEAD`, `TS6`; T6.22: also a member
+            # keyword such as `FILEIN` or `FILEOUT`, which starts no record; T6.23: OC
+            # `PRINT_FORMAT`, name file `UNDER_RELAXATION`), or a value (T6.23: OC `FORMAT`
+            # is '', `COLUMNS` without its number `ReadScalarError`).
+            if isempty(w2)
+                if v.type === :keyword
+                    o.values[v.name] = true
+                else
+                    _set_first!(o.values, v.name, _dfn_value(l, v, 2, b.name))
+                end
                 continue
+            end
+            # T6.23: a member that starts no record looks up its second word as a tag of
+            # the block (`get_param_definition_type`: OC `FORMAT GENERAL`, `COLUMNS 10`).
+            if isempty(recs) && isnothing(dfn_variable(db, lowercase(w2)))
+                input_error(l, "Input file tag not found: \"$w2\" in block \"$(b.name)\".")
             end
             if v.type === :keyword && !isempty(recs) && all(r -> _second_is_tag(db, r), recs)
                 # A second word that is not the tag of a record's second member
