@@ -1058,6 +1058,97 @@ const _PS_CASES = [
     end
 end
 
+# T6.24: IDM binary arrays (ArrayRead/Double1dReader.f90 ... `read_binary`), checked with
+# mf6 6.8.2: one header per control record (a LAYERED array: one per layer), whose M1, M2
+# and M3 are not used (no `check_binary_size`, unlike ArrayReaders.f90 for TAS6), then
+# `check_binary_filesize`: the file is exactly the header and the array (a file with a
+# header per layer for a whole array, or a whole array for a layer, is MF6's error). `bin`:
+# file => [(values, header M1, M2)...] written one after the other.
+function _bin_model(tmp, model, edits, bin)
+    dir = joinpath(tmp, "m")
+    cp(joinpath(_MV_MODELS, model), dir)
+    chmod(dir, 0o755; recursive = true)
+    for (f, old, new) in edits
+        p = joinpath(dir, f)
+        t = read(p, String)
+        @test occursin(old, t)
+        write(p, replace(t, old => new; count = 1))
+    end
+    for (f, parts) in bin
+        open(joinpath(dir, f), "w") do io
+            for (v, m1, m2) in parts
+                b = tempname(tmp)
+                write_binary_array(b, v; m1, m2)
+                write(io, read(b))
+            end
+        end
+    end
+    return dir
+end
+const _BIN_STRT = ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt\n    OPEN/CLOSE  s.bin  (BINARY)")
+const _BIN_STRT_L = ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt  LAYERED\n    OPEN/CLOSE  s.bin  (BINARY)\n    OPEN/CLOSE  s.bin  (BINARY)")
+const _BIN_CASES = [
+    (name = "a header per layer, whole array", edits = [_BIN_STRT], bin = ["s.bin" => [(fill(14.0, 120), 12, 10), (fill(14.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array STRT. Expected=1972/Found=2024 bytes."),
+    (name = "LAYERED, two headers in a layer's file", edits = [_BIN_STRT_L], bin = ["s.bin" => [(fill(14.0, 120), 12, 10), (fill(14.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array STRT. Expected=1012/Found=2024 bytes."),
+    (name = "LAYERED, the whole array for a layer", edits = [_BIN_STRT_L], bin = ["s.bin" => [(fill(14.0, 240), 12, 20)]], msg = "Unexpected file size for binary input array STRT. Expected=1012/Found=1972 bytes."),
+    (name = "integer array of reals", edits = [("hfbc.npf", "  icelltype  LAYERED\n    CONSTANT  1", "  icelltype  LAYERED\n    OPEN/CLOSE  i.bin  (BINARY)")], bin = ["i.bin" => [(fill(1.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array ICELLTYPE. Expected=532/Found=1012 bytes."),
+    (name = "period array (READASARRAYS)", model = "ts_tas", edits = [("tsm.rcha", "  IRCH\n    CONSTANT  1", "  IRCH\n    OPEN/CLOSE  i.bin  (BINARY)")], bin = ["i.bin" => [(fill(Int32(1), 40), 10, 4)]], msg = "Unexpected file size for binary input array IRCH. Expected=252/Found=212 bytes."),
+]
+
+@testset "IDM binary arrays: as MF6" begin
+    for c in _BIN_CASES
+        mktempdir() do tmp
+            dir = _bin_model(tmp, get(c, :model, "hfb_conv"), c.edits, c.bin)
+            @testset "$(c.name)" begin
+                e = input_error_of(() -> load_simulation(dir))
+                @test e isa MF6InputError
+                @test _mv_port(e.msg) == _mv_norm(c.msg)
+                isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == _mv_norm(c.msg)
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the binary array messages are checked against the recorded ones only"
+    # Headers whose M1*M2 is not the size of the array, LAYERED arrays with a file per
+    # layer, integer and 2-D (DIS TOP) arrays, FACTOR: mf6 6.8.2 runs them (run parity).
+    mktempdir() do tmp
+        rows = "      19.9  19.6  19.3  19.0  18.7  18.4  18.1  17.8  17.5  17.2  16.9  16.6\n      19.7  19.4  19.1  18.8  18.5  18.2  17.9  17.6  17.3  17.0  16.7  16.4\n"
+        edits = [
+            ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt\n    OPEN/CLOSE  s.bin  (BINARY)"),
+            ("hfbc.npf", "  icelltype  LAYERED\n    CONSTANT  1\n    CONSTANT  0", "  icelltype  LAYERED\n    OPEN/CLOSE  i1.bin  (BINARY)\n    OPEN/CLOSE  i2.bin  (BINARY)"),
+            ("hfbc.dis", "  top\n    INTERNAL  FACTOR  1.0\n" * rows^5, "  top\n    OPEN/CLOSE  t.bin  (BINARY)  FACTOR  2.0\n"),
+        ]
+        strt = [fill(14.0, 120); fill(13.5, 120)]
+        bin = ["s.bin" => [(strt, 1, 1)], "i1.bin" => [(fill(Int32(1), 120), 12, 10)], "i2.bin" => [(fill(Int32(0), 120), 3, 3)], "t.bin" => [(fill(10.0, 120), 5, 5)]]
+        dir = _bin_model(tmp, "hfb_conv", edits, bin)
+        m = load_simulation(dir).models[1]
+        @test vec(m.ic.strt) == strt && all(==(20.0), m.dis.top) && vec(m.npf.icelltype) == [fill(1, 120); fill(0, 120)]
+        if !isfile(RUN_MF6)
+            @info "Skipping binary_arrays: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("binary_arrays", dir)
+        end
+    end
+    # READARRAYGRID (CHDG HEAD LAYERED): one file per layer, header M1*M2 1; as INTERNAL.
+    mktempdir() do tmp
+        rows = "      10.0  3.0e30  3.0e30  3.0e30  3.0e30\n"^4
+        dir = _bin_model(tmp, "arraygrid", [("ag.chdg", "  head  LAYERED\n    INTERNAL\n" * rows, "  head  LAYERED\n    OPEN/CLOSE  h.bin  (BINARY)\n")], ["h.bin" => [(repeat([10.0, 3.0e30, 3.0e30, 3.0e30, 3.0e30], 4), 1, 1)]])
+        chd(d) = only(b for b in load_simulation(d).models[1].boundaries if b isa ModflowGPU.BoundarySpec{:CHD}).periods
+        ref = joinpath(_MV_MODELS, "arraygrid")
+        @test chd(dir).iper == chd(ref).iper && all(((a, b),) -> a.nodeu == b.nodeu && a.bound == b.bound, zip(chd(dir).data, chd(ref).data))
+        if isfile(RUN_MF6)
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            mktempdir() do tmp2
+                r = joinpath(tmp2, "ref")
+                cp(ref, r)
+                chmod(r, 0o755; recursive = true)
+                @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = r), String))
+                @test read(joinpath(dir, "ag.hds")) == read(joinpath(r, "ag.hds"))
+            end
+        end
+    end
+end
+
 # T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero
 # or below fills the rest of the read, `r*m*c` is m-1 copies of c, `r*m*k*c` k-2 (STRT
 # of a transient period, run parity in :single and :double).
