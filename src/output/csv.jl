@@ -94,6 +94,13 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSol
         return io
     end
     try
+        # T6.23: the CSV files MF6 opened for an earlier CSV_OUTER_OUTPUT/CSV_INNER_OUTPUT
+        # line of the same kind stay empty (`sln_read_options` opens each as it reads it).
+        for name in ims.csv_replaced
+            p = _output_path(sim.simdir, outdir, name; at = _input_name(sim.simdir, ims.file))
+            close(open(p, "w"))
+            push!(paths, p)
+        end
         outer = isempty(ims.csv_outer_output) ? nothing : open_csv(ims.csv_outer_output, ims.file)
         inner = isempty(ims.csv_inner_output) ? nothing : open_csv(ims.csv_inner_output, ims.file)
         bcgs = ims.linear_acceleration !== :cg

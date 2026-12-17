@@ -23,7 +23,9 @@
 #   are skipped; numbers are Fortran numbers (`parse_double`, `parse_int`: `1.0d0`,
 #   `1.5+3`; an integer array reads a real as mf6 6.8.2 does, truncated: `5.` is 5,
 #   `1e2` is 100, although gfortran rejects them);
-# - `r*c` repeats the value c r times;
+# - `r*c` repeats the value c r times; as mf6 6.8.2's runtime (Intel Fortran, T6.23):
+#   a count of zero or below fills the rest of the read, and with more stars the last
+#   count less one per extra star is used (`r*m*c` is m-1 copies, `r*m*k*c` k-2);
 # - one `read` statement takes as many lines as it needs and skips the rest of its last
 #   line, so extra values at the end of the last line are ignored; extra lines are not
 #   (the next line is read as the next array name or control record);
@@ -33,9 +35,12 @@
 #   own control record, and a DIS layer is read row by row;
 # - a null value (`,,`, `r*`) or a `/` before all values were read leaves elements
 #   undefined in MF6 (the IO guide says both are not allowed): here they are errors;
-# - a word that is not a number is an error (also `#` or `!`: in OPEN/CLOSE files a
-#   comment line is an error, as in MF6). Deviation: comment lines inside INTERNAL
-#   data are skipped (the block parser of T1.1 drops them), where MF6 fails.
+# - T6.23: a word that is not a number is MF6's error 'Error reading data for array X.
+#   <iomsg>' with Intel's message (`_ld_kind`): "list-directed I/O syntax error", or
+#   "input conversion error" for a number out of range and a word that starts as a
+#   logical (`T`, `.f`); the end of an OPEN/CLOSE file is "end-of-file during read". MF6
+#   reads INTERNAL data from the file itself, so a comment line inside the data and the
+#   END line after too few values are words it reads (`_gap_word`; a syntax error).
 # (BINARY) files are MF6 binary array files (unformatted stream): one header record
 # KSTP, KPER (Int32), PERTIM, TOTIM (Float64), TEXT (16 bytes), M1, M2, M3 (Int32), then
 # the values as Float64 (double arrays) or Int32 (integer arrays). The file size must be
@@ -199,29 +204,33 @@ function _parse_number(::Type{Int32}, s)
     v = parse_int(s)
     return isnothing(v) ? nothing : Int32(v)
 end
-_typename(::Type{Float64}) = "a double precision real"
+_typename(::Type{Float64}) = "a real number"
 _typename(::Type{Int32}) = "an integer"
 
 # T6.21: a number missing at the end of the control record is MF6's `ReadScalarError` in
-# block `block` (ArrayReaderBase.f90, Double1dReader.f90 ...: GetDouble/GetInteger).
-function _control_number(::Type{T}, l::InputLine, t, what, name, block) where {T}
+# block `block` (ArrayReaderBase.f90, Double1dReader.f90 ...: GetDouble/GetInteger);
+# `legacy` (ArrayReaders.f90, TAS6 arrays: URWORD alone) gives 0 there. A word that is not
+# a number is URWORD's message (T6.23 review, checked with mf6 6.8.2).
+function _control_number(::Type{T}, l::InputLine, t, what, name, block; legacy::Bool = false) where {T}
     if isnothing(t)
+        legacy && return zero(T)
         isnothing(block) || scalar_error(l, block, T === Int32 ? "INTEGER" : "DOUBLE PRECISION"; caps = true)
         input_error(l, "missing $what for array $name")
     end
     v = _parse_number(T, t)
-    isnothing(v) && input_error(l, "could not read $what of array $name as $(_typename(T)) from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, _typename(T)))
     return v
 end
 
 """
-    read_control_record(T, l::InputLine; name = "array", block = nothing) -> ArrayControl{T}
+    read_control_record(T, l::InputLine; name = "array", block = nothing, legacy = false) -> ArrayControl{T}
 
 Parse the control record `l` of an array of element type `T` (`Float64` or `Int32`);
 `name` is used in error messages, `block` (the block of the array) in MF6's message for
-a number missing at the end of the line.
+a number missing at the end of the line; `legacy`: ArrayReaders.f90's message for an
+unknown form (TAS6 arrays).
 """
-function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "array", block = nothing) where {T}
+function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "array", block = nothing, legacy::Bool = false) where {T}
     toks = eachtoken(l)
     st = iterate(toks)
     kw = isnothing(st) ? "" : uppercase(st[1])
@@ -232,7 +241,7 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
     file = ""
     if kw == "CONSTANT"
         st = iterate(toks, st[2])
-        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name, block)
+        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name, block; legacy)
         return ArrayControl{T}(:constant, constant, factor, iprn, binary, file)
     elseif kw == "INTERNAL"
         form = :internal
@@ -243,9 +252,13 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
         isnothing(st) && return ArrayControl{T}(form, constant, factor, iprn, binary, file)
         file = String(st[1])
     else
-        input_error(l, "error reading control record for $name: use CONSTANT, INTERNAL, or OPEN/CLOSE")
+        # ArrayReaderBase.f90 `read_control_record` (T6.23: MF6's text; `legacy`:
+        # ArrayReaders.f90 `read_control_1`, TAS6 arrays).
+        legacy && input_error(l, "READING CONTROL RECORD FOR $(first(strip(name), 30))'. Use CONSTANT, INTERNAL, or OPEN/CLOSE.")
+        input_error(l, "Error reading control record for $name.   Use CONSTANT, INTERNAL, or OPEN/CLOSE.")
     end
     st = iterate(toks, st[2])
+    legacy && return _legacy_options(T, l, toks, st, form, file, name)
     while !isnothing(st)
         w = uppercase(st[1])
         if w == "FACTOR"
@@ -262,6 +275,39 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
     return ArrayControl{T}(form, constant, factor, iprn, binary, file)
 end
 
+# T6.23 review: ArrayReaders.f90 `read_control_dbl`/`read_control_int` and
+# `read_control_2` (TAS6 arrays), from the word after INTERNAL or the file name (`st`):
+# FACTOR only there (a missing value or 0 is 1), then at most two options: `(BINARY)`
+# (an error with INTERNAL), `IPRN n` (ends the options), any other word an error; more
+# words are not read. Checked with mf6 6.8.2.
+function _legacy_options(::Type{T}, l::InputLine, toks, st, form, file, name) where {T}
+    factor = one(T)
+    iprn = 0
+    binary = false
+    if !isnothing(st) && uppercase(st[1]) == "FACTOR"
+        st = iterate(toks, st[2])
+        factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name, nothing; legacy = true)
+        iszero(factor) && (factor = one(T))
+        isnothing(st) || (st = iterate(toks, st[2]))
+    end
+    for _ in 1:2
+        isnothing(st) && break
+        w = uppercase(st[1])
+        if w == "(BINARY)"
+            form === :internal && input_error(l, "\"(BINARY)\" option for array input is valid only if OPEN/CLOSE is also specified.")
+            binary = true
+        elseif w == "IPRN"
+            st = iterate(toks, st[2])
+            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name, nothing; legacy = true))
+            break
+        else
+            input_error(l, "Invalid option found in array-control record: \"$w\"")
+        end
+        st = iterate(toks, st[2])
+    end
+    return ArrayControl{T}(form, zero(T), factor, iprn, binary, file)
+end
+
 # ---------------------------------------------------------------------------------------
 # Fortran list-directed reading
 # ---------------------------------------------------------------------------------------
@@ -269,31 +315,164 @@ end
 @inline _ld_blank(c::UInt8) = c == UInt8(' ') || c == UInt8('\t')
 @inline _ld_end(c::UInt8) = _ld_blank(c) || c == UInt8(',') || c == UInt8('/')
 
+# Null values and a `/` leave MF6's array undefined (no MF6 message): ModflowGPU's own.
 @noinline function _ld_error(l::InputLine, name, i, n, msg)
     return input_error(l, "array $name, value $i of $n: $msg")
 end
 
-@noinline function _ld_eof(lines, k0, ctrl::InputLine, name, got, n, where)
-    l = k0 > 1 && k0 - 1 <= length(lines) ? lines[k0 - 1] : ctrl
-    return input_error(l, "array $name: $where after $got of $n values")
+# T6.23: Intel Fortran's iomsg of a failed list-directed read (mf6 6.8.2), without the
+# unit number (T6.22: " unit N," is left out).
+const _IOMSG_SYNTAX = "list-directed I/O syntax error"
+const _IOMSG_CONVERSION = "input conversion error"
+const _IOMSG_EOF = "end-of-file during read"
+const _IOMSG_READ = "error during read"
+
+"""
+    _fortran_path(fname, simdir) -> String
+
+The name Intel Fortran's iomsg gives a file MF6 opened under the name `fname` in the
+simulation directory `simdir` (its working directory): `simdir` resolved as `getcwd`
+gives it, then the name as given (`./a/../b.txt` is kept).
+"""
+function _fortran_path(fname::AbstractString, simdir::AbstractString)
+    isabspath(fname) && return String(fname)
+    d = try
+        realpath(simdir)
+    catch
+        abspath(simdir)
+    end
+    return string(rstrip(d, '/'), "/", fname)
+end
+# A file read through an `InputLine` (INTERNAL data: the package file, opened by MF6
+# under its name in the simulation directory).
+function _line_file(file::AbstractString)
+    d, b = splitdir(abspath(file))
+    return _fortran_path(b, d)
 end
 
 """
-    list_read!(out, first, n, lines, k, ctrl; name, where = "end of block") -> next k
+    _read_data_error(l, name, iomsg, iofile; legacy = false)
+
+ArrayReaderBase.f90 `read_ascii` (Double1dReader.f90 ...): 'Error reading data for array
+NAME.  <iomsg>'. `iofile`: Intel's name of the file read (`nothing`: the file of `l`).
+`legacy`: the message of ArrayReaders.f90 (TAS6 arrays, binary headers): "Error reading
+data for array 'NAME'. <iomsg>" (the name at most 30 characters).
+"""
+@noinline function _read_data_error(l::InputLine, name, iomsg, iofile; legacy::Bool = false)
+    f = isnothing(iofile) ? _line_file(l.file) : iofile
+    msg = legacy ? "Error reading data for array '$(first(strip(name), 30))'. $iomsg, file $f" :
+        "Error reading data for array $name.  $iomsg, file $f"
+    return input_error(l, msg)
+end
+
+# T6.23: Intel's message for a word of an array of element type `T` that is not read:
+# "input conversion error" for a number out of range (a real for an integer array: MF6
+# stops with a floating-point exception for some, e.g. `1e20`) and for a word that starts
+# as a logical (`T`, `f1`, `.true.`); else "list-directed I/O syntax error". Checked
+# with mf6 6.8.2.
+function _ld_kind(::Type{T}, w::AbstractString) where {T}
+    isempty(w) && return _IOMSG_SYNTAX
+    c = lowercase(w[1])
+    c == '.' && length(w) > 1 && (c = lowercase(w[nextind(w, 1)]))
+    c in ('t', 'f') && return _IOMSG_CONVERSION
+    if T === Int32
+        (!isnothing(_parse_digits(w)) || !isnothing(parse_double(w)) || !isnothing(match(_LIST_REAL, w))) && return _IOMSG_CONVERSION
+    else
+        isnothing(match(_LIST_REAL, w)) || return _IOMSG_CONVERSION
+    end
+    return _IOMSG_SYNTAX
+end
+
+"""
+    _gap_word(prev, next) -> nothing or (word, line::InputLine)
+
+T6.23: MF6 reads INTERNAL array data with `read(unit, *)` from the file itself, so it
+also reads the lines `read_input_lines` dropped: the first word of the first non-blank
+line after `prev` and before `next` (a comment line; `next = nothing`: up to the end of
+the file, e.g. the END line of the block), with that line. `nothing` when there is none
+(or `next` is from another file).
+"""
+function _gap_word(prev::InputLine, next::Union{Nothing, InputLine})
+    s = prev.text.string
+    # An empty SubString has no position in its string (offset 0).
+    ncodeunits(prev.text) == 0 && return nothing
+    isnothing(next) || (ncodeunits(next.text) > 0 && pointer(next.text.string) == pointer(s)) || return nothing
+    e = isnothing(next) ? ncodeunits(s) : next.text.offset
+    p = prev.text.offset + ncodeunits(prev.text) + 1
+    while p <= e && codeunit(s, p) != UInt8('\n')
+        p += 1
+    end
+    p += 1
+    lineno = prev.line + 1
+    while p <= e
+        a = p
+        while p <= e && codeunit(s, p) != UInt8('\n')
+            p += 1
+        end
+        stop = p - 1
+        stop >= a && codeunit(s, stop) == UInt8('\r') && (stop -= 1)
+        i = a
+        while i <= stop && (_ld_blank(codeunit(s, i)) || codeunit(s, i) == UInt8(','))
+            i += 1
+        end
+        if i <= stop
+            j = i
+            if codeunit(s, i) == UInt8('/')
+                j = i + 1
+            else
+                while j <= stop && !_ld_end(codeunit(s, j))
+                    j += 1
+                end
+            end
+            text = SubString(s, a, stop >= a ? thisind(s, stop) : a - 1)
+            return SubString(s, i, prevind(s, j)), InputLine(text, prev.file, lineno)
+        end
+        p += 1
+        lineno += 1
+    end
+    return nothing
+end
+
+# The read meets a word before record `lines[k]` (INTERNAL: a comment line, or the END
+# line after the last record): MF6's error for that word.
+@noinline function _gap_error(::Type{T}, w, l::InputLine, name, i, n, iofile, legacy) where {T}
+    startswith(w, "/") && _ld_error(l, name, i, n, "'/' ends the input before all values were read")
+    return _read_data_error(l, name, _ld_kind(T, w), iofile; legacy)
+end
+
+# The read needs record `lines[k]` past the last one: the end of an OPEN/CLOSE file, or
+# (INTERNAL) the next word in the package file.
+@noinline function _ld_end_error(::Type{T}, lines, k, ctrl::InputLine, name, i, n, where, iofile, legacy) where {T}
+    prev = k > 1 && k - 1 <= length(lines) ? lines[k - 1] : ctrl
+    if where == "end of block"
+        g = _gap_word(prev, nothing)
+        isnothing(g) || _gap_error(T, g[1], g[2], name, i, n, iofile, legacy)
+    end
+    return _read_data_error(prev, name, _IOMSG_EOF, iofile; legacy)
+end
+
+"""
+    list_read!(out, first, n, lines, k, ctrl; name, where = "end of block", iofile = nothing,
+               legacy = false) -> next k
 
 Read `n` values into `out[first:first+n-1]` like one Fortran list-directed
 `read(unit, *)` (rules in the header of `arrays.jl`), starting at record `lines[k]`, and
 return the index of the first line after the last one used. `ctrl` is the line errors
-point to when no data line was read; `where` names the end of `lines` in errors
-(`"end of block"`, `"end of file"`).
+point to when no data line was read; `where` is `"end of block"` (INTERNAL data: the
+lines of a block, read with the comment and END lines between and after them, as MF6
+does) or `"end of file"` (an OPEN/CLOSE file). Errors are MF6's 'Error reading data for
+array NAME.' (`legacy`: ArrayReaders.f90's form); `iofile` is the file named in it
+(`nothing`: the file of the line).
 """
 function list_read!(
         out::AbstractVector{T}, first::Int, n::Int, lines::AbstractVector{InputLine}, k::Int,
         ctrl::InputLine; name::AbstractString = "array", where::AbstractString = "end of block",
+        iofile::Union{Nothing, AbstractString} = nothing, legacy::Bool = false,
     ) where {T}
+    internal = where == "end of block"
     # A Fortran read statement always uses at least one record, also for no values.
     if n == 0
-        k > length(lines) && _ld_eof(lines, k, ctrl, name, 0, 0, where)
+        k > length(lines) && _ld_end_error(T, lines, k, ctrl, name, 1, 0, where, iofile, legacy)
         return k + 1
     end
     i = first
@@ -301,8 +480,12 @@ function list_read!(
     lastcomma = false
     firstrec = true
     while i <= stop
-        k > length(lines) && _ld_eof(lines, k, ctrl, name, i - first, n, where)
+        k > length(lines) && _ld_end_error(T, lines, k, ctrl, name, i - first + 1, n, where, iofile, legacy)
         l = lines[k]
+        if internal
+            g = _gap_word(k > 1 ? lines[k - 1] : ctrl, l)
+            isnothing(g) || _gap_error(T, g[1], g[2], name, i - first + 1, n, iofile, legacy)
+        end
         s = l.text.string
         p = l.text.offset + 1
         e = l.text.offset + ncodeunits(l.text)
@@ -323,27 +506,45 @@ function list_read!(
             end
             q = p
             star = 0
-            star2 = false
             while q <= e
                 cq = codeunit(s, q)
                 _ld_end(cq) && break
-                cq == UInt8('*') && (star == 0 ? (star = q) : (star2 = true))
+                star == 0 && cq == UInt8('*') && (star = q)
                 q += 1
             end
             if star == 0
-                v = _parse_number(T, SubString(s, p, prevind(s, q)))
-                isnothing(v) && _ld_error(l, name, i - first + 1, n, "could not read \"$(SubString(s, p, prevind(s, q)))\" as $(_typename(T))")
+                w = SubString(s, p, prevind(s, q))
+                v = _parse_number(T, w)
+                isnothing(v) && _read_data_error(l, name, _ld_kind(T, w), iofile; legacy)
                 out[i] = v
                 i += 1
             else
-                r = star > p ? _parse_digits(SubString(s, p, star - 1)) : nothing
-                (isnothing(r) || r < 1) && _ld_error(l, name, i - first + 1, n, "bad repeat count in \"$(SubString(s, p, prevind(s, q)))\"")
-                star + 1 < q || _ld_error(l, name, i - first + 1, n, "null value \"$(SubString(s, p, prevind(s, q)))\"; MF6 does not allow null values")
-                # A second `*` (`3*4*5`) is a list-directed syntax error in mf6 6.8.2, not
-                # the repeat count `parse_double` takes from a word (T6.20 review).
-                v = star2 ? nothing : _parse_number(T, SubString(s, star + 1, prevind(s, q)))
-                isnothing(v) && _ld_error(l, name, i - first + 1, n, "could not read \"$(SubString(s, star + 1, prevind(s, q)))\" as $(_typename(T))")
-                m = min(r, stop - i + 1)
+                # mf6 6.8.2 (Intel Fortran, T6.23): `r*c` is r copies of c; with more
+                # stars (`r*m*c`, `r*m*k*c`) the last count less one per extra star
+                # (m-1, k-2); a count of zero or below fills the rest of the read. Each
+                # count is an integer.
+                r = 0
+                nstar = 0
+                a = p
+                while true
+                    b = a
+                    while b < q && codeunit(s, b) != UInt8('*')
+                        b += 1
+                    end
+                    b < q || break
+                    rw = SubString(s, a, b - 1)
+                    r = _parse_digits(rw)
+                    # A count beyond a 32-bit integer: "input conversion error" (mf6 6.8.2).
+                    (isnothing(r) || !(typemin(Int32) <= r <= typemax(Int32))) && _read_data_error(l, name, _ld_kind(Int32, rw), iofile; legacy)
+                    nstar += 1
+                    a = b + 1
+                end
+                r -= nstar - 1
+                a < q || _ld_error(l, name, i - first + 1, n, "null value \"$(SubString(s, p, prevind(s, q)))\"; MF6 does not allow null values")
+                w = SubString(s, a, prevind(s, q))
+                v = _parse_number(T, w)
+                isnothing(v) && _read_data_error(l, name, _ld_kind(T, w), iofile; legacy)
+                m = r <= 0 ? stop - i + 1 : min(r, stop - i + 1)
                 for j in i:(i + m - 1)
                     out[j] = v
                 end
@@ -360,13 +561,15 @@ function list_read!(
 end
 
 # Read `n` values as `nrow` rows of `rowlen` (read_dbl2d: one read statement per row) or
-# as one read (`rowlen = 0`).
-function _read_ascii!(out, first, n, rowlen, lines, k, ctrl, name, where)
+# as one read (`rowlen = 0`). In MF6's Double2dReader/Integer2dReader `read_ascii` only
+# the status of the last row is checked: a bad value in another row leaves the rest of
+# that row undefined and the run goes on; ModflowGPU reports it (differences.md).
+function _read_ascii!(out, first, n, rowlen, lines, k, ctrl, name, where; iofile = nothing, legacy = false)
     if rowlen == 0 || rowlen == n
-        return list_read!(out, first, n, lines, k, ctrl; name, where)
+        return list_read!(out, first, n, lines, k, ctrl; name, where, iofile, legacy)
     end
     for r in 0:(div(n, rowlen) - 1)
-        k = list_read!(out, first + r * rowlen, rowlen, lines, k, ctrl; name, where)
+        k = list_read!(out, first + r * rowlen, rowlen, lines, k, ctrl; name, where, iofile, legacy)
     end
     return k
 end
@@ -421,24 +624,37 @@ _binary_eltype(::Type{<:AbstractFloat}) = Float64
 _binary_eltype(::Type{<:Integer}) = Int32
 
 """
-    read_binary_array(path, T, n; name = "array") -> (header, values::Vector{T})
+    read_binary_array(path, T, n; name = "array", at = nothing, iofile = nothing)
+        -> (header, values::Vector{T})
 
 Read an MF6 binary array file with `n` values of element type `T` (`Float64`: 8-byte
 reals; `Int32`: 4-byte integers; little-endian, as MF6 writes them on x86/ARM). The
-file size must be exactly the header plus `n` values (`check_binary_filesize`).
+file size must be exactly the header plus `n` values (`check_binary_filesize`). Errors
+are MF6's messages for array `name`; `at`: the control record (for the error's line),
+`iofile`: the file name in Intel's read error (default: `path`). `legacy` (TAS6 arrays,
+ArrayReaders.f90): no file size check, but M1*M2 of the header at most `n` and a file
+long enough for `n` values.
 """
-function read_binary_array(path::AbstractString, ::Type{T}, n::Integer; name::AbstractString = "array") where {T}
+function read_binary_array(
+        path::AbstractString, ::Type{T}, n::Integer; name::AbstractString = "array",
+        at::Union{Nothing, InputLine} = nothing, iofile::Union{Nothing, AbstractString} = nothing,
+        legacy::Bool = false,
+    ) where {T}
     path = String(path)
-    check_openfile(path, path; binary = true)
+    check_openfile(path, path; binary = true, at)
+    l = isnothing(at) ? InputLine("", path, 0) : at
+    f = something(iofile, _fortran_path(path, "."))
+    # T6.23: ArrayReaders.f90 `read_binary_header` (a directory, or a file shorter than
+    # the header: Intel's iomsg), then `check_binary_filesize` (MF6's message).
+    isdir(path) && _read_data_error(l, name, _IOMSG_READ, f; legacy = true)
     D = _binary_eltype(T)
     expected = BINARY_HEADER_BYTES + n * sizeof(D)
     found = filesize(path)
-    found == expected || throw(
-        MF6InputError(
-            path, 0, "unexpected file size for binary input array $name: expected $expected bytes " *
-                "(header + $n values of $(sizeof(D)) bytes), found $found bytes",
-        ),
-    )
+    found < BINARY_HEADER_BYTES && _read_data_error(l, name, _IOMSG_EOF, f; legacy = true)
+    if found != expected && !legacy
+        msg = "Unexpected file size for binary input array $name. Expected=$expected/Found=$found bytes."
+        isnothing(at) ? throw(MF6InputError(path, 0, msg)) : input_error(at, msg)
+    end
     return open(path, "r") do io
         kstp = ltoh(read(io, Int32))
         kper = ltoh(read(io, Int32))
@@ -446,6 +662,19 @@ function read_binary_array(path::AbstractString, ::Type{T}, n::Integer; name::Ab
         totim = ltoh(read(io, Float64))
         text = rstrip(String(read(io, BINARY_TEXT_BYTES)), [' ', '\0'])
         m1, m2, m3 = (ltoh(read(io, Int32)) for _ in 1:3)
+        if legacy
+            # T6.23 review, ArrayReaders.f90 `read_array_dbl2d` (TAS6 arrays): no file size
+            # check; `check_binary_size` (M1*M2 at most the array size), then the values
+            # are read (a file too short: Intel's iomsg). Checked with mf6 6.8.2.
+            nval = Int(m1) * Int(m2)
+            nval > n && input_error(
+                l, "The size of the data array calculated from the binary header ($nval) will exceed the remainder of the " *
+                    "$(strip(name)) data array ($n) array by $(nval - n) elements. This is usually caused by incorrect " *
+                    "assignment of (m1,m2,m3) in the binary header. See the mf6io.pdf document for information on " *
+                    "assigning (m1,m2,m3).",
+            )
+            found < expected && _read_data_error(l, name, _IOMSG_EOF, f; legacy = true)
+        end
         data = Vector{D}(undef, n)
         read!(io, data)
         ENDIAN_BOM == 0x04030201 || (data .= ltoh.(data))
@@ -485,7 +714,8 @@ end
 # ---------------------------------------------------------------------------------------
 
 """
-    read_array!(out, lines, k; name = "array", simdir = ".", rowlen = 0, block = nothing) -> next k
+    read_array!(out, lines, k; name = "array", simdir = ".", rowlen = 0, block = nothing,
+                legacy = false) -> next k
 
 Read one array with its control record `lines[k]` into `out` (element type `Float64`
 or `Int32`), as `ArrayReaderBase.read_array` does, and return the index of the line
@@ -493,15 +723,18 @@ after the array. `rowlen = 0` reads the values as one list-directed read (MF6's 
 readers); `rowlen > 0` reads rows of `rowlen` values, each starting on a new line (2-D
 readers, `length(out)` a multiple of `rowlen`). OPEN/CLOSE files are relative to
 `simdir`, the simulation directory. `block`: the block name, for MF6's message of a number
-missing from the control record (`read_control_record`).
+missing from the control record (`read_control_record`). `name` is MF6's name of the
+array in its read errors (the variable's `mf6internal` name in upper case, `K11` for `K`);
+`legacy`: the form of ArrayReaders.f90's errors (TAS6 arrays).
 """
 function read_array!(
         out::AbstractArray{T}, lines::AbstractVector{InputLine}, k::Integer;
         name::AbstractString = "array", simdir::AbstractString = ".", rowlen::Integer = 0, block = nothing,
+        legacy::Bool = false,
     ) where {T <: Union{Float64, Int32}}
     k <= length(lines) || throw(ArgumentError("read_array!: no control record for array $name (line index $k)"))
     ctrl = lines[k]
-    c = read_control_record(T, ctrl; name, block)
+    c = read_control_record(T, ctrl; name, block, legacy)
     v = vec(out)
     n = length(v)
     rowlen > 0 && n % rowlen != 0 && throw(ArgumentError("array $name: $n values are not rows of $rowlen"))
@@ -510,19 +743,21 @@ function read_array!(
         fill!(v, c.constant)
         return k
     elseif c.form === :internal
-        k = _read_ascii!(v, 1, n, rowlen, lines, k, ctrl, name, "end of block")
+        k = _read_ascii!(v, 1, n, rowlen, lines, k, ctrl, name, "end of block"; legacy)
     else
         path = _resolve_path(c.file, simdir)
         # ArrayReaderBase.f90 `open_file` (T6.22: MF6's `openfile` error)
         check_openfile(path, c.file; binary = c.binary, at = ctrl)
-        isdir(path) && input_error(ctrl, "OPEN/CLOSE file \"$(c.file)\" of array $name is a directory")
+        # T6.23: Intel's read errors name the file as opened (`_fortran_path`); a
+        # directory opens and fails at the first read ("error during read").
+        iofile = _fortran_path(c.file, simdir)
         if c.binary
-            _, data = read_binary_array(path, T, n; name)
+            _, data = read_binary_array(path, T, n; name, at = ctrl, iofile, legacy)
             copyto!(v, data)
         else
+            isdir(path) && _read_data_error(ctrl, name, _IOMSG_READ, iofile; legacy)
             flines = _raw_lines(path)
-            isempty(flines) && input_error(ctrl, "OPEN/CLOSE file \"$(c.file)\" of array $name is empty")
-            _read_ascii!(v, 1, n, rowlen, flines, 1, flines[1], name, "end of file")
+            _read_ascii!(v, 1, n, rowlen, flines, 1, ctrl, name, "end of file"; iofile, legacy)
         end
     end
     # apply_factor: a factor of zero is ignored.
@@ -534,6 +769,14 @@ function read_array!(
     end
     return k
 end
+
+"""
+    mf6_array_name(v::DfnVariable) -> String
+
+MF6's name of the array variable `v` in its read errors (`idt%mf6varname`): the DFN's
+`mf6internal` name, else the variable name, in upper case (`K11` for NPF `K`).
+"""
+mf6_array_name(v::DfnVariable) = uppercase(isempty(v.mf6internal) ? v.name : v.mf6internal)
 
 """
     read_grid_array(lines, k, v::DfnVariable, g::GridDims; simdir = ".", block = nothing) -> (A, next k)
@@ -561,6 +804,9 @@ function read_grid_array(
     end
     A = zeros(T, sz...)
     name = uppercase(v.name)
+    # LoadMf6File.f90 `load_double1d_type` ...: the readers name the array by its
+    # `mf6varname` (`K11` for `K`), also each layer of a LAYERED array.
+    aname = mf6_array_name(v)
     opt = keyword(l, 2)
     opt == "NETCDF" && input_error(l, "NETCDF array input is not supported")
     # Mf6FileLayerArray.f90: `RECHARGE TIMEARRAYSERIES name` (READASARRAYS PERIOD blocks).
@@ -575,14 +821,14 @@ function read_grid_array(
         for lay in 1:nlay
             k <= length(lines) || input_error(l, "LAYERED array $name: missing control record for layer $lay of $nlay")
             seg = view(vec(A), ((lay - 1) * ncpl + 1):(lay * ncpl))
-            k = read_array!(seg, lines, k; name = "$name (layer $lay)", simdir, rowlen, block)
+            k = read_array!(seg, lines, k; name = aname, simdir, rowlen, block)
         end
         return A, k
     end
     k += 1
     k <= length(lines) || input_error(l, "missing control record for array $name")
     rowlen = ndims(A) == 2 ? size(A, 1) : 0
-    k = read_array!(A, lines, k; name, simdir, rowlen, block)
+    k = read_array!(A, lines, k; name = aname, simdir, rowlen, block)
     return A, k
 end
 

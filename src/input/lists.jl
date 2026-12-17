@@ -815,20 +815,20 @@ function read_array_periods(f::InputFile, g::GridDims; simdir::AbstractString = 
             k + 1 <= length(lines) || input_error(l, "missing control record for array $tag")
             if !isnothing(iaux)
                 a = zeros(ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
+                k = read_array!(a, lines, k + 1; name = "AUXVAR", simdir, block = "PERIOD")
                 auxcopied || (auxvar = copy(auxvar); auxcopied = true)
                 auxvar[iaux, :] .= a
             elseif v.type === :integer
                 v.name == layername || input_error(l, "integer array $tag is not supported")
                 a = zeros(Int32, ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
+                k = read_array!(a, lines, k + 1; name = mf6_array_name(v), simdir, block = "PERIOD")
                 for j in 1:ncpl
                     1 <= a[j] <= nlay || input_error(l, "Invalid layer number: $(a[j]) (array $tag, cell $j; NLAY = $nlay)")
                 end
                 layer = a
             else
                 a = zeros(ncpl)
-                k = read_array!(a, lines, k + 1; name = tag, simdir, block = "PERIOD")
+                k = read_array!(a, lines, k + 1; name = mf6_array_name(v), simdir, block = "PERIOD")
                 values[v.name] = a
             end
         end

@@ -163,14 +163,15 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
 end
 
 """
-    read_time_array_series_file(path, ncpl; simdir = dirname(path)) -> TimeArraySeries
+    read_time_array_series_file(path, ncpl; simdir = dirname(path), rowlen = 0) -> TimeArraySeries
 
 Read a TAS6 file (`tas_init`, `read_next_array`): the ATTRIBUTES block (`NAME`, `METHOD`
 STEPWISE or LINEAR, `SFAC`, `AUTODEALLOCATE`), then one `BEGIN TIME t` block per array,
 each one array of `ncpl` values (a control record and its data, as READARRAY), multiplied
-by SFAC. Errors are `MF6InputError`s.
+by SFAC. Errors are `MF6InputError`s. `rowlen`: the values of a row, each row read from a
+new line (NCOL of a DIS grid; 0: one read).
 """
-function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir::AbstractString = dirname(path))
+function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir::AbstractString = dirname(path), rowlen::Integer = 0)
     f = read_input_file(path; ftype = "TAS6", simdir)
     attr = find_block(f, "ATTRIBUTES")
     isnothing(attr) && throw(MF6InputError(path, 0, "Error: Attributes block not found in file: $path"))
@@ -203,8 +204,11 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         t = get_double(b.header, 3; name = "TIME", block = b.name, caps = true)
         a = zeros(ncpl)
         isempty(b.lines) && input_error(b.header, "missing array in TIME block $t")
-        k = read_array!(a, b.lines, 1; name, simdir, block = b.name)
-        k <= length(b.lines) && input_error(b.lines[k], "unexpected line after the array of TIME block $t")
+        # ArrayReaders.f90 `ReadArray` (`read_array_dbl1d_layered`): one read per row of
+        # `rowlen` (DIS: NCOL), with ArrayReaders.f90's messages (T6.23).
+        k = read_array!(a, b.lines, 1; name, simdir, block = b.name, rowlen = rowlen == ncpl ? 0 : rowlen, legacy = true)
+        # BlockParser.f90 `terminateblock` (T6.23 review: MF6's message).
+        k <= length(b.lines) && input_error(b.lines[k], "LOOKING FOR 'END $(uppercase(b.name))'.  FOUND: '$(strip(b.lines[k].text))'.")
         sfac == 1.0 || (a .*= sfac)
         push!(times, t)
         push!(arrays, a)

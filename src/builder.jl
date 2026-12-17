@@ -730,7 +730,7 @@ function build_tdis(; perlen, nstp = 1, tsmult = 1.0, time_units::Symbol = :unde
 end
 
 # ImsSpec fields that are not IMS keywords, and the keyword of the others.
-const _IMS_NOT_KEYWORDS = (:models, :given, :file)
+const _IMS_NOT_KEYWORDS = (:models, :given, :file, :csv_replaced)
 _ims_keyword(f::Symbol) = f === :rclose_option ? "INNER_RCLOSE" : uppercase(String(f))
 
 const _IMS_CHOICES = Dict(
