@@ -567,7 +567,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   runtime opens an open file on a second unit). Review fix: a value given twice keeps the
   first in IDM-loaded blocks, as MF6's memory store.
 
-**T6.23 Array read errors, record keywords alone, CSV given twice as MF6 (S)**
+**T6.23 Array read errors, record keywords alone, CSV given twice as MF6 (S) (done 2026-12-17)**
 - Depends: T6.22 (merged). Owner rule "always match MF6" (CLAUDE.md).
 - Items (WIP commit per item, each with cases compared to mf6 6.8.2 at test time):
   1. Array read errors (bad value, end of file, a folder as OPEN/CLOSE file): MF6 says
@@ -578,5 +578,25 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
      `FORMAT` alone ("not properly formed" now). Probe what MF6 then does and match.
   3. IMS `CSV_OUTER_OUTPUT` (and `CSV_INNER_OUTPUT`) given twice: MF6 also creates the
      first file, empty. Do the same.
+- Done when: each case gives mf6 6.8.2's result; other models bitwise unchanged.
+- Docs: differences.md "Input errors", api_map.md.
+- Still open after the merge (2026-12-17): carded as T6.24. Kept as unavoidable (in
+  differences.md "Input errors"): null values, `/` or a bad value in a non-last row of a
+  row-by-row read (MF6 runs on with leftover memory); a real like 1e20 in an integer array
+  (MF6 crashes without a message). Review fix: TAS6 control records as ArrayReaders.f90,
+  URWORD conversion messages for control-record numbers, multi-`*` list words as mf6.
+
+**T6.24 Input edge cases left from T6.23 (XS)**
+- Depends: T6.23 (merged). Owner rule "always match MF6" (CLAUDE.md).
+- Items (each with a case compared to mf6 6.8.2 at test time):
+  1. A package file named with `./` or `..` in the name file: read-error messages show the
+     normalized path; MF6 shows the name-file spelling (joined to the simulation folder as
+     Intel does). Carry the spelling through to the message.
+  2. IDM binary arrays: probe whether MF6's IDM reader applies `check_binary_size` and reads
+     several headers (layered arrays) as ArrayReaders.f90 does; match.
+  3. A null `r*` inside a list word: MF6 leaves the variable at its previous value (T6.20
+     kept this as an error). Probe the places it reaches and reproduce MF6 where the
+     previous value is defined; keep the error only where MF6's value is undefined, and say
+     which in differences.md.
 - Done when: each case gives mf6 6.8.2's result; other models bitwise unchanged.
 - Docs: differences.md "Input errors", api_map.md.
