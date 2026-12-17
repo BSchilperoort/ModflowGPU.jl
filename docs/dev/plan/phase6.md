@@ -546,7 +546,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   `TS6 BOUNDNAMES` (MF6 reads an undefined `nwords`, cannot be matched), `FILEIN` alone as
   a line.
 
-**T6.22 File-open errors with MF6's openfile message (S)**
+**T6.22 File-open errors with MF6's openfile message (S) (done 2026-12-17)**
 - Depends: T6.21 (merged). Owner rule "always match MF6" (CLAUDE.md).
 - Item: where MF6 opens a file (InputOutput.f90 `openfile`) and fails, it stops with
   'Could not open "X" on unit N. Specified file status OLD. ...'; the port says "not
@@ -559,4 +559,24 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   (differences.md "Input errors"). Also the XS edge `FILEIN` alone as a line.
 - Done when: each case gives mf6 6.8.2's first error (compared at test time, recorded
   messages when mf6 is absent); other models bitwise unchanged.
+- Docs: differences.md "Input errors", api_map.md.
+- Still open after the merge (2026-12-17): carded as T6.23. Kept as unavoidable (in
+  differences.md "Input errors"): MF6's unit number is left out of the message; output
+  files the user cannot write fail at initialize (a load-time check would reject a
+  read-only input folder used with `outdir`); 'File already open' cannot occur (Intel's
+  runtime opens an open file on a second unit). Review fix: a value given twice keeps the
+  first in IDM-loaded blocks, as MF6's memory store.
+
+**T6.23 Array read errors, record keywords alone, CSV given twice as MF6 (S)**
+- Depends: T6.22 (merged). Owner rule "always match MF6" (CLAUDE.md).
+- Items (WIP commit per item, each with cases compared to mf6 6.8.2 at test time):
+  1. Array read errors (bad value, end of file, a folder as OPEN/CLOSE file): MF6 says
+     'Error reading data for array X.  <iomsg>' (Intel's iomsg, e.g. "error during read,
+     unit 1005, file <abs path>"). Match the text; leave out the unit number as T6.22 does.
+  2. Record-member keywords alone on a line, which MF6 runs: `PRINT_FORMAT` alone in OC,
+     `UNDER_RELAXATION` alone in the name file (now rejected as unsupported options),
+     `FORMAT` alone ("not properly formed" now). Probe what MF6 then does and match.
+  3. IMS `CSV_OUTER_OUTPUT` (and `CSV_INNER_OUTPUT`) given twice: MF6 also creates the
+     first file, empty. Do the same.
+- Done when: each case gives mf6 6.8.2's result; other models bitwise unchanged.
 - Docs: differences.md "Input errors", api_map.md.
