@@ -38,6 +38,8 @@ makedocs(;
         canonical = "https://bschilperoort.github.io/ModflowGPU.jl",
         edit_link = "main",
         prettyurls = get(ENV, "CI", "false") == "true",
+        # The search index passed Documenter's 500 KiB warning level (T6.21 review).
+        search_size_threshold_warn = 1024 * 1024,
     ),
     pages = [
         "Home" => "index.md",

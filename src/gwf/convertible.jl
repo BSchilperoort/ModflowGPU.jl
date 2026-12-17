@@ -101,14 +101,31 @@ Adapt.@adapt_structure ConvertibleNpf
 T6.19: the per-cell data of a `ConvertibleNpf` whose models differ in their options:
 `cnewton` (`Int32` per node: the cell's model has NEWTON, quadratic saturations) and `ictdry`
 (ICELLTYPE of the cells that can dry: 0 for confined cells and for the cells of NEWTON
-models, which MF6 never dries, gwf-npf.f90 `npf_cf`). Moved with Adapt.
+models, which MF6 never dries, gwf-npf.f90 `npf_cf`). T6.21: `keep` (`Int32` per node, 1
+for the cells of `GwfModel.keephead`: dry after a failed ATS try, with the head of the start
+of the step; `mixed_keephead!`). Moved with Adapt.
 """
 struct MixedNpf{VI <: AbstractVector{Int32}}
     cnewton::VI
     ictdry::VI
+    keep::VI
 end
 
 Adapt.@adapt_structure MixedNpf
+
+"""
+    mixed_keephead!(cv, keephead::AbstractVector{Bool})
+
+T6.21: the cells of `GwfModel.keephead` (dry after a failed ATS try, with the head of the
+start of the step) to the device (`MixedNpf.keep`): exg-gwfgwf.f90 `gwf_gwf_fn` uses that
+head (MF6's `x`), not HDRY, next to an exchange with NEWTON. No-op without `MixedNpf`.
+"""
+mixed_keephead!(cv, keephead::AbstractVector{Bool}) = cv
+function mixed_keephead!(cv::ConvertibleNpf{T, V, VI, <:MixedNpf}, keephead::AbstractVector{Bool}) where {T, V, VI}
+    length(keephead) == length(cv.mx.keep) || return cv
+    copyto!(cv.mx.keep, Int32.(keephead))
+    return cv
+end
 
 # T6.19: the per-connection option bits of `ihcx` with `MixedNpf` (bits 1–2 `ihc`, 4 the
 # lower-numbered cell's bottom is higher, 8 the bottoms differ by 0.01, 16 HFB6, 32 T6.15).
@@ -130,6 +147,10 @@ const _CV_EXCHANGE = Int32(16384)  # a GWF-GWF exchange connection
 @inline _cv_cellavg(cv::ConvertibleNpf, code) = _mixed(cv) ? (code >> _CV_AVGSHIFT) & Int32(3) : cv.icellavg
 @inline _cv_newton(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_NEWTON) != Int32(0) : cv.newton
 @inline _cv_hcs(cv::ConvertibleNpf, code) = _mixed(cv) ? (code & _CV_HCS) != Int32(0) : cv.ihighcellsat
+# T6.21: cell `m` is dry with the head of the start of the step (`MixedNpf.keep`).
+@inline _cv_keep(cv::ConvertibleNpf, m) = _keepflag(cv.mx, m)
+@inline _keepflag(::Nothing, m) = false
+@inline _keepflag(mx::MixedNpf, m) = @inbounds mx.keep[m] != Int32(0)
 # Newton saturations of cell `n` (`npf_sat_kernel!`): a scalar flag or one per cell.
 @inline _cellflag(x::Bool, n) = x
 @inline _cellflag(x::AbstractVector, n) = @inbounds x[n] != zero(eltype(x))
@@ -161,7 +182,7 @@ function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton
     mx = nothing
     if !isnothing(mixed)
         cn = Int32.(mixed.cnewton)
-        mx = MixedNpf(dev(cn), dev(Int32[cn[n] != 0 ? Int32(0) : p.icelltype[n] for n in eachindex(cn)]))
+        mx = MixedNpf(dev(cn), dev(Int32[cn[n] != 0 ? Int32(0) : p.icelltype[n] for n in eachindex(cn)]), dev(zeros(Int32, length(cn))))
     end
     return ConvertibleNpf(
         dev(p.icelltype), dev(T.(top .- r)), dev(T.(bot .- r)), dev(T.(top .- bot)), dev(T.(p.sat0)),
@@ -421,7 +442,12 @@ end
             uplo = (code & _CV_TIELO) != Int32(0) ? dlh <= tol : dlh < -tol
             c = _newton_conductance(cv, ibound, h, lo, hi, j, dlh, uplo)
             a, dd, sb = c, c, -(c * dr)
-            if jac && ibound[lo] != 0 && ibound[hi] != 0
+            # T6.21, exg-gwfgwf.f90 `gwf_gwf_fn`: next to a dry cell `m` kept at the head of
+            # the start of the step by a failed ATS try (`keep`, only with an exchange with
+            # NEWTON next to a model without it), MF6's `x(m)` is that head (`gwf_ad` after
+            # the retry): the upstream cell and the term as between two active cells. With
+            # `m` upstream the term goes to column `m` (inactive: it cancels in the solve).
+            if jac && ibound[n] != 0 && (ibound[m] != 0 || _cv_keep(cv, m))
                 up = uplo ? lo : hi
                 t = _newton_jacobian(cv, h, n, m, j, up, d)
                 if up == n

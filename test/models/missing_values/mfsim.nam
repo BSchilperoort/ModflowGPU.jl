@@ -1,0 +1,23 @@
+
+
+# T6.21: values missing at the end of a line that mf6 6.8.2 accepts: MXITER (the default,
+# 1), OC FREQUENCY (0: never) and STEPS (none), an NPF REWET record without IHDWET, TS6
+# without a file, a package observation without an ID string (the boundary name "L").
+BEGIN options
+END options
+
+BEGIN timing
+  TDIS6  mv.tdis
+END timing
+
+BEGIN models
+  gwf6  mv.nam  mv
+END models
+
+BEGIN exchanges
+END exchanges
+
+BEGIN solutiongroup  1
+  MXITER
+  ims6  mv.ims  mv
+END solutiongroup  1

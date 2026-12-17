@@ -187,13 +187,13 @@ function _load_ats(ld::_Loader, fname::AbstractString, np::Integer)
     for l in find_block(f, "DIMENSIONS").lines
         k = keyword(l, 1)
         k == "MAXATS" || input_error(l, "Unknown ATS dimension: $k")
-        maxats = get_int(l, 2; name = "MAXATS")
+        maxats = get_int(l, 2; name = "MAXATS", block = "DIMENSIONS", caps = true)
     end
     # `ats_read_timing`: MAXATS records, then `terminateblock` reads the END line.
     lines = find_block(f, "PERIODDATA").lines
     length(lines) > maxats && input_error(lines[maxats + 1], "LOOKING FOR 'END PERIODDATA'.  FOUND: '$(strip(lines[maxats + 1].text))'.")
     length(lines) < maxats && throw(MF6InputError(f.path, 0, "Unexpected end of file reached."))
-    col(i, T, name) = T[T === Int32 ? get_int(l, i; name) : get_double(l, i; name) for l in lines]
+    col(i, T, name) = T[T === Int32 ? get_int(l, i; name, block = "PERIODDATA") : get_double(l, i; name, block = "PERIODDATA") for l in lines]
     ats = AtsSpec(;
         iperats = col(1, Int32, "IPERATS"), dt0 = col(2, Float64, "DT0"), dtmin = col(3, Float64, "DTMIN"),
         dtmax = col(4, Float64, "DTMAX"), dtadj = col(5, Float64, "DTADJ"), dtfailadj = col(6, Float64, "DTFAILADJ"),
@@ -253,9 +253,9 @@ function _read_vertices(b::InputBlock, nvert::Integer)
     length(b.lines) == nvert || input_error(b, "found $(length(b.lines)) vertices, expected NVERT = $nvert")
     v = zeros(2, nvert)
     for (r, l) in enumerate(b.lines)
-        get_int(l, 1; name = "IV") == r || input_error(l, "VERTICES input sequence violation (expected vertex $r).")
-        v[1, r] = get_double(l, 2; name = "XV")
-        v[2, r] = get_double(l, 3; name = "YV")
+        get_int(l, 1; name = "IV", block = b.name) == r || input_error(l, "VERTICES input sequence violation (expected vertex $r).")
+        v[1, r] = get_double(l, 2; name = "XV", block = b.name)
+        v[2, r] = get_double(l, 3; name = "YV", block = b.name)
     end
     return v
 end
@@ -266,14 +266,14 @@ function _read_cell2d(b::InputBlock, ncell::Integer, nvert::Integer)
     xy = zeros(2, ncell)
     icv = Vector{Vector{Int32}}(undef, ncell)
     for (r, l) in enumerate(b.lines)
-        get_int(l, 1; name = "ICELL2D") == r || input_error(l, "ICELL2D input sequence violation.")
-        xy[1, r] = get_double(l, 2; name = "XC")
-        xy[2, r] = get_double(l, 3; name = "YC")
-        nc = get_int(l, 4; name = "NCVERT")
+        get_int(l, 1; name = "ICELL2D", block = b.name) == r || input_error(l, "ICELL2D input sequence violation.")
+        xy[1, r] = get_double(l, 2; name = "XC", block = b.name)
+        xy[2, r] = get_double(l, 3; name = "YC", block = b.name)
+        nc = get_int(l, 4; name = "NCVERT", block = b.name)
         nc >= 0 || input_error(l, "NCVERT must not be negative")
         iv = Vector{Int32}(undef, nc)
         for j in 1:nc
-            x = get_int(l, 4 + j; name = "ICVERT")
+            x = get_int(l, 4 + j; name = "ICVERT", block = b.name)
             1 <= x <= nvert || input_error(l, "ICVERT $x of cell $r is not a vertex number (NVERT = $nvert)")
             iv[j] = x
         end
@@ -448,10 +448,17 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "model '$mname'")
     periods = read_oc_periods(f)
-    # OutputControl.f90 oc_rp
+    # OutputControl.f90 oc_rp; T6.21: OutputControlData.f90 `ocd_rp_check`, a SAVE that
+    # selects steps (`save_steps%any()`) needs the file of the OPTIONS block (also after
+    # `HEAD` alone there).
     for (b, recs) in zip(find_blocks(f, "PERIOD"), periods.data)
         for (r, rec) in enumerate(recs)
             rec.rtype in _OC_RTYPES || input_error(b.lines[r], "Input OC period block rtype not found:  \"$(rec.rtype)\".")
+            anystep = rec.setting in (:all, :first, :last) || (rec.setting === :frequency ? only(rec.steps) > 0 : !isempty(rec.steps))
+            if rec.action === :save && anystep && isempty(option(o, rec.rtype == "HEAD" ? "headfile" : "budgetfile", ""))
+                t = rec.rtype
+                input_error(b.lines[r], " REQUESTING TO SAVE $t BUT $t SAVE FILE NOT SPECIFIED. $t SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS.")
+            end
         end
     end
     pf = has_option(o, "print_format") ?
@@ -639,9 +646,9 @@ function _load_gnc(ld::_Loader, fname, name, dis1::AbstractDisSpec, mname1, dis2
     for l in find_block(f, "DIMENSIONS").lines
         k = keyword(l, 1)
         if k == "NUMGNC"
-            numgnc = get_int(l, 2; name = "NUMGNC")
+            numgnc = get_int(l, 2; name = "NUMGNC", block = "DIMENSIONS", caps = true)
         elseif k == "NUMALPHAJ"
-            numalphaj = get_int(l, 2; name = "NUMALPHAJ")
+            numalphaj = get_int(l, 2; name = "NUMALPHAJ", block = "DIMENSIONS", caps = true)
         else
             input_error(l, "Unknown GNC dimension: $k")
         end
@@ -655,12 +662,12 @@ function _load_gnc(ld::_Loader, fname, name, dis1::AbstractDisSpec, mname1, dis2
     nodem = zeros(Int32, numgnc)
     nodesj = zeros(Int32, numalphaj, numgnc)
     alphasj = zeros(numalphaj, numgnc)
-    ntok = nd1 + nd2 + numalphaj * (nd1 + 1)
     for (k, l) in enumerate(b.lines)
-        ntokens(l) >= ntok || input_error(l, "Expected $ntok values (cellidn, cellidm, $numalphaj cellidsj and alphasj), found $(ntokens(l))")
+        # GhostNode.f90 `read_data`: GetCellid (GetInteger per index) and GetDouble, so a
+        # value missing at the end of the line is `ReadScalarError` (T6.21).
         pos = 0
         function cid(g, nd, idom, mname; allow_zero = false)
-            c = ntuple(d -> get_int(l, pos + d; name = "cellid"), nd)
+            c = ntuple(d -> get_int(l, pos + d; name = "cellid", block = b.name), nd)
             pos += nd
             allow_zero && all(==(0), c) && return Int32(0)
             valid_cellid(g, c) || input_error(l, "Cell is outside the model grid: $(_shape_string(c)) (grid $(_shape_string(g.mshape)))")
@@ -675,7 +682,7 @@ function _load_gnc(ld::_Loader, fname, name, dis1::AbstractDisSpec, mname1, dis2
             nodesj[j, k] = cid(g1, nd1, idom1, mname1; allow_zero = true)
         end
         for j in 1:numalphaj
-            alphasj[j, k] = get_double(l, pos + j; name = "alphasj")
+            alphasj[j, k] = get_double(l, pos + j; name = "alphasj", block = b.name)
         end
     end
     return GncSpec(;
@@ -708,12 +715,18 @@ function _load_tv(ld::_Loader, files::Vector{String}, ftype::AbstractString, own
     for b in blocks
         p = TvPeriod(Int32[], Symbol[], Float64[], Symbol[])
         for l in b.lines
-            ntokens(l) >= nd + 2 || input_error(l, "Expected a cellid ($nd integers), a $(kind) setting ($(join(vars, ", "))) and a value")
-            cid = ntuple(d -> (v = parse_int(token(l, d)); isnothing(v) && input_error(l, "Expected an integer cellid, found '$(token(l, d))'"); v), nd)
+            # T6.21, StructArray.f90 keystring rows: the cellid with GetInteger, the
+            # setting with GetString, the value with GetDouble (or as a word with TS6): a
+            # word missing at the end of the line is MF6's error of that reader.
+            cid = ntuple(d -> get_int(l, d; name = "cellid", block = b.name), nd)
             valid_cellid(g, cid) || input_error(l, "Cell is outside the model grid: $(_shape_string(cid))")
             var = Symbol(keyword(l, nd + 1))
-            var in vars || input_error(l, "Unrecognized $(kind) setting '$(token(l, nd + 1))' (expected one of $(join(vars, ", ")))")
+            var in vars || input_error(l, "Unrecognized keystring keyword \"$var\" in PERIOD block.")
             t = token(l, nd + 2)
+            if isnothing(t)
+                tsactive && input_error(l, "Error in list input. Expected numeric value or time-series name, but found ''.")
+                scalar_error(l, b.name, "DOUBLE PRECISION")  # the setting is not upper case in the line
+            end
             v = parse_double(t)
             ts = Symbol("")
             if isnothing(v)
@@ -758,7 +771,8 @@ function _model_packages(nam::InputFile, mname)
     for l in pb.lines
         ftype = keyword(l, 1)
         fname = token(l, 2)
-        isnothing(fname) && input_error(l, "missing file name for package type $ftype")
+        # IdmMf6File.f90 `open_mf6file` (T6.21).
+        isnothing(fname) && input_error(l, "File unspecified, cannot load model or package type \"$ftype\".")
         pname = token(l, 3)
         if ftype in UNSUPPORTED_PACKAGES
             what = isnothing(pname) ? "" : " '$(uppercase(pname))'"
@@ -946,7 +960,7 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
         elseif k == "NO_PTC"
             kw[:no_ptc] = keyword(l, 2) == "FIRST" ? :first : :all
         elseif k == "ATS_OUTER_MAXIMUM_FRACTION"
-            v = get_double(l, 2; name = k)
+            v = get_double(l, 2; name = k, block = "OPTIONS", caps = true)
             0.0 <= v <= 0.5 || input_error(l, "Value for ATS_OUTER_MAXIMUM_FRAC must be between 0 and 0.5.  Found $(_csv_g0(v))")  # G0 (Intel build)
             kw[:ats_outer_maximum_fraction] = v
         else
@@ -955,8 +969,9 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
     end
     # NONLINEAR (sln_read_options)
     nb = find_block(f, "NONLINEAR")
-    dbl(l, k, s) = (kw[s] = get_double(l, 2; name = k))
-    int(l, k, s) = (kw[s] = Int32(get_int(l, 2; name = k)))
+    blk = Ref("NONLINEAR")  # the block of `dbl` and `int` (T6.21: MF6's ReadScalarError)
+    dbl(l, k, s) = (kw[s] = get_double(l, 2; name = k, block = blk[], caps = true))
+    int(l, k, s) = (kw[s] = Int32(get_int(l, 2; name = k, block = blk[], caps = true)))
     for l in (isnothing(nb) ? InputLine[] : nb.lines)
         k = keyword(l, 1)
         push!(given, k)
@@ -992,6 +1007,7 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
     end
     # LINEAR (ImsLinearSettings.read_from_file)
     lb = find_block(f, "LINEAR")
+    blk[] = "LINEAR"
     for l in (isnothing(lb) ? InputLine[] : lb.lines)
         k = keyword(l, 1)
         push!(given, k)
@@ -1141,7 +1157,12 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
         for l in b.lines
             stype = keyword(l, 1)
             if stype == "MXITER"
-                mxiter = get_int(l, 2; name = "MXITER")
+                # T6.21, SimulationCreate.f90 `solution_groups_create`: `read(fname, *,
+                # iostat=istat) mxiter` keeps the default (1) when the word is missing or is
+                # not an integer (istat /= 0).
+                t = token(l, 2)
+                v = isnothing(t) ? nothing : parse_int(t)
+                isnothing(v) || (mxiter = v)
             elseif stype == "IMS6"
                 fname = token(l, 2)
                 isnothing(fname) && input_error(l, "missing IMS6 file name")

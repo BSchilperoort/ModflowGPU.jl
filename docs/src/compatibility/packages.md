@@ -22,7 +22,8 @@ conditions, package data and stress-period data (`GRIDDATA`, `PACKAGEDATA`, `PER
 similar blocks) are read as MODFLOW 6 reads them, including `OPEN/CLOSE` files, binary
 arrays and lists, `LAYERED` arrays, `CONSTANT` and `FACTOR`. Numbers are read as
 MODFLOW 6 6.8.2 reads them: an integer may be written as a real (`2.0`, `1e2`), which is
-truncated toward zero, also in dimensions, options and list records.
+truncated toward zero, also in dimensions, options and list records. A missing last
+number is MODFLOW 6's error, or its value (OC `FREQUENCY` 0).
 
 ```@eval
 Main.CompatTables.options_table()

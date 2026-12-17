@@ -146,6 +146,22 @@ end
             @test_throws MF6InputError get_int(l, 4)       # abc is not an integer
             @test_throws MF6InputError get_double(l, 4)
             @test_throws MF6InputError get_int(l, 6)       # missing
+            # T6.21: with the block, BlockParser.f90 `ReadScalarError` (mf6 6.8.2's message;
+            # `caps`: the keywords in upper case, as MF6 has them in its line; blanks, not
+            # tabs, stripped at the ends).
+            k = InputLine("  nrow\t", path, 3)
+            e = try
+                get_int(k, 2; block = "dimensions", caps = true)
+            catch err
+                err
+            end
+            @test e isa MF6InputError && e.line == 3 && e.msg == "Error in block DIMENSIONS. Could not read variable of type INTEGER from the following line: 'NROW\t'."
+            e = try
+                get_double(InputLine(" 1  3  1 ", path, 4), 4; block = "PERIOD")
+            catch err
+                err
+            end
+            @test e.msg == "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '1  3  1'."
             err = try
                 get_int(l, 4; name = "NLAY")
             catch e
