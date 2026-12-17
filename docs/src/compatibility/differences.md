@@ -309,8 +309,24 @@ Fortran runtime (29: no such file or folder, 43: no file name, 30: the name is a
 read from unit:`, for a folder named as an input file). The error names the line that
 gives the file name. Output files are checked when the simulation is read (no file name,
 or a folder that does not exist) and when the output is opened (permissions), where
-MODFLOW 6 opens them as it reads the input. A folder named as an array OPEN/CLOSE file
-has ModflowGPU's own message (MODFLOW 6 reports the Fortran runtime's read error).
+MODFLOW 6 opens them as it reads the input.
+
+Array data that cannot be read gives MODFLOW 6's `Error reading data for array NAME.`
+with the message of MODFLOW 6.8.2's Fortran runtime (`list-directed I/O syntax error`,
+`input conversion error`, `end-of-file during read`, `error during read`) and the file
+as the runtime names it (the simulation folder, resolved, then the file name as given);
+the runtime's unit number is left out here too. ModflowGPU differs where MODFLOW 6 has
+no message to match:
+
+- A null value (`1,,3`, `3*`) or a `/` before all values of an array were read leaves
+  array elements undefined in MODFLOW 6 (whatever was in memory), and so does a bad
+  value in a row other than the last of an array MODFLOW 6 reads row by row (a layer of
+  a DIS grid, DIS `TOP`): MODFLOW 6 checks only the last row's read and runs on.
+  ModflowGPU stops with an error there.
+- A real number too large for an integer array (`1e20`) stops MODFLOW 6 with a
+  floating-point exception and no message; ModflowGPU reports `input conversion error`.
+- The file name in the message is the one MODFLOW 6 opened under; for a package file
+  named with `./` or `..` in the name file, ModflowGPU gives the normalized name.
 
 ## Recharge rates and older MODFLOW 6 versions
 

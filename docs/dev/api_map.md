@@ -80,6 +80,13 @@ it. Underscore-prefixed helpers are omitted.
   `read_grid_array` (CONSTANT, FACTOR, IPRN without a number: `scalar_error`).
   T6.22: OPEN/CLOSE without a name is `file = ""`; `read_array!` opens the file with
   `check_openfile` (binary: UNFORMATTED STREAM).
+  T6.23: read errors as MF6 (`_read_data_error`: 'Error reading data for array X.  <Intel
+  iomsg>, file F', `legacy` for ArrayReaders.f90's form; `_ld_kind` syntax vs conversion
+  error, `_fortran_path` the file as Intel names it, `_gap_word` comment and END lines MF6
+  reads inside INTERNAL data); repeat counts as Intel (count <= 0 fills the rest, `r*m*c`
+  is m-1 copies); binary: header read error, MF6's 'Unexpected file size' message;
+  `mf6_array_name` (MF6's array name, `mf6internal`); `read_array!(...; legacy)`; MF6's
+  control-record message.
 - **input/lists.jl**: list and period input (IDM): cellids, boundnames, time-series refs,
   binary lists, OC/STO/TDIS period records, exchanges. `ListColumn`, `ListSchema` /
   `list_schema`, `PackageOptions` / `package_options`, `cellid`, `user_node`,
@@ -104,7 +111,8 @@ it. Underscore-prefixed helpers are omitted.
   (NAME(S), METHOD(S), SFAC(S), several series per file, DNODATA), `ts_value(s, t0, t1)`
   (`GetValue`: STEPWISE/LINEAR time-weighted average over the step, LINEAREND value at
   `t1`), `TimeArraySeries` / `read_time_array_series_file`, `tas_values!` (`GetAverageValues`).
-  Tests: timeseries.
+  Tests: timeseries. T6.23: TAS6 arrays read one row of `rowlen` (DIS: NCOL) per line, with
+  ArrayReaders.f90's messages (`legacy`).
 - **input/options.jl**: OPTIONS / DIMENSIONS / TIMING blocks through the DFN schema.
   `OptionSet`, `read_options`, `option`, `has_option`, `option_line`. Tests:
   simulation_loader. T6.21: `_read_members!` as `parse_record_tag` (a record ends at the end
@@ -117,6 +125,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.22 review: a value given twice keeps the first (`_set_first!`, the memory store; also
   the DIMENSIONS readers `grid_dims`, `package_options`, TDIS NPER, NEXG); `option_line`
   gives the first line (`last = true`: the last, for 'Multiple ...' errors).
+  T6.23: a value member alone on a line (`FORMAT`: '', `COLUMNS`: `scalar_error`); a
+  member with a second word that is no tag, and a nested record without its tag (`HEAD
+  PRINT_FORMAT`): 'Input file tag not found'.
 - **input/supported.jl**: what the engine supports; the loader checks input against it.
   `MF6UnsupportedError`, `SUPPORTED_OPTIONS`, `SUPPORTED_VALUES`, `SUPPORTED_FEATURES`,
   `UNSUPPORTED_PACKAGES` / `UNSUPPORTED_MODELS`, `check_options`, `check_value`,
@@ -135,6 +146,7 @@ it. Underscore-prefixed helpers are omitted.
   file itself is hand-parsed by `_load_gnc`, which checks its options).
   T6.15: `:multi_solution` supported.
   T6.22: `check_options` skips the `FILEIN`/`FILEOUT` keywords alone on a line.
+  T6.23: `_MEMBERS_ALONE` (also OC `PRINT_FORMAT`, `FORMAT`, name file `UNDER_RELAXATION`).
 
 ## Model description (host specs, plain structs)
 
@@ -211,6 +223,11 @@ it. Underscore-prefixed helpers are omitted.
   T6.13: `_load_gnc` (GNC6 of a model, `_GWF_BASE_FTYPES`, and of an exchange,
   `GNC6_FILENAME`; hand-parsed as GhostNode.f90 `read_options`/`read_dimensions`/`read_data`:
   user nodes, active-cell check). Tests: gnc.
+  T6.23: `_load_ims` keeps every CSV_OUTER/INNER_OUTPUT name but the last in
+  `csv_replaced`; `_load_oc` sets a head print format only with COLUMNS, WIDTH, DIGITS and
+  FORMAT (OutputControl.f90 `source_options`); TAS6 `rowlen`; period arrays named
+  `mf6_array_name` (`AUXVAR` for auxiliaries). Tests: input_lists (`_AR_CASES`,
+  `_RK_CASES` vs mf6).
 
 ## Discretization and connectivity (host)
 
@@ -807,6 +824,7 @@ it. Underscore-prefixed helpers are omitted.
   models' budget/AFR CSVs); `has_csv_output` over every solution, `_has_model_csv`.
   T6.16: `_csv_headers`, `csv_retry_headers!` (the outer/inner headers again at each retry
   of step 1 of period 1, `sln_ad`). Tests: ats.
+  T6.23: `ImsSpec.csv_replaced` (earlier CSV_OUTER/INNER_OUTPUT names) created empty.
 
 ## Running a simulation
 
