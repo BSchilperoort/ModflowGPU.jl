@@ -448,10 +448,17 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "model '$mname'")
     periods = read_oc_periods(f)
-    # OutputControl.f90 oc_rp
+    # OutputControl.f90 oc_rp; T6.21: OutputControlData.f90 `ocd_rp_check`, a SAVE that
+    # selects steps (`save_steps%any()`) needs the file of the OPTIONS block (also after
+    # `HEAD` alone there).
     for (b, recs) in zip(find_blocks(f, "PERIOD"), periods.data)
         for (r, rec) in enumerate(recs)
             rec.rtype in _OC_RTYPES || input_error(b.lines[r], "Input OC period block rtype not found:  \"$(rec.rtype)\".")
+            anystep = rec.setting in (:all, :first, :last) || (rec.setting === :frequency ? only(rec.steps) > 0 : !isempty(rec.steps))
+            if rec.action === :save && anystep && isempty(option(o, rec.rtype == "HEAD" ? "headfile" : "budgetfile", ""))
+                t = rec.rtype
+                input_error(b.lines[r], " REQUESTING TO SAVE $t BUT $t SAVE FILE NOT SPECIFIED. $t SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS.")
+            end
         end
     end
     pf = has_option(o, "print_format") ?
@@ -764,7 +771,8 @@ function _model_packages(nam::InputFile, mname)
     for l in pb.lines
         ftype = keyword(l, 1)
         fname = token(l, 2)
-        isnothing(fname) && input_error(l, "missing file name for package type $ftype")
+        # IdmMf6File.f90 `open_mf6file` (T6.21).
+        isnothing(fname) && input_error(l, "File unspecified, cannot load model or package type \"$ftype\".")
         pname = token(l, 3)
         if ftype in UNSUPPORTED_PACKAGES
             what = isnothing(pname) ? "" : " '$(uppercase(pname))'"

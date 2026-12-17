@@ -250,7 +250,9 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
             # Errors: unknown tag, bad record, invalid value.
             for (text, msg) in (
                     ("FOO", "Input file tag not found: \"FOO\" in block \"OPTIONS\"."),
-                    ("TS6 ex.ts", "Expecting record input tag \"FILEIN\" but instead found \"EX.TS\"."),
+                    # T6.21 review, `parse_record_tag`: a second word that is not FILEIN is
+                    # looked up as a tag of the block (mf6 6.8.2).
+                    ("TS6 ex.ts", "Input file tag not found: \"EX.TS\" in block \"OPTIONS\"."),
                 )
                 f = read_input_file(write_input(dir, "b.wel", "BEGIN options\n  $text\nEND options\nBEGIN dimensions\n MAXBOUND 1\nEND dimensions\n"); dfn = "gwf-wel")
                 e = input_error_of(() -> read_options(f, "OPTIONS"))

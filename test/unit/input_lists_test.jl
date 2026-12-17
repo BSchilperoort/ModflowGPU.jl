@@ -626,6 +626,18 @@ const _MV_CASES = [
     ("obs FLOW-JA-FACE", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  FLOW-JA-FACE  1  2  3  1  2", "Column number in list (0) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  2  3  1  2'."),
     ("package obs cellid", "missing_values", "mv.wel.obs", "  qb  WEL  1  3  4", "  qb  WEL  1  3", "Column number in list (0) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  3'."),
     ("obs outside", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  HEAD  2  4  9", "Layer number in list (2) is outside of the grid. Row number in list (4) is outside of the grid. Column number in list (9) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '2  4  9'."),
+    # T6.21 review: missing strings ('' from GetString) and what the readers then do
+    ("record second word", "ts_tas", "tsm.ghb", "TS6  FILEIN  tsm.ghb.ts", "TS6  X", "Input file tag not found: \"X\" in block \"OPTIONS\"."),
+    ("string option", "missing_values", "mv.npf", "BEGIN options", "BEGIN options\n  ALTERNATIVE_CELL_AVERAGING", "Unrecognized input value for ALTERNATIVE_CELL_AVERAGING option."),
+    ("TDIS6", "missing_values", "mfsim.nam", "  TDIS6  mv.tdis", "  TDIS6", "TIMING block variable TDIS6 is unset in simulation control input."),
+    ("package file name", "missing_values", "mv.nam", "  DIS6  mv.dis  dis", "  DIS6", "File unspecified, cannot load model or package type \"DIS6\"."),
+    ("ts METHOD", "ts_tas", "tsm.ghb.ts", "  METHOD  linear", "  METHOD", "Unknown interpolation method: \"\""),
+    ("ts NAME", "ts_tas", "tsm.ghb.ts", "  NAME  gcond", "  NAME", "Error: NAME attribute not provided before METHOD in file: tsm.ghb.ts"),
+    ("ts NAMES", "ts_tas", "tsm.chd.ts", "  NAMES  chd_a  chd_b", "  NAMES", "Error: NAME attribute not provided before METHODS in file: tsm.chd.ts"),
+    ("tas METHOD", "ts_tas", "tsm.evt.tas", "  METHOD  stepwise", "  METHOD", "Unknown interpolation method: \"\""),
+    ("oc SAVE", "missing_values", "mv.oc", "  SAVE  HEAD  ALL", "  SAVE", "Input OC period block rtype not found:  \"\"."),
+    ("oc HEAD", "missing_values", "mv.oc", "  HEAD  FILEOUT  mv.hds", "  HEAD", " REQUESTING TO SAVE HEAD BUT HEAD SAVE FILE NOT SPECIFIED. HEAD SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS."),
+    ("oc no BUDGET file", "missing_values", "mv.oc", "  BUDGET  FILEOUT  mv.cbc\n", "", " REQUESTING TO SAVE BUDGET BUT BUDGET SAVE FILE NOT SPECIFIED. BUDGET SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS."),
     # no ID string: Observe.f90 takes the last letter of the type as the ID string
     ("obs no ID", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  head", "Error converting \"D\" to an integer in following line:"),
 ]

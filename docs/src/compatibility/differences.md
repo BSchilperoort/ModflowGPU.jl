@@ -289,6 +289,17 @@ The stepping API works as libmf6 and its XMI/BMI interface do, with these differ
   has a grid (scalars and package arrays too), and the units are UDUNITS strings. See
   [BMI](../coupling/bmi.md).
 
+## Input errors
+
+Input that MODFLOW 6 rejects is an `MF6InputError` with MODFLOW 6's message, the file
+and the line number. The message is MODFLOW 6's first error: where MODFLOW 6 collects
+several errors before it stops, only the first is reported. The input line follows as
+`(line: "...")`, not as MODFLOW 6's second error line, and the `File unit N:` prefix of
+MODFLOW 6's conversion errors is left out. The whole simulation is read before the run,
+so an error in the stress-period data of a later period stops the run before the first
+time step, where MODFLOW 6 stops when it reaches that period. A file that cannot be
+opened, also a `FILEIN` or `FILEOUT` without a file name, has ModflowGPU's own message.
+
 ## Recharge rates and older MODFLOW 6 versions
 
 RCH rates are per unit area, and ModflowGPU multiplies them by the cell area, as MODFLOW 6

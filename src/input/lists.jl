@@ -980,7 +980,9 @@ function _oc_record(l::InputLine)
     a = keyword(l, 1)
     action = a == "SAVE" ? :save : a == "PRINT" ? :print : input_error(l, "Looking for PRINT or SAVE. Found: $a")
     rtype = keyword(l, 2)
-    isempty(rtype) && input_error(l, "missing record type (HEAD, BUDGET) after $a")
+    # OutputControl.f90 `oc_rp` checks the record type before the setting (T6.21: also a
+    # missing one, '').
+    rtype in ("BUDGET", "HEAD") || input_error(l, "Input OC period block rtype not found:  \"$rtype\".")
     w = keyword(l, 3)
     steps = Int[]
     if w == "ALL"

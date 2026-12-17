@@ -80,8 +80,9 @@ function _dfn_value(l::InputLine, v::DfnVariable, i::Int, block::AbstractString)
     elseif v.type === :double
         return get_double(l, i; name = uppercase(v.name), block, caps = true)
     elseif v.type === :string
-        t = token(l, i)
-        isnothing(t) && input_error(l, "missing value for $(uppercase(v.name))")
+        # T6.21: a missing word is '' (`GetString`); what that gives is up to the reader
+        # (an unset TDIS6, a value not in `valid`).
+        t = something(token(l, i), "")
         s = v.preserve_case ? String(t) : uppercase(t)
         if !isempty(v.valid) && !(lowercase(s) in v.valid)
             input_error(l, "Unrecognized input value for $(uppercase(v.name)) option.")
@@ -89,6 +90,14 @@ function _dfn_value(l::InputLine, v::DfnVariable, i::Int, block::AbstractString)
         return s
     end
     throw(ArgumentError("variable $(v.name) of type $(v.type) is not a scalar"))
+end
+
+# Whether the second member of record `r` is a keyword or a tagged value (its tag is the
+# second word, `split_record_dfn_tag2`), not an untagged value (IMS `NO_PTC ALL`).
+function _second_is_tag(db::DfnBlock, r::DfnVariable)
+    length(r.members) >= 2 || return false
+    m = dfn_variable(db, r.members[2])
+    return !isnothing(m) && (m.type === :keyword || m.type === :record || m.tagged)
 end
 
 _record_error(l::InputLine, block, tag) =
@@ -170,9 +179,21 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             # parse_record_tag: the records whose first member is this tag; the second
             # word selects one when there are several.
             recs = filter(r -> r.type === :record && !r.in_record && !isempty(r.members) && r.members[1] == v.name, db.variables)
+            w2 = keyword(l, 2)
+            if v.type === :keyword && !isempty(recs) && all(r -> _second_is_tag(db, r), recs)
+                # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line
+                # is the keyword alone (OC `HEAD`, `TS6`); a second word that is not the tag
+                # of a record's second member (`split_record_dfn_tag2`) is looked up as a
+                # tag of the block ('Input file tag not found').
+                if isempty(w2)
+                    o.values[v.name] = true
+                    continue
+                elseif !any(r -> r.members[2] == lowercase(w2), recs) && isnothing(dfn_variable(db, lowercase(w2)))
+                    input_error(l, "Input file tag not found: \"$w2\" in block \"$(b.name)\".")
+                end
+            end
             if length(recs) > 1
-                w2 = lowercase(keyword(l, 2))
-                recs = filter(r -> length(r.members) >= 2 && r.members[2] == w2, recs)
+                recs = filter(r -> length(r.members) >= 2 && r.members[2] == lowercase(w2), recs)
             end
             isempty(recs) && _record_error(l, b.name, tag)
             r = recs[1]

@@ -94,7 +94,10 @@ it. Underscore-prefixed helpers are omitted.
 - **input/options.jl**: OPTIONS / DIMENSIONS / TIMING blocks through the DFN schema.
   `OptionSet`, `read_options`, `option`, `has_option`, `option_line`. Tests:
   simulation_loader. T6.21: `_read_members!` as `parse_record_tag` (a record ends at the end
-  of the line; a tag without its number is `scalar_error`).
+  of the line; a tag without its number is `scalar_error`). T6.21 review: a missing string
+  is '' (`GetString`); a keyword-first record line with the keyword alone is the keyword
+  (OC `HEAD`), a second word that is no member tag is looked up as a block tag (`TS6 X`:
+  'Input file tag not found'; `_second_is_tag`).
 - **input/supported.jl**: what the engine supports; the loader checks input against it.
   `MF6UnsupportedError`, `SUPPORTED_OPTIONS`, `SUPPORTED_VALUES`, `SUPPORTED_FEATURES`,
   `UNSUPPORTED_PACKAGES` / `UNSUPPORTED_MODELS`, `check_options`, `check_value`,
@@ -172,6 +175,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.21: missing values: `MXITER` without a number keeps 1 (`read(fname, *, iostat)`),
   GNC6 and TVK6/TVS6 records value by value (`scalar_error`; TV: 'Unrecognized keystring
   keyword "" in PERIOD block.'); TS6/TAS6 `SFAC` as `read(keyvalue, *)` (input/timeseries.jl).
+  T6.21 review: TS6/TAS6 `NAME`/`METHOD` without a value as MF6 ('' then its later error);
+  `_load_oc` `ocd_rp_check` (SAVE without the file of the OPTIONS block); a name-file
+  package without a file name is `open_mf6file`'s message.
   T6.13: `_load_gnc` (GNC6 of a model, `_GWF_BASE_FTYPES`, and of an exchange,
   `GNC6_FILENAME`; hand-parsed as GhostNode.f90 `read_options`/`read_dimensions`/`read_data`:
   user nodes, active-cell check). Tests: gnc.

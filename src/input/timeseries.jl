@@ -99,20 +99,24 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
         k = keyword(l, 1)
         k == "NAMES" && (k = "NAME")
         if k == "NAME"
+            # T6.21: NAME without a name gives no series (`nTimeSeries` 0): the error comes
+            # with the next attribute or at the end of the block.
             names = [uppercase(String(t)) for t in Iterators.drop(eachtoken(l), 1)]
-            isempty(names) && input_error(l, "Name not specified for time series.")
             for n in names
                 ncodeunits(n) <= 40 || input_error(l, "time-series name \"$n\" is longer than 40 characters")
             end
             methods = fill(:undefined, length(names))
             sfacs = ones(length(names))
         elseif k in ("METHOD", "METHODS", "SFAC", "SFACS")
-            isempty(names) && input_error(l, "NAME attribute not provided before $k in file: $path")
+            # TimeSeries.f90 `read_tsfile`: "Error: " only before METHOD and METHODS; the
+            # file name as given in the FILEIN record.
+            pre = k in ("METHOD", "METHODS") ? "Error: " : ""
+            isempty(names) && input_error(l, "$(pre)NAME attribute not provided before $k in file: $(relpath(path, simdir))")
             if k == "METHOD" || k == "SFAC"
                 w = token(l, 2)
                 if k == "METHOD"
-                    isnothing(w) && input_error(l, "missing value after $k")
-                    fill!(methods, _ts_method(l, w, (:stepwise, :linear, :linearend)))
+                    # T6.21: a missing method is '' (GetStringCaps).
+                    fill!(methods, _ts_method(l, something(w, ""), (:stepwise, :linear, :linearend)))
                     method_set = true
                 else
                     # TimeSeries.f90 `read_tsfile`: `read(keyvalue, *, iostat)` of the word
@@ -175,8 +179,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
     sfac = 1.0
     for l in attr.lines
         k = keyword(l, 1)
-        w = token(l, 2)
-        (isnothing(w) && !(k in ("AUTODEALLOCATE", "SFAC"))) && input_error(l, "missing value after $k")
+        # T6.21: a missing value is '' (GetStringCaps): no name, an unknown method.
+        w = something(token(l, 2), "")
         if k == "NAME"
             name = uppercase(String(w))
         elseif k == "METHOD"
@@ -184,8 +188,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         elseif k == "SFAC"
             # TimeArraySeries.f90 `tas_init`: `read(keyvalue, *, iostat)` (T6.21: also of
             # a missing word, "").
-            v = isnothing(w) ? nothing : parse_double(w)
-            isnothing(v) && input_error(l, "Error reading numeric SFAC value from \"$(something(w, ""))\"")
+            v = isempty(w) ? nothing : parse_double(w)
+            isnothing(v) && input_error(l, "Error reading numeric SFAC value from \"$w\"")
             sfac = v
         elseif k != "AUTODEALLOCATE"
             input_error(l, "Unknown option found in ATTRIBUTES block: \"$k\"")
