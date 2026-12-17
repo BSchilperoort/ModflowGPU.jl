@@ -331,14 +331,20 @@ no message to match:
   PERIOD block read before, 0 in the first), TAS6 `SFAC` (1, or an earlier `SFAC`), TS6
   `SFAC` after an earlier `SFAC` or `SFACS` line, `MXITER` after an earlier `MXITER`, a
   step of an OC `STEPS` list after the first (the step before, again), TAS6 `FACTOR` (1)
-  and `IPRN`. Everywhere else MODFLOW 6's value is undefined (whatever is in memory: it
+  and `IPRN`. An array's `IPRN` is undefined then, but MODFLOW 6 does not use it: both
+  run on. Everywhere else MODFLOW 6's value is undefined (whatever is in memory: it
   runs on with it, or stops with a message about that value): list values and cellids,
-  time-series columns, options, dimensions, array control records, block headers,
+  time-series columns, options, dimensions, other array control values, block headers,
   observation cellids, the first `MXITER`, OC `FREQUENCY`, the first step of `STEPS`, the
   first TS6 `SFAC`, TAS6 `CONSTANT`, TVK6/TVS6 values, ATS6 and GNC6 data. ModflowGPU
   stops there with `Null value "3*" for ...: MF6 leaves ... undefined here`.
 - A real number too large for an integer array (`1e20`) stops MODFLOW 6 with a
   floating-point exception and no message; ModflowGPU reports `input conversion error`.
+- EVT with `SURF_RATE_SPECIFIED` and no `PETM0` in a record: both read it as no data
+  (`3.0e30`), and MODFLOW 6 uses that as the rate fraction. Where the head is above the
+  ET surface, MODFLOW 6.8.2 stops in the first solve with a floating-point exception
+  (`forrtl: error (72): floating overflow`) and no message; ModflowGPU does not converge
+  and stops with a `ConvergenceError` (checked in `:double` and `:single`).
 
 ## Recharge rates and older MODFLOW 6 versions
 

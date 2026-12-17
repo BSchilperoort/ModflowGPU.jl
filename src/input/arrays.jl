@@ -266,7 +266,10 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
             factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name, block)
         elseif w == "IPRN"
             st = iterate(toks, st[2])
-            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name, block))
+            # T6.24 review: a null value (`3*`) leaves `this%iprn` undefined in MF6, but
+            # ArrayReaderBase.f90 never uses it (mf6 6.8.2 runs, same output): kept at 0.
+            w = isnothing(st) ? nothing : st[1]
+            iprn = !isnothing(w) && is_null_value(w) ? 0 : Int(_control_number(Int32, l, w, "IPRN", name, block))
         elseif w == "(BINARY)"
             binary = true
         end
@@ -300,7 +303,8 @@ function _legacy_options(::Type{T}, l::InputLine, toks, st, form, file, name) wh
             binary = true
         elseif w == "IPRN"
             st = iterate(toks, st[2])
-            # T6.24: a null value keeps IPRN at -1 (`read_control_2`; printing only).
+            # T6.24: a null value keeps IPRN as set before (`read_control_2`: -1, no
+            # printing; here the default 0, which is not used either).
             w = isnothing(st) ? nothing : st[1]
             iprn = !isnothing(w) && is_null_value(w) ? 0 : Int(_control_number(Int32, l, w, "IPRN", name, nothing; legacy = true))
             break

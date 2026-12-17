@@ -1262,6 +1262,19 @@ const _NV_ERRORS = [
             @test read(joinpath(a, "rde.cbc")) == read(joinpath(b, "rde.cbc"))
         end
     end
+    # T6.24 review: IPRN null in an IDM control record: MF6's `iprn` is undefined but not
+    # used (ArrayReaderBase.f90), so mf6 6.8.2 runs with the output of no IPRN.
+    mktempdir() do tmp
+        for v in ("3*", "/", "2*3*")
+            a = nv_model(tmp, "iprn$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0  IPRN  $v\n" * _AR_ROWS)])
+            b = nv_model(tmp, "iprn_ref$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0\n" * _AR_ROWS)])
+            @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+            if mf6
+                foreach(d -> @test(occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))), (a, b))
+                @test read(joinpath(a, "mv.hds")) == read(joinpath(b, "mv.hds")) && read(joinpath(a, "mv.cbc")) == read(joinpath(b, "mv.cbc"))
+            end
+        end
+    end
     # MXITER after an earlier MXITER: that value (here MF6's error for MXITER 5).
     mktempdir() do tmp
         a = nv_model(tmp, "a", "ts_tas", [("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  5\n  MXITER  3*\n  ims6  tsm.ims  tsm")])
