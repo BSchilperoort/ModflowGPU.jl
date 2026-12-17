@@ -127,7 +127,7 @@ function _spherical_edges(dis::DisSpec)
     for (i, x) in enumerate(edge)
         abs(x) <= 90.0 + tol || throw(
             ArgumentError(
-                "$ctx: the $(i == 1 ? "outer edge of row 1" : "edge of row $(i - 1)$(i <= nrow ? " and $i" : "")") lies at latitude $x; the rows must lie within -90 and 90 degrees (latitude = $(g.latitude), DELC in degrees)",
+                "$ctx: the $(i == 1 ? "outer edge of row 1" : i > nrow ? "outer edge of row $nrow" : "edge of rows $(i - 1) and $i") lies at latitude $x; the rows must lie within -90 and 90 degrees (latitude = $(g.latitude), DELC in degrees)",
             ),
         )
         edge[i] = clamp(x, -90.0, 90.0)

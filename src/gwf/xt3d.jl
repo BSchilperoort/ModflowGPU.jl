@@ -48,7 +48,7 @@ What XT3D needs (Xt3dInterface.f90 `xt3d_ar`) and what this port supports: a DIS
 without vertices or without ANGLDEGX is MF6's error (`MF6InputError`). T6.14: convertible
 cells and NEWTON are supported (src/gwf/xt3d_var.jl); convertible cells with ANGLE2 (the
 horizontal connection vectors then depend on the saturation, `connection_vector`) are an
-`MF6UnsupportedError`.
+`MF6UnsupportedError`, as is XT3D on a DIS grid with spherical geometry (T7.2).
 """
 function check_xt3d(npf::NpfSpec, dis::AbstractDisSpec, icelltype::AbstractVector{<:Integer}; newton::Bool = false)
     npf.xt3d || return nothing
