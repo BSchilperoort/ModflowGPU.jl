@@ -709,3 +709,157 @@ end
         end
     end
 end
+
+# T6.22: files MF6 cannot open. InputOutput.f90 `openfile` stops with 'Could not open "X"
+# on unit N. Specified file status OLD. ...'; ModflowGPU gives the same message without
+# MF6's internal unit number (" on unit N", also u9rdcom's "from unit: N"). One case per
+# kind of place: missing input files (name files, package files, OPEN/CLOSE in arrays and
+# lists, FILEIN), blank FILEIN/FILEOUT names (MF6 opens "", or 'File unspecified' where it
+# loads through `open_mf6file`), output files in a directory that does not exist, and
+# files that may not be read or written. `msg` is mf6 6.8.2's first error (checked against
+# mf6 itself when it is available); `pre` changes the directory first; `init` cases fail
+# when the output is opened (`initialize`), the others at load.
+function _of(f, iostat; status = "OLD", binary = false)
+    form, access = binary ? ("UNFORMATTED", "STREAM") : ("FORMATTED", "SEQUENTIAL")
+    return "Could not open \"$f\". Specified file status $status. Specified file format $form. Specified file access $access. " *
+        "Specified file action $(status == "OLD" ? "READ" : "READWRITE"). IOSTAT error number $iostat. STOP EXECUTION in subroutine openfile()."
+end
+_of_out(f, iostat; binary = false) = _of(f, iostat; status = "REPLACE", binary)
+const _OF_CHD = "  1  1  1  10.0\n  1  2  1  10.0\n  1  3  1  10.0"
+_of_sub(dir) = mkdir(joinpath(dir, "sub"))
+_of_noread(f) = dir -> chmod(joinpath(dir, f), 0o000)
+const _OF_CASES = [
+    # missing input files (IOSTAT 29)
+    (name = "model name file", model = "missing_values", file = "mfsim.nam", old = "gwf6  mv.nam", new = "gwf6  nofile.nam", msg = _of("nofile.nam", 29)),
+    (name = "exchange file", model = "multimodel/exchange_keephead", file = "mfsim.nam", old = "exchange_keephead.gwfgwf", new = "nofile.gwfgwf", msg = _of("nofile.gwfgwf", 29)),
+    (name = "solution file", model = "missing_values", file = "mfsim.nam", old = "ims6  mv.ims", new = "ims6  nofile.ims", msg = _of("nofile.ims", 29)),
+    (name = "TDIS6 file", model = "missing_values", file = "mfsim.nam", old = "TDIS6  mv.tdis", new = "TDIS6  nofile.tdis", msg = "Simulation TIMING input file \"nofile.tdis\" does not exist."),
+    (name = "package file", model = "missing_values", file = "mv.nam", old = "DIS6  mv.dis", new = "DIS6  nofile.dis", msg = _of("nofile.dis", 29)),
+    (name = "boundary package file", model = "missing_values", file = "mv.nam", old = "CHD6  mv.chd", new = "CHD6  nofile.chd", msg = _of("nofile.chd", 29)),
+    (name = "OBS6 package file", model = "missing_values", file = "mv.nam", old = "OBS6  mv.obs", new = "OBS6  nofile.obs", msg = _of("nofile.obs", 29)),
+    (name = "array OPEN/CLOSE", model = "missing_values", file = "mv.dis", old = "delr\n    CONSTANT  100.0", new = "delr\n    OPEN/CLOSE  nofile.txt", msg = _of("nofile.txt", 29)),
+    (name = "binary array OPEN/CLOSE", model = "missing_values", file = "mv.dis", old = "delr\n    CONSTANT  100.0", new = "delr\n    OPEN/CLOSE  nofile.bin  (BINARY)", msg = _of("nofile.bin", 29; binary = true)),
+    (name = "READARRAYGRID OPEN/CLOSE", model = "arraygrid", file = "ag.rivg", old = "OPEN/CLOSE  ag_stage.txt", new = "OPEN/CLOSE  nofile.txt", msg = _of("nofile.txt", 29)),
+    (name = "TAS6 array OPEN/CLOSE", model = "ts_tas", file = "tsm.evt.tas", old = "BEGIN time 0.0\n  CONSTANT  2.0e-4", new = "BEGIN time 0.0\n  OPEN/CLOSE  nofile.txt", msg = _of("nofile.txt", 29)),
+    (name = "list OPEN/CLOSE", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE  nofile.txt", msg = _of("nofile.txt", 29)),
+    (name = "binary list OPEN/CLOSE", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE  nofile.bin  (BINARY)", msg = "Specified OPEN/CLOSE file nofile.bin does not exist"),
+    (name = "TS6 FILEIN", model = "ts_tas", file = "tsm.ghb", old = "TS6  FILEIN  tsm.ghb.ts", new = "TS6  FILEIN  nofile.ts", msg = _of("nofile.ts", 29)),
+    (name = "TAS6 FILEIN", model = "ts_tas", file = "tsm.evta", old = "TAS6  FILEIN  tsm.evt.tas", new = "TAS6  FILEIN  nofile.tas", msg = _of("nofile.tas", 29)),
+    (name = "OBS6 FILEIN", model = "missing_values", file = "mv.wel", old = "OBS6  FILEIN  mv.wel.obs", new = "OBS6  FILEIN  nofile.obs", msg = _of("nofile.obs", 29)),
+    (name = "ATS6 FILEIN", model = "multimodel/exchange_keephead", file = "exchange_keephead.tdis", old = "ATS6  FILEIN  exchange_keephead.ats", new = "ATS6  FILEIN  nofile.ats", msg = _of("nofile.ats", 29)),
+    (name = "exchange GNC6 FILEIN", model = "gnc/gnc_lgr", file = "gnclgr.gwfgwf", old = "GNC6  FILEIN  gnclgr.gnc", new = "GNC6  FILEIN  nofile.gnc", msg = _of("nofile.gnc", 29)),
+    (name = "TVK6 FILEIN", model = "tv/tvk01", file = "gwf_tvk01.npf", old = "TVK6  FILEIN  gwf_tvk01.npf.tvk", new = "TVK6  FILEIN  nofile.tvk", msg = _of("nofile.tvk", 29)),
+    (name = "mfsim.nam", model = "missing_values", file = "mfsim.nam", old = "", new = "", pre = dir -> rm(joinpath(dir, "mfsim.nam")), msg = "mf6: mfsim.nam is not present in working directory."),
+    # blank names: '' or a FILEIN/FILEOUT at the end of the line (IOSTAT 43)
+    (name = "model ''", model = "missing_values", file = "mfsim.nam", old = "gwf6  mv.nam", new = "gwf6  ''", msg = "File unspecified, cannot load model or package type \"GWF6\"."),
+    (name = "exchange ''", model = "multimodel/exchange_keephead", file = "mfsim.nam", old = "exchange_keephead.gwfgwf", new = "''", msg = "File unspecified, cannot load model or package type \"GWF6-GWF6\"."),
+    (name = "solution ''", model = "missing_values", file = "mfsim.nam", old = "ims6  mv.ims", new = "ims6  ''", msg = _of("", 43)),
+    (name = "package ''", model = "missing_values", file = "mv.nam", old = "OC6  mv.oc", new = "OC6  ''", msg = "File unspecified, cannot load model or package type \"OC6\"."),
+    (name = "boundary package ''", model = "missing_values", file = "mv.nam", old = "CHD6  mv.chd", new = "CHD6  ''", msg = _of("", 43)),
+    (name = "array OPEN/CLOSE without name", model = "missing_values", file = "mv.dis", old = "delr\n    CONSTANT  100.0", new = "delr\n    OPEN/CLOSE", msg = _of("", 43)),
+    (name = "list OPEN/CLOSE without name", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE", msg = _of("", 43)),
+    (name = "TS6 FILEIN without name", model = "ts_tas", file = "tsm.ghb", old = "TS6  FILEIN  tsm.ghb.ts", new = "TS6  FILEIN", msg = _of("", 43)),
+    (name = "TAS6 FILEIN without name", model = "ts_tas", file = "tsm.evta", old = "TAS6  FILEIN  tsm.evt.tas", new = "TAS6  FILEIN", msg = _of("", 43)),
+    (name = "OBS6 FILEIN without name", model = "missing_values", file = "mv.wel", old = "OBS6  FILEIN  mv.wel.obs", new = "OBS6  FILEIN", msg = _of("", 43)),
+    (name = "OBS6 FILEIN ''", model = "missing_values", file = "mv.wel", old = "OBS6  FILEIN  mv.wel.obs", new = "OBS6  FILEIN  ''", msg = _of("", 43)),
+    (name = "ATS6 FILEIN without name", model = "multimodel/exchange_keephead", file = "exchange_keephead.tdis", old = "ATS6  FILEIN  exchange_keephead.ats", new = "ATS6  FILEIN", msg = _of("", 43)),
+    (name = "exchange GNC6 FILEIN without name", model = "gnc/gnc_lgr", file = "gnclgr.gwfgwf", old = "GNC6  FILEIN  gnclgr.gnc", new = "GNC6  FILEIN", msg = _of("", 43)),
+    (name = "exchange OBS6 FILEIN without name", model = "multimodel/exchange_keephead", file = "exchange_keephead.gwfgwf", old = "BEGIN options", new = "BEGIN options\n  OBS6  FILEIN", msg = _of("", 43)),
+    (name = "TVK6 FILEIN without name", model = "tv/tvk01", file = "gwf_tvk01.npf", old = "TVK6  FILEIN  gwf_tvk01.npf.tvk", new = "TVK6  FILEIN", msg = "File unspecified, cannot load model or package type \"TVK6\"."),
+    (name = "HEAD FILEOUT without name", model = "missing_values", file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT", msg = _of_out("", 43; binary = true)),
+    (name = "BUDGETCSV FILEOUT without name", model = "missing_values", file = "mv.oc", old = "BEGIN options", new = "BEGIN options\n  BUDGETCSV  FILEOUT", msg = _of_out("", 43)),
+    (name = "GRB6 FILEOUT without name", model = "missing_values", file = "mv.dis", old = "LENGTH_UNITS  meters", new = "LENGTH_UNITS  meters\n  GRB6  FILEOUT", msg = _of_out("", 43; binary = true)),
+    (name = "CSV_OUTER_OUTPUT FILEOUT without name", model = "missing_values", file = "mv.ims", old = "PRINT_OPTION  SUMMARY", new = "PRINT_OPTION  SUMMARY\n  CSV_OUTER_OUTPUT  FILEOUT", msg = _of_out("", 43)),
+    (name = "AUTO_FLOW_REDUCE_CSV FILEOUT without name", model = "afr", file = "afr.wel", old = "BEGIN options", new = "BEGIN options\n  AUTO_FLOW_REDUCE_CSV  FILEOUT", msg = _of_out("", 43)),
+    (name = "LIST without name", model = "missing_values", file = "mv.nam", old = "SAVE_FLOWS", new = "SAVE_FLOWS\n  LIST", msg = _of_out("", 43)),
+    (name = "OBS CONTINUOUS FILEOUT without name", model = "missing_values", file = "mv.obs", old = "FILEOUT  mv.obs.csv", new = "FILEOUT", msg = "Error reading OBS input file, likely due to bad block or missing file name."),
+    # output files in a directory that does not exist (29) or that are a directory (30)
+    (name = "HEAD FILEOUT directory", model = "missing_values", file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  nodir/mv.hds", msg = _of_out("nodir/mv.hds", 29; binary = true)),
+    (name = "LIST directory", model = "missing_values", file = "mv.nam", old = "SAVE_FLOWS", new = "SAVE_FLOWS\n  LIST  nodir/mv.lst", msg = _of_out("nodir/mv.lst", 29)),
+    (name = "GRB6 FILEOUT directory", model = "missing_values", file = "mv.dis", old = "LENGTH_UNITS  meters", new = "LENGTH_UNITS  meters\n  GRB6  FILEOUT  nodir/mv.grb", msg = _of_out("nodir/mv.grb", 29; binary = true)),
+    (name = "CSV_INNER_OUTPUT FILEOUT directory", model = "missing_values", file = "mv.ims", old = "PRINT_OPTION  SUMMARY", new = "PRINT_OPTION  SUMMARY\n  CSV_INNER_OUTPUT  FILEOUT  nodir/x.csv", msg = _of_out("nodir/x.csv", 29)),
+    (name = "OBS CONTINUOUS FILEOUT directory", model = "missing_values", file = "mv.obs", old = "FILEOUT  mv.obs.csv", new = "FILEOUT  nodir/mv.obs.csv", msg = _of_out("nodir/mv.obs.csv", 29)),
+    (name = "HEAD FILEOUT is a directory", model = "missing_values", file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  sub", pre = _of_sub, msg = _of_out("sub", 30; binary = true)),
+    # a directory named as an input file
+    (name = "package file is a directory", model = "missing_values", file = "mv.nam", old = "DIS6  mv.dis", new = "DIS6  sub", pre = _of_sub, msg = "u9rdcom: Could not read from unit:"),
+    (name = "list OPEN/CLOSE directory", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE  sub", pre = _of_sub, msg = "u9rdcom: Could not read from unit:"),
+    (name = "TDIS6 directory", model = "missing_values", file = "mfsim.nam", old = "TDIS6  mv.tdis", new = "TDIS6  sub", pre = _of_sub, msg = "Simulation TIMING input file \"sub\" does not exist."),
+    (name = "binary list OPEN/CLOSE directory", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE  sub  (BINARY)", pre = _of_sub, msg = "Specified OPEN/CLOSE file sub does not exist"),
+    # files that may not be read or written (9)
+    (name = "package file not readable", model = "missing_values", file = "mv.dis", old = "", new = "", pre = _of_noread("mv.dis"), msg = _of("mv.dis", 9), perm = true),
+    (name = "binary list file not readable", model = "missing_values", file = "mv.chd", old = _OF_CHD, new = "  OPEN/CLOSE  b.bin  (BINARY)", pre = dir -> (touch(joinpath(dir, "b.bin")); chmod(joinpath(dir, "b.bin"), 0o000)), msg = _of("b.bin", 9; binary = true), perm = true),
+    (name = "HEAD FILEOUT not writable", model = "missing_values", file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  ro/mv.hds", pre = dir -> (mkdir(joinpath(dir, "ro")); chmod(joinpath(dir, "ro"), 0o555)), msg = _of_out("ro/mv.hds", 9; binary = true), perm = true, init = true),
+]
+
+# mf6's first error without its unit numbers.
+_of_mf6_error(out) = (e = _mv_mf6_error(out); isnothing(e) ? e : replace(e, r" on unit \d+\." => ".", r"from unit: \d+" => "from unit:"))
+
+@testset "Files MF6 cannot open: MF6's openfile messages" begin
+    root = Sys.isunix() && ccall(:geteuid, Cuint, ()) == 0
+    for c in _OF_CASES
+        get(c, :perm, false) && root && continue  # root reads and writes everything
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, c.model), dir)
+            chmod(dir, 0o755; recursive = true)
+            if !isempty(c.old)
+                p = joinpath(dir, c.file)
+                t = read(p, String)
+                @test occursin(c.old, t)
+                write(p, replace(t, c.old => c.new; count = 1))
+            end
+            haskey(c, :pre) && c.pre(dir)
+            @testset "$(c.name)" begin
+                if get(c, :init, false)
+                    sim = load_simulation(dir)
+                    e = input_error_of(() -> ModflowGPU.finalize(ModflowGPU.initialize(sim; outdir = dir)))
+                else
+                    e = input_error_of(() -> load_simulation(dir))
+                end
+                @test e isa MF6InputError
+                @test _mv_port(e.msg) == _mv_norm(c.msg)
+                if isfile(RUN_MF6)
+                    out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+                    @test _of_mf6_error(out) == _mv_norm(c.msg)
+                end
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the file-open messages are checked against the recorded ones only"
+end
+
+# T6.22: `FILEIN` or `FILEOUT` alone on an options line is the keyword alone (LoadMf6File.f90
+# `parse_record_tag`; no effect) where the block has it; mf6 6.8.2 runs these. In OC
+# OPTIONS (no FILEIN variable) it is 'Input file tag not found'.
+@testset "FILEIN and FILEOUT alone on a line" begin
+    for (model, file, old, new) in (
+            ("missing_values", "mv.wel", "OBS6  FILEIN  mv.wel.obs", "OBS6  FILEIN  mv.wel.obs\n  FILEIN"),
+            ("missing_values", "mv.npf", "SAVE_FLOWS", "SAVE_FLOWS\n  FILEIN"),
+            ("missing_values", "mv.oc", "BEGIN options", "BEGIN options\n  FILEOUT"),
+            ("missing_values", "mfsim.nam", "BEGIN options", "BEGIN options\n  FILEIN"),
+            ("ts_tas", "tsm.ghb", "TS6  FILEIN  tsm.ghb.ts", "TS6  FILEIN  tsm.ghb.ts\n  FILEIN"),
+        )
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, model), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, file)
+            t = read(p, String)
+            write(p, replace(t, old => new; count = 1))
+            @testset "$file $(strip(last(split(new, '\n'))))" begin
+                @test load_simulation(dir) isa ModflowGPU.SimulationSpec
+                isfile(RUN_MF6) && @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            end
+        end
+    end
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "mv.oc")
+        write(p, replace(read(p, String), "BEGIN options" => "BEGIN options\n  FILEIN"; count = 1))
+        msg = "Input file tag not found: \"FILEIN\" in block \"OPTIONS\"."
+        @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == msg
+        isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == msg
+    end
+end
