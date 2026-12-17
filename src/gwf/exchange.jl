@@ -208,6 +208,11 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
             )
         end
         if ex.xt3d
+            # T7.2: no XT3D on spherical grids (`check_xt3d`).
+            for m in (m1, m2)
+                m.dis isa DisSpec && !isnothing(m.dis.spherical) &&
+                    unsupported(file, "XT3D on exchange $name with the spherical DIS grid of model $(m.name)")
+            end
             # SpatialModelConnection.f90 `validateConnection`: models without ANGLDEGX.
             for m in (m1, m2)
                 (m.dis isa DisuSpec && isnothing(m.dis.angldegx)) && throw(

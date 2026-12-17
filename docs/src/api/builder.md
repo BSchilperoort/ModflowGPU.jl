@@ -11,7 +11,8 @@ order); most values may also be a scalar or one value per layer. The result can 
 directly with [`run_simulation`](@ref) or [`initialize`](@ref), or written as MF6 input
 files with [`write_simulation`](@ref), which MF6 runs too.
 
-[`build_dis`](@ref) builds DIS grids; DISV and DISU grids (a `DisvSpec` or `DisuSpec`, for
+[`build_dis`](@ref) builds DIS grids, optionally with the geometry of the sphere
+([`SphericalGeometry`](@ref), a ModflowGPU extension); DISV and DISU grids (a `DisvSpec` or `DisuSpec`, for
 example from a loaded simulation) are accepted by the other builders and by
 [`write_simulation`](@ref). Several models are connected by GWF6-GWF6 exchanges
 ([`build_exchange`](@ref), passed to [`build_simulation`](@ref) as `exchanges`), solved in
@@ -35,6 +36,8 @@ SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 ```@docs
 SimulationSpec
 build_dis
+SphericalGeometry
+ModflowGPU.EARTH_RADIUS
 build_npf
 build_ic
 build_sto

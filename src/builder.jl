@@ -137,7 +137,7 @@ _with(x::T; kw...) where {T} = T(; (f => getfield(x, f) for f in fieldnames(T)).
 """
     build_dis(; delr, delc, top, botm, idomain = nothing, xorigin = 0.0, yorigin = 0.0,
               angrot = 0.0, length_units = :undefined, nogrb = false, grb_file = "",
-              file = "") -> DisSpec
+              file = "", spherical = nothing) -> DisSpec
 
 A structured grid. `botm` is `(ncol, nrow, nlay)` (a matrix for one layer); `delr` is a
 scalar or a vector of `ncol`, `delc` a scalar or a vector of `nrow`, `top` a scalar or
@@ -150,6 +150,13 @@ Lengths (`delr`, `delc`, `top`, `botm`, origins) are in the model's length units
 (`length_units`, e.g. `:meters`); `angrot` is in degrees. `file` is the file name the
 spec is written to by [`write_simulation`](@ref) (default `<model>.dis`).
 
+`spherical` (a ModflowGPU extension, not a MODFLOW 6 option) is `nothing` (MODFLOW 6's
+plane geometry) or a [`SphericalGeometry`](@ref): then `delr` and `delc` are in degrees of
+longitude and latitude, and the cell areas, face widths and distances are those of the
+sphere, row by row. MODFLOW 6 cannot read such a grid as DIS, so
+[`write_simulation`](@ref) rejects it; the same model as an MF6 DISU grid is described on
+[Differences from MODFLOW 6](@ref "Spherical geometry").
+
 # Example
 A grid of 10 columns, 5 rows and 2 layers of 100 m × 100 m cells:
 ```jldoctest
@@ -160,10 +167,23 @@ julia> dis = build_dis(; delr = 100.0, delc = 100.0, top = 0.0, botm, length_uni
 julia> (dis.ncol, dis.nrow, dis.nlay)
 (10, 5, 2)
 ```
+A 1° × 1° grid from 60°N to 50°N (row 1 at the north), with the areas of the sphere:
+```jldoctest
+julia> dis = build_dis(; delr = 1.0, delc = 1.0, top = 0.0, botm = fill(-50.0, 4, 10, 1),
+                       spherical = SphericalGeometry(; latitude = 60.0), length_units = :meters);
+
+julia> c = ModflowGPU.build_connectivity(dis);
+
+julia> round.(c.area[[1, end]] ./ 1.0e6; digits = 1)  # km² in rows 1 and 10
+2-element Vector{Float64}:
+ 6275.3
+ 7864.6
+```
 """
 function build_dis(;
         delr, delc, top, botm, idomain = nothing, xorigin::Real = 0.0, yorigin::Real = 0.0, angrot::Real = 0.0,
         length_units::Symbol = :undefined, nogrb::Bool = false, grb_file::AbstractString = "", file::AbstractString = "",
+        spherical::Union{Nothing, SphericalGeometry} = nothing,
     )
     ctx = "build_dis"
     botm isa AbstractArray && ndims(botm) in (2, 3) || _bad(ctx, "botm must be a (ncol, nrow, nlay) array")
@@ -193,7 +213,7 @@ function build_dis(;
     dis = DisSpec(;
         nlay = Int32(nlay), nrow = Int32(nrow), ncol = Int32(ncol), delr = delr_, delc = delc_, top = top_,
         botm = botm_, idomain = idom, xorigin = Float64(xorigin), yorigin = Float64(yorigin), angrot = Float64(angrot),
-        length_units, nogrb, grb_file = String(grb_file), file = String(file),
+        length_units, nogrb, grb_file = String(grb_file), file = String(file), spherical,
     )
     check_dis_grid(dis)
     return dis

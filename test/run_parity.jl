@@ -165,7 +165,7 @@ end
 # (`_rounding_bounds`, `:single`, T6.1) the FLOW-JA-FACE, STO-SS and STO-SY values are
 # compared after subtracting their bounds, and the per-step sums of those bounds are
 # returned as well (the allowance of the listing terms and the percent discrepancy).
-function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, spdis = nothing, spdis_skip = nothing, sat = nothing)
+function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, spdis = nothing, spdis_skip = nothing, sat = nothing, dims::Bool = true)
     a, b = open_budget_file(ours), open_budget_file(mf6)
     worst = 0.0
     nrec = 0
@@ -181,7 +181,9 @@ function _budget_difference(ours, mf6, tin; bounds = nothing, bytext = nothing, 
         length(j) == length(jb) || continue
         j = [j[findfirst(==(i), jb)]]
         ra = a.records[only(j)]
-        @test ra.imeth == r.imeth && (ra.ndim1, ra.ndim2, ra.ndim3) == (r.ndim1, r.ndim2, r.ndim3)
+        # `dims = false` (T7.2): ours from a DIS grid, MF6's from the DISU grid of the same
+        # cells (the list records then have other dimensions).
+        @test ra.imeth == r.imeth && (!dims || (ra.ndim1, ra.ndim2, ra.ndim3) == (r.ndim1, r.ndim2, r.ndim3))
         @test ra.totim ≈ r.totim rtol = 1.0e-12
         @test ra.delt ≈ r.delt rtol = 1.0e-12
         qa, qb = read_budget(a, only(j)), read_budget(b, i)
@@ -501,9 +503,13 @@ function _run_parity(
         single_preconditioner::Symbol = preconditioner, single_budget_tol::Float64 = 1.0e-4,
         double_budget_tol::Float64 = 1.0e-6, single_rounding_bound::Bool = false,
         backtracking::Bool = false, presets = SOLVER_TEST_PRESETS, single_obs_tol::Float64 = 1.0e-4,
-        spdis_tol::NTuple{2, Float64} = (1.0e-6, 1.0e-3), onrun = nothing,
+        spdis_tol::NTuple{2, Float64} = (1.0e-6, 1.0e-3), onrun = nothing, engine = nothing,
     )
     sim = load_simulation(rundir)
+    # T7.2: `engine`, a `SimulationSpec` that ModflowGPU runs instead of `rundir` (the
+    # spherical DIS model; MF6 ran its DISU description in `rundir`); the budget files are
+    # then compared without the record dimensions.
+    input = isnothing(engine) ? rundir : engine
     # T6.6: several models (one IMS solution with GWF-GWF exchanges): every model's head,
     # budget and listing files against MF6's, and the largest differences reported.
     models = sim.models
@@ -536,7 +542,7 @@ function _run_parity(
         pcname = p.preset === :single ? single_preconditioner : preconditioner
         pc = (; preconditioner = pcname, precond_options)
         mktempdir() do out
-            t = @elapsed r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, outdir = out, pc...)
+            t = @elapsed r = ModflowGPU.run(input; backend = TEST_BACKEND, precision = p.preset, outdir = out, pc...)
             @test r.converged
             @test r.T === p.T
             # T6.16: `onrun(r, p)`, more checks of the run (e.g. the ATS retries).
@@ -599,7 +605,7 @@ function _run_parity(
                     end
                 end
                 sat = Float64[]
-                dqk, nreck, btot = isempty(f.cbc) ? (0.0, 0, Dict{Tuple{Int, Int}, Float64}()) : _budget_difference(mo.budget_file, f.cbc, tin; bounds = rb, spdis = spd, spdis_skip = skip, sat)
+                dqk, nreck, btot = isempty(f.cbc) ? (0.0, 0, Dict{Tuple{Int, Int}, Float64}()) : _budget_difference(mo.budget_file, f.cbc, tin; bounds = rb, spdis = spd, spdis_skip = skip, sat, dims = isnothing(engine))
                 if !isempty(sat)
                     # DATA-SAT within the head criterion (1e-6 in :double, 1e-3 in :single).
                     @test maximum(sat) < (p.T === Float64 ? 1.0e-6 : 1.0e-3)
@@ -666,7 +672,7 @@ function _run_parity(
             if !(TEST_BACKEND isa CPU)
                 mktempdir() do cout
                     # The CPU run writes output only when there are observations to compare.
-                    rc = ModflowGPU.run(rundir; backend = CPU(), precision = p.preset, write_output = hasobs, outdir = cout, pc...)
+                    rc = ModflowGPU.run(input; backend = CPU(), precision = p.preset, write_output = hasobs, outdir = cout, pc...)
                     w = wet(rc.heads, rc.models)
                     d = _maxdiff(r.heads[w], rc.heads[w], shift)
                     p.T === Float64 ? (@test d <= 1.0e-10 * maximum(abs, rc.heads)) : (@test d < 1.0e-4)

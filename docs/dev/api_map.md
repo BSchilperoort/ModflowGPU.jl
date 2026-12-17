@@ -171,6 +171,9 @@ it. Underscore-prefixed helpers are omitted.
 - **spec/grid.jl**: discretization specs (PLAN.md 3.2). `AbstractDisSpec`, `DisSpec`,
   `DisvSpec`, `DisuSpec`, `grid_dims`, `nodes_user`, `idomain_user`. Tests:
   simulation_loader, connectivity.
+  T7.2: `SphericalGeometry` (a ModflowGPU extension: latitude of the outer edge of row 1,
+  `northward`, `radius`), `EARTH_RADIUS`, `DisSpec.spherical` (`nothing` by default and
+  from MF6 input). Tests: spherical.
 - **input/obs.jl** (T6.7; included after spec/grid.jl): OBS6 input (Obs.f90
   `read_obs_options`/`read_obs_blocks`, Observe.f90 `ConstructObservation`, the ID
   processors of gwf-obs.f90 and `DefaultObsIdProcessor`). `ObsEntry` (name, type, user
@@ -263,6 +266,12 @@ it. Underscore-prefixed helpers are omitted.
 - **discretization/dis.jl**: DIS → `Connectivity` (Dis.f90): `build_connectivity(::DisSpec)`
   with IDOMAIN 0 / pass-through cells, `check_dis_grid`. Tests: connectivity (parity vs
   libmf6 and `.grb`).
+  T7.2: the geometry of a connection through `_PlaneGeometry` (MF6's, bit for bit) or
+  `_SphereGeometry` (`DisSpec.spherical`: per row the sphere's areas, face widths, distances;
+  the values an MF6 DISU grid of the same cells gets, which Disu.f90/Connections.f90
+  `disuconnections` use as read), `_cell_area`, `_right_face`, `_front_face`,
+  `_dis_connectivity`; `_spherical_edges` (row-edge latitudes and the `ArgumentError`
+  checks, from `check_dis_grid`). Tests: spherical.
 - **discretization/disv.jl** (T6.4): DISV → `Connectivity` (Disv.f90 `grid_finalize`,
   `connect`, `define_cellverts`; Connections.f90 `disvconnections`/`vertexconnect`;
   DisvGeom.f90 `cprops`, `shared_edge`, `anglex`): `build_connectivity(::DisvSpec)`,
@@ -285,6 +294,8 @@ it. Underscore-prefixed helpers are omitted.
   names and files `<model>.<ext>`, MF6 package order), `build_tdis`, `build_ims` (`given`
   = keywords passed), `build_simulation`; structural equality `spec_difference` /
   `spec_identical` (types, shapes, order, Float64 bits; `ignore` fields). Tests: builder.
+  T7.2: `build_dis(...; spherical)` (a `SphericalGeometry`, DELR/DELC in degrees). Tests:
+  spherical.
   T6.9: `build_exchange` (GWF6-GWF6 `ExchangeSpec` from cell lists, aux by name),
   `build_simulation(...; exchanges)`.
 - **mf6_writer.jl**: `write_simulation(dir, spec)`: MF6 input files of a spec (DIS grids,
@@ -301,6 +312,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.10: TS6 and TAS6 files (`_write_ts`, `_write_tas`, `_series_of_file`: the series of a
   FILEIN name, matched by the path it was read from), their FILEIN options, and linked
   values written as the series name (list) or `TIMEARRAYSERIES <name>` (arrays).
+  T7.2: a spherical DIS grid is an `ArgumentError` (MF6 would read it as a plane grid).
 
 ## GWF engine
 
@@ -355,7 +367,8 @@ it. Underscore-prefixed helpers are omitted.
   `xt3d_load`, `xt3d_areas`, `xt3d_ac`, `xt3d_fcpc`/`xt3d_fc`, `xt3d_rhs`, `xt3d_flowja`;
   `connection_vector` of Dis/Disv/Disu.f90). T6.14: convertible cells, NEWTON, HFB6 and
   TVK6 with XT3D run on src/gwf/xt3d_var.jl; `check_xt3d` rejects only convertible cells
-  with ANGLE2. `check_xt3d` (DISU without vertices/ANGLDEGX:
+  with ANGLE2 (T7.2: and spherical DIS grids; also XT3D on an exchange of such a model,
+  gwf/exchange.jl). `check_xt3d` (DISU without vertices/ANGLDEGX:
   MF6's errors; convertible cells or NEWTON: unsupported), host `Xt3dSetup` / `xt3d_setup`
   (Float64 coefficients as flux terms `c·(h_a − h_b)` per symmetric connection, the
   extended stencil `_xt3d_structure` with neighbours of neighbours, the constant XT3D matrix
@@ -969,7 +982,8 @@ it. Underscore-prefixed helpers are omitted.
   `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve; T6.20: PTCDEL).
 - **grids.jl**: `_synthetic_coupling_dis`, `_synthetic_passthrough_dis`, `_rel_close`,
   `_dis`, `_Lcg`/`_next!`; T6.4: `_dis_as_disv`, `_dis_as_disu` (the DISV/DISU description of
-  a DIS grid, same user node numbers).
+  a DIS grid, same user node numbers; T7.2: of a spherical grid, its areas, CL12, HWVA,
+  vertices in degrees).
 - **run_parity.jl** (T3.4, moved from parity/run_test.jl; T6.7: `_obs_outputs`,
   `_obs_difference` (observation files vs MF6's or the CPU run's), `single_obs_tol`): `_run_parity(name, rundir)`
   (ModflowGPU vs MF6 output in `rundir`: heads, CBC, listing tables, both presets, GPU vs
@@ -985,6 +999,9 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   DATA-SPDIS comparison), `run_parity_options(name).spdis_tol`.
   T6.6: `_run_parity` on several models (each model's files, the exchange observation
   files; periodic exchange lists matched in file order in `_budget_difference`).
+  T7.2: `_run_parity(...; engine)` (ModflowGPU runs the `SimulationSpec` `engine`, MF6's
+  output of `rundir` is the reference: the spherical DIS model vs MF6's DISU description),
+  `_budget_difference(...; dims = false)` (record dimensions not compared).
 - **residual.jl**: `to_test_device`, `flux_residual` (device `flux_residual!` → (rel, rounding
   bound)), `residual_stats`, `host_flux_residual` (the T2.3 host loop, validates the kernel).
 - **models/coupling_rde/**: synthetic coupling-like model (2 × 12 × 15, confined, steady +

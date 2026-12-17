@@ -97,10 +97,11 @@ end
 # The DISU description of a DIS grid without pass-through cells (T6.4): the connections of
 # the grid with every cell active (from the DIS connectivity, so the same CL12, HWVA and
 # ANGLDEGX), with the grid's IDOMAIN (2 → 1) given to DISU. User node numbers are those of
-# the DIS grid. `vertices = true` adds the DISV vertices and cell centres.
+# the DIS grid. `vertices = true` adds the DISV vertices and cell centres. T7.2: of a
+# spherical DIS grid, the DISU grid with its areas, CL12 and HWVA (vertices in degrees).
 function _dis_as_disu(dis::DisSpec; vertices::Bool = false, angldegx::Bool = true)
     all(>=(0), dis.idomain) || throw(ArgumentError("DISU has no pass-through cells"))
-    full = DisSpec(; nlay = dis.nlay, nrow = dis.nrow, ncol = dis.ncol, delr = dis.delr, delc = dis.delc, top = dis.top, botm = dis.botm)
+    full = DisSpec(; nlay = dis.nlay, nrow = dis.nrow, ncol = dis.ncol, delr = dis.delr, delc = dis.delc, top = dis.top, botm = dis.botm, spherical = dis.spherical)
     c = ModflowGPU.build_connectivity(full)
     nodes = Int(c.nodes)
     iac = Int32[c.ia[n + 1] - c.ia[n] for n in 1:nodes]
