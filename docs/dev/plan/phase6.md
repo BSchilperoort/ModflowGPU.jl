@@ -523,7 +523,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   values (`3*`, `/`), Inf/NaN and reals beyond Int32 where an integer is expected are
   `MF6InputError`s (MF6 leaves the variable undefined or crashes).
 
-**T6.21 Exchange Newton term next to a kept-head cell; missing trailing values (S)**
+**T6.21 Exchange Newton term next to a kept-head cell; missing trailing values (S) (done 2026-12-17)**
 - Depends: T6.20 (merged). Owner rule "always match MF6" (CLAUDE.md).
 - Items (WIP commit per item, each with a test against mf6 6.8.2):
   1. A cell kept at its old head after a failed ATS try (`keephead`, T6.16) next to a
@@ -539,3 +539,24 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
 - Done when: both match mf6 6.8.2 in `:single` and `:double` (or have a written reason);
   other models bitwise unchanged; global5m no regression.
 - Docs: differences.md if an entry changes, api_map.md.
+- Still open after the merge (2026-12-17): carded as T6.22. Kept as unavoidable (in
+  differences.md "Input errors"): only the first error is reported (MF6 also stops there in
+  every tested case); messages without MF6's "File unit N:" prefix and with
+  `(line: "...")`; errors in later stress periods stop the run at load. XS edges left:
+  `TS6 BOUNDNAMES` (MF6 reads an undefined `nwords`, cannot be matched), `FILEIN` alone as
+  a line.
+
+**T6.22 File-open errors with MF6's openfile message (S)**
+- Depends: T6.21 (merged). Owner rule "always match MF6" (CLAUDE.md).
+- Item: where MF6 opens a file (InputOutput.f90 `openfile`) and fails, it stops with
+  'Could not open "X" on unit N. Specified file status OLD. ...'; the port says "not
+  properly formed" or "file not found". Covers missing input files (name file, package
+  files, OPEN/CLOSE in arrays and lists, TS6/TAS6/OBS6 FILEIN) and FILEIN/FILEOUT without a
+  name (MF6 tries to open `""`, e.g. `TS6 FILEIN`, `OBS6 FILEIN`, `HEAD FILEOUT`). Let `''`
+  through the record reader and have one helper produce the open error everywhere a file is
+  opened (tokenizer, arrays, lists, simulation loader, output files). Probe mf6 6.8.2 for
+  the exact text per place; the unit number is internal to MF6: document how it is shown
+  (differences.md "Input errors"). Also the XS edge `FILEIN` alone as a line.
+- Done when: each case gives mf6 6.8.2's first error (compared at test time, recorded
+  messages when mf6 is absent); other models bitwise unchanged.
+- Docs: differences.md "Input errors", api_map.md.
