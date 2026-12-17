@@ -56,6 +56,7 @@ it. Underscore-prefixed helpers are omitted.
   missing, 30 a directory as output, 9 permission), `openfile_error` (MF6's message without
   the unit number; `at` an `InputLine` or a file), `check_openfile` (the one check where a
   file is opened); `read_input_lines(path; fname, at)` (a directory: u9rdcom's message).
+  T6.23 review: `_list_value` takes several repeat counts (`3*4*5` is 5; 32-bit counts).
 - **input/dfn/schema.jl**: DFN schema types. `DfnVariable`, `DfnBlock`, `DfnDefinition`,
   `DFN_DEFINITIONS` (filled by the generated `definitions.jl`), `dfn_definition`,
   `dfn_block`, `dfn_variable`, `dfn_name`, `dfn_tag`. Tests: input_blocks.
@@ -87,6 +88,9 @@ it. Underscore-prefixed helpers are omitted.
   is m-1 copies); binary: header read error, MF6's 'Unexpected file size' message;
   `mf6_array_name` (MF6's array name, `mf6internal`); `read_array!(...; legacy)`; MF6's
   control-record message.
+  T6.23 review: `_legacy_options` (TAS6 control records as ArrayReaders.f90
+  `read_control_dbl`/`read_control_2`), `read_binary_array(...; legacy)`
+  (`check_binary_size`, no file size check); control-record numbers with URWORD's message.
 - **input/lists.jl**: list and period input (IDM): cellids, boundnames, time-series refs,
   binary lists, OC/STO/TDIS period records, exchanges. `ListColumn`, `ListSchema` /
   `list_schema`, `PackageOptions` / `package_options`, `cellid`, `user_node`,

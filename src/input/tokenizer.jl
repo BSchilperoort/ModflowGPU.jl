@@ -350,8 +350,8 @@ end
 
 Parse a real number like Fortran's list-directed `read(s, *) r` (as `URWORD` with
 `ncode = 3`) in mf6 6.8.2's runtime (Intel Fortran): also `1.0d0`, `1.0D-3`, `1.5+3`, an
-exponent letter without digits (`1e`, `1.0d`: the exponent is 0), a repeat count (`2*1.5`
-is 1.5) and a slash that ends the read (`1.5/`); not `0x10`, not `1.0e+`. A value below
+exponent letter without digits (`1e`, `1.0d`: the exponent is 0), repeat counts (`2*1.5`
+and `3*4*1.5` are 1.5; each count a 32-bit integer) and a slash that ends the read (`1.5/`); not `0x10`, not `1.0e+`. A value below
 the smallest subnormal is 0, one above `floatmax` is not a number (as in MF6). Returns
 `nothing` when `s` is not a number.
 """
@@ -368,15 +368,19 @@ end
 const _LIST_REAL = r"^([+-]?(?:\d+\.?\d*|\.\d+))(?:[eEdDqQ]([+-]?\d+)?|([+-]\d+))?$"
 
 # The value of the word `s` in a list-directed read: the text before a slash (which ends
-# the read) without a repeat count (`r*`); `nothing` for a null value (`r*`, `/`), which
-# leaves MF6's variable undefined.
+# the read) without its repeat counts (`r*`; T6.23 review: also several, `r*m*c`, each an
+# optionally signed integer, as mf6 6.8.2 reads a word of a list record); `nothing` for a
+# null value (`r*`, `/`), which leaves MF6's variable undefined.
 function _list_value(s::AbstractString)
     i = findfirst('/', s)
     t = isnothing(i) ? s : SubString(s, firstindex(s), prevind(s, i))
-    k = findfirst('*', t)
-    if !isnothing(k)
+    while true
+        k = findfirst('*', t)
+        isnothing(k) && break
         r = SubString(t, firstindex(t), prevind(t, k))
-        (!isempty(r) && all(isdigit, r)) || return nothing
+        c = isempty(r) || _has_radix_prefix(r) ? nothing : tryparse(Int, r)
+        # A count beyond a 32-bit integer is an error (mf6 6.8.2).
+        (!isnothing(c) && typemin(Int32) <= c <= typemax(Int32)) || return nothing
         t = SubString(t, nextind(t, k))
     end
     return isempty(t) ? nothing : t

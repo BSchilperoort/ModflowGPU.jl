@@ -207,7 +207,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         # ArrayReaders.f90 `ReadArray` (`read_array_dbl1d_layered`): one read per row of
         # `rowlen` (DIS: NCOL), with ArrayReaders.f90's messages (T6.23).
         k = read_array!(a, b.lines, 1; name, simdir, block = b.name, rowlen = rowlen == ncpl ? 0 : rowlen, legacy = true)
-        k <= length(b.lines) && input_error(b.lines[k], "unexpected line after the array of TIME block $t")
+        # BlockParser.f90 `terminateblock` (T6.23 review: MF6's message).
+        k <= length(b.lines) && input_error(b.lines[k], "LOOKING FOR 'END $(uppercase(b.name))'.  FOUND: '$(strip(b.lines[k].text))'.")
         sfac == 1.0 || (a .*= sfac)
         push!(times, t)
         push!(arrays, a)

@@ -204,18 +204,21 @@ function _parse_number(::Type{Int32}, s)
     v = parse_int(s)
     return isnothing(v) ? nothing : Int32(v)
 end
-_typename(::Type{Float64}) = "a double precision real"
+_typename(::Type{Float64}) = "a real number"
 _typename(::Type{Int32}) = "an integer"
 
 # T6.21: a number missing at the end of the control record is MF6's `ReadScalarError` in
-# block `block` (ArrayReaderBase.f90, Double1dReader.f90 ...: GetDouble/GetInteger).
-function _control_number(::Type{T}, l::InputLine, t, what, name, block) where {T}
+# block `block` (ArrayReaderBase.f90, Double1dReader.f90 ...: GetDouble/GetInteger);
+# `legacy` (ArrayReaders.f90, TAS6 arrays: URWORD alone) gives 0 there. A word that is not
+# a number is URWORD's message (T6.23 review, checked with mf6 6.8.2).
+function _control_number(::Type{T}, l::InputLine, t, what, name, block; legacy::Bool = false) where {T}
     if isnothing(t)
+        legacy && return zero(T)
         isnothing(block) || scalar_error(l, block, T === Int32 ? "INTEGER" : "DOUBLE PRECISION"; caps = true)
         input_error(l, "missing $what for array $name")
     end
     v = _parse_number(T, t)
-    isnothing(v) && input_error(l, "could not read $what of array $name as $(_typename(T)) from \"$t\"")
+    isnothing(v) && input_error(l, _conversion_error(t, _typename(T)))
     return v
 end
 
@@ -238,7 +241,7 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
     file = ""
     if kw == "CONSTANT"
         st = iterate(toks, st[2])
-        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name, block)
+        constant = _control_number(T, l, isnothing(st) ? nothing : st[1], "CONSTANT value", name, block; legacy)
         return ArrayControl{T}(:constant, constant, factor, iprn, binary, file)
     elseif kw == "INTERNAL"
         form = :internal
@@ -255,6 +258,7 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
         input_error(l, "Error reading control record for $name.   Use CONSTANT, INTERNAL, or OPEN/CLOSE.")
     end
     st = iterate(toks, st[2])
+    legacy && return _legacy_options(T, l, toks, st, form, file, name)
     while !isnothing(st)
         w = uppercase(st[1])
         if w == "FACTOR"
@@ -269,6 +273,39 @@ function read_control_record(::Type{T}, l::InputLine; name::AbstractString = "ar
         isnothing(st) || (st = iterate(toks, st[2]))
     end
     return ArrayControl{T}(form, constant, factor, iprn, binary, file)
+end
+
+# T6.23 review: ArrayReaders.f90 `read_control_dbl`/`read_control_int` and
+# `read_control_2` (TAS6 arrays), from the word after INTERNAL or the file name (`st`):
+# FACTOR only there (a missing value or 0 is 1), then at most two options: `(BINARY)`
+# (an error with INTERNAL), `IPRN n` (ends the options), any other word an error; more
+# words are not read. Checked with mf6 6.8.2.
+function _legacy_options(::Type{T}, l::InputLine, toks, st, form, file, name) where {T}
+    factor = one(T)
+    iprn = 0
+    binary = false
+    if !isnothing(st) && uppercase(st[1]) == "FACTOR"
+        st = iterate(toks, st[2])
+        factor = _control_number(T, l, isnothing(st) ? nothing : st[1], "FACTOR", name, nothing; legacy = true)
+        iszero(factor) && (factor = one(T))
+        isnothing(st) || (st = iterate(toks, st[2]))
+    end
+    for _ in 1:2
+        isnothing(st) && break
+        w = uppercase(st[1])
+        if w == "(BINARY)"
+            form === :internal && input_error(l, "\"(BINARY)\" option for array input is valid only if OPEN/CLOSE is also specified.")
+            binary = true
+        elseif w == "IPRN"
+            st = iterate(toks, st[2])
+            iprn = Int(_control_number(Int32, l, isnothing(st) ? nothing : st[1], "IPRN", name, nothing; legacy = true))
+            break
+        else
+            input_error(l, "Invalid option found in array-control record: \"$w\"")
+        end
+        st = iterate(toks, st[2])
+    end
+    return ArrayControl{T}(form, zero(T), factor, iprn, binary, file)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -497,7 +534,8 @@ function list_read!(
                     b < q || break
                     rw = SubString(s, a, b - 1)
                     r = _parse_digits(rw)
-                    isnothing(r) && _read_data_error(l, name, _ld_kind(Int32, rw), iofile; legacy)
+                    # A count beyond a 32-bit integer: "input conversion error" (mf6 6.8.2).
+                    (isnothing(r) || !(typemin(Int32) <= r <= typemax(Int32))) && _read_data_error(l, name, _ld_kind(Int32, rw), iofile; legacy)
                     nstar += 1
                     a = b + 1
                 end
@@ -593,11 +631,14 @@ Read an MF6 binary array file with `n` values of element type `T` (`Float64`: 8-
 reals; `Int32`: 4-byte integers; little-endian, as MF6 writes them on x86/ARM). The
 file size must be exactly the header plus `n` values (`check_binary_filesize`). Errors
 are MF6's messages for array `name`; `at`: the control record (for the error's line),
-`iofile`: the file name in Intel's read error (default: `path`).
+`iofile`: the file name in Intel's read error (default: `path`). `legacy` (TAS6 arrays,
+ArrayReaders.f90): no file size check, but M1*M2 of the header at most `n` and a file
+long enough for `n` values.
 """
 function read_binary_array(
         path::AbstractString, ::Type{T}, n::Integer; name::AbstractString = "array",
         at::Union{Nothing, InputLine} = nothing, iofile::Union{Nothing, AbstractString} = nothing,
+        legacy::Bool = false,
     ) where {T}
     path = String(path)
     check_openfile(path, path; binary = true, at)
@@ -610,7 +651,7 @@ function read_binary_array(
     expected = BINARY_HEADER_BYTES + n * sizeof(D)
     found = filesize(path)
     found < BINARY_HEADER_BYTES && _read_data_error(l, name, _IOMSG_EOF, f; legacy = true)
-    if found != expected
+    if found != expected && !legacy
         msg = "Unexpected file size for binary input array $name. Expected=$expected/Found=$found bytes."
         isnothing(at) ? throw(MF6InputError(path, 0, msg)) : input_error(at, msg)
     end
@@ -621,6 +662,19 @@ function read_binary_array(
         totim = ltoh(read(io, Float64))
         text = rstrip(String(read(io, BINARY_TEXT_BYTES)), [' ', '\0'])
         m1, m2, m3 = (ltoh(read(io, Int32)) for _ in 1:3)
+        if legacy
+            # T6.23 review, ArrayReaders.f90 `read_array_dbl2d` (TAS6 arrays): no file size
+            # check; `check_binary_size` (M1*M2 at most the array size), then the values
+            # are read (a file too short: Intel's iomsg). Checked with mf6 6.8.2.
+            nval = Int(m1) * Int(m2)
+            nval > n && input_error(
+                l, "The size of the data array calculated from the binary header ($nval) will exceed the remainder of the " *
+                    "$(strip(name)) data array ($n) array by $(nval - n) elements. This is usually caused by incorrect " *
+                    "assignment of (m1,m2,m3) in the binary header. See the mf6io.pdf document for information on " *
+                    "assigning (m1,m2,m3).",
+            )
+            found < expected && _read_data_error(l, name, _IOMSG_EOF, f; legacy = true)
+        end
         data = Vector{D}(undef, n)
         read!(io, data)
         ENDIAN_BOM == 0x04030201 || (data .= ltoh.(data))
@@ -698,7 +752,7 @@ function read_array!(
         # directory opens and fails at the first read ("error during read").
         iofile = _fortran_path(c.file, simdir)
         if c.binary
-            _, data = read_binary_array(path, T, n; name, at = ctrl, iofile)
+            _, data = read_binary_array(path, T, n; name, at = ctrl, iofile, legacy)
             copyto!(v, data)
         else
             isdir(path) && _read_data_error(ctrl, name, _IOMSG_READ, iofile; legacy)

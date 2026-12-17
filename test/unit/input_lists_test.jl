@@ -943,6 +943,20 @@ const _AR_CASES = [
     (name = "period array (READASARRAYS)", model = "ts_tas", file = "tsm.rcha", old = "  IRCH\n    CONSTANT  1", new = "  IRCH\n    INTERNAL\n  " * join(fill("1", 49), " ") * " x", msg = _ar("IRCH", "list-directed I/O syntax error", "tsm.rcha")),
     (name = "TAS6 array, a row", model = "ts_tas", file = "tsm.rch.tas", old = "0.16 0.17 0.18", new = "0.16 abc 0.18", msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "tsm.rch.tas")),
     (name = "TAS6 array, too few rows", model = "ts_tas", file = "tsm.rch.tas", old = "    0.26 0.27 0.28 0.29 0.30 0.31 0.32 0.33 0.34 0.35\n", new = "", msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "tsm.rch.tas")),
+    # T6.23 review: control records. A number that is not one is URWORD's message (IDM and
+    # TAS6 arrays); TAS6 arrays follow ArrayReaders.f90 `read_control_dbl`/`read_control_2`
+    # (options after FACTOR, '(BINARY)' only with OPEN/CLOSE), binary TAS6 files
+    # `check_binary_size` (no file size check), the block end `terminateblock`.
+    (name = "CONSTANT not a number", file = "mv.ic", old = _AR_STRT, new = "  strt\n    CONSTANT  abc", msg = "Error converting \"abc\" to a real number in following line:"),
+    (name = "integer FACTOR not a number", file = "mv.npf", old = "  icelltype\n    CONSTANT  0", new = "  icelltype\n    INTERNAL  FACTOR  x\n  " * join(fill("0", 15), " "), msg = "Error converting \"x\" to an integer in following line:"),
+    (name = "TAS6 CONSTANT not a number", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.1", new = "  CONSTANT  abc", msg = "Error converting \"abc\" to a real number in following line:"),
+    (name = "TAS6 IPRN not a number", model = "ts_tas", file = "tsm.rch.tas", old = "  INTERNAL\n    0.06", new = "  INTERNAL  IPRN  x\n    0.06", msg = "Error converting \"x\" to an integer in following line:"),
+    (name = "TAS6 option not known", model = "ts_tas", file = "tsm.rch.tas", old = "  INTERNAL\n    0.06", new = "  INTERNAL  bogus\n    0.06", msg = "Invalid option found in array-control record: \"BOGUS\""),
+    (name = "TAS6 (BINARY) with INTERNAL", model = "ts_tas", file = "tsm.rch.tas", old = "  INTERNAL\n    0.06", new = "  INTERNAL  (BINARY)\n    0.06", msg = "\"(BINARY)\" option for array input is valid only if OPEN/CLOSE is also specified."),
+    (name = "TAS6 FACTOR after (BINARY)", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.05", new = "  OPEN/CLOSE  r.bin  (BINARY)  FACTOR  2.0", pre = dir -> write_binary_array(joinpath(dir, "r.bin"), fill(0.2, 50); m1 = 10, m2 = 5), msg = "Invalid option found in array-control record: \"FACTOR\""),
+    (name = "TAS6 binary header too large", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.05", new = "  OPEN/CLOSE  r.bin  (BINARY)", pre = dir -> write_binary_array(joinpath(dir, "r.bin"), fill(0.2, 50); m1 = 10, m2 = 6), msg = "The size of the data array calculated from the binary header (60) will exceed the remainder of the RCHTAS data array (50) array by 10 elements. This is usually caused by incorrect assignment of (m1,m2,m3) in the binary header. See the mf6io.pdf document for information on assigning (m1,m2,m3)."),
+    (name = "TAS6 binary too short", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.05", new = "  OPEN/CLOSE  r.bin  (BINARY)", pre = dir -> write_binary_array(joinpath(dir, "r.bin"), fill(0.2, 40); m1 = 10, m2 = 5), msg = _ar_legacy("RCHTAS", "end-of-file during read", "r.bin")),
+    (name = "TAS6 line after the array", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.05", new = "  CONSTANT  0.05\n  1 2 3", msg = "LOOKING FOR 'END TIME'.  FOUND: '1 2 3'."),
 ]
 
 # mf6's first error without unit numbers (also Intel's ", unit N,"), `{D}` for `dir`.
@@ -990,6 +1004,100 @@ end
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
             _run_parity("repeat_counts", dir)
+        end
+    end
+end
+
+# T6.23 review: TAS6 control records that mf6 6.8.2 runs, read as ArrayReaders.f90 does:
+# FACTOR only right after INTERNAL or the file name (after IPRN it is not read), FACTOR 0
+# or without a value is 1, CONSTANT without a value is 0, a third option is not read, and a
+# binary file may be longer than the array or have a smaller M1*M2. `same`: the arrays of
+# TIME 400 and 1000 are those of `ref` (also checked with mf6's heads).
+const _TAS_ROWS = "    0.06 0.07 0.08 0.09 0.10 0.11 0.12 0.13 0.14 0.15\n    0.11 0.12 0.13 0.14 0.15 0.16 0.17 0.18 0.19 0.20"
+const _TAS_CASES = [
+    (name = "IPRN, then FACTOR", t400 = "  INTERNAL  IPRN  1  FACTOR  2.0", ref = "  INTERNAL"),
+    (name = "FACTOR 0", t400 = "  INTERNAL  FACTOR  0.0", ref = "  INTERNAL"),
+    (name = "FACTOR without a value", t400 = "  INTERNAL  FACTOR", ref = "  INTERNAL"),
+    (name = "IPRN without a value", t400 = "  INTERNAL  IPRN", ref = "  INTERNAL"),
+    (name = "a third option", t400 = "  INTERNAL  FACTOR  2.0  IPRN  1  BOGUS", ref = "  INTERNAL  FACTOR  2.0"),
+    (name = "CONSTANT without a value", t1000 = "  CONSTANT", ref1000 = "  CONSTANT  0.0"),
+    (name = "binary longer than the array", t1000 = "  OPEN/CLOSE  r.bin  (BINARY)  IPRN  0", ref1000 = "  CONSTANT  0.2", bin = (50, 5, 16)),
+    (name = "binary header M1*M2 smaller", t1000 = "  OPEN/CLOSE  r.bin  FACTOR  2.0  (BINARY)", ref1000 = "  CONSTANT  0.4", bin = (50, 4, 0)),
+]
+
+@testset "TAS6 control records: as ArrayReaders.f90" begin
+    function tas_model(tmp, name, t400, t1000, bin)
+        dir = joinpath(tmp, name)
+        cp(joinpath(_MV_MODELS, "ts_tas"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "tsm.rch.tas")
+        t = read(p, String)
+        @test occursin("  INTERNAL\n" * _TAS_ROWS, t) && occursin("  CONSTANT  0.05", t)
+        t = replace(t, "  INTERNAL\n" * _TAS_ROWS => t400 * "\n" * _TAS_ROWS; count = 1)
+        write(p, replace(t, "  CONSTANT  0.05" => t1000; count = 1))
+        if !isnothing(bin)
+            # 0.2 everywhere, M1 = 10, M2 = bin[2], bin[3] bytes after the values
+            write_binary_array(joinpath(dir, "r.bin"), fill(0.2, bin[1]); m1 = 10, m2 = bin[2])
+            bin[3] > 0 && open(io -> write(io, zeros(UInt8, bin[3])), joinpath(dir, "r.bin"), "a")
+        end
+        return dir
+    end
+    tas(dir) = ModflowGPU.read_time_array_series_file(joinpath(dir, "tsm.rch.tas"), 50; simdir = dir, rowlen = 10).arrays
+    mf6 = isfile(RUN_MF6)
+    for c in _TAS_CASES
+        mktempdir() do tmp
+            bin = get(c, :bin, nothing)
+            a = tas_model(tmp, "a", get(c, :t400, "  INTERNAL"), get(c, :t1000, "  CONSTANT  0.05"), bin)
+            b = tas_model(tmp, "b", get(c, :ref, "  INTERNAL"), get(c, :ref1000, "  CONSTANT  0.05"), nothing)
+            @testset "$(c.name)" begin
+                @test tas(a) == tas(b)
+                if mf6
+                    for d in (a, b)
+                        @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))
+                    end
+                    @test read(joinpath(a, "tsm.hds")) == read(joinpath(b, "tsm.hds"))
+                end
+            end
+        end
+    end
+    mf6 || @info "mf6 not found at $RUN_MF6: the TAS6 control records are not checked against mf6"
+end
+
+# T6.23 review: a word of a list record with several repeat counts is read as mf6 6.8.2
+# (URWORD's list-directed read): the value after the last `*`, each count an integer of 32
+# bits (`3*4*-20.0` is -20.0, `-1*5` is 5; `3*4.5*-20.0`, `99999999999*5` are errors).
+@testset "Repeat counts in a word" begin
+    for (w, v) in (("3*4*5", 5.0), ("-1*5", 5.0), ("+3*5", 5.0), ("1*2*3", 3.0), ("2*3*4*-20.0", -20.0), ("0*5", 5.0), ("2147483647*5", 5.0))
+        @test ModflowGPU.parse_double(w) == v
+        @test ModflowGPU.parse_int(w) == Int(v)
+    end
+    for w in ("3*4.5*6", "99999999999*5", "3*99999999999*5", "3*", "*5", "3**5", "x*5", "2*3*x")
+        @test isnothing(ModflowGPU.parse_double(w))
+    end
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "mv.wel")
+        t = read(p, String)
+        @test occursin("  1  2  5  -20.0  well_a\nEND period  1", t)
+        mf6 = isfile(RUN_MF6)
+        ref = nothing
+        for (cell, q) in (("5", "-20.0"), ("1*2*5", "3*4*-20.0"), ("-1*5", "2*3*4*-20.0"))
+            write(p, replace(t, "  1  2  5  -20.0  well_a\nEND period  1" => "  1  2  $cell  $q  well_a\nEND period  1"; count = 1))
+            w = only(b for b in load_simulation(dir).models[1].boundaries if b isa ModflowGPU.BoundarySpec{:WEL})
+            pd = period_data(w.periods, 1)
+            @test pd.nodeu == [10] && pd.bound[1, 1] == -20.0
+            if mf6
+                @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+                h = read(joinpath(dir, "mv.hds"))
+                isnothing(ref) ? (ref = h) : @test h == ref
+            end
+        end
+        for (cell, q, msg) in (("5", "3*4.5*-20.0", "Error converting \"3*4.5*-20.0\" to a real number in following line:"), ("5", "99999999999*-20.0", "Error converting \"99999999999*-20.0\" to a real number in following line:"))
+            write(p, replace(t, "  1  2  5  -20.0  well_a\nEND period  1" => "  1  2  $cell  $q  well_a\nEND period  1"; count = 1))
+            @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == _mv_norm(msg)
+            mf6 && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == _mv_norm(msg)
         end
     end
 end
