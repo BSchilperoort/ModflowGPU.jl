@@ -108,7 +108,7 @@ Throw MF6's error for a file its Fortran `OPEN` could not open (InputOutput.f90
 `openfile`) as an `MF6InputError`: 'Could not open "fname". Specified file status OLD.
 Specified file format FORMATTED. Specified file access SEQUENTIAL. Specified file action
 READ. IOSTAT error number 29. STOP EXECUTION in subroutine openfile().' `fname` is the
-name as given in the input, `iostat` from [`openfile_iostat`](@ref ModflowGPU.openfile_iostat),
+name as given in the input, `iostat` from `openfile_iostat`,
 `status` `"OLD"` (input, action READ) or `"REPLACE"` (output, action READWRITE), and
 `binary` gives MF6's UNFORMATTED STREAM files (OpenSpec.f90 `FORM`, `ACCESS`). MF6's
 message also names the Fortran unit ('on unit 1004'), an internal number that ModflowGPU

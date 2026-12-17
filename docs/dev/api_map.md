@@ -52,6 +52,10 @@ it. Underscore-prefixed helpers are omitted.
   T6.21: `scalar_error` (BlockParser.f90 `ReadScalarError`: a number missing at the end of
   a line; `caps` for MF6's in-place upper case of keywords); `get_int`/`get_double(...;
   block, caps)` throw it when the word is missing.
+  T6.22: InputOutput.f90 `openfile`: `openfile_iostat` (mf6 6.8.2's IOSTAT: 43 blank, 29
+  missing, 30 a directory as output, 9 permission), `openfile_error` (MF6's message without
+  the unit number; `at` an `InputLine` or a file), `check_openfile` (the one check where a
+  file is opened); `read_input_lines(path; fname, at)` (a directory: u9rdcom's message).
 - **input/dfn/schema.jl**: DFN schema types. `DfnVariable`, `DfnBlock`, `DfnDefinition`,
   `DFN_DEFINITIONS` (filled by the generated `definitions.jl`), `dfn_definition`,
   `dfn_block`, `dfn_variable`, `dfn_name`, `dfn_tag`. Tests: input_blocks.
@@ -62,6 +66,11 @@ it. Underscore-prefixed helpers are omitted.
   `find_blocks`, `block_number`, `ReadPlan` / `read_plan`, `select_blocks`. Tests:
   input_blocks, input_examples. T6.21: a header without its number is `scalar_error`
   ('BEGIN PERIOD').
+  T6.22: `read_input_file(path; fname, at)` (the name as given and where, for the openfile
+  error); a block OPEN/CLOSE file (also without a name: '') through `check_openfile`;
+  `_check_fileout` (an output name that MF6's `openfile` REPLACE cannot open: blank, a
+  missing directory or a directory; thrown at load); OBS CONTINUOUS FILEOUT without a name
+  is Obs.f90's message.
 - **input/arrays.jl**: READARRAY (ArrayReaderBase.f90): control records, CONSTANT /
   INTERNAL / OPEN/CLOSE, LAYERED, binary arrays. `GridDims` (`dis_dims`, `disv_dims`,
   `disu_dims`, `grid_dims`), `array_size`, `layered_shape`, `ArrayControl`,
@@ -69,6 +78,8 @@ it. Underscore-prefixed helpers are omitted.
   `read_array_block`, `BinaryArrayHeader`, `read_binary_array` / `write_binary_array`.
   Tests: input_arrays. T6.21: `block` keyword of `read_control_record`/`read_array!`/
   `read_grid_array` (CONSTANT, FACTOR, IPRN without a number: `scalar_error`).
+  T6.22: OPEN/CLOSE without a name is `file = ""`; `read_array!` opens the file with
+  `check_openfile` (binary: UNFORMATTED STREAM).
 - **input/lists.jl**: list and period input (IDM): cellids, boundnames, time-series refs,
   binary lists, OC/STO/TDIS period records, exchanges. `ListColumn`, `ListSchema` /
   `list_schema`, `PackageOptions` / `package_options`, `cellid`, `user_node`,
@@ -85,6 +96,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.21: `_missing_value` (a value missing at the end of a record: `scalar_error` with the
   block name, or with TS6 in a time-series column `read_value_or_time_series`'s message for
   ''); OC `FREQUENCY` without a number (or not one) is 0 (urword without errors).
+  T6.22: binary list OPEN/CLOSE: 'Specified OPEN/CLOSE file X does not exist' (MF6's text,
+  without the path), then `check_openfile`; `package_options` keeps a TS6/TAS6 FILEIN
+  without a name as ''.
 - **input/timeseries.jl** (T6.3): TS6 and TAS6 files and their evaluation on the host in
   Float64 (TimeSeries.f90, TimeArraySeries.f90). `TimeSeries` / `read_time_series_file`
   (NAME(S), METHOD(S), SFAC(S), several series per file, DNODATA), `ts_value(s, t0, t1)`
@@ -98,6 +112,8 @@ it. Underscore-prefixed helpers are omitted.
   is '' (`GetString`); a keyword-first record line with the keyword alone is the keyword
   (OC `HEAD`), a second word that is no member tag is looked up as a block tag (`TS6 X`:
   'Input file tag not found'; `_second_is_tag`).
+  T6.22: a FILEIN/FILEOUT name missing at the end of the line is '' (`load_io_tag`); any
+  keyword alone on a line is that keyword (`FILEIN`, `FILEOUT` alone: no effect).
 - **input/supported.jl**: what the engine supports; the loader checks input against it.
   `MF6UnsupportedError`, `SUPPORTED_OPTIONS`, `SUPPORTED_VALUES`, `SUPPORTED_FEATURES`,
   `UNSUPPORTED_PACKAGES` / `UNSUPPORTED_MODELS`, `check_options`, `check_value`,
@@ -115,6 +131,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.13: GNC6 no longer in `UNSUPPORTED_PACKAGES`; exchange option GNC6 accepted (the GNC6
   file itself is hand-parsed by `_load_gnc`, which checks its options).
   T6.15: `:multi_solution` supported.
+  T6.22: `check_options` skips the `FILEIN`/`FILEOUT` keywords alone on a line.
 
 ## Model description (host specs, plain structs)
 
@@ -178,6 +195,13 @@ it. Underscore-prefixed helpers are omitted.
   T6.21 review: TS6/TAS6 `NAME`/`METHOD` without a value as MF6 ('' then its later error);
   `_load_oc` `ocd_rp_check` (SAVE without the file of the OPTIONS block); a name-file
   package without a file name is `open_mf6file`'s message.
+  T6.22: files opened as MF6 does: `_Loader.named` (the line naming each file, `_name!`),
+  `_check_input_file` (blank name: `open_mf6file`'s 'File unspecified', or `openfile`'s
+  error for `_OPENFILE_FTYPES`: IMS6, the FILEIN of TS6/TAS6/OBS6/ATS6/exchange GNC6, and
+  the `readarray` packages CHD/DRN/EVT/GHB/RCH/RIV/WEL; TDIS6 'does not exist'; then
+  `check_openfile`), `_filein` through it, `_fileout` (HEAD/BUDGET/BUDGETCSV FILEOUT,
+  GRB6, LIST, AUTO_FLOW_REDUCE_CSV; IMS CSV_OUTER/INNER_OUTPUT in `_ims_fileout`), no
+  mfsim.nam: comarg.f90's message. Tests: input_lists (`_OF_CASES` vs mf6), input_tokenizer.
   T6.13: `_load_gnc` (GNC6 of a model, `_GWF_BASE_FTYPES`, and of an exchange,
   `GNC6_FILENAME`; hand-parsed as GhostNode.f90 `read_options`/`read_dimensions`/`read_data`:
   user nodes, active-cell check). Tests: gnc.
@@ -727,6 +751,11 @@ it. Underscore-prefixed helpers are omitted.
   of a constant-head cell without its exchange flows), `_model_values`.
   T6.10: DATA-SAT after DATA-SPDIS (`write_sat`); `ModelOutput` closes what it opened when
   a later step of its construction throws.
+  T6.22: `_output_path(simdir, outdir, name; binary, at)` checks the output file as MF6's
+  `openfile` (REPLACE): a directory missing in the simulation directory (29), a directory
+  (30), not writable (9); it no longer makes a directory MF6 would not find (only under
+  `outdir`). Used by the HDS/CBC/listing/GRB, CSV (output/csv.jl) and observation
+  (output/obs.jl) files; `_input_name`.
   T6.15: `write_conversions(io, ::ModelView, ...)` (the view's cells of the merged model's
   conversions, and before each block the `CELL ... REWET FROM GWF MODEL ...` lines of
   `exgrewet`), `_write_conversion_block`.
