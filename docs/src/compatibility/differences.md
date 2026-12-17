@@ -381,7 +381,8 @@ capacities. A model that scaled its rates with an area factor passes them unscal
 MODFLOW 6 can run the same model as a DISU grid with these values: `AREA` the cell
 areas, and per connection `IHC` (0 vertical, 1 horizontal), `CL12` the distances, `HWVA`
 the face widths (the cell area for vertical connections) and `ANGLDEGX` 0, 90, 180 or 270.
-The tests run such a model (8 × 6 × 2 cells of 2° to 4° by 6° to 10°, from 75°N to 27°N,
+The tests write such a grid out cell by cell from the formulas above and run the model
+(8 × 6 × 2 cells of 2° to 4° by 6° to 10°, from 75°N to 27°N,
 with CHD, WEL, GHB, RCH, RIV, DRN, EVT and STO) with mf6 6.8.2 and compare: heads agree
 within 2e-12 m in `:double` and `:mixed` and 1.3e-5 m in `:single`, and budgets within
 3e-14 (`:double`) and 4e-6 (`:single`) of the total inflow.
@@ -392,6 +393,9 @@ What else to know:
   file, with `DELR` and `DELC` in degrees, so a program that computes plane areas from it
   gets them wrong. Use the true areas from `<MODEL>/DIS/AREA` (stepping API).
 - The cell centres and the grid coordinates of the BMI are in degrees.
+- The model's y axis is that of DIS whatever `northward` says: y decreases from row 1 to
+  the last row. With `northward = true` it therefore points south, so the BMI y
+  coordinates and the y component of `DATA-SPDIS` have the sign of a southward axis.
 - `DATA-SPDIS` is computed as on a DIS grid, from the true face areas. It agrees with
   MODFLOW 6 on the DISU grid above with its vertices in degrees.
 - XT3D is not supported on a spherical grid ([`MF6UnsupportedError`](@ref)): it needs the

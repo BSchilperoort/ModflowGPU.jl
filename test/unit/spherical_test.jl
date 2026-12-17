@@ -52,6 +52,45 @@ function _spherical_model(d; spdis = true)
     )
 end
 
+# An independent MF6 DISU grid of the cells of the spherical DIS grid `dis` (T7.2 review):
+# the connections and their geometry written out cell by cell from the formulas of a
+# latitude–longitude grid (area R²Δλ(sin φn − sin φs), CL12 and HWVA per face), not from
+# `build_connectivity`, in MF6's DISU order (the cell, then its neighbours by increasing
+# node number). The vertices and cell centres (degrees) and IDOMAIN are those of
+# `_dis_as_disu`, which carry no spherical geometry.
+function _sphere_disu(dis::DisSpec)
+    g = dis.spherical
+    R = g.radius
+    ncol, nrow, nlay = Int(dis.ncol), Int(dis.nrow), Int(dis.nlay)
+    edge = g.latitude .+ (g.northward ? 1.0 : -1.0) .* [0.0; cumsum(dis.delc)]  # row i: edge[i] to edge[i + 1]
+    φc(i) = 0.5 * (edge[i] + edge[i + 1])
+    Δλ(j) = deg2rad(dis.delr[j])
+    Δφ(i) = deg2rad(dis.delc[i])
+    area(j, i) = R^2 * Δλ(j) * abs(sind(edge[i]) - sind(edge[i + 1]))
+    node(j, i, k) = (k - 1) * nrow * ncol + (i - 1) * ncol + j
+    tops = cat(dis.top, dis.botm[:, :, 1:(end - 1)]; dims = 3)
+    iac, ja, ihc, cl12, hwva, ang = Int32[], Int32[], Int32[], Float64[], Float64[], Float64[]
+    conn!(m, h, c, w, a) = (push!(ja, m); push!(ihc, h); push!(cl12, c); push!(hwva, w); push!(ang, a))
+    for k in 1:nlay, i in 1:nrow, j in 1:ncol
+        n0 = length(ja)
+        half = 0.5 * (tops[j, i, k] - dis.botm[j, i, k])
+        conn!(node(j, i, k), 0, 0.0, 0.0, 0.0)
+        k > 1 && conn!(node(j, i, k - 1), 0, half, area(j, i), 180.0)                         # up
+        i > 1 && conn!(node(j, i - 1, k), 1, 0.5 * R * Δφ(i), R * cosd(edge[i]) * Δλ(j), 90.0)  # back
+        j > 1 && conn!(node(j - 1, i, k), 1, 0.5 * R * cosd(φc(i)) * Δλ(j), R * Δφ(i), 180.0)   # left
+        j < ncol && conn!(node(j + 1, i, k), 1, 0.5 * R * cosd(φc(i)) * Δλ(j), R * Δφ(i), 0.0)  # right
+        i < nrow && conn!(node(j, i + 1, k), 1, 0.5 * R * Δφ(i), R * cosd(edge[i + 1]) * Δλ(j), 270.0)  # front
+        k < nlay && conn!(node(j, i, k + 1), 0, half, area(j, i), 0.0)                         # down
+        push!(iac, length(ja) - n0)
+    end
+    d = _dis_as_disu(dis; vertices = true)
+    return DisuSpec(;
+        nodes = d.nodes, nja = Int32(length(ja)), nvert = d.nvert, top = vec(tops), bot = vec(dis.botm),
+        area = [area(j, i) for j in 1:ncol, i in 1:nrow, _ in 1:nlay][:], idomain = d.idomain, iac, ja, ihc, cl12, hwva,
+        angldegx = ang, vertices = d.vertices, cell_center = d.cell_center, cell_vertices = d.cell_vertices, file = "test.disu",
+    )
+end
+
 const _SPH_TDIS = build_tdis(; perlen = [1.0, 3650.0], nstp = [1, 4], tsmult = [1.0, 1.5])
 const _SPH_IMS = build_ims(; print_option = :summary, outer_dvclose = 1.0e-9, inner_dvclose = 1.0e-10, inner_rclose = 1.0e-6, linear_acceleration = :bicgstab, inner_maximum = 500, outer_maximum = 100)
 _spherical_sim(d; kw...) = build_simulation([_spherical_model(d; kw...)]; tdis = _SPH_TDIS, ims = _SPH_IMS)
@@ -160,6 +199,17 @@ _spherical_sim(d; kw...) = build_simulation([_spherical_model(d; kw...)]; tdis =
         @test u.grid === :disu
         @test all(getfield(c, f) == getfield(u, f) for f in (:nodes, :nodesuser, :nja, :njas, :nodeuser, :nodereduced, :ia, :ja, :isym, :jas, :ihc, :cl1, :cl2, :hwva, :top, :bot, :area))
         @test _rel_close(c.anglex, u.anglex) && _rel_close(c.xc, u.xc) && _rel_close(c.yc, u.yc)
+        # The DISU grid written out from the formulas (`_sphere_disu`, independent of the
+        # port) is the same grid, for rows southward and northward.
+        for nw in (false, true)
+            dn = _spherical_dis(; northward = nw)
+            a, b = _dis_as_disu(dn; vertices = true), _sphere_disu(dn)
+            @test (a.nodes, a.nja, a.iac, a.ja, a.ihc, a.idomain) == (b.nodes, b.nja, b.iac, b.ja, b.ihc, b.idomain)
+            @test a.top == b.top && a.bot == b.bot
+            @test _rel_close(a.area, b.area; rtol = 1.0e-13)
+            @test _rel_close(a.cl12, b.cl12; rtol = 1.0e-13) && _rel_close(a.hwva, b.hwva; rtol = 1.0e-13)
+            @test a.angldegx == b.angldegx
+        end
     end
 
     @testset "RCH and EVT on the true cell areas" begin
@@ -203,7 +253,7 @@ _spherical_sim(d; kw...) = build_simulation([_spherical_model(d; kw...)]; tdis =
             @test t("EVT").rate_in == 0
         end
         # The stepping API gives the true areas.
-        sg = ModflowGPU.initialize(build_simulation([m]; tdis = build_tdis(; perlen = 1.0), ims = _SPH_IMS); backend = TEST_BACKEND)
+        sg = ModflowGPU.initialize(build_simulation([m]; tdis = build_tdis(; perlen = 1.0), ims = _SPH_IMS); backend = TEST_BACKEND, write_output = false)
         @test ModflowGPU.get_value(sg, "G/DIS/AREA") == cg.area
         ModflowGPU.finalize(sg)
     end
@@ -231,7 +281,8 @@ _spherical_sim(d; kw...) = build_simulation([_spherical_model(d; kw...)]; tdis =
         else
             mktempdir() do tmp
                 dir = joinpath(tmp, "spherical")
-                u = DisuSpec(; (f => getfield(_dis_as_disu(_spherical_dis(); vertices = true), f) for f in fieldnames(DisuSpec))..., nogrb = true)
+                # mf6 runs the DISU grid written out from the formulas (`_sphere_disu`).
+                u = DisuSpec(; (f => getfield(_sphere_disu(_spherical_dis()), f) for f in fieldnames(DisuSpec))..., nogrb = true)
                 usim = _spherical_sim(u)
                 write_simulation(dir, usim)
                 @test only(load_simulation(dir).models).dis isa DisuSpec
