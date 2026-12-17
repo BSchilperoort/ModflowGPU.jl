@@ -907,3 +907,89 @@ end
         end
     end
 end
+
+# T6.23: array read errors. MF6's readers (ArrayReaderBase.f90, Double1dReader.f90 ...
+# `read_ascii`) stop with 'Error reading data for array X.  <iomsg>', Intel Fortran's
+# message ("list-directed I/O syntax error", "input conversion error", "end-of-file during
+# read", "error during read") naming the unit and the file as opened (the simulation
+# directory, then the name as given); ArrayReaders.f90 (TAS6 arrays, binary headers) as
+# "Error reading data for array 'X'. <iomsg>". The unit number is left out (T6.22). `msg`
+# is mf6 6.8.2's first error with `{D}` for the simulation directory (checked against mf6
+# itself when it is available); `pre` changes the directory first.
+_ar(name, kind, f) = "Error reading data for array $name.  $kind, file {D}/$f"
+_ar_legacy(name, kind, f) = "Error reading data for array '$name'. $kind, file {D}/$f"
+const _AR_STRT = "  strt\n    CONSTANT  10.0"
+const _AR_ROWS = "  10 10 10 10 10\n  10 10 10 10 10\n  10 10 10 10 10"
+const _AR_CASES = [
+    (name = "bad value", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  10 10 abc 10 10\n  10 10 10 10 10\n  10 10 10 10 10", msg = _ar("STRT", "list-directed I/O syntax error", "mv.ic")),
+    (name = "real out of range", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  10 1e999 10 10 10\n  10 10 10 10 10\n  10 10 10 10 10", msg = _ar("STRT", "input conversion error", "mv.ic")),
+    (name = "logical word", file = "mv.npf", old = "  icelltype\n    CONSTANT  0", new = "  icelltype\n    INTERNAL\n  0 0 T 0 0 0 0 0 0 0 0 0 0 0 0", msg = _ar("ICELLTYPE", "input conversion error", "mv.npf")),
+    (name = "integer out of range", file = "mv.npf", old = "  icelltype\n    CONSTANT  0", new = "  icelltype\n    INTERNAL\n  0 0 99999999999 0 0 0 0 0 0 0 0 0 0 0 0", msg = _ar("ICELLTYPE", "input conversion error", "mv.npf")),
+    (name = "bad repeat", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  10 3**5 10 10 10\n  10 10 10 10 10\n  10 10 10 10 10", msg = _ar("STRT", "list-directed I/O syntax error", "mv.ic")),
+    (name = "too few values (END)", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  10 10 10 10 10\n  10 10 10 10 10", msg = _ar("STRT", "list-directed I/O syntax error", "mv.ic")),
+    (name = "comment line in the data", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  10 10 10 10 10\n# a comment\n  10 10 10 10 10\n  10 10 10 10 10", msg = _ar("STRT", "list-directed I/O syntax error", "mv.ic")),
+    (name = "comment line after the control record", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL\n  ! a comment\n" * _AR_ROWS, msg = _ar("STRT", "list-directed I/O syntax error", "mv.ic")),
+    (name = "DIS TOP, last row", file = "mv.dis", old = "  top\n    CONSTANT  0.0", new = "  top\n    INTERNAL\n  0 0 0 0 0\n  0 0 0 0 0\n  0 0 x 0 0", msg = _ar("TOP", "list-directed I/O syntax error", "mv.dis")),
+    (name = "LAYERED K", file = "mv.npf", old = "  k\n    CONSTANT  10.0", new = "  k LAYERED\n    INTERNAL\n  1 1 1 1 1\n  1 1 1 1 1\n  1 1 1 1 x", msg = _ar("K", "list-directed I/O syntax error", "mv.npf")),
+    (name = "OPEN/CLOSE end of file", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.txt", pre = dir -> write(joinpath(dir, "s.txt"), "10 10 10\n"), msg = _ar("STRT", "end-of-file during read", "s.txt")),
+    (name = "OPEN/CLOSE empty", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.txt", pre = dir -> touch(joinpath(dir, "s.txt")), msg = _ar("STRT", "end-of-file during read", "s.txt")),
+    (name = "OPEN/CLOSE bad value", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.txt", pre = dir -> write(joinpath(dir, "s.txt"), "10 10\n# 10\n"), msg = _ar("STRT", "list-directed I/O syntax error", "s.txt")),
+    (name = "OPEN/CLOSE name as given", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  ./sub/../s.txt", pre = dir -> (mkdir(joinpath(dir, "sub")); write(joinpath(dir, "s.txt"), "10\n")), msg = _ar("STRT", "end-of-file during read", "./sub/../s.txt")),
+    (name = "OPEN/CLOSE a folder", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.txt", pre = dir -> mkdir(joinpath(dir, "s.txt")), msg = _ar("STRT", "error during read", "s.txt")),
+    (name = "binary folder", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.bin  (BINARY)", pre = dir -> mkdir(joinpath(dir, "s.bin")), msg = _ar_legacy("STRT", "error during read", "s.bin")),
+    (name = "binary shorter than its header", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.bin  (BINARY)", pre = dir -> write(joinpath(dir, "s.bin"), zeros(UInt8, 30)), msg = _ar_legacy("STRT", "end-of-file during read", "s.bin")),
+    (name = "binary size", file = "mv.ic", old = _AR_STRT, new = "  strt\n    OPEN/CLOSE  s.bin  (BINARY)", pre = dir -> write(joinpath(dir, "s.bin"), zeros(UInt8, 100)), msg = "Unexpected file size for binary input array STRT. Expected=172/Found=100 bytes."),
+    (name = "control record", file = "mv.ic", old = _AR_STRT, new = "  strt\n    BOGUS", msg = "Error reading control record for STRT.   Use CONSTANT, INTERNAL, or OPEN/CLOSE."),
+    (name = "period array (READASARRAYS)", model = "ts_tas", file = "tsm.rcha", old = "  IRCH\n    CONSTANT  1", new = "  IRCH\n    INTERNAL\n  " * join(fill("1", 49), " ") * " x", msg = _ar("IRCH", "list-directed I/O syntax error", "tsm.rcha")),
+    (name = "TAS6 array, a row", model = "ts_tas", file = "tsm.rch.tas", old = "0.16 0.17 0.18", new = "0.16 abc 0.18", msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "tsm.rch.tas")),
+    (name = "TAS6 array, too few rows", model = "ts_tas", file = "tsm.rch.tas", old = "    0.26 0.27 0.28 0.29 0.30 0.31 0.32 0.33 0.34 0.35\n", new = "", msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "tsm.rch.tas")),
+]
+
+# mf6's first error without unit numbers (also Intel's ", unit N,"), `{D}` for `dir`.
+_ar_mf6_error(out, dir) = (e = _of_mf6_error(out); isnothing(e) ? e : replace(replace(e, r", unit \d+," => ","), realpath(dir) => "{D}"))
+
+@testset "Array read errors: MF6's messages" begin
+    for c in _AR_CASES
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, c.file)
+            t = read(p, String)
+            @test occursin(c.old, t)
+            write(p, replace(t, c.old => c.new; count = 1))
+            haskey(c, :pre) && c.pre(dir)
+            @testset "$(c.name)" begin
+                e = input_error_of(() -> load_simulation(dir))
+                @test e isa MF6InputError
+                @test replace(_mv_port(e.msg), realpath(dir) => "{D}") == _mv_norm(c.msg)
+                if isfile(RUN_MF6)
+                    out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+                    @test _ar_mf6_error(out, dir) == _mv_norm(c.msg)
+                end
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the array read messages are checked against the recorded ones only"
+end
+
+# T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero
+# or below fills the rest of the read, `r*m*c` is m-1 copies of c, `r*m*k*c` k-2 (STRT
+# of a transient period, run parity in :single and :double).
+@testset "Array repeat counts: run parity against mf6" begin
+    mktempdir() do tmp
+        dir = joinpath(tmp, "repeat_counts")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "mv.ic")
+        write(p, replace(read(p, String), _AR_STRT => "  strt\n    INTERNAL\n  10.0 3*4*11.0 2*10.5 1*9*5*10.25 0*9.5 99.0"; count = 1))
+        sim = load_simulation(dir)
+        @test sim.models[1].ic.strt == [10.0; fill(11.0, 3); 10.5; 10.5; fill(10.25, 3); fill(9.5, 6)]
+        if !isfile(RUN_MF6)
+            @info "Skipping repeat_counts: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("repeat_counts", dir)
+        end
+    end
+end

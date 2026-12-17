@@ -67,22 +67,43 @@ END DIMENSIONS
         @test rd(Int32, "+1 -2 3*7", 5)[1] == Int32[1, -2, 7, 7, 7]
         @test eltype(rd(Int32, "1", 1)[1]) == Int32
         bad(T, text, n) = input_error_of(() -> rd(T, text, n))
-        @test occursin("after 3 of 4 values", bad(Float64, "1 2 3", 4).msg)  # too few
-        @test occursin("could not read \"#\"", bad(Float64, "1 2 # 3", 3).msg)
+        # T6.23: MF6's message with Intel's iomsg (mf6 6.8.2), the file as Intel names it.
+        msg(e) = replace(e.msg, r" \(line: .*"s => "")
+        f = joinpath(pwd(), "test.txt")
+        @test msg(bad(Float64, "1 2 3", 4)) == "Error reading data for array array.  end-of-file during read, file $f"  # too few
+        @test msg(bad(Float64, "1 2 # 3", 3)) == "Error reading data for array array.  list-directed I/O syntax error, file $f"
         @test occursin("null value", bad(Float64, "1,,3", 3).msg)
         @test occursin("null value", bad(Float64, ",2,3", 3).msg)
         @test occursin("null value", bad(Float64, "1 2*", 3).msg)
+        @test occursin("null value", bad(Float64, "1 2*3*", 3).msg)
         @test occursin("'/'", bad(Float64, "1 2 / 9", 3).msg)
-        @test occursin("repeat count", bad(Float64, "0*1 2", 2).msg)
-        # T6.20 review: a second `*` is a syntax error in mf6 6.8.2 ("list-directed I/O syntax error").
-        @test occursin("could not read \"4*5\"", bad(Float64, "3*4*5", 3).msg)
-        @test occursin("could not read \"4*5\"", bad(Int32, "3*4*5", 3).msg)
+        # Repeat counts as mf6 6.8.2: zero or below fills the rest of the read, `r*m*c` is
+        # m-1 copies of c, `r*m*k*c` k-2 (checked with libmf6's IC/STRT).
+        @test rd(Float64, "1 0*3 9", 4)[1] == [1, 3, 3, 3]
+        @test rd(Float64, "1 -1*3 9", 4)[1] == [1, 3, 3, 3]
+        @test rd(Float64, "1 3*4*5 9", 5)[1] == [1, 5, 5, 5, 9]
+        @test rd(Float64, "1 1*2*3 9", 3)[1] == [1, 3, 9]
+        @test rd(Float64, "1 0*3*5.5 9", 4)[1] == [1, 5.5, 5.5, 9]
+        @test rd(Float64, "1 2*1*5", 4)[1] == [1, 5, 5, 5]
+        @test rd(Int32, "0 3*4*5 0", 5)[1] == Int32[0, 5, 5, 5, 0]
+        @test rd(Float64, "1 2*3*6*5 9", 6)[1] == [1, 5, 5, 5, 5, 9]
+        @test rd(Float64, "1 2*3*4*7*5 9", 6)[1] == [1, 5, 5, 5, 5, 9]
+        @test rd(Float64, "1 2*3*2*5 9", 4)[1] == [1, 5, 5, 5]
+        for (T, w, kind) in (
+                (Float64, "abc", "syntax"), (Float64, "1e999", "conversion"), (Float64, "1d999", "conversion"),
+                (Float64, "T", "conversion"), (Float64, ".true.", "conversion"), (Float64, "f1", "conversion"),
+                (Float64, ".x", "syntax"), (Float64, "1.0e+", "syntax"), (Float64, "x*3", "syntax"),
+                (Float64, "*5", "syntax"), (Float64, "3**5", "syntax"), (Float64, "x*3*5", "syntax"),
+                (Float64, "2*3*x", "syntax"), (Float64, "3*4.5*6", "conversion"), (Float64, "3*4.0*5", "conversion"), (Float64, "2*T", "conversion"),
+                (Float64, "2*1e999", "conversion"), (Float64, "0x10", "syntax"), (Int32, "x", "syntax"),
+                (Int32, "99999999999", "conversion"), (Int32, "2147483648", "conversion"), (Int32, "Inf", "conversion"),
+                (Int32, "nan", "conversion"), (Int32, "3abc", "syntax"), (Int32, "3_4", "syntax"), (Int32, "F", "conversion"),
+            )
+            @test occursin(kind == "syntax" ? "list-directed I/O syntax error" : "input conversion error", bad(T, "1 $w 1 1 1", 5).msg)
+        end
         @test rd(Int32, "1 2 5. 2.7 -2.7 1e2", 6)[1] == Int32[1, 2, 5, 2, -2, 100]  # mf6 6.8.2: truncated
-        @test occursin("an integer", bad(Int32, "1 2 x", 3).msg)
-        @test occursin("an integer", bad(Int32, "1 99999999999", 2).msg)
-        @test_throws MF6InputError rd(Float64, "1 2 0x10", 3)
         e = bad(Float64, "1 2\n3 x", 4)
-        @test e.line == 2 && occursin("value 4 of 4", e.msg)
+        @test e.line == 2
         # A `/` or comma after the last needed value is in the skipped rest of the line.
         @test rd(Float64, "1 2 3 / ,,", 3)[1] == [1, 2, 3]
     end
@@ -179,7 +200,7 @@ END DIMENSIONS
             @test whole["k"] == layered["k"]
             # LAYERED rows of a DIS layer start on new lines.
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  K LAYERED\n    INTERNAL\n    " * join(1:12, " ") * "\n    CONSTANT 1\n"))
-            @test occursin("K (layer 1)", e.msg)
+            @test startswith(e.msg, "Error reading data for array K.  list-directed I/O syntax error, file ") && e.line == 5
             # Too few control records.
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  K LAYERED\n    CONSTANT 1.0\n"))
             @test occursin("layer 2 of 2", e.msg)
@@ -215,7 +236,7 @@ END DIMENSIONS
             @test a["icelltype"] == Int32[-1, 0, 0, 1, 1, 1]
             @test a["k33"] == 1:6
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    OPEN/CLOSE sub/short.dat\n"))
-            @test occursin("end of file after 4 of 6", e.msg) && endswith(e.file, "short.dat")
+            @test startswith(e.msg, "Error reading data for array K.  end-of-file during read, file $(realpath(dir))/sub/short.dat") && endswith(e.file, "short.dat")
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    OPEN/CLOSE sub/comment.dat\n"))
             @test e.line == 1 && endswith(e.file, "comment.dat")
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    OPEN/CLOSE sub/missing.dat\n"))
@@ -238,7 +259,7 @@ END DIMENSIONS
             @test y == ib && eltype(y) == Int32 && h.m1 == 4 && h.text == "IDOMAIN"
             @test_throws ArgumentError write_binary_array(joinpath(dir, "t.bin"), x; text = "seventeen chars!!")
             e = input_error_of(() -> read_binary_array(p, Float64, 6))
-            @test occursin("expected 100 bytes", e.msg) && occursin("found 108", e.msg)
+            @test e.msg == "Unexpected file size for binary input array array. Expected=100/Found=108 bytes."
             @test_throws MF6InputError read_binary_array(joinpath(dir, "ib.bin"), Float64, 4)
 
             # (BINARY) arrays in GRIDDATA: whole grid, LAYERED (one file per layer), FACTOR.
@@ -265,7 +286,7 @@ END DIMENSIONS
             @test a["icelltype"] == Int32.(repeat([3, 0], 12))
             # A whole-grid file where a layer is expected has the wrong size.
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k layered\n    open/close k.bin (binary)\n    constant 1\n"))
-            @test occursin("unexpected file size", e.msg)
+            @test startswith(e.msg, "Unexpected file size for binary input array K. Expected=148/Found=244 bytes.")
         end
     end
 
@@ -337,7 +358,7 @@ END DIMENSIONS
             @test occursin("input tag \"4\" not found", e.msg) && e.line == 5
             # Too few values: the END line is not data.
             e = input_error_of(() -> griddata(dir, "gwf-ic", g, "  strt\n    internal\n    1 2\n"))
-            @test occursin("end of block after 2 of 3", e.msg)
+            @test startswith(e.msg, "Error reading data for array STRT.  list-directed I/O syntax error, file ") && e.line == 5
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    constant 1\n  k\n    constant 2\n"))
             @test occursin("more than once", e.msg)
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n"))

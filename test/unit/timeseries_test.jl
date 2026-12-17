@@ -173,6 +173,7 @@ _ts(method, times, values) = TimeSeries(:S, method, times, values, "test.ts")
 
     # A small simulation with time series in CHD (head, offsets), WEL (rate and the
     # AUXMULTNAME multiplier), RCHA (TAS) and GHB (conductance).
+    # T6.23: a TAS6 array of a DIS grid is read one row per line (ArrayReaders.f90), as mf6 6.8.2.
     files = Dict(
         "mfsim.nam" => "BEGIN timing\n TDIS6 s.tdis\nEND timing\nBEGIN models\n gwf6 g.nam g\nEND models\nBEGIN exchanges\nEND exchanges\nBEGIN solutiongroup 1\n ims6 s.ims g\nEND solutiongroup 1\n",
         "s.tdis" => "BEGIN dimensions\n NPER 2\nEND dimensions\nBEGIN perioddata\n 10.0 2 1.0\n 10.0 1 1.0\nEND perioddata\n",
@@ -188,7 +189,7 @@ _ts(method, times, values) = TimeSeries(:S, method, times, values, "test.ts")
         "g.rch" => "BEGIN options\n READASARRAYS\n TAS6 FILEIN g.rch.tas\nEND options\nBEGIN period 1\n RECHARGE TIMEARRAYSERIES r\nEND period\n",
         "g.ghb" => "BEGIN options\n TS6 FILEIN g.ghb.ts\nEND options\nBEGIN dimensions\n MAXBOUND 2\nEND dimensions\nBEGIN period 1\n 1 1 2 150.0 gc\n 1 1 3 160.0 gc\nEND period\n",
         "g.ghb.ts" => "BEGIN attributes\n NAME gc\n METHOD linear\n SFAC 2.0\nEND attributes\nBEGIN timeseries\n 0 1\n 20 3\nEND timeseries\n",
-        "g.rch.tas" => "BEGIN attributes\n NAME r\n METHOD stepwise\nEND attributes\nBEGIN time 0\n CONSTANT 0.001\nEND time\nBEGIN time 10\n INTERNAL\n 1 2 3 4 5 6\nEND time\nBEGIN time 20\n CONSTANT 0\nEND time\n",
+        "g.rch.tas" => "BEGIN attributes\n NAME r\n METHOD stepwise\nEND attributes\nBEGIN time 0\n CONSTANT 0.001\nEND time\nBEGIN time 10\n INTERNAL\n 1 2 3\n 4 5 6\nEND time\nBEGIN time 20\n CONSTANT 0\nEND time\n",
     )
 
     @testset "loader: names must be in the series files" begin

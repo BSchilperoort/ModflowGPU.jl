@@ -571,7 +571,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
         throw(MF6InputError(f.path, 0, "Time array series is not supported for selected discretization type."))
     ncpl = prod(g.mshape[2:end])
     for fname in tas_files
-        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir)
+        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir, rowlen = g.mshape[end])
         tas[s.name] = s
     end
     for (k, p) in zip(periods.iper, periods.data)
