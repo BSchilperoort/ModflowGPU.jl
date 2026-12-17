@@ -207,6 +207,7 @@ function read_obs_file(
         fname = String(b.suffix[2])
         any(o -> o.file == fname, outputs) && input_error(b, "OBS outfile \"$fname\" is provided more than once.")
         binary = length(b.suffix) >= 3 && uppercase(b.suffix[3]) == "BINARY"
+        _check_fileout(simdir, fname; binary, at = b.header)  # T6.22: opened here (openfile)
         entries = ObsEntry[]
         for l in b.lines
             words = tokens(l)

@@ -259,25 +259,28 @@ function package_options(f::InputFile)
             elseif k == "BOUNDNAMES"
                 bnames = true
             elseif (k == "TS6" || k == "TAS6") && keyword(l, 2) == "FILEIN"
-                fname = token(l, 3)
-                isnothing(fname) && input_error(l, "missing file name after $k FILEIN")
-                push!(k == "TS6" ? ts : tas, String(fname))
+                # T6.22: a missing name is '' (`load_io_tag`), which `openfile` cannot open
+                push!(k == "TS6" ? ts : tas, String(something(token(l, 3), "")))
             elseif k == "SURF_RATE_SPECIFIED"
                 srs = true
             end
         end
     end
-    maxbound = 0
-    nseg = 0
+    maxbound = nothing
+    nseg = nothing
     d = find_block(f, "DIMENSIONS")
     if !isnothing(d)
+        # T6.22 review: a value given twice keeps the first (the memory store, options.jl)
         for l in d.lines
             k = keyword(l, 1)
-            k == "MAXBOUND" && (maxbound = get_int(l, 2; name = "MAXBOUND", block = d.name, caps = true))
-            k == "NSEG" && (nseg = get_int(l, 2; name = "NSEG", block = d.name, caps = true))
+            k == "MAXBOUND" && (v = get_int(l, 2; name = "MAXBOUND", block = d.name, caps = true); maxbound = something(maxbound, v))
+            k == "NSEG" && (v = get_int(l, 2; name = "NSEG", block = d.name, caps = true); nseg = something(nseg, v))
         end
     end
-    return PackageOptions(; auxnames = aux, boundnames = bnames, ts_files = ts, tas_files = tas, surf_rate_specified = srs, maxbound, nseg)
+    return PackageOptions(;
+        auxnames = aux, boundnames = bnames, ts_files = ts, tas_files = tas, surf_rate_specified = srs,
+        maxbound = something(maxbound, 0), nseg = something(nseg, 0),
+    )
 end
 
 # The record (recarray) variable of the PERIOD block of `dfn`.
@@ -589,10 +592,12 @@ end
 # StructArray.read_from_binary: records until MAXBOUND or the end of the file.
 function _read_binary_list(l::InputLine, s::ListSchema, simdir)
     s.boundnames && input_error(l, "List style binary inputs not supported for text columns, tag=BOUNDNAME (remove BOUNDNAMES from the OPTIONS block)")
-    fname = token(l, 2)
-    isnothing(fname) && input_error(l, "missing file name after OPEN/CLOSE")
+    # LoadMf6File.f90 `read_control_record`: `inquire(exist)` (false for a directory), then
+    # `openfile` (T6.22).
+    fname = String(something(token(l, 2), ""))
     path = _resolve_path(fname, simdir)
-    isfile(path) || input_error(l, "Specified OPEN/CLOSE file $fname does not exist ($path)")
+    (!isempty(fname) && isfile(path)) || input_error(l, "Specified OPEN/CLOSE file $fname does not exist")
+    check_openfile(path, fname; binary = true, at = l)
     nd = ncelldim(s.grid)
     recsize = 4 * nd * s.ncellid + 8 * (s.nbound_rows + length(s.auxnames))
     n = min(s.maxbound, div(filesize(path), recsize))
@@ -1087,12 +1092,14 @@ values are the loader's, `check_tdis_timing`).
 """
 function read_tdis_perioddata(f::InputFile)
     d = find_block(f, "DIMENSIONS")
-    nper = 1  # DFN default
+    nper = nothing
     if !isnothing(d)
+        # T6.22 review: a value given twice keeps the first (the memory store, options.jl)
         for l in d.lines
-            keyword(l, 1) == "NPER" && (nper = get_int(l, 2; name = "NPER", block = d.name, caps = true))
+            keyword(l, 1) == "NPER" && (v = get_int(l, 2; name = "NPER", block = d.name, caps = true); nper = something(nper, v))
         end
     end
+    nper = something(nper, 1)  # DFN default
     b = find_block(f, "PERIODDATA")
     isnothing(b) && throw(MF6InputError(f.path, 0, "PERIODDATA block not found"))
     r = read_records(b, f.dfn; nrow = nper)
@@ -1191,13 +1198,15 @@ function read_exchange_data(f::InputFile, g1::GridDims, g2::GridDims)
     (isnothing(f.dfn) || f.dfn.name != "exg-gwfgwf") &&
         throw(ArgumentError("read_exchange_data: $(f.path) was not read as a GWF6-GWF6 exchange file"))
     o = package_options(f)
-    nexg = 0
+    nexg = nothing
     d = find_block(f, "DIMENSIONS")
     if !isnothing(d)
+        # T6.22 review: a value given twice keeps the first (the memory store, options.jl)
         for l in d.lines
-            keyword(l, 1) == "NEXG" && (nexg = get_int(l, 2; name = "NEXG", block = d.name, caps = true))
+            keyword(l, 1) == "NEXG" && (v = get_int(l, 2; name = "NEXG", block = d.name, caps = true); nexg = something(nexg, v))
         end
     end
+    nexg = something(nexg, 0)
     b = find_block(f, "EXCHANGEDATA")
     isnothing(b) && throw(MF6InputError(f.path, 0, "EXCHANGEDATA block not found"))
     s = exchange_schema(f.dfn, g1, g2, o, nexg)

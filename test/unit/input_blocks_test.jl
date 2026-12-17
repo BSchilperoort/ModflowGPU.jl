@@ -136,8 +136,9 @@ using ModflowGPU: MF6InputError, InputFile, InputBlock, parse_blocks, read_input
             @test isnothing(bg[2].open_close) && length(bg[2].lines) == 1
 
             cases = [
-                ("missing", "BEGIN period 1\n  OPEN/CLOSE nofile.txt\nEND period\n", 2, "not found"),
-                ("noname", "BEGIN period 1\n  OPEN/CLOSE\nEND period\n", 2, "missing file name"),
+                # T6.22: MF6's openfile message (a missing name is '')
+                ("missing", "BEGIN period 1\n  OPEN/CLOSE nofile.txt\nEND period\n", 2, "Could not open \"nofile.txt\". Specified file status OLD."),
+                ("noname", "BEGIN period 1\n  OPEN/CLOSE\nEND period\n", 2, "Could not open \"\". Specified file status OLD."),
                 ("eof", "BEGIN period 1\n  OPEN/CLOSE data/Period1.txt\n", 1, "unexpected end of file"),
             ]
             for (name, text, line, msg) in cases

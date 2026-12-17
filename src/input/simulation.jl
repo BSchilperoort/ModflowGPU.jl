@@ -68,18 +68,60 @@ const _GWF_ALL_FTYPES = (
     "LAK6", "UZF6", "API6",
 )
 
-# Loading context.
+# Loading context. `named`: the line that names each input file (T6.22: where an
+# `openfile` error is reported), by file name as written.
 struct _Loader
     simdir::String
     strict::Bool
+    named::Dict{String, InputLine}
 end
+_Loader(simdir, strict) = _Loader(simdir, strict, Dict{String, InputLine}())
+
+_name!(ld::_Loader, fname, l::InputLine) = (get!(ld.named, String(fname), l); nothing)
+
+# T6.22: the file types MF6 loads through IdmMf6File.f90 `open_mf6file`, which reports a
+# blank name as 'File unspecified' (models, exchanges, IDM packages and their FILEIN
+# subpackages TVK6, TVS6); the others go straight to `openfile` (IMS6, ATS6, TS6, TAS6,
+# OBS6 FILEIN, GNC6 FILEIN of an exchange, and CHD6, DRN6, EVT6, GHB6, RCH6, RIV6, WEL6,
+# which ModflowInput.f90 `readarray` opens first to look for READASARRAYS/READARRAYGRID).
+const _READARRAY_FTYPES = ("CHD6", "DRN6", "EVT6", "GHB6", "RCH6", "RIV6", "WEL6")
+const _OPENFILE_FTYPES = ("IMS6", "ATS6 FILEIN", "TS6 FILEIN", "TAS6 FILEIN", "OBS6 FILEIN", "GNC6 FILEIN", _READARRAY_FTYPES...)
 
 _rel(ld::_Loader, path) = relpath(path, ld.simdir)
 
 function _read_package(ld::_Loader, fname::AbstractString, ftype::AbstractString, component::AbstractString)
+    _check_input_file(ld, fname, ftype)
+    at = get(ld.named, fname, nothing)
+    return read_input_file(_resolve_path(fname, ld.simdir); ftype, component, simdir = ld.simdir, fname, at)
+end
+
+# T6.22: whether input file `fname` of type `ftype` opens as in MF6: a blank name is
+# 'File unspecified' (`open_mf6file`) or `openfile`'s error (`_OPENFILE_FTYPES`); TDIS6
+# first checks that the file exists (SourceLoad.F90 `load_simnam`: `inquire(exist)`,
+# false for a directory); then `openfile` (`check_openfile`).
+function _check_input_file(ld::_Loader, fname::AbstractString, ftype::AbstractString; at = get(ld.named, fname, nothing))
     path = _resolve_path(fname, ld.simdir)
-    isfile(path) || throw(MF6InputError(path, 0, "$ftype input file not found"))
-    return read_input_file(path; ftype, component, simdir = ld.simdir)
+    if isempty(strip(fname)) && !(ftype in _OPENFILE_FTYPES)
+        msg = "File unspecified, cannot load model or package type \"$(first(split(ftype)))\"."
+        at isa InputLine ? input_error(at, msg) : throw(MF6InputError(something(at, ld.simdir), 0, msg))
+    elseif ftype == "TDIS6" && !isfile(path)
+        msg = "Simulation TIMING input file \"$(strip(fname))\" does not exist."
+        at isa InputLine ? input_error(at, msg) : throw(MF6InputError(path, 0, msg))
+    end
+    check_openfile(path, strip(fname); at)
+    return nothing
+end
+
+# T6.22: a FILEOUT (or LIST) name of option set `o` (`name`, on the line of `tag`) as MF6
+# opens it (`openfile` with status REPLACE): a blank name, a directory that does not exist
+# or a name that is a directory fail at load, the rest when the output is opened
+# (`_output_path`, which also checks that the file may be written). `binary`: an
+# UNFORMATTED STREAM file.
+function _fileout(ld::_Loader, o::OptionSet, name::AbstractString, tag::AbstractString; binary::Bool = false)
+    fname = option(o, name, nothing)
+    isnothing(fname) && return ""
+    _check_fileout(ld.simdir, fname; binary, at = option_line(o, tag))
+    return fname
 end
 
 # The PERIOD blocks MF6 reads: those numbered 1..nper (dynamic_read_ionper).
@@ -95,12 +137,14 @@ function _periods_upto(f::InputFile, nper::Integer)
     return InputFile(f.path, f.dfn, keep)
 end
 
-# FILEIN names of an option set, checked to exist.
+# FILEIN names of an option set, checked to open (T6.22: `_check_input_file`; a blank
+# name is '' from `load_io_tag`).
 function _filein(ld::_Loader, o::OptionSet, name::AbstractString, tag::AbstractString)
     files = option(o, name, String[])::Vector{String}
+    l = option_line(o, tag; last = true)
     for fname in files
-        path = _resolve_path(fname, ld.simdir)
-        isfile(path) || input_error(option_line(o, tag), "$tag file \"$fname\" not found ($path)")
+        _check_input_file(ld, fname, tag in ("TVK6", "TVS6") ? tag : "$tag FILEIN"; at = l)
+        isnothing(l) || _name!(ld, fname, l)
     end
     return copy(files)
 end
@@ -158,7 +202,7 @@ function _load_tdis(ld::_Loader, fname)
         time_units = _TIME_UNIT_SYMBOLS[i]
     end
     ats = _filein(ld, o, "ats6_filename", "ATS6")
-    length(ats) > 1 && input_error(option_line(o, "ATS6"), "Multiple ATS6 FILEIN entries; only one is allowed")
+    length(ats) > 1 && input_error(option_line(o, "ATS6"; last = true), "Multiple ATS6 FILEIN entries; only one is allowed")
     d = read_options(f, "DIMENSIONS")
     np = option(d, "nper", 1)
     np >= 1 || input_error(option_line(d, "NPER"), "NPER must be greater than zero")
@@ -297,6 +341,8 @@ function _load_dis(ld::_Loader, e::PackageEntry, mname)
     arrays = read_array_block(gd, f.dfn, g; simdir = ld.simdir)
     req(n) = _required(arrays, n, f.path)
     common = _dis_options(o)
+    # T6.22: DiscretizationBase.f90 `dis_ar` opens the GRB6 FILEOUT file (`write_grb`)
+    common.nogrb || _fileout(ld, o, "grb6_filename", "GRB6"; binary = true)
     file = _rel(ld, f.path)
     if kind == "DIS"
         nlay, nrow, ncol = g.mshape
@@ -447,6 +493,11 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
     f = _periods_upto(_read_package(ld, e.file, e.ftype, "GWF"), np)
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "model '$mname'")
+    # OutputControl.f90 `oc_source_options`: the files are opened as the options are read
+    # (T6.22).
+    head_file = _fileout(ld, o, "headfile", "HEAD"; binary = true)
+    budget_file = _fileout(ld, o, "budgetfile", "BUDGET"; binary = true)
+    budgetcsv_file = _fileout(ld, o, "budgetcsvfile", "BUDGETCSV")
     periods = read_oc_periods(f)
     # OutputControl.f90 oc_rp; T6.21: OutputControlData.f90 `ocd_rp_check`, a SAVE that
     # selects steps (`save_steps%any()`) needs the file of the OPTIONS block (also after
@@ -455,7 +506,7 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
         for (r, rec) in enumerate(recs)
             rec.rtype in _OC_RTYPES || input_error(b.lines[r], "Input OC period block rtype not found:  \"$(rec.rtype)\".")
             anystep = rec.setting in (:all, :first, :last) || (rec.setting === :frequency ? only(rec.steps) > 0 : !isempty(rec.steps))
-            if rec.action === :save && anystep && isempty(option(o, rec.rtype == "HEAD" ? "headfile" : "budgetfile", ""))
+            if rec.action === :save && anystep && isempty(rec.rtype == "HEAD" ? head_file : budget_file)
                 t = rec.rtype
                 input_error(b.lines[r], " REQUESTING TO SAVE $t BUT $t SAVE FILE NOT SPECIFIED. $t SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS.")
             end
@@ -464,8 +515,7 @@ function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer)
     pf = has_option(o, "print_format") ?
         PrintFormat(option(o, "columns", 10), option(o, "width", 15), option(o, "digits", 6), option(o, "format", "GENERAL")) : nothing
     return OcSpec(;
-        head_file = option(o, "headfile", ""), budget_file = option(o, "budgetfile", ""),
-        budgetcsv_file = option(o, "budgetcsvfile", ""), head_print_format = pf, periods,
+        head_file, budget_file, budgetcsv_file, head_print_format = pf, periods,
         file = _rel(ld, f.path),
     )
 end
@@ -580,7 +630,7 @@ function _load_boundary(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpe
     obs_files = _filein(ld, o, "obs6_filename", "OBS6")
     # BoundaryPackage.f90 bnd_options: one OBS6 file per package.
     length(obs_files) > 1 && input_error(
-        option_line(o, "OBS6"), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed for a package.",
+        option_line(o, "OBS6"; last = true), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed for a package.",
     )
     obs = isempty(obs_files) ? nothing :
         read_obs_file(_resolve_path(only(obs_files), ld.simdir), kind, dis; simdir = ld.simdir, file = only(obs_files))
@@ -594,7 +644,7 @@ function _load_boundary(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpe
         save_flows = option(o, "save_flows", false), auto_flow_reduce = option(o, "auto_flow_reduce", 0.0),
         flow_reduction_length = option(o, "flow_reduction_length", false),
         auto_flow_reduce_auxname = option(o, "auto_flow_reduce_auxname", ""),
-        afrcsv_file = option(o, "afrcsvfile", ""), mover = false,
+        afrcsv_file = _fileout(ld, o, "afrcsvfile", "AUTO_FLOW_REDUCE_CSV"), mover = false,
         ts_files, tas_files, obs_files, obs, timeseries, timearrayseries,
         schema, periods, file = _rel(ld, f.path),
     )
@@ -764,15 +814,18 @@ end
 # ---------------------------------------------------------------------------------------
 
 # Name file PACKAGES block (ModelPackageInputs.f90 modelpkgs_create / LoadablePackageType%add).
-function _model_packages(nam::InputFile, mname)
+function _model_packages(ld::_Loader, nam::InputFile, mname)
     pb = find_block(nam, "PACKAGES")
     entries = PackageEntry[]
     counts = Dict{String, Int}()
     for l in pb.lines
         ftype = keyword(l, 1)
-        fname = token(l, 2)
-        # IdmMf6File.f90 `open_mf6file` (T6.21).
-        isnothing(fname) && input_error(l, "File unspecified, cannot load model or package type \"$ftype\".")
+        # T6.21, T6.22: a missing name is ''; IdmMf6File.f90 `open_mf6file` ('File
+        # unspecified') or `openfile` (`_check_input_file`). Other files are opened when
+        # the package is read.
+        fname = something(token(l, 2), "")
+        isempty(fname) && _check_input_file(ld, fname, ftype; at = l)
+        _name!(ld, fname, l)
         pname = token(l, 3)
         if ftype in UNSUPPORTED_PACKAGES
             what = isnothing(pname) ? "" : " '$(uppercase(pname))'"
@@ -804,7 +857,7 @@ function _load_gwf(ld::_Loader, fname, mname, np::Integer)
     nam = _read_package(ld, fname, "GWF6", "GWF")
     ctx = "model '$mname'"
     o = read_options(nam, "OPTIONS")
-    entries = _model_packages(nam, mname)  # out-of-scope packages fail first
+    entries = _model_packages(ld, nam, mname)  # out-of-scope packages fail first
     newton = option(o, "newton", false)
     if ld.strict
         newton && check_feature(nam.path, :newton, "NEWTON ($ctx)")
@@ -822,8 +875,8 @@ function _load_gwf(ld::_Loader, fname, mname, np::Integer)
     obsspec = nothing
     for e in entries
         e.ftype == "OBS6" || continue
+        _check_input_file(ld, e.file, e.ftype)
         path = _resolve_path(e.file, ld.simdir)
-        isfile(path) || throw(MF6InputError(path, 0, "OBS6 input file not found"))
         push!(obs, e.file)
         # T6.7: gwf-obs.f90 (one OBS6 per model: `_model_packages`).
         obsspec = read_obs_file(path, :GWF, dis; simdir = ld.simdir, file = e.file)
@@ -839,7 +892,7 @@ function _load_gwf(ld::_Loader, fname, mname, np::Integer)
             throw(MF6InputError(nam.path, 0, "Cannot create package.  Package name  already exists: $(b.name)"))
     end
     return GwfSpec(;
-        name = mname, list_file = option(o, "list", ""), print_input = option(o, "print_input", false),
+        name = mname, list_file = _fileout(ld, o, "list", "LIST"), print_input = option(o, "print_input", false),
         print_flows = option(o, "print_flows", false), save_flows = option(o, "save_flows", false),
         newton, newton_under_relaxation = option(o, "under_relaxation", false), packages = entries,
         dis, npf, ic, sto, oc, boundaries, obs_files = obs, obs = obsspec, file = _rel(ld, nam.path), hfb, gnc,
@@ -856,7 +909,7 @@ function _load_exchange(ld::_Loader, fname, m1::GwfSpec, m2::GwfSpec, id::Intege
     ld.strict && check_options(o, f.dfn.name, "GWF6-GWF6", "exchange $(m1.name) - $(m2.name)")
     # T6.13: GNC6 (exg-gwfgwf.f90 `source_options`: at most one GNC6 file; `read_gnc`).
     gnc_files = _filein(ld, o, "gnc6_filename", "GNC6")
-    length(gnc_files) > 1 && input_error(option_line(o, "GNC6"), "Multiple GNC6 keywords detected in OPTIONS block. Only one GNC6 entry allowed.")
+    length(gnc_files) > 1 && input_error(option_line(o, "GNC6"; last = true), "Multiple GNC6 keywords detected in OPTIONS block. Only one GNC6 entry allowed.")
     gnc = isempty(gnc_files) ? nothing : _load_gnc(ld, only(gnc_files), "GNC", m1.dis, m1.name, m2.dis, m2.name)
     has_option(o, "mvr6_filename") && unsupported(f.path, "MVR6 on a GWF6-GWF6 exchange (out of scope)")
     data = read_exchange_data(f, grid_dims(m1.dis), grid_dims(m2.dis))
@@ -872,7 +925,7 @@ function _load_exchange(ld::_Loader, fname, m1::GwfSpec, m2::GwfSpec, id::Intege
     # T6.6: OBS6 (Obs.f90: at most one file; exg-gwfgwf.f90 gwf_gwf_rp_obs: every
     # observation names an exchange connection or a boundary name of one).
     obs_files = _filein(ld, o, "obs6_filename", "OBS6")
-    length(obs_files) > 1 && input_error(option_line(o, "OBS6"), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed.")
+    length(obs_files) > 1 && input_error(option_line(o, "OBS6"; last = true), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed.")
     obs = isempty(obs_files) ? nothing :
         read_obs_file(_resolve_path(only(obs_files), ld.simdir), :GWFGWF, m1.dis; simdir = ld.simdir, file = only(obs_files))
     if !isnothing(obs)
@@ -909,9 +962,14 @@ function _ims_choice(l::InputLine, choices, what)
     return last(choices[i])
 end
 
-_ims_fileout(l::InputLine, k) =
-    keyword(l, 2) == "FILEOUT" && !isnothing(token(l, 3)) ? String(token(l, 3)) :
-    input_error(l, "Optional $k keyword must be followed by FILEOUT")
+# NumericalSolution.f90 `sln_read_options`: the file is opened as it is read (T6.22: a
+# missing name is '', GetString).
+function _ims_fileout(ld::_Loader, l::InputLine, k)
+    keyword(l, 2) == "FILEOUT" || input_error(l, "Optional $k keyword must be followed by FILEOUT")
+    fname = String(something(token(l, 3), ""))
+    _check_fileout(ld.simdir, fname; at = l)
+    return fname
+end
 
 # The keywords of the IMS readers (sln_read_options, ImsLinearSettings.read_from_file).
 const _IMS_KEYWORDS = Dict(
@@ -954,9 +1012,9 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
         elseif k == "COMPLEXITY"
             complexity = _ims_choice(l, ("SIMPLE" => :simple, "MODERATE" => :moderate, "COMPLEX" => :complex), "IMS COMPLEXITY option")
         elseif k == "CSV_OUTER_OUTPUT"
-            kw[:csv_outer_output] = _ims_fileout(l, k)
+            kw[:csv_outer_output] = _ims_fileout(ld, l, k)
         elseif k == "CSV_INNER_OUTPUT"
-            kw[:csv_inner_output] = _ims_fileout(l, k)
+            kw[:csv_inner_output] = _ims_fileout(ld, l, k)
         elseif k == "NO_PTC"
             kw[:no_ptc] = keyword(l, 2) == "FIRST" ? :first : :all
         elseif k == "ATS_OUTER_MAXIMUM_FRACTION"
@@ -1102,6 +1160,9 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     simdir = abspath(simdir)
     isdir(simdir) || throw(MF6InputError(simdir, 0, "simulation directory not found"))
     ld = _Loader(simdir, strict)
+    # comarg.f90 `GetCommandLineArguments`: `inquire(exist)` (false for a directory)
+    isfile(joinpath(simdir, "mfsim.nam")) ||
+        throw(MF6InputError(joinpath(simdir, "mfsim.nam"), 0, "mf6: mfsim.nam is not present in working directory."))
     sim = _read_package(ld, "mfsim.nam", "SIM", "SIM")
     o = read_options(sim, "OPTIONS")
     has_option(o, "hpc6_filename") && unsupported(sim.path, "HPC6 (parallel) input")
@@ -1110,16 +1171,20 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     t = read_options(sim, "TIMING")
     tdis6 = option(t, "tdis6", "")
     isempty(tdis6) && throw(MF6InputError(sim.path, 0, "TIMING block variable TDIS6 is unset in simulation control input."))
+    _name!(ld, tdis6, option_line(t, "TDIS6"))
     # MODELS (models_create); types first, so that out-of-scope models fail early.
     mb = find_block(sim, "MODELS")
     models_in = Tuple{String, String}[]  # (file, name)
     for l in mb.lines
         mtype = keyword(l, 1)
-        fname = token(l, 2)
+        # T6.22: missing words are '' (IDM): a model without a file is `open_mf6file`'s
+        # 'File unspecified' (SourceLoad.F90 `load_modelnam`), one without a name is ''.
+        fname = String(something(token(l, 2), ""))
         mname = uppercase(something(token(l, 3), ""))
-        (isnothing(fname) || isempty(mname)) && input_error(l, "MODELS record must be: mtype mfname mname")
         mtype in UNSUPPORTED_MODELS && unsupported(sim.path, "$mtype model '$mname' (only GWF6 models are in scope)")
         mtype == "GWF6" || input_error(l, "Unknown simulation model type: $mtype")
+        isempty(fname) && _check_input_file(ld, fname, mtype; at = l)
+        _name!(ld, fname, l)
         _check_model_name(l, mname, last.(models_in))
         push!(models_in, (String(fname), mname))
     end
@@ -1130,13 +1195,14 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     exg_in = Tuple{String, String, String}[]
     for l in eb.lines
         etype = keyword(l, 1)
-        fname = token(l, 2)
+        # T6.22: missing words are '' (IDM); IdmLoad.f90 `load_exchanges` checks the model
+        # names first, then the file is opened (a blank one: 'File unspecified').
+        fname = String(something(token(l, 2), ""))
         n1 = uppercase(something(token(l, 3), ""))
         n2 = uppercase(something(token(l, 4), ""))
-        (isnothing(fname) || isempty(n1) || isempty(n2)) && input_error(l, "EXCHANGES record must be: exgtype exgfile exgmnamea exgmnameb")
-        for n in (n1, n2)
-            n in last.(models_in) || input_error(l, "Error in simulation control file.  Could not find model: $n")
-        end
+        bad = filter(n -> !(n in last.(models_in)), [n1, n2])
+        isempty(bad) || input_error(l, join(["Exchange has invalid (unrecognized) model name(s):"; filter(!isempty, bad)], ' '))
+        _name!(ld, fname, l)
         if etype != "GWF6-GWF6"
             occursin(r"^[A-Z]+6-[A-Z]+6$", etype) || input_error(l, "Unknown simulation exchange type: $etype")
             unsupported(sim.path, "$etype exchange (only GWF6-GWF6 exchanges are in scope)")
@@ -1164,8 +1230,10 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
                 v = isnothing(t) ? nothing : parse_int(t)
                 isnothing(v) || (mxiter = v)
             elseif stype == "IMS6"
-                fname = token(l, 2)
-                isnothing(fname) && input_error(l, "missing IMS6 file name")
+                # T6.22: a missing name is '', which `openfile` cannot open
+                fname = String(something(token(l, 2), ""))
+                isempty(fname) && _check_input_file(ld, fname, "IMS6"; at = l)
+                _name!(ld, fname, l)
                 names = [uppercase(t) for t in Iterators.drop(eachtoken(l), 2)]
                 for m in names
                     m in last.(models_in) || input_error(l, "Invalid model name: $m")

@@ -61,20 +61,33 @@ struct ModelOutput
     spdis::Base.RefValue{Any}
 end
 
-function _output_path(simdir, outdir, name)
+# The input file `file` of a spec (relative to `simdir`), for errors; `nothing` when the
+# spec has none (built in code).
+_input_name(simdir, file) = isempty(file) ? nothing : joinpath(simdir, file)
+
+# The path of output file `name` (as named in the input) under `outdir`. T6.22: MF6 opens
+# it in the simulation directory with `openfile` (status REPLACE), which fails when its
+# directory does not exist there, when it is a directory, or when it may not be written
+# (`_check_fileout`, `check_openfile`: MF6's message). A directory that exists in the
+# simulation directory is made under `outdir` (any directory for a spec built in code,
+# `simdir` empty). `binary`: UNFORMATTED STREAM; `at`: the input file that names it.
+function _output_path(simdir, outdir, name; binary::Bool = false, at = nothing)
+    isempty(simdir) || _check_fileout(simdir, name; binary, at)
     rel = isabspath(name) ? relpath(name, simdir) : name
     p = joinpath(outdir, rel)
     mkpath(dirname(p))
+    check_openfile(p, name; status = "REPLACE", binary, at)
     return p
 end
 
 function ModelOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outdir::AbstractString)
     spec = _vspec(m)
     oc = spec.oc
-    hp = (isnothing(oc) || isempty(oc.head_file)) ? "" : _output_path(simdir, outdir, oc.head_file)
-    bp = (isnothing(oc) || isempty(oc.budget_file)) ? "" : _output_path(simdir, outdir, oc.budget_file)
+    ocfile = isnothing(oc) ? nothing : _input_name(simdir, oc.file)
+    hp = (isnothing(oc) || isempty(oc.head_file)) ? "" : _output_path(simdir, outdir, oc.head_file; binary = true, at = ocfile)
+    bp = (isnothing(oc) || isempty(oc.budget_file)) ? "" : _output_path(simdir, outdir, oc.budget_file; binary = true, at = ocfile)
     lname = isempty(spec.list_file) ? splitext(basename(spec.file))[1] * ".lst" : spec.list_file
-    lp = _output_path(simdir, outdir, lname)
+    lp = _output_path(simdir, outdir, lname; at = _input_name(simdir, spec.file))
     # T6.9: DATA-SPDIS (`calc_spdis` needs ANGLDEGX and, on DISU, the vertices).
     spec.npf.save_specific_discharge && check_spdis(spec.dis, _vconn(m), spec.npf.file)
     # T6.7: the observations first (input errors before any file is opened).
@@ -88,7 +101,7 @@ function ModelOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outd
             dis = spec.dis
             ext = dis isa DisSpec ? "dis" : dis isa DisvSpec ? "disv" : "disu"
             name = !isempty(dis.grb_file) ? dis.grb_file : isempty(dis.file) ? lowercase(spec.name) * ".$ext.grb" : dis.file * ".grb"
-            gp = _output_path(simdir, outdir, name)
+            gp = _output_path(simdir, outdir, name; binary = true, at = _input_name(simdir, dis.file))
             write_grb(gp, grb_file(dis, _vconn(m), _mf6_icelltype(spec.npf)))
         end
         head = isempty(hp) ? nothing : open(hp, "w")

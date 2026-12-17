@@ -295,7 +295,8 @@ end
                 n0 = nfd()
                 rm(joinpath(out, "ex.obs.csv"))
                 mkdir(joinpath(out, "ex.obs.csv"))
-                @test_throws SystemError ModflowGPU.initialize(spec; backend = TEST_BACKEND, write_output, outdir = out)
+                # T6.22: MF6's openfile error (IOSTAT 30: the name is a directory)
+                @test_throws ModflowGPU.MF6InputError ModflowGPU.initialize(spec; backend = TEST_BACKEND, write_output, outdir = out)
                 @test nfd() == n0
             end
         end

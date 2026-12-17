@@ -20,7 +20,14 @@
 #   of the line (T6.21: `parse_record_tag` stops at a tag that is not there), but a tag
 #   without its number is `ReadScalarError`. When several records start with the same tag (OC `HEAD FILEOUT`
 #   and `HEAD PRINT_FORMAT`), the second word selects the record. A FILEIN name may be
-#   given more than once (several TS6 files); the names are collected in order.
+#   given more than once (several TS6 files); the names are collected in order. T6.22: a
+#   FILEIN or FILEOUT name missing at the end of the line is '' (`load_io_tag`), which
+#   the reader then cannot open (MF6's `openfile` error); a keyword alone on a line is
+#   just that keyword (`FILEIN`, `FILEOUT`: no effect), as in `parse_record_tag`.
+# - A value given twice keeps the first (T6.22 review: each `load_*_type` adds a new entry
+#   to the memory store with `mem_allocate`, and `mem_setptr` finds the first; mf6 6.8.2
+#   writes `HEAD FILEOUT a.hds` of `a.hds` then `b.hds`, and reads `NROW 1` of `NROW 1`
+#   then `NROW 3`). The second value is still read (a bad number is an error).
 # - Words after the values a tag needs are ignored (trailing comments).
 #
 # The result is an `OptionSet`: the values by DFN variable name, plus the tags in input
@@ -65,10 +72,11 @@ has_option(o::OptionSet, name::AbstractString) = haskey(o.values, name)
 """
     option_line(o::OptionSet, tag) -> Union{InputLine, Nothing}
 
-The (last) line whose first word is `tag` (upper case), or `nothing`.
+The first line whose first word is `tag` (upper case), the one whose value is used, or
+`nothing`; with `last = true` the last such line.
 """
-function option_line(o::OptionSet, tag::AbstractString)
-    i = findlast(==(tag), o.tags)
+function option_line(o::OptionSet, tag::AbstractString; last::Bool = false)
+    i = last ? findlast(==(tag), o.tags) : findfirst(==(tag), o.tags)
     return isnothing(i) ? nothing : o.lines[i]
 end
 
@@ -103,11 +111,14 @@ end
 _record_error(l::InputLine, block, tag) =
     input_error(l, "\"$block\" block input record that includes keyword \"$tag\" is not properly formed.")
 
+# T6.22 review: a value given twice keeps the first (the memory store, header).
+_set_first!(vals, name, x) = (haskey(vals, name) || (vals[name] = x); nothing)
+
 function _set_value!(vals, v::DfnVariable, x, filein::Bool)
     if filein
         push!(get!(() -> String[], vals, v.name)::Vector{String}, x)
     else
-        vals[v.name] = x
+        _set_first!(vals, v.name, x)
     end
     return nothing
 end
@@ -119,6 +130,7 @@ end
 # same way.
 function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
     filein = false
+    io = false
     for m in names
         mv = dfn_variable(db, m)
         isnothing(mv) && throw(ArgumentError("record member $m is not a variable of block $(db.name)"))
@@ -126,6 +138,7 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
         if mv.type === :keyword
             if w == uppercase(m)
                 m == "filein" && (filein = true)
+                m in ("filein", "fileout") && (io = true)
                 m in ("filein", "fileout") || (vals[m] = true)
                 p += 1
             elseif mv.optional
@@ -145,9 +158,13 @@ function _read_members!(vals, db::DfnBlock, names, l::InputLine, p::Int, tag)
                 end
                 p += 1
             elseif isnothing(token(l, p)) && (mv.optional || mv.type === :string)
-                # An untagged member at the end of the line (a FILEIN name: MF6 opens "").
-                mv.optional && break
-                _record_error(l, db.name, tag)
+                # An untagged member at the end of the line. T6.22, LoadMf6File.f90
+                # `parse_io_tag`/`load_io_tag`: a FILEIN or FILEOUT name is '' (GetString),
+                # which the reader then tries to open (`openfile`).
+                if !io
+                    mv.optional && break
+                    _record_error(l, db.name, tag)
+                end
             end
             _set_value!(vals, mv, _dfn_value(l, mv, p, db.name), filein)
             p += 1
@@ -180,15 +197,18 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             # word selects one when there are several.
             recs = filter(r -> r.type === :record && !r.in_record && !isempty(r.members) && r.members[1] == v.name, db.variables)
             w2 = keyword(l, 2)
+            # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line is
+            # the keyword alone (OC `HEAD`, `TS6`; T6.22: also a member keyword such as
+            # `FILEIN` or `FILEOUT`, which starts no record).
+            if v.type === :keyword && isempty(w2)
+                o.values[v.name] = true
+                continue
+            end
             if v.type === :keyword && !isempty(recs) && all(r -> _second_is_tag(db, r), recs)
-                # T6.21, LoadMf6File.f90 `parse_record_tag`: without a second word the line
-                # is the keyword alone (OC `HEAD`, `TS6`); a second word that is not the tag
-                # of a record's second member (`split_record_dfn_tag2`) is looked up as a
-                # tag of the block ('Input file tag not found').
-                if isempty(w2)
-                    o.values[v.name] = true
-                    continue
-                elseif !any(r -> r.members[2] == lowercase(w2), recs) && isnothing(dfn_variable(db, lowercase(w2)))
+                # A second word that is not the tag of a record's second member
+                # (`split_record_dfn_tag2`) is looked up as a tag of the block ('Input file
+                # tag not found').
+                if !any(r -> r.members[2] == lowercase(w2), recs) && isnothing(dfn_variable(db, lowercase(w2)))
                     input_error(l, "Input file tag not found: \"$w2\" in block \"$(b.name)\".")
                 end
             end
@@ -203,7 +223,7 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             else
                 # a value as the first member: INNER_RCLOSE 1e-6 STRICT (T6.21: without
                 # the value, `ReadScalarError`)
-                o.values[v.name] = _dfn_value(l, v, 2, b.name)
+                _set_first!(o.values, v.name, _dfn_value(l, v, 2, b.name))
                 p = 3
             end
             _read_members!(o.values, db, r.members[2:end], l, p, tag)
@@ -218,7 +238,7 @@ function read_options(b::Union{InputBlock, Nothing}, dfn::DfnDefinition; file::A
             end
             o.values[v.name] = names
         elseif v.type in (:integer, :double, :string)
-            o.values[v.name] = _dfn_value(l, v, 2, b.name)
+            _set_first!(o.values, v.name, _dfn_value(l, v, 2, b.name))
         else
             input_error(l, "$tag of type $(v.type) cannot be read in block $(b.name)")
         end

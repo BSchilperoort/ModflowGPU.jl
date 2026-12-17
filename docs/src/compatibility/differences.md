@@ -297,8 +297,20 @@ several errors before it stops, only the first is reported. The input line follo
 `(line: "...")`, not as MODFLOW 6's second error line, and the `File unit N:` prefix of
 MODFLOW 6's conversion errors is left out. The whole simulation is read before the run,
 so an error in the stress-period data of a later period stops the run before the first
-time step, where MODFLOW 6 stops when it reaches that period. A file that cannot be
-opened, also a `FILEIN` or `FILEOUT` without a file name, has ModflowGPU's own message.
+time step, where MODFLOW 6 stops when it reaches that period.
+
+A file that cannot be opened (a missing input or OPEN/CLOSE file, a `FILEIN` or `FILEOUT`
+without a file name, an output file in a folder that does not exist) gives MODFLOW 6's
+message, `Could not open "name". Specified file status OLD. ... IOSTAT error number 29.
+STOP EXECUTION in subroutine openfile().`, with the IOSTAT numbers of MODFLOW 6.8.2's
+Fortran runtime (29: no such file or folder, 43: no file name, 30: the name is a folder,
+9: no permission). MODFLOW 6's message also names the Fortran unit it used (`on unit
+1004`): that number is internal to MODFLOW 6 and is left out (also in `u9rdcom: Could not
+read from unit:`, for a folder named as an input file). The error names the line that
+gives the file name. Output files are checked when the simulation is read (no file name,
+or a folder that does not exist) and when the output is opened (permissions), where
+MODFLOW 6 opens them as it reads the input. A folder named as an array OPEN/CLOSE file
+has ModflowGPU's own message (MODFLOW 6 reports the Fortran runtime's read error).
 
 ## Recharge rates and older MODFLOW 6 versions
 

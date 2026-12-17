@@ -51,7 +51,7 @@ END DIMENSIONS
         @test_throws MF6InputError read_control_record(Float64, l("INTERNAL FACTOR"))
         @test_throws MF6InputError read_control_record(Int32, l("INTERNAL FACTOR x"))
         @test_throws MF6InputError read_control_record(Float64, l("INTERNAL IPRN x"))
-        @test_throws MF6InputError read_control_record(Float64, l("OPEN/CLOSE"))
+        @test read_control_record(Float64, l("OPEN/CLOSE")).file == ""  # T6.22: GetString '', opened later
         e = input_error_of(() -> read_control_record(Float64, l("BOGUS 1"); name = "K"))
         @test occursin("CONSTANT, INTERNAL, or OPEN/CLOSE", e.msg) && occursin("K", e.msg)
     end
@@ -219,7 +219,7 @@ END DIMENSIONS
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    OPEN/CLOSE sub/comment.dat\n"))
             @test e.line == 1 && endswith(e.file, "comment.dat")
             e = input_error_of(() -> griddata(dir, "gwf-npf", g, "  k\n    OPEN/CLOSE sub/missing.dat\n"))
-            @test occursin("not found", e.msg)
+            @test startswith(e.msg, "Could not open \"sub/missing.dat\". Specified file status OLD.")  # T6.22
         end
     end
 

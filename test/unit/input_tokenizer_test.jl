@@ -188,3 +188,33 @@ end
         end
     end
 end
+
+# T6.22: InputOutput.f90 `openfile`: the IOSTAT numbers of mf6 6.8.2's Fortran runtime and
+# MF6's message without the unit number (the cases against mf6 itself are in
+# input_lists_test.jl).
+@testset "openfile errors" begin
+    mktempdir() do dir
+        f = joinpath(dir, "a.txt")
+        write(f, "x\n")
+        mkdir(joinpath(dir, "sub"))
+        iostat = ModflowGPU.openfile_iostat
+        @test iostat(f, "a.txt") == 0
+        @test iostat(joinpath(dir, "b.txt"), "b.txt") == 29
+        @test iostat(dir, "") == 43 && iostat(dir, "  ") == 43
+        @test iostat(joinpath(dir, "sub"), "sub") == 0  # opens; reading it fails (u9rdcom)
+        @test iostat(joinpath(dir, "new.hds"), "new.hds"; status = "REPLACE") == 0
+        @test iostat(joinpath(dir, "no", "x.hds"), "no/x.hds"; status = "REPLACE") == 29
+        @test iostat(joinpath(dir, "sub"), "sub"; status = "REPLACE") == 30
+        @test iostat(dir, ""; status = "REPLACE") == 43
+        e = input_error_of(() -> ModflowGPU.check_openfile(joinpath(dir, "b.txt"), "b.txt"))
+        @test e.file == "b.txt" && e.line == 0
+        @test e.msg == "Could not open \"b.txt\". Specified file status OLD. Specified file format FORMATTED. Specified file access SEQUENTIAL. Specified file action READ. IOSTAT error number 29. STOP EXECUTION in subroutine openfile()."
+        l = InputLine("  OPEN/CLOSE  b.bin  (BINARY)", "m.dis", 7)
+        e = input_error_of(() -> ModflowGPU.openfile_error("b.bin", 9; binary = true, at = l))
+        @test e.file == "m.dis" && e.line == 7 && endswith(e.msg, "(line: \"OPEN/CLOSE  b.bin  (BINARY)\")")
+        @test occursin("format UNFORMATTED. Specified file access STREAM. Specified file action READ. IOSTAT error number 9.", e.msg)
+        e = input_error_of(() -> ModflowGPU.openfile_error("", 43; status = "REPLACE", at = "m.oc"))
+        @test e.file == "m.oc" && occursin("status REPLACE. Specified file format FORMATTED. Specified file access SEQUENTIAL. Specified file action READWRITE.", e.msg)
+        @test input_error_of(() -> read_input_lines(joinpath(dir, "sub"))).msg == "u9rdcom: Could not read from unit:"
+    end
+end

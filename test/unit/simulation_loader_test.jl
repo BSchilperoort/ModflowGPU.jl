@@ -339,14 +339,15 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
     @testset "input errors" begin
         mktempdir() do dir
             @test occursin("simulation directory not found", input_error_of(() -> load_simulation(joinpath(dir, "nope"))).msg)
-            @test occursin("file not found", input_error_of(() -> load_simulation(dir)).msg)  # no mfsim.nam
+            @test input_error_of(() -> load_simulation(dir)).msg == "mf6: mfsim.nam is not present in working directory."  # T6.22
         end
         cases = [
             # MF6 cellid_to_nlist: list cellid in an inactive cell (IDOMAIN 0).
             (edit("gwf.chd", "1 1 2 40.0", "1 1 1 40.0"), "Cell is outside active grid domain: (1,1,1)", "gwf.chd", 5),
             # IDOMAIN -1 (vertical pass-through) is not an active cell either.
             (edit("gwf.chd", "1 1 2 40.0", "1 3 4 40.0"), "Cell is outside active grid domain: (1,3,4)", "gwf.chd", 5),
-            (Dict{String, Any}("gwf.drn" => nothing), "DRN6 input file not found", "gwf.drn", 0),
+            # T6.22: MF6's openfile message, at the name file line that names the file
+            (Dict{String, Any}("gwf.drn" => nothing), "Could not open \"gwf.drn\". Specified file status OLD.", "gwf.nam", 13),
             (edit("gwf.nam", "  IC6  gwf.ic\n", ""), "Initial Conditions (IC6) package not specified.", "gwf.nam", 0),
             (edit("gwf.nam", "  DIS6  gwf.dis  dis\n", ""), "Discretization package not specified for model \"GWF\".", "gwf.nam", 0),
             (edit("gwf.nam", "  NPF6  gwf.npf\n", "  NPF6  gwf.npf\n  NPF6  gwf.npf\n"), "Multiple instances specified for model base package type [model=GWF, type=NPF6].", "gwf.nam", 0),

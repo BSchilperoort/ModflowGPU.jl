@@ -119,7 +119,9 @@ The output files have the names given in the input:
 
 To write the output somewhere else, pass `outdir = "path/to/output"`; to write nothing,
 `write_output = false` (the observation files of OBS6 input, if any, are still written
-into `outdir`, as MODFLOW 6 writes them in every run).
+into `outdir`, as MODFLOW 6 writes them in every run). A folder in an output file name
+(`HEAD FILEOUT out/flow.hds`) must exist in the simulation folder, as MODFLOW 6 needs it
+(otherwise MODFLOW 6's `Could not open` error); with `outdir` it is made there.
 
 ## Read the results
 

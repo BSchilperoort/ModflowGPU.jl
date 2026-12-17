@@ -92,7 +92,7 @@ end
 _has_obs(spec::GwfSpec) = !isnothing(spec.obs) || any(b -> !isnothing(b.obs), spec.boundaries)
 
 function _obs_open(simdir, outdir, o::ObsOutputSpec, digits, cols)
-    p = _output_path(simdir, outdir, o.file)
+    p = _output_path(simdir, outdir, o.file; binary = o.binary)
     io = open(p, "w")
     names = [o.observations[i].name for i in eachindex(o.observations)]
     if o.binary
