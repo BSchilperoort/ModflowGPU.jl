@@ -127,7 +127,10 @@ function _supports_open_close(d::DfnDefinition, name)
     return isnothing(b) ? _supports_open_close(nothing, name) : b.open_close
 end
 
-_resolve_path(fname, simdir) = isabspath(fname) ? String(fname) : normpath(joinpath(simdir, fname))
+# T6.24: the name as given joined to the simulation directory, not normalized: the system
+# resolves `./` and `..` when the file is opened, as for MF6 (`./sub/../x` needs `sub`),
+# and messages naming the file keep the name-file spelling (`_line_file`).
+_resolve_path(fname, simdir) = isabspath(fname) ? String(fname) : joinpath(simdir, fname)
 
 # T6.22: whether MF6 could open output file `fname` (status REPLACE) in the simulation
 # directory: a blank name, a directory that does not exist or a name that is a directory

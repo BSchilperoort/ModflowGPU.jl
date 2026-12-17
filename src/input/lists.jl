@@ -31,7 +31,10 @@
 #   double that cannot hold a time series (or TS6 is not active), is read with
 #   `TryGetDouble` and is DNODATA (3.0e30) when missing (`read_param` tests the
 #   time-series branch first; vector columns such as EVT `petm(nseg-1)` always use
-#   `GetDouble`). Words after the last column are ignored (comments).
+#   `GetDouble`). Words after the last column are ignored (comments). T6.24: a null value
+#   (`3*`, `/`) there keeps the value of the struct array's row (TryGetDouble reads into
+#   it): 0 before the first block, then that of the last block read; a word that is not a
+#   number is URWORD's error, as in the other columns (checked with mf6 6.8.2).
 # - Integers (cellid) are Fortran integers (`1.0` is an error). A cellid outside the
 #   model shape is an error (`check_cellid`).
 # - More records than MAXBOUND is an error ("line count exceeds input dimension").
@@ -466,8 +469,9 @@ function _boundname!(names::Dict{String, String}, t::SubString{String})
     return u
 end
 
-# Read record `irow` from line `l` into `p` (StructArray.read_param per column).
-function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, names::Dict{String, String}, block::AbstractString)
+# Read record `irow` from line `l` into `p` (StructArray.read_param per column). `last`:
+# the struct array's values of the optional last column (T6.24; `nothing`: all 0).
+function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, names::Dict{String, String}, block::AbstractString, last = nothing)
     toks = eachtoken(l)
     st = iterate(toks)
     for c in s.columns
@@ -505,12 +509,14 @@ function _read_record!(p::_Records, s::ListSchema, l::InputLine, irow::Int, name
                 t = st[1]
                 v = parse_double(t)
                 if isnothing(v)
-                    # read_param tests the time-series branch first.
-                    if c.time_series && s.ts_active
+                    # read_param tests the time-series branch first (T6.24: `read_token`
+                    # reads a null value as a number, undefined: `_bad_double`'s message).
+                    if c.optional_last && is_null_value(t)
+                        # T6.24: TryGetDouble reads the null into the struct array's row.
+                        v = isnothing(last) ? 0.0 : last[irow]
+                    elseif c.time_series && s.ts_active && !is_null_value(t)
                         push!(p.ts, TsRef(irow, c.first + d, c.kind === :aux, Symbol(uppercase(t))))
                         v = NaN
-                    elseif c.optional_last
-                        v = DNODATA  # TryGetDouble: not a number (a comment) is no data
                     else
                         _bad_double(l, c, t, irow, s)
                     end
@@ -534,32 +540,44 @@ end
 Read the list of one PERIOD block (rules in the header of `lists.jl`): one record per
 line, or a binary list file (`OPEN/CLOSE fname (BINARY)`, relative to `simdir`).
 """
-function read_list_block(b::InputBlock, s::ListSchema; simdir::AbstractString = ".")
+function read_list_block(b::InputBlock, s::ListSchema; simdir::AbstractString = ".", last = nothing)
     lines = b.lines
     if !isempty(lines) && _keyword_is(lines[1], 1, "OPEN/CLOSE")
         l = lines[1]
         # LoadMf6File.read_control_record: (BINARY) must be the word after the file name.
         if _keyword_is(l, 3, "(BINARY)")
             length(lines) == 1 || input_error(lines[2], "LOOKING FOR 'END $(b.name)' after the binary list file")
-            return _read_binary_list(l, s, simdir)
+            return _keep_last!(last, s, _read_binary_list(l, s, simdir))
         elseif any(t -> uppercase(t) == "SFAC", eachtoken(l))
             input_error(l, "OPEN/CLOSE with SFAC is not supported for list input (MF6 6.8 reads this line as a list record)")
         end
     end
     n = length(lines)
     n > s.maxbound && input_error(lines[s.maxbound + 1], "Input error: line count exceeds input dimension. Expected rows=$(s.maxbound)")
-    return PeriodList(_read_records(lines, s, b.name))
+    return _keep_last!(last, s, PeriodList(_read_records(lines, s, b.name; last)))
 end
 
-function _read_records(lines, s::ListSchema, block::AbstractString)
+function _read_records(lines, s::ListSchema, block::AbstractString; last = nothing)
     n = length(lines)
     p = _records(s, n)
     names = Dict{String, String}()
     for i in 1:n
-        _read_record!(p, s, lines[i], i, names, block)
+        _read_record!(p, s, lines[i], i, names, block, last)
     end
     return p
 end
+
+# T6.24: the struct array (Mf6FileList.f90: one for all PERIOD blocks) keeps the values
+# of the optional last column of each row read, for a null value in a later block.
+function _keep_last!(last, s::ListSchema, p::PeriodList)
+    isnothing(last) && return p
+    c = s.columns[end]
+    for i in axes(p.bound, 2)
+        last[i] = p.bound[c.first, i]
+    end
+    return p
+end
+_optional_last_values(s::ListSchema) = any(c -> c.optional_last, s.columns) ? zeros(s.maxbound) : nothing
 
 """
     write_binary_list(path, s::ListSchema, cellids, bound, auxvar = zeros(0, n))
@@ -677,7 +695,8 @@ function read_list_periods(f::InputFile, g::GridDims; simdir::AbstractString = d
     s = list_schema(f, g)
     blocks = find_blocks(f, "PERIOD")
     iper = [block_number(b) for b in blocks]
-    data = [read_list_block(b, s; simdir) for b in blocks]
+    last = _optional_last_values(s)
+    data = [read_list_block(b, s; simdir, last) for b in blocks]
     return s, StressPeriods(iper, data)
 end
 
@@ -1000,14 +1019,22 @@ function _oc_record(l::InputLine)
         setting = :frequency
         # T6.21: urword with ncode 2 and no error (`iout` −1): a missing word or one that
         # is not an integer is 0 (no step selected).
+        # T6.24: a null value (`3*`) leaves `ival` as it was, which is undefined there.
         t = token(l, 4)
+        !isnothing(t) && is_null_value(t) && null_value_error(l, t, "FREQUENCY")
         v = isnothing(t) ? nothing : parse_int(t)
         push!(steps, isnothing(v) ? 0 : v)
     elseif w == "STEPS"
         setting = :steps
         # urword with ncode 2 and no error: stop at the first word that is not a
-        # positive integer.
+        # positive integer. T6.24: a null value (`3*`, `/`) keeps `ival`, the step before
+        # (undefined for the first word).
         for t in Iterators.drop(eachtoken(l), 3)
+            if is_null_value(t)
+                isempty(steps) && null_value_error(l, t, "STEPS")
+                push!(steps, steps[end])
+                continue
+            end
             v = parse_int(t)
             (isnothing(v) || v <= 0) && break
             push!(steps, v)

@@ -118,11 +118,16 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
             @test list_column(s, "petm").first == 6
             @test vec(sp.data[1].bound) == [50, 4.0e-4, 10, 0.2, 0.5, 0.3, 0.1]
             # NSEG 1: no pxdp/petm; SURF_RATE_SPECIFIED: petm0 (optional, last: TryGetDouble).
+            # T6.24: a null value keeps the row's value of the block before (0 at first);
+            # a word that is not a number is URWORD's error (mf6 6.8.2), also a comment.
             text = header(3; options = "SURF_RATE_SPECIFIED", dims = "NSEG 1") *
-                "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.7\n 1 1 2 50 4e-4 10\n 1 1 3 50 4e-4 10 # no petm0\nEND PERIOD\n"
+                "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 0.7\n 1 1 2 50 4e-4 10\n 1 1 3 50 4e-4 10 3*\nEND PERIOD\n" *
+                "BEGIN PERIOD 2\n 1 1 1 50 4e-4 10 2*\n 1 1 2 50 4e-4 10 /\nEND PERIOD\n"
             s, sp = lists(dir, "b.evt", "gwf-evt", text, G)
             @test [c.name for c in s.columns] == ["cellid", "surface", "rate", "depth", "petm0"] && s.columns[end].optional_last
-            @test sp.data[1].bound[4, :] == [0.7, DNODATA, DNODATA]
+            @test sp.data[1].bound[4, :] == [0.7, DNODATA, 0.0] && sp.data[2].bound[4, :] == [0.7, DNODATA]
+            text = header(1; options = "SURF_RATE_SPECIFIED", dims = "NSEG 1") * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10 # no petm0\nEND PERIOD\n"
+            @test startswith(input_error_of(() -> lists(dir, "b2.evt", "gwf-evt", text, G)).msg, "Error converting \"#\" to a real number in following line:")
             # The optional column is not last with BOUNDNAMES: then it is required.
             text = header(1; options = "SURF_RATE_SPECIFIED\nBOUNDNAMES", dims = "NSEG 1") * "BEGIN PERIOD 1\n 1 1 1 50 4e-4 10\nEND PERIOD\n"
             scalar(line) = "Error in block PERIOD. Could not read variable of type DOUBLE PRECISION from the following line: '$line'."
@@ -985,6 +990,299 @@ _ar_mf6_error(out, dir) = (e = _of_mf6_error(out); isnothing(e) ? e : replace(re
         end
     end
     isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the array read messages are checked against the recorded ones only"
+end
+
+# T6.24: files named with `./` or `..` (a package in the name file, a TS6/TAS6 FILEIN).
+# MF6 opens the name as given in the simulation directory (the system resolves `..`, so
+# `./nosub/../x` needs `nosub`) and its messages show that spelling: Intel's iomsg
+# (`{D}/./sub/../x`) and TimeSeries.f90/TimeArraySeries.f90's `dataFile` (also a plain
+# name, not the absolute path). `edits`: (file, old, new); `msg` is mf6 6.8.2's first
+# error (checked against mf6 itself when it is available).
+const _PS_SUB = dir -> mkdir(joinpath(dir, "sub"))
+const _PS_IC = ("mv.nam", "IC6  mv.ic  ic", "IC6  ./sub/../mv.ic  ic")
+const _PS_TS = ("tsm.ghb", "TS6  FILEIN  tsm.ghb.ts", "TS6  FILEIN  ./sub/../tsm.ghb.ts")
+const _PS_TAS = ("tsm.rcha", "TAS6  FILEIN  tsm.rch.tas", "TAS6  FILEIN  ./sub/../tsm.rch.tas")
+const _PS_CASES = [
+    (name = "package file, array read error", edits = [_PS_IC, ("mv.ic", _AR_STRT, "  strt\n    INTERNAL\n  10 10 abc 10 10\n  10 10 10 10 10\n  10 10 10 10 10")], msg = _ar("STRT", "list-directed I/O syntax error", "./sub/../mv.ic")),
+    (name = "package file through a missing folder", edits = [("mv.nam", "IC6  mv.ic  ic", "IC6  ./nosub/../mv.ic  ic")], pre = identity, msg = _of("./nosub/../mv.ic", 29)),
+    (name = "TAS6 array read error", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "0.16 0.17 0.18", "0.16 abc 0.18")], msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "./sub/../tsm.rch.tas")),
+    (name = "TAS6 without NAME", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "  NAME  rchtas\n", "")], msg = "Name not specified for time array series in file: ./sub/../tsm.rch.tas"),
+    (name = "TAS6 without METHOD", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "  METHOD  linear\n", "")], msg = "Interpolation method not specified for time array series in file: ./sub/../tsm.rch.tas"),
+    (name = "TAS6 without NAME, plain name", model = "ts_tas", edits = [("tsm.rch.tas", "  NAME  rchtas\n", "")], pre = identity, msg = "Name not specified for time array series in file: tsm.rch.tas"),
+    (name = "TS6 METHOD before NAME", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "  NAME  gcond\n  METHOD  linear", "  METHOD  linear\n  NAME  gcond")], msg = "Error: NAME attribute not provided before METHOD in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 SFAC before NAME", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "  NAME  gcond\n  METHOD  linear\n  SFAC  2.0", "  SFAC  2.0\n  NAME  gcond\n  METHOD  linear")], msg = "NAME attribute not provided before SFAC in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 without data", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "     0.0  100.0\n   500.0  300.0\n  1000.0   50.0\n", "")], msg = "Error: No time-series data contained in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 without data, plain name", model = "ts_tas", edits = [("tsm.ghb.ts", "     0.0  100.0\n   500.0  300.0\n  1000.0   50.0\n", "")], pre = identity, msg = "Error: No time-series data contained in file: tsm.ghb.ts"),
+]
+
+@testset "Files named with ./ or ..: MF6's spelling in messages" begin
+    for c in _PS_CASES
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
+            chmod(dir, 0o755; recursive = true)
+            for (f, old, new) in c.edits
+                p = joinpath(dir, f)
+                t = read(p, String)
+                @test occursin(old, t)
+                write(p, replace(t, old => new; count = 1))
+            end
+            get(c, :pre, _PS_SUB)(dir)
+            @testset "$(c.name)" begin
+                e = input_error_of(() -> load_simulation(dir))
+                @test e isa MF6InputError
+                @test replace(_mv_port(e.msg), realpath(dir) => "{D}") == _mv_norm(c.msg)
+                if isfile(RUN_MF6)
+                    out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+                    @test _ar_mf6_error(out, dir) == _mv_norm(c.msg)
+                end
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the messages are checked against the recorded ones only"
+    # Names with `./` and `..` that MF6 runs: run parity in :single and :double.
+    mktempdir() do tmp
+        dir = joinpath(tmp, "dot_names")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        mkdir(joinpath(dir, "sub"))
+        p = joinpath(dir, "mv.nam")
+        t = read(p, String)
+        for (old, new) in ("IC6  mv.ic  ic" => "IC6  ./sub/../mv.ic  ic", "DIS6  mv.dis  dis" => "DIS6  ./mv.dis  dis")
+            @test occursin(old, t)
+            t = replace(t, old => new)
+        end
+        write(p, t)
+        @test load_simulation(dir).models[1].ic.strt == load_simulation(joinpath(_MV_MODELS, "missing_values")).models[1].ic.strt
+        if !isfile(RUN_MF6)
+            @info "Skipping dot_names: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("dot_names", dir)
+        end
+    end
+end
+
+# T6.24: IDM binary arrays (ArrayRead/Double1dReader.f90 ... `read_binary`), checked with
+# mf6 6.8.2: one header per control record (a LAYERED array: one per layer), whose M1, M2
+# and M3 are not used (no `check_binary_size`, unlike ArrayReaders.f90 for TAS6), then
+# `check_binary_filesize`: the file is exactly the header and the array (a file with a
+# header per layer for a whole array, or a whole array for a layer, is MF6's error). `bin`:
+# file => [(values, header M1, M2)...] written one after the other.
+function _bin_model(tmp, model, edits, bin)
+    dir = joinpath(tmp, "m")
+    cp(joinpath(_MV_MODELS, model), dir)
+    chmod(dir, 0o755; recursive = true)
+    for (f, old, new) in edits
+        p = joinpath(dir, f)
+        t = read(p, String)
+        @test occursin(old, t)
+        write(p, replace(t, old => new; count = 1))
+    end
+    for (f, parts) in bin
+        open(joinpath(dir, f), "w") do io
+            for (v, m1, m2) in parts
+                b = tempname(tmp)
+                write_binary_array(b, v; m1, m2)
+                write(io, read(b))
+            end
+        end
+    end
+    return dir
+end
+const _BIN_STRT = ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt\n    OPEN/CLOSE  s.bin  (BINARY)")
+const _BIN_STRT_L = ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt  LAYERED\n    OPEN/CLOSE  s.bin  (BINARY)\n    OPEN/CLOSE  s.bin  (BINARY)")
+const _BIN_CASES = [
+    (name = "a header per layer, whole array", edits = [_BIN_STRT], bin = ["s.bin" => [(fill(14.0, 120), 12, 10), (fill(14.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array STRT. Expected=1972/Found=2024 bytes."),
+    (name = "LAYERED, two headers in a layer's file", edits = [_BIN_STRT_L], bin = ["s.bin" => [(fill(14.0, 120), 12, 10), (fill(14.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array STRT. Expected=1012/Found=2024 bytes."),
+    (name = "LAYERED, the whole array for a layer", edits = [_BIN_STRT_L], bin = ["s.bin" => [(fill(14.0, 240), 12, 20)]], msg = "Unexpected file size for binary input array STRT. Expected=1012/Found=1972 bytes."),
+    (name = "integer array of reals", edits = [("hfbc.npf", "  icelltype  LAYERED\n    CONSTANT  1", "  icelltype  LAYERED\n    OPEN/CLOSE  i.bin  (BINARY)")], bin = ["i.bin" => [(fill(1.0, 120), 12, 10)]], msg = "Unexpected file size for binary input array ICELLTYPE. Expected=532/Found=1012 bytes."),
+    (name = "period array (READASARRAYS)", model = "ts_tas", edits = [("tsm.rcha", "  IRCH\n    CONSTANT  1", "  IRCH\n    OPEN/CLOSE  i.bin  (BINARY)")], bin = ["i.bin" => [(fill(Int32(1), 40), 10, 4)]], msg = "Unexpected file size for binary input array IRCH. Expected=252/Found=212 bytes."),
+]
+
+@testset "IDM binary arrays: as MF6" begin
+    for c in _BIN_CASES
+        mktempdir() do tmp
+            dir = _bin_model(tmp, get(c, :model, "hfb_conv"), c.edits, c.bin)
+            @testset "$(c.name)" begin
+                e = input_error_of(() -> load_simulation(dir))
+                @test e isa MF6InputError
+                @test _mv_port(e.msg) == _mv_norm(c.msg)
+                isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == _mv_norm(c.msg)
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the binary array messages are checked against the recorded ones only"
+    # Headers whose M1*M2 is not the size of the array, LAYERED arrays with a file per
+    # layer, integer and 2-D (DIS TOP) arrays, FACTOR: mf6 6.8.2 runs them (run parity).
+    mktempdir() do tmp
+        rows = "      19.9  19.6  19.3  19.0  18.7  18.4  18.1  17.8  17.5  17.2  16.9  16.6\n      19.7  19.4  19.1  18.8  18.5  18.2  17.9  17.6  17.3  17.0  16.7  16.4\n"
+        edits = [
+            ("hfbc.ic", "  strt\n    CONSTANT  14.0", "  strt\n    OPEN/CLOSE  s.bin  (BINARY)"),
+            ("hfbc.npf", "  icelltype  LAYERED\n    CONSTANT  1\n    CONSTANT  0", "  icelltype  LAYERED\n    OPEN/CLOSE  i1.bin  (BINARY)\n    OPEN/CLOSE  i2.bin  (BINARY)"),
+            ("hfbc.dis", "  top\n    INTERNAL  FACTOR  1.0\n" * rows^5, "  top\n    OPEN/CLOSE  t.bin  (BINARY)  FACTOR  2.0\n"),
+        ]
+        strt = [fill(14.0, 120); fill(13.5, 120)]
+        bin = ["s.bin" => [(strt, 1, 1)], "i1.bin" => [(fill(Int32(1), 120), 12, 10)], "i2.bin" => [(fill(Int32(0), 120), 3, 3)], "t.bin" => [(fill(10.0, 120), 5, 5)]]
+        dir = _bin_model(tmp, "hfb_conv", edits, bin)
+        m = load_simulation(dir).models[1]
+        @test vec(m.ic.strt) == strt && all(==(20.0), m.dis.top) && vec(m.npf.icelltype) == [fill(1, 120); fill(0, 120)]
+        if !isfile(RUN_MF6)
+            @info "Skipping binary_arrays: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("binary_arrays", dir)
+        end
+    end
+    # READARRAYGRID (CHDG HEAD LAYERED): one file per layer, header M1*M2 1; as INTERNAL.
+    mktempdir() do tmp
+        rows = "      10.0  3.0e30  3.0e30  3.0e30  3.0e30\n"^4
+        dir = _bin_model(tmp, "arraygrid", [("ag.chdg", "  head  LAYERED\n    INTERNAL\n" * rows, "  head  LAYERED\n    OPEN/CLOSE  h.bin  (BINARY)\n")], ["h.bin" => [(repeat([10.0, 3.0e30, 3.0e30, 3.0e30, 3.0e30], 4), 1, 1)]])
+        chd(d) = only(b for b in load_simulation(d).models[1].boundaries if b isa ModflowGPU.BoundarySpec{:CHD}).periods
+        ref = joinpath(_MV_MODELS, "arraygrid")
+        @test chd(dir).iper == chd(ref).iper && all(((a, b),) -> a.nodeu == b.nodeu && a.bound == b.bound, zip(chd(dir).data, chd(ref).data))
+        if isfile(RUN_MF6)
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            mktempdir() do tmp2
+                r = joinpath(tmp2, "ref")
+                cp(ref, r)
+                chmod(r, 0o755; recursive = true)
+                @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = r), String))
+                @test read(joinpath(dir, "ag.hds")) == read(joinpath(r, "ag.hds"))
+            end
+        end
+    end
+end
+
+# T6.24: null values (`3*`, `2*3*`, `/`: repeat counts without a value, or nothing before
+# a slash). A list-directed read of a null succeeds and leaves the variable as it was.
+# Where the variable has a value before, mf6 6.8.2 keeps it (checked here: the same specs,
+# the same mf6 output as the value written out, run parity): EVT PETM0 as the optional
+# last column (TryGetDouble into the struct array: the row's value of the block read
+# before, 0 at first), TAS6 SFAC (1, or the SFAC before), TS6 SFAC after an earlier SFAC
+# or SFACS (`sfaclocal`), MXITER after an earlier MXITER (one local for all groups), OC
+# STEPS after a step (`ival`: the step again), TAS6 FACTOR and IPRN (1 and -1, set first).
+# Elsewhere (BlockParser GetInteger/GetDouble results, `read_token`, locals not set
+# before) MF6 goes on with an undefined value; ModflowGPU stops with its own message.
+_nv_msg(t, what = "the value") = "Null value \"$t\" for $what: MF6 leaves $what undefined here (a repeat count without a value or a slash)"
+const _NV_WEL = "  1  2  5  -20.0  well_a\nEND period  1"
+const _NV_ERRORS = [
+    (name = "list value (GetDouble)", file = "mv.wel", old = _NV_WEL, new = "  1  2  5  3*  well_a\nEND period  1", msg = _nv_msg("3*")),
+    (name = "list cellid (GetInteger)", file = "mv.wel", old = _NV_WEL, new = "  1  2*  5  -20.0  well_a\nEND period  1", msg = _nv_msg("2*")),
+    (name = "time-series column (read_token)", model = "ts_tas", file = "tsm.ghb", old = "  1 1 10 5.0 gcond", new = "  1 1 10 3* gcond", msg = _nv_msg("3*")),
+    (name = "first MXITER", file = "mfsim.nam", old = "  MXITER\n", new = "  MXITER  3*\n", msg = _nv_msg("3*", "MXITER")),
+    (name = "OC FREQUENCY", file = "mv.oc", old = "  SAVE  HEAD  ALL", new = "  SAVE  HEAD  FREQUENCY  3*", msg = _nv_msg("3*", "FREQUENCY")),
+    (name = "OC STEPS, first step", file = "mv.oc", old = "  SAVE  HEAD  ALL", new = "  SAVE  HEAD  STEPS  /  2", msg = _nv_msg("/", "STEPS")),
+    (name = "first TS6 SFAC", model = "ts_tas", file = "tsm.ghb.ts", old = "  SFAC  2.0", new = "  SFAC  3*", msg = _nv_msg("3*", "SFAC")),
+    (name = "TAS6 CONSTANT", model = "ts_tas", file = "tsm.rch.tas", old = "  CONSTANT  0.1", new = "  CONSTANT  3*", msg = _nv_msg("3*")),
+    (name = "array CONSTANT", file = "mv.ic", old = _AR_STRT, new = "  strt\n    CONSTANT  3*", msg = _nv_msg("3*")),
+    (name = "array FACTOR", file = "mv.ic", old = _AR_STRT, new = "  strt\n    INTERNAL  FACTOR  /\n" * _AR_ROWS, msg = _nv_msg("/")),
+    (name = "dimension", file = "mv.dis", old = "NROW  3", new = "NROW  2*", msg = _nv_msg("2*")),
+    (name = "observation cellid", file = "mv.obs", old = "  h1  HEAD  1  2  3", new = "  h1  HEAD  1  3*  3", msg = _nv_msg("3*")),
+    (name = "package observation ID", file = "mv.wel.obs", old = "  qb  WEL  1  3  4", new = "  qb  WEL  3*  3  4", msg = _nv_msg("3*")),
+    (name = "TVK value", model = "tv/tvk01", file = "gwf_tvk01.npf.tvk", old = "  1  1  2  K  1.0", new = "  1  1  2  K  3*", msg = _nv_msg("3*", "K")),
+    (name = "ATS period data", model = "multimodel/exchange_keephead", file = "exchange_keephead.ats", old = "  2  2000.0  1.0e-3", new = "  2  2000.0  3*", msg = _nv_msg("3*")),
+]
+
+@testset "Null values: MF6's previous value, or an error where it is undefined" begin
+    for c in _NV_ERRORS
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, c.file)
+            t = read(p, String)
+            @test occursin(c.old, t)
+            write(p, replace(t, c.old => c.new; count = 1))
+            @testset "$(c.name)" begin
+                @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == _mv_norm(c.msg)
+            end
+        end
+    end
+    # Defined previous values: each variant has the spec and the mf6 output of its
+    # reference (the values written out); run parity of the variants.
+    function nv_model(tmp, name, model, edits)
+        dir = joinpath(tmp, name)
+        cp(joinpath(_MV_MODELS, model), dir)
+        chmod(dir, 0o755; recursive = true)
+        for (f, old, new) in edits
+            p = joinpath(dir, f)
+            t = read(p, String)
+            @test occursin(old, t)
+            write(p, replace(t, old => new; count = 1))
+        end
+        return dir
+    end
+    tas400 = "  INTERNAL\n    0.06"
+    ts_cases = (
+        variant = [
+            ("tsm.rch.tas", "  SFAC  1.0e-3", "  SFAC  1.0e-3\n  SFAC  3*"), ("tsm.rch.tas", tas400, "  INTERNAL  FACTOR  3*  IPRN  /\n    0.06"),
+            ("tsm.evt.tas", "  METHOD  stepwise", "  METHOD  stepwise\n  SFAC  2*3*"),
+            ("tsm.ghb.ts", "  SFAC  2.0", "  SFAC  2.0\n  SFAC  3*"), ("tsm.chd.ts", "  SFACS  1.0  0.5", "  SFACS  1.0  0.5\n  SFAC  2*"),
+            ("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  1\n  MXITER  3*\n  ims6  tsm.ims  tsm"),
+            ("tsm.oc", "  SAVE  HEAD  ALL", "  SAVE  HEAD  STEPS  1  3*  3  /  5"),
+        ],
+        ref = [("tsm.chd.ts", "  SFACS  1.0  0.5", "  SFAC  0.5"), ("tsm.oc", "  SAVE  HEAD  ALL", "  SAVE  HEAD  STEPS  1  1  3  3  5")],
+        outs = ("tsm.hds", "tsm.cbc"),
+    )
+    # EVT PETM0 (SURF_RATE_SPECIFIED, the last column): cell (1, 1, 2) with its surface
+    # below the head, so that PETM0 acts; period 3 keeps the 0.9 of period 1.
+    evt1 = "  1 1 2  22.6603  0.0022  3.0  0.25 0.6  0.65 0.3  0.9"
+    evt3 = "  1 1 2  22.6603  0.0022  3.0  0.25 0.6  0.65 0.3  1.0"
+    low = "  1 1 2  -50.0  0.0022  3.0  0.25 0.6  0.65 0.3  "
+    evt_cases = (
+        variant = [("rde.evt", evt1, low * "0.9"), ("rde.evt", evt3, low * "3*")],
+        ref = [("rde.evt", evt1, low * "0.9"), ("rde.evt", evt3, low * "0.9")],
+        outs = ("rde.hds", "rde.cbc"),
+    )
+    mf6 = isfile(RUN_MF6)
+    for (name, model, c) in (("null_values", "ts_tas", ts_cases), ("null_petm0", "coupling_rde", evt_cases))
+        mktempdir() do tmp
+            a = nv_model(tmp, name, model, c.variant)
+            b = nv_model(tmp, name * "_ref", model, c.ref)
+            @testset "$name" begin
+                @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+                if mf6
+                    for d in (a, b)
+                        @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))
+                    end
+                    @test all(o -> read(joinpath(a, o)) == read(joinpath(b, o)), c.outs)
+                    _run_parity(name, a)
+                end
+            end
+        end
+    end
+    # The first PETM0 read as a null is 0 (StructArray: DZERO at allocation).
+    mktempdir() do tmp
+        a = nv_model(tmp, "a", "coupling_rde", [("rde.evt", evt1, low * "2*")])
+        b = nv_model(tmp, "b", "coupling_rde", [("rde.evt", evt1, low * "0.0")])
+        @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+        if mf6
+            foreach(d -> @test(occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))), (a, b))
+            @test read(joinpath(a, "rde.cbc")) == read(joinpath(b, "rde.cbc"))
+        end
+    end
+    # T6.24 review: IPRN null in an IDM control record: MF6's `iprn` is undefined but not
+    # used (ArrayReaderBase.f90), so mf6 6.8.2 runs with the output of no IPRN.
+    mktempdir() do tmp
+        for v in ("3*", "/", "2*3*")
+            a = nv_model(tmp, "iprn$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0  IPRN  $v\n" * _AR_ROWS)])
+            b = nv_model(tmp, "iprn_ref$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0\n" * _AR_ROWS)])
+            @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
+            if mf6
+                foreach(d -> @test(occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))), (a, b))
+                @test read(joinpath(a, "mv.hds")) == read(joinpath(b, "mv.hds")) && read(joinpath(a, "mv.cbc")) == read(joinpath(b, "mv.cbc"))
+            end
+        end
+    end
+    # MXITER after an earlier MXITER: that value (here MF6's error for MXITER 5).
+    mktempdir() do tmp
+        a = nv_model(tmp, "a", "ts_tas", [("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  5\n  MXITER  3*\n  ims6  tsm.ims  tsm")])
+        msg = "MXITER is set to 5 but there is only one solution in SOLUTION GROUP 1. Set MXITER to 1 in simulation control file."
+        @test startswith(input_error_of(() -> load_simulation(a)).msg, msg)  # the port adds the block
+        mf6 && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir = a)); stderr = devnull), String)) == _mv_norm(msg)
+    end
+    mf6 || @info "mf6 not found at $RUN_MF6: the null values that MF6 keeps are checked against the port's specs only"
 end
 
 # T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero

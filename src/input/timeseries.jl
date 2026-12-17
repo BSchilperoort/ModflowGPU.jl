@@ -79,22 +79,24 @@ function _ts_method(l::InputLine, word, allowed)
 end
 
 """
-    read_time_series_file(path; simdir = dirname(path)) -> Vector{TimeSeries}
+    read_time_series_file(path; simdir = dirname(path), file = relpath(path, simdir)) -> Vector{TimeSeries}
 
 Read a TS6 file (`Initializetsfile`, `read_tsfile_line`): the ATTRIBUTES block (`NAME` or
 `NAMES` first, then `METHOD` or `METHODS`, `SFAC` or `SFACS`, `AUTODEALLOCATE`) and the
 TIMESERIES block (one record per line: the time, then one value per series; DNODATA
 leaves the series without a record at that time). Values are multiplied by the series'
-SFAC. Errors are `MF6InputError`s.
+SFAC. Errors are `MF6InputError`s; `file` is the name as given in the FILEIN record,
+which MF6's messages show (`dataFile`, T6.24).
 """
-function read_time_series_file(path::AbstractString; simdir::AbstractString = dirname(path))
+function read_time_series_file(path::AbstractString; simdir::AbstractString = dirname(path), file::AbstractString = relpath(path, simdir))
     f = read_input_file(path; ftype = "TS6", simdir)
     attr = find_block(f, "ATTRIBUTES")
-    isnothing(attr) && throw(MF6InputError(path, 0, "ATTRIBUTES block not found in time-series input file \"$path\""))
+    isnothing(attr) && throw(MF6InputError(path, 0, "ATTRIBUTES block not found in time-series input file \"$file\""))
     names = String[]
     methods = Symbol[]
     sfacs = Float64[]
     method_set = false
+    sfaclocal = nothing
     for l in attr.lines
         k = keyword(l, 1)
         k == "NAMES" && (k = "NAME")
@@ -111,7 +113,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
             # TimeSeries.f90 `read_tsfile`: "Error: " only before METHOD and METHODS; the
             # file name as given in the FILEIN record.
             pre = k in ("METHOD", "METHODS") ? "Error: " : ""
-            isempty(names) && input_error(l, "$(pre)NAME attribute not provided before $k in file: $(relpath(path, simdir))")
+            isempty(names) && input_error(l, "$(pre)NAME attribute not provided before $k in file: $file")
             if k == "METHOD" || k == "SFAC"
                 w = token(l, 2)
                 if k == "METHOD"
@@ -121,8 +123,16 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
                 else
                     # TimeSeries.f90 `read_tsfile`: `read(keyvalue, *, iostat)` of the word
                     # (T6.21: also a missing one, "").
-                    v = isnothing(w) ? nothing : parse_double(w)
-                    isnothing(v) && input_error(l, "Error reading numeric value from: \"$(something(w, ""))\"")
+                    # T6.24: a null value (`3*`) keeps `sfaclocal`, the SFAC (or last SFACS)
+                    # value read before in this block (undefined before the first).
+                    if !isnothing(w) && is_null_value(w)
+                        isnothing(sfaclocal) && null_value_error(l, w, "SFAC")
+                        v = sfaclocal
+                    else
+                        v = isnothing(w) ? nothing : parse_double(w)
+                        isnothing(v) && input_error(l, "Error reading numeric value from: \"$(something(w, ""))\"")
+                    end
+                    sfaclocal = v
                     fill!(sfacs, v)
                 end
             elseif k == "METHODS"
@@ -134,7 +144,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
                 method_set = true
             else  # SFACS: one GetDouble per series
                 for j in eachindex(names)
-                    sfacs[j] = get_double(l, j + 1; name = "SFACS", block = attr.name, caps = true)
+                    sfacs[j] = sfaclocal = get_double(l, j + 1; name = "SFACS", block = attr.name, caps = true)
                 end
             end
         elseif k == "AUTODEALLOCATE"
@@ -146,7 +156,7 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
     isempty(names) && throw(MF6InputError(path, 0, "Name not specified for time series."))
     method_set || throw(MF6InputError(path, 0, "Interpolation method was not set.  METHOD or METHODS must be specified in the ATTRIBUTES block for this time series file."))
     ts = find_block(f, "TIMESERIES")
-    (isnothing(ts) || isempty(ts.lines)) && throw(MF6InputError(path, 0, "Error: No time-series data contained in file: $path"))
+    (isnothing(ts) || isempty(ts.lines)) && throw(MF6InputError(path, 0, "Error: No time-series data contained in file: $file"))
     n = length(names)
     times = [Float64[] for _ in 1:n]
     values = [Float64[] for _ in 1:n]
@@ -163,18 +173,19 @@ function read_time_series_file(path::AbstractString; simdir::AbstractString = di
 end
 
 """
-    read_time_array_series_file(path, ncpl; simdir = dirname(path), rowlen = 0) -> TimeArraySeries
+    read_time_array_series_file(path, ncpl; simdir = dirname(path), rowlen = 0, file = relpath(path, simdir)) -> TimeArraySeries
 
 Read a TAS6 file (`tas_init`, `read_next_array`): the ATTRIBUTES block (`NAME`, `METHOD`
 STEPWISE or LINEAR, `SFAC`, `AUTODEALLOCATE`), then one `BEGIN TIME t` block per array,
 each one array of `ncpl` values (a control record and its data, as READARRAY), multiplied
 by SFAC. Errors are `MF6InputError`s. `rowlen`: the values of a row, each row read from a
-new line (NCOL of a DIS grid; 0: one read).
+new line (NCOL of a DIS grid; 0: one read). `file`: the name as given in the FILEIN record,
+which MF6's messages show (`dataFile`, T6.24).
 """
-function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir::AbstractString = dirname(path), rowlen::Integer = 0)
+function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir::AbstractString = dirname(path), rowlen::Integer = 0, file::AbstractString = relpath(path, simdir))
     f = read_input_file(path; ftype = "TAS6", simdir)
     attr = find_block(f, "ATTRIBUTES")
-    isnothing(attr) && throw(MF6InputError(path, 0, "Error: Attributes block not found in file: $path"))
+    isnothing(attr) && throw(MF6InputError(path, 0, "Error: Attributes block not found in file: $file"))
     name = ""
     method = :undefined
     sfac = 1.0
@@ -189,6 +200,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         elseif k == "SFAC"
             # TimeArraySeries.f90 `tas_init`: `read(keyvalue, *, iostat)` (T6.21: also of
             # a missing word, "").
+            # T6.24: a null value (`3*`) keeps `this%sfac` (1, or the SFAC before).
+            is_null_value(w) && !isempty(w) && continue
             v = isempty(w) ? nothing : parse_double(w)
             isnothing(v) && input_error(l, "Error reading numeric SFAC value from \"$w\"")
             sfac = v
@@ -196,8 +209,8 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
             input_error(l, "Unknown option found in ATTRIBUTES block: \"$k\"")
         end
     end
-    isempty(name) && throw(MF6InputError(path, 0, "Name not specified for time array series in file: $path"))
-    method === :undefined && throw(MF6InputError(path, 0, "Interpolation method not specified for time array series in file: $path"))
+    isempty(name) && throw(MF6InputError(path, 0, "Name not specified for time array series in file: $file"))
+    method === :undefined && throw(MF6InputError(path, 0, "Interpolation method not specified for time array series in file: $file"))
     times = Float64[]
     arrays = Vector{Float64}[]
     for b in find_blocks(f, "TIME")
@@ -213,7 +226,7 @@ function read_time_array_series_file(path::AbstractString, ncpl::Integer; simdir
         push!(times, t)
         push!(arrays, a)
     end
-    isempty(times) && throw(MF6InputError(path, 0, "Error encountered reading time-array data from file: $path"))
+    isempty(times) && throw(MF6InputError(path, 0, "Error encountered reading time-array data from file: $file"))
     return TimeArraySeries(Symbol(name), method, times, arrays, String(path))
 end
 

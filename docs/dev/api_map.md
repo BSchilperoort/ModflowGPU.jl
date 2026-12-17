@@ -57,6 +57,8 @@ it. Underscore-prefixed helpers are omitted.
   the unit number; `at` an `InputLine` or a file), `check_openfile` (the one check where a
   file is opened); `read_input_lines(path; fname, at)` (a directory: u9rdcom's message).
   T6.23 review: `_list_value` takes several repeat counts (`3*4*5` is 5; 32-bit counts).
+  T6.24: `is_null_value` (a null word: `3*`, `2*3*`, `/`), `null_value_error` (a null
+  where MF6's variable is undefined); `_conversion_error` gives that message for a null.
 - **input/dfn/schema.jl**: DFN schema types. `DfnVariable`, `DfnBlock`, `DfnDefinition`,
   `DFN_DEFINITIONS` (filled by the generated `definitions.jl`), `dfn_definition`,
   `dfn_block`, `dfn_variable`, `dfn_name`, `dfn_tag`. Tests: input_blocks.
@@ -72,6 +74,8 @@ it. Underscore-prefixed helpers are omitted.
   `_check_fileout` (an output name that MF6's `openfile` REPLACE cannot open: blank, a
   missing directory or a directory; thrown at load); OBS CONTINUOUS FILEOUT without a name
   is Obs.f90's message.
+  T6.24: `_resolve_path` joins the name as given without normalizing it (`./sub/../x`:
+  the system resolves it, as for MF6; messages keep the name-file spelling).
 - **input/arrays.jl**: READARRAY (ArrayReaderBase.f90): control records, CONSTANT /
   INTERNAL / OPEN/CLOSE, LAYERED, binary arrays. `GridDims` (`dis_dims`, `disv_dims`,
   `disu_dims`, `grid_dims`), `array_size`, `layered_shape`, `ArrayControl`,
@@ -91,6 +95,9 @@ it. Underscore-prefixed helpers are omitted.
   T6.23 review: `_legacy_options` (TAS6 control records as ArrayReaders.f90
   `read_control_dbl`/`read_control_2`), `read_binary_array(...; legacy)`
   (`check_binary_size`, no file size check); control-record numbers with URWORD's message.
+  T6.24: `_line_file(file, simdir)` (INTERNAL data: Intel's name of the package file, the
+  name-file spelling); TAS6 FACTOR/IPRN null as `read_control_dbl` (1, -1). IDM binary
+  arrays checked against mf6: one header per control record, M1-M3 unused, exact size.
 - **input/lists.jl**: list and period input (IDM): cellids, boundnames, time-series refs,
   binary lists, OC/STO/TDIS period records, exchanges. `ListColumn`, `ListSchema` /
   `list_schema`, `PackageOptions` / `package_options`, `cellid`, `user_node`,
@@ -110,6 +117,10 @@ it. Underscore-prefixed helpers are omitted.
   T6.22: binary list OPEN/CLOSE: 'Specified OPEN/CLOSE file X does not exist' (MF6's text,
   without the path), then `check_openfile`; `package_options` keeps a TS6/TAS6 FILEIN
   without a name as ''.
+  T6.24: EVT PETM0 (optional last column) null keeps the struct array's row value
+  (`read_list_block(...; last)`, `_keep_last!`: the block read before, 0 at first); a
+  word that is not a number there is URWORD's error (was DNODATA); OC FREQUENCY null and a
+  first STEPS null are `null_value_error`, a later STEPS null repeats the step before.
 - **input/timeseries.jl** (T6.3): TS6 and TAS6 files and their evaluation on the host in
   Float64 (TimeSeries.f90, TimeArraySeries.f90). `TimeSeries` / `read_time_series_file`
   (NAME(S), METHOD(S), SFAC(S), several series per file, DNODATA), `ts_value(s, t0, t1)`
@@ -117,6 +128,9 @@ it. Underscore-prefixed helpers are omitted.
   `t1`), `TimeArraySeries` / `read_time_array_series_file`, `tas_values!` (`GetAverageValues`).
   Tests: timeseries. T6.23: TAS6 arrays read one row of `rowlen` (DIS: NCOL) per line, with
   ArrayReaders.f90's messages (`legacy`).
+  T6.24: `file` keyword of both readers (the FILEIN name as given, in MF6's `dataFile`
+  messages); TAS6 SFAC null keeps the SFAC before (1), TS6 SFAC null the SFAC/SFACS
+  value before (`sfaclocal`; before none: `null_value_error`).
 - **input/options.jl**: OPTIONS / DIMENSIONS / TIMING blocks through the DFN schema.
   `OptionSet`, `read_options`, `option`, `has_option`, `option_line`. Tests:
   simulation_loader. T6.21: `_read_members!` as `parse_record_tag` (a record ends at the end
@@ -171,6 +185,8 @@ it. Underscore-prefixed helpers are omitted.
   T6.21: `_obs_idstring` (Observe.f90: the line after the type, or its last letter when
   nothing follows), `_obs_cellid` with missing indices 0 and `_nodeu_error`
   (`nodeu_from_string`'s messages for DIS, DISV, DISU).
+  T6.24: a null first word of a package observation ID is a cellid (MF6 reads it as an
+  integer, `iostat` 0), so `_obs_cellid`'s null message, not a boundary name.
 - **spec/packages.jl**: GWF package specs. `NpfSpec`, `StoSpec` (`is_transient`), `IcSpec`,
   `OcSpec`, `PrintFormat`, `BoundarySpec{Kind}` (T6.3: `timeseries`, `timearrayseries`
   dictionaries by name, read by the loader, `_load_time_series` in input/simulation.jl,
@@ -232,6 +248,10 @@ it. Underscore-prefixed helpers are omitted.
   FORMAT (OutputControl.f90 `source_options`); TAS6 `rowlen`; period arrays named
   `mf6_array_name` (`AUXVAR` for auxiliaries). Tests: input_lists (`_AR_CASES`,
   `_RK_CASES` vs mf6).
+  T6.24: MXITER null: the MXITER read before (one `mxiter` for all groups; none:
+  `null_value_error`); TVK6/TVS6 value null: `null_value_error`; TS6/TAS6 read with the
+  FILEIN name (`file`). Tests: input_lists (`_PS_CASES`, `_BIN_CASES`, `_NV_ERRORS` and
+  the null-value run cases vs mf6).
 
 ## Discretization and connectivity (host)
 

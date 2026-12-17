@@ -565,7 +565,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
         fname in seen && throw(MF6InputError(f.path, 0, "Found duplicate time-series file name: $fname"))
         push!(seen, fname)
     end
-    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir)
+    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir, file = fname)
         ts[s.name] = s
     end
     tas = Dict{Symbol, TimeArraySeries}()
@@ -574,7 +574,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
         throw(MF6InputError(f.path, 0, "Time array series is not supported for selected discretization type."))
     ncpl = prod(g.mshape[2:end])
     for fname in tas_files
-        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir, rowlen = g.mshape[end])
+        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir, rowlen = g.mshape[end], file = fname)
         tas[s.name] = s
     end
     for (k, p) in zip(periods.iper, periods.data)
@@ -783,6 +783,8 @@ function _load_tv(ld::_Loader, files::Vector{String}, ftype::AbstractString, own
             v = parse_double(t)
             ts = Symbol("")
             if isnothing(v)
+                # T6.24: a null value is read as a number (GetDouble, `read_token`), undefined.
+                is_null_value(t) && null_value_error(l, t, String(var))
                 tsactive || input_error(l, "Expected numeric value for $var, but found '$t' (no TS6 file in the OPTIONS block)")
                 ts = Symbol(uppercase(t))
                 v = NaN
@@ -798,7 +800,7 @@ function _load_tv(ld::_Loader, files::Vector{String}, ftype::AbstractString, own
     # later series of the same name replaces the earlier one).
     allunique(ts_files) || throw(MF6InputError(f.path, 0, "Found duplicate time-series file name: $(first(x for x in ts_files if count(==(x), ts_files) > 1))"))
     timeseries = Dict{Symbol, TimeSeries}()
-    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir)
+    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir, file = fname)
         timeseries[s.name] = s
     end
     for (k, p) in zip(blocks, data), name in p.ts
@@ -1222,6 +1224,10 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     groups_in = Tuple{Int, Vector{Tuple{String, Vector{String}}}}[]  # (mxiter, [(file, models)])
     assigned = Dict{String, Int}()
     sgid = 0
+    # T6.24: `mxiter` is a local of `solution_groups_create`, one for all groups: a null
+    # value (`3*`) reads nothing (istat 0) and sets the group's MXITER to it, the value
+    # of the last MXITER read (undefined before the first).
+    mxiter_read = nothing
     for b in find_blocks(sim, "SOLUTIONGROUP")
         n = block_number(b)
         n == sgid + 1 || input_error(b, "Solution group blocks are not listed consecutively. Found $n when looking for $(sgid + 1).")
@@ -1235,8 +1241,13 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
                 # iostat=istat) mxiter` keeps the default (1) when the word is missing or is
                 # not an integer (istat /= 0).
                 t = token(l, 2)
-                v = isnothing(t) ? nothing : parse_int(t)
-                isnothing(v) || (mxiter = v)
+                if !isnothing(t) && is_null_value(t)
+                    isnothing(mxiter_read) && null_value_error(l, t, "MXITER")
+                    mxiter = mxiter_read
+                else
+                    v = isnothing(t) ? nothing : parse_int(t)
+                    isnothing(v) || (mxiter = mxiter_read = v)
+                end
             elseif stype == "IMS6"
                 # T6.22: a missing name is '', which `openfile` cannot open
                 fname = String(something(token(l, 2), ""))

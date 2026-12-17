@@ -314,7 +314,8 @@ MODFLOW 6 opens them as it reads the input.
 Array data that cannot be read gives MODFLOW 6's `Error reading data for array NAME.`
 with the message of MODFLOW 6.8.2's Fortran runtime (`list-directed I/O syntax error`,
 `input conversion error`, `end-of-file during read`, `error during read`) and the file
-as the runtime names it (the simulation folder, resolved, then the file name as given);
+as the runtime names it (the simulation folder, resolved, then the file name as given, also
+with `./` or `..`);
 the runtime's unit number is left out here too. ModflowGPU differs where MODFLOW 6 has
 no message to match:
 
@@ -323,10 +324,27 @@ no message to match:
   value in a row other than the last of an array MODFLOW 6 reads row by row (a layer of
   a DIS grid, DIS `TOP`): MODFLOW 6 checks only the last row's read and runs on.
   ModflowGPU stops with an error there.
+- A null value given for one number (`3*`, `2*3*`, `/`: a repeat count without a value,
+  or nothing before a slash) is read by MODFLOW 6 without an error and leaves the
+  variable as it was. Where the variable has a value, ModflowGPU keeps that value as
+  MODFLOW 6 does: EVT `PETM0` as the last column (the value of the same row in the
+  PERIOD block read before, 0 in the first), TAS6 `SFAC` (1, or an earlier `SFAC`), TS6
+  `SFAC` after an earlier `SFAC` or `SFACS` line, `MXITER` after an earlier `MXITER`, a
+  step of an OC `STEPS` list after the first (the step before, again), TAS6 `FACTOR` (1)
+  and `IPRN`. An array's `IPRN` is undefined then, but MODFLOW 6 does not use it: both
+  run on. Everywhere else MODFLOW 6's value is undefined (whatever is in memory: it
+  runs on with it, or stops with a message about that value): list values and cellids,
+  time-series columns, options, dimensions, other array control values, block headers,
+  observation cellids, the first `MXITER`, OC `FREQUENCY`, the first step of `STEPS`, the
+  first TS6 `SFAC`, TAS6 `CONSTANT`, TVK6/TVS6 values, ATS6 and GNC6 data. ModflowGPU
+  stops there with `Null value "3*" for ...: MF6 leaves ... undefined here`.
 - A real number too large for an integer array (`1e20`) stops MODFLOW 6 with a
   floating-point exception and no message; ModflowGPU reports `input conversion error`.
-- The file name in the message is the one MODFLOW 6 opened under; for a package file
-  named with `./` or `..` in the name file, ModflowGPU gives the normalized name.
+- EVT with `SURF_RATE_SPECIFIED` and no `PETM0` in a record: both read it as no data
+  (`3.0e30`), and MODFLOW 6 uses that as the rate fraction. Where the head is above the
+  ET surface, MODFLOW 6.8.2 stops in the first solve with a floating-point exception
+  (`forrtl: error (72): floating overflow`) and no message; ModflowGPU does not converge
+  and stops with a `ConvergenceError` (checked in `:double` and `:single`).
 
 ## Recharge rates and older MODFLOW 6 versions
 
