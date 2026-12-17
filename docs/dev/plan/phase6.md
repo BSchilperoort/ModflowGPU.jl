@@ -586,7 +586,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
   (MF6 crashes without a message). Review fix: TAS6 control records as ArrayReaders.f90,
   URWORD conversion messages for control-record numbers, multi-`*` list words as mf6.
 
-**T6.24 Input edge cases left from T6.23 (XS)**
+**T6.24 Input edge cases left from T6.23 (XS) (done 2026-12-17)**
 - Depends: T6.23 (merged). Owner rule "always match MF6" (CLAUDE.md).
 - Items (each with a case compared to mf6 6.8.2 at test time):
   1. A package file named with `./` or `..` in the name file: read-error messages show the
@@ -600,3 +600,7 @@ the T6.9 backlog. The test-model rule of the backlog section above applies (mode
      which in differences.md.
 - Done when: each case gives mf6 6.8.2's result; other models bitwise unchanged.
 - Docs: differences.md "Input errors", api_map.md.
+- Still open after the merge (2026-12-17), not carded: a test that EVT without PETM0 at a
+  cell above the surface raises ConvergenceError (mf6 6.8.2 aborts with a floating
+  overflow; documented in differences.md); EVT PETM0 missing on a line while TS6 is active
+  (predates T6.24, not checked). Kept: nulls where MF6's value is undefined are errors.

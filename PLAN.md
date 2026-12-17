@@ -526,7 +526,7 @@ marked; their merge commits on `main` hold the card reports.
   - T6.21 Exchange Newton term next to a kept-head cell; missing trailing values as MF6 (done 2026-12-17)
   - T6.22 File-open errors with MF6's openfile message (missing files, FILEIN/FILEOUT without a name) (done 2026-12-17)
   - T6.23 Array read errors, record keywords alone, CSV given twice as MF6 (done 2026-12-17)
-  - T6.24 Input edge cases left from T6.23 (package file spelling in messages, IDM binary arrays, null r* in list words)
+  - T6.24 Input edge cases left from T6.23 (package file spelling in messages, IDM binary arrays, null r* in list words) (done 2026-12-17)
 - **Phase 7: beyond MF6 parity (build after Milestone B)**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
   - T7.1 Longitude wrap-around for global grids (dropped 2026-11-16)
   - T7.2 Spherical geometry
