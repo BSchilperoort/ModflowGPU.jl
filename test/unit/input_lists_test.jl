@@ -1062,3 +1062,38 @@ const _RK_CASES = [
         end
     end
 end
+
+# T6.23: IMS CSV_OUTER_OUTPUT / CSV_INNER_OUTPUT given twice. NumericalSolution.f90
+# `sln_read_options` opens each file as it reads the line (REPLACE): mf6 6.8.2 writes the
+# last of each kind and leaves the earlier ones empty. The port does the same.
+@testset "IMS CSV output given twice" begin
+    mktempdir() do tmp
+        dir = joinpath(tmp, "csv_twice")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        p = joinpath(dir, "mv.ims")
+        lines = "  PRINT_OPTION  SUMMARY\n  CSV_OUTER_OUTPUT  FILEOUT  a.csv\n  CSV_OUTER_OUTPUT  FILEOUT  b.csv\n" *
+            "  CSV_INNER_OUTPUT  FILEOUT  c.csv\n  CSV_INNER_OUTPUT  FILEOUT  d.csv"
+        write(p, replace(read(p, String), "  PRINT_OPTION  SUMMARY" => lines; count = 1))
+        ims = only(only(load_simulation(dir).solution_groups).solutions)
+        @test ims.csv_outer_output == "b.csv" && ims.csv_inner_output == "d.csv" && ims.csv_replaced == ["a.csv", "c.csv"]
+        mf6 = isfile(RUN_MF6)
+        mf6 && @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+        for_each_precision() do pr
+            mktempdir() do ours
+                r = run_simulation(dir; backend = TEST_BACKEND, precision = pr.preset, outdir = ours)
+                @test r.converged
+                @test sort(basename.(r.csv_files)) == ["a.csv", "b.csv", "c.csv", "d.csv"]
+                @test filesize(joinpath(ours, "a.csv")) == 0 && filesize(joinpath(ours, "c.csv")) == 0
+                @test filesize(joinpath(ours, "b.csv")) > 0 && filesize(joinpath(ours, "d.csv")) > 0
+                if mf6
+                    @test filesize(joinpath(dir, "a.csv")) == 0 && filesize(joinpath(dir, "c.csv")) == 0
+                    @test readline(joinpath(ours, "b.csv")) == readline(joinpath(dir, "b.csv"))
+                    @test readline(joinpath(ours, "d.csv")) == readline(joinpath(dir, "d.csv"))
+                    @test countlines(joinpath(ours, "b.csv")) == countlines(joinpath(dir, "b.csv"))
+                end
+            end
+        end
+        mf6 || @info "mf6 not found at $RUN_MF6: the CSV files are not compared with mf6's"
+    end
+end

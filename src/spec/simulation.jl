@@ -87,6 +87,8 @@ the models it solves (`models`, upper case, in `mfsim.nam` order).
   (`:none`, `:diagonal`, `:l2norm`), `reordering_method` (`:none`, `:rcm`, `:md`).
 - `given`: the keywords set in the file (upper case), to tell explicit values from
   COMPLEXITY defaults.
+- `csv_replaced`: CSV_OUTER_OUTPUT / CSV_INNER_OUTPUT names given before the last of each
+  (T6.23: MF6 opens every one as it reads the line, so these files are created empty).
 
 The keyword constructor's defaults are those of COMPLEXITY SIMPLE: `ImsSpec(complexity =
 :complex)` does not apply the COMPLEX presets; start from `ims_defaults(:complex)`.
@@ -123,6 +125,7 @@ Base.@kwdef struct ImsSpec
     reordering_method::Symbol = :none
     given::Vector{String} = String[]
     file::String = ""
+    csv_replaced::Vector{String} = String[]
 end
 
 """

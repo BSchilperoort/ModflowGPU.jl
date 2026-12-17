@@ -1003,6 +1003,7 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
     dev(l, k) = input_error(l, "$k is a development option (needs a develop-mode build of MF6)")
     # OPTIONS
     kw = Dict{Symbol, Any}()
+    replaced = String[]
     complexity = :simple
     ob = find_block(f, "OPTIONS")
     for l in (isnothing(ob) ? InputLine[] : ob.lines)
@@ -1014,10 +1015,13 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
             kw[:print_option] = _ims_choice(l, ("NONE" => :none, "SUMMARY" => :summary, "ALL" => :all), "IMS print option")
         elseif k == "COMPLEXITY"
             complexity = _ims_choice(l, ("SIMPLE" => :simple, "MODERATE" => :moderate, "COMPLEX" => :complex), "IMS COMPLEXITY option")
-        elseif k == "CSV_OUTER_OUTPUT"
-            kw[:csv_outer_output] = _ims_fileout(ld, l, k)
-        elseif k == "CSV_INNER_OUTPUT"
-            kw[:csv_inner_output] = _ims_fileout(ld, l, k)
+        elseif k in ("CSV_OUTER_OUTPUT", "CSV_INNER_OUTPUT")
+            # T6.23, `sln_read_options`: each line opens its file (REPLACE), so a name
+            # given before the last of its kind is created and stays empty.
+            s = k == "CSV_OUTER_OUTPUT" ? :csv_outer_output : :csv_inner_output
+            fname = _ims_fileout(ld, l, k)
+            haskey(kw, s) && push!(replaced, kw[s])
+            kw[s] = fname
         elseif k == "NO_PTC"
             kw[:no_ptc] = keyword(l, 2) == "FIRST" ? :first : :all
         elseif k == "ATS_OUTER_MAXIMUM_FRACTION"
@@ -1120,6 +1124,7 @@ function _load_ims(ld::_Loader, fname, models::Vector{String})
     vals[:models] = models
     vals[:given] = given
     vals[:file] = _rel(ld, f.path)
+    vals[:csv_replaced] = replaced
     return ImsSpec(; vals...)
 end
 
