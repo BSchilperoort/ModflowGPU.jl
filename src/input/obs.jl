@@ -232,7 +232,7 @@ function read_obs_file(
                 # DefaultObsIdProcessor: not an integer, a boundary name (upper case); the
                 # same for an exchange ID that is not an `(i10)` integer. T6.24: a null value
                 # (`3*`) reads as an integer (`iostat` 0): a cellid, whose index MF6 leaves
-                # undefined (the conversion error here).
+                # undefined (`_obs_cellid`: `null_value_error`'s message).
                 boundname = first(uppercase(idw[1]), LENOBSNAME)
             else
                 push!(cells, _obs_cellid(idw, 1, g, idom, l, idstring; pkg = true))
