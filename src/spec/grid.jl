@@ -23,6 +23,48 @@ nodes and `idomain_user(d)` IDOMAIN as a vector by user node.
 abstract type AbstractDisSpec end
 
 """
+    EARTH_RADIUS
+
+The default radius of [`SphericalGeometry`](@ref): 6371000 m, the mean radius of the
+Earth.
+"""
+const EARTH_RADIUS = 6.371e6
+
+"""
+    SphericalGeometry(; latitude, northward = false, radius = EARTH_RADIUS)
+
+Spherical (latitude–longitude) geometry of a DIS grid, a ModflowGPU extension that
+MODFLOW 6 does not have (T7.2; [`build_dis`](@ref) keyword `spherical`). The columns
+of the grid are meridian strips `DELR` degrees of longitude wide and the rows are
+latitude bands `DELC` degrees high, on a sphere of radius `radius` (in the model's
+length units). The cell areas, face widths and centre-to-face distances are those of the
+sphere instead of `DELR · DELC`.
+
+- `latitude`: the latitude (degrees) of the outer edge of row 1: its northern edge, or
+  with `northward = true` its southern edge.
+- `northward`: `false` (default) when the rows run southward from row 1, as MODFLOW 6's
+  row numbers do (the y coordinate decreases with the row), `true` when row 1 is the
+  southernmost row (rows in order of increasing latitude, as in ModflowCoupling's
+  arrays).
+- `radius`: the radius of the sphere, by default [`EARTH_RADIUS`](@ref) in metres.
+
+Every row must lie within -90 to 90 degrees and the columns may span at most 360 degrees
+(`ArgumentError` otherwise). Geometry of cell `(j, i)` with latitude band `φs` to `φn`
+(centre `φc`), `Δλ = DELR[j]` and `Δφ = DELC[i]` in radians:
+
+- area `R² Δλ (sin φn − sin φs)`, also the area of its vertical connections;
+- east–west connection: face width `R Δφ` (the meridian arc), distance from the cell
+  centre to the face `R cos φc Δλ / 2`;
+- north–south connection: face width `R cos φf Δλ` at the latitude `φf` of the shared
+  edge, distance `R Δφ / 2`.
+"""
+Base.@kwdef struct SphericalGeometry
+    latitude::Float64
+    northward::Bool = false
+    radius::Float64 = EARTH_RADIUS
+end
+
+"""
     DisSpec
 
 A structured grid (DIS6): `nlay × nrow × ncol` cells.
@@ -35,6 +77,9 @@ A structured grid (DIS6): `nlay × nrow × ncol` cells.
 - `length_units`: `:undefined`, `:feet`, `:meters` or `:centimeters`.
 - `nogrb`: no binary grid file; `grb_file`: GRB6 FILEOUT name (`""` = default name).
 - `file`: the input file (relative to the simulation directory, `""` for built specs).
+- `spherical`: `nothing` (MF6's plane geometry, the default and the only value MF6
+  input gives) or a [`SphericalGeometry`](@ref) (T7.2, a ModflowGPU extension: `delr`
+  and `delc` in degrees of longitude and latitude).
 """
 Base.@kwdef struct DisSpec <: AbstractDisSpec
     nlay::Int32
@@ -52,6 +97,7 @@ Base.@kwdef struct DisSpec <: AbstractDisSpec
     nogrb::Bool = false
     grb_file::String = ""
     file::String = ""
+    spherical::Union{Nothing, SphericalGeometry} = nothing
 end
 
 """

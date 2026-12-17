@@ -53,6 +53,9 @@ horizontal connection vectors then depend on the saturation, `connection_vector`
 function check_xt3d(npf::NpfSpec, dis::AbstractDisSpec, icelltype::AbstractVector{<:Integer}; newton::Bool = false)
     npf.xt3d || return nothing
     file = isempty(npf.file) ? "NPF" : npf.file
+    # T7.2: XT3D takes the connection vectors from plane cell coordinates, which a
+    # spherical grid does not have (and an MF6 DISU grid could not check).
+    dis isa DisSpec && !isnothing(dis.spherical) && unsupported(file, "NPF6 option XT3D on a DIS grid with spherical geometry")
     if dis isa DisuSpec
         dfile = isempty(dis.file) ? "DISU" : dis.file
         dis.nvert > 0 || throw(

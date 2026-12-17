@@ -608,7 +608,8 @@ and TVS6 (T6.12, with their TS6 files), GNC6 (T6.13, also on exchanges), the
 stress packages of `BOUNDARY_KINDS` (lists, and READASARRAYS on DIS and DISV), TDIS, IMS and
 GWF6-GWF6 exchanges (with their OBS6), and the TS6 and TAS6 files of the stress packages
 (T6.10: the series as loaded, SFAC applied; values linked to a series written as its
-name). ATS input is an `ArgumentError`. Ported from ModflowCoupling's `write_simulation` (src/mf6_writer.jl
+name). ATS input is an `ArgumentError`, and so is a DIS grid with spherical geometry
+(T7.2, [`SphericalGeometry`](@ref): MODFLOW 6 has none). Ported from ModflowCoupling's `write_simulation` (src/mf6_writer.jl
 there).
 
 # Example
@@ -631,6 +632,14 @@ SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 ```
 """
 function write_simulation(dir::AbstractString, spec::SimulationSpec)
+    for m in spec.models
+        # T7.2: MF6 has no spherical DIS; a DIS file would be read with plane geometry.
+        m.dis isa DisSpec && !isnothing(m.dis.spherical) && throw(
+            ArgumentError(
+                "write_simulation: model $(m.name) has a spherical DIS grid (SphericalGeometry), which MODFLOW 6 cannot read as DIS; write the model with a DISU grid of the same geometry instead",
+            ),
+        )
+    end
     mkpath(dir)
     open(io -> _write_mfsim(io, spec), joinpath(dir, "mfsim.nam"), "w")
     _write_file(io -> _write_tdis(io, spec.tdis), dir, spec.tdis.file)
