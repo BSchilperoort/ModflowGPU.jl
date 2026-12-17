@@ -987,6 +987,77 @@ _ar_mf6_error(out, dir) = (e = _of_mf6_error(out); isnothing(e) ? e : replace(re
     isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the array read messages are checked against the recorded ones only"
 end
 
+# T6.24: files named with `./` or `..` (a package in the name file, a TS6/TAS6 FILEIN).
+# MF6 opens the name as given in the simulation directory (the system resolves `..`, so
+# `./nosub/../x` needs `nosub`) and its messages show that spelling: Intel's iomsg
+# (`{D}/./sub/../x`) and TimeSeries.f90/TimeArraySeries.f90's `dataFile` (also a plain
+# name, not the absolute path). `edits`: (file, old, new); `msg` is mf6 6.8.2's first
+# error (checked against mf6 itself when it is available).
+const _PS_SUB = dir -> mkdir(joinpath(dir, "sub"))
+const _PS_IC = ("mv.nam", "IC6  mv.ic  ic", "IC6  ./sub/../mv.ic  ic")
+const _PS_TS = ("tsm.ghb", "TS6  FILEIN  tsm.ghb.ts", "TS6  FILEIN  ./sub/../tsm.ghb.ts")
+const _PS_TAS = ("tsm.rcha", "TAS6  FILEIN  tsm.rch.tas", "TAS6  FILEIN  ./sub/../tsm.rch.tas")
+const _PS_CASES = [
+    (name = "package file, array read error", edits = [_PS_IC, ("mv.ic", _AR_STRT, "  strt\n    INTERNAL\n  10 10 abc 10 10\n  10 10 10 10 10\n  10 10 10 10 10")], msg = _ar("STRT", "list-directed I/O syntax error", "./sub/../mv.ic")),
+    (name = "package file through a missing folder", edits = [("mv.nam", "IC6  mv.ic  ic", "IC6  ./nosub/../mv.ic  ic")], pre = identity, msg = _of("./nosub/../mv.ic", 29)),
+    (name = "TAS6 array read error", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "0.16 0.17 0.18", "0.16 abc 0.18")], msg = _ar_legacy("RCHTAS", "list-directed I/O syntax error", "./sub/../tsm.rch.tas")),
+    (name = "TAS6 without NAME", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "  NAME  rchtas\n", "")], msg = "Name not specified for time array series in file: ./sub/../tsm.rch.tas"),
+    (name = "TAS6 without METHOD", model = "ts_tas", edits = [_PS_TAS, ("tsm.rch.tas", "  METHOD  linear\n", "")], msg = "Interpolation method not specified for time array series in file: ./sub/../tsm.rch.tas"),
+    (name = "TAS6 without NAME, plain name", model = "ts_tas", edits = [("tsm.rch.tas", "  NAME  rchtas\n", "")], pre = identity, msg = "Name not specified for time array series in file: tsm.rch.tas"),
+    (name = "TS6 METHOD before NAME", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "  NAME  gcond\n  METHOD  linear", "  METHOD  linear\n  NAME  gcond")], msg = "Error: NAME attribute not provided before METHOD in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 SFAC before NAME", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "  NAME  gcond\n  METHOD  linear\n  SFAC  2.0", "  SFAC  2.0\n  NAME  gcond\n  METHOD  linear")], msg = "NAME attribute not provided before SFAC in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 without data", model = "ts_tas", edits = [_PS_TS, ("tsm.ghb.ts", "     0.0  100.0\n   500.0  300.0\n  1000.0   50.0\n", "")], msg = "Error: No time-series data contained in file: ./sub/../tsm.ghb.ts"),
+    (name = "TS6 without data, plain name", model = "ts_tas", edits = [("tsm.ghb.ts", "     0.0  100.0\n   500.0  300.0\n  1000.0   50.0\n", "")], pre = identity, msg = "Error: No time-series data contained in file: tsm.ghb.ts"),
+]
+
+@testset "Files named with ./ or ..: MF6's spelling in messages" begin
+    for c in _PS_CASES
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
+            chmod(dir, 0o755; recursive = true)
+            for (f, old, new) in c.edits
+                p = joinpath(dir, f)
+                t = read(p, String)
+                @test occursin(old, t)
+                write(p, replace(t, old => new; count = 1))
+            end
+            get(c, :pre, _PS_SUB)(dir)
+            @testset "$(c.name)" begin
+                e = input_error_of(() -> load_simulation(dir))
+                @test e isa MF6InputError
+                @test replace(_mv_port(e.msg), realpath(dir) => "{D}") == _mv_norm(c.msg)
+                if isfile(RUN_MF6)
+                    out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+                    @test _ar_mf6_error(out, dir) == _mv_norm(c.msg)
+                end
+            end
+        end
+    end
+    isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the messages are checked against the recorded ones only"
+    # Names with `./` and `..` that MF6 runs: run parity in :single and :double.
+    mktempdir() do tmp
+        dir = joinpath(tmp, "dot_names")
+        cp(joinpath(_MV_MODELS, "missing_values"), dir)
+        chmod(dir, 0o755; recursive = true)
+        mkdir(joinpath(dir, "sub"))
+        p = joinpath(dir, "mv.nam")
+        t = read(p, String)
+        for (old, new) in ("IC6  mv.ic  ic" => "IC6  ./sub/../mv.ic  ic", "DIS6  mv.dis  dis" => "DIS6  ./mv.dis  dis")
+            @test occursin(old, t)
+            t = replace(t, old => new)
+        end
+        write(p, t)
+        @test load_simulation(dir).models[1].ic.strt == load_simulation(joinpath(_MV_MODELS, "missing_values")).models[1].ic.strt
+        if !isfile(RUN_MF6)
+            @info "Skipping dot_names: mf6 not found at $RUN_MF6"
+        else
+            @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+            _run_parity("dot_names", dir)
+        end
+    end
+end
+
 # T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero
 # or below fills the rest of the read, `r*m*c` is m-1 copies of c, `r*m*k*c` k-2 (STRT
 # of a transient period, run parity in :single and :double).

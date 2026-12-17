@@ -314,7 +314,8 @@ MODFLOW 6 opens them as it reads the input.
 Array data that cannot be read gives MODFLOW 6's `Error reading data for array NAME.`
 with the message of MODFLOW 6.8.2's Fortran runtime (`list-directed I/O syntax error`,
 `input conversion error`, `end-of-file during read`, `error during read`) and the file
-as the runtime names it (the simulation folder, resolved, then the file name as given);
+as the runtime names it (the simulation folder, resolved, then the file name as given, also
+with `./` or `..`);
 the runtime's unit number is left out here too. ModflowGPU differs where MODFLOW 6 has
 no message to match:
 
@@ -325,8 +326,6 @@ no message to match:
   ModflowGPU stops with an error there.
 - A real number too large for an integer array (`1e20`) stops MODFLOW 6 with a
   floating-point exception and no message; ModflowGPU reports `input conversion error`.
-- The file name in the message is the one MODFLOW 6 opened under; for a package file
-  named with `./` or `..` in the name file, ModflowGPU gives the normalized name.
 
 ## Recharge rates and older MODFLOW 6 versions
 

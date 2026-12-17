@@ -565,7 +565,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
         fname in seen && throw(MF6InputError(f.path, 0, "Found duplicate time-series file name: $fname"))
         push!(seen, fname)
     end
-    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir)
+    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir, file = fname)
         ts[s.name] = s
     end
     tas = Dict{Symbol, TimeArraySeries}()
@@ -574,7 +574,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
         throw(MF6InputError(f.path, 0, "Time array series is not supported for selected discretization type."))
     ncpl = prod(g.mshape[2:end])
     for fname in tas_files
-        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir, rowlen = g.mshape[end])
+        s = read_time_array_series_file(_resolve_path(fname, ld.simdir), ncpl; simdir = ld.simdir, rowlen = g.mshape[end], file = fname)
         tas[s.name] = s
     end
     for (k, p) in zip(periods.iper, periods.data)
@@ -798,7 +798,7 @@ function _load_tv(ld::_Loader, files::Vector{String}, ftype::AbstractString, own
     # later series of the same name replaces the earlier one).
     allunique(ts_files) || throw(MF6InputError(f.path, 0, "Found duplicate time-series file name: $(first(x for x in ts_files if count(==(x), ts_files) > 1))"))
     timeseries = Dict{Symbol, TimeSeries}()
-    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir)
+    for fname in ts_files, s in read_time_series_file(_resolve_path(fname, ld.simdir); simdir = ld.simdir, file = fname)
         timeseries[s.name] = s
     end
     for (k, p) in zip(blocks, data), name in p.ts

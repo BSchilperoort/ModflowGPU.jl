@@ -344,8 +344,11 @@ function _fortran_path(fname::AbstractString, simdir::AbstractString)
     return string(rstrip(d, '/'), "/", fname)
 end
 # A file read through an `InputLine` (INTERNAL data: the package file, opened by MF6
-# under its name in the simulation directory).
-function _line_file(file::AbstractString)
+# under its name in the simulation directory). T6.24: a file in `simdir` keeps the name as
+# given in the name file (`_resolve_path` does not normalize it: `./sub/../x.ic`).
+function _line_file(file::AbstractString, simdir::AbstractString = dirname(abspath(file)))
+    d = rstrip(abspath(simdir), '/')
+    startswith(file, d * "/") && return _fortran_path(SubString(file, ncodeunits(d) + 2), simdir)
     d, b = splitdir(abspath(file))
     return _fortran_path(b, d)
 end
@@ -743,7 +746,7 @@ function read_array!(
         fill!(v, c.constant)
         return k
     elseif c.form === :internal
-        k = _read_ascii!(v, 1, n, rowlen, lines, k, ctrl, name, "end of block"; legacy)
+        k = _read_ascii!(v, 1, n, rowlen, lines, k, ctrl, name, "end of block"; iofile = _line_file(ctrl.file, simdir), legacy)
     else
         path = _resolve_path(c.file, simdir)
         # ArrayReaderBase.f90 `open_file` (T6.22: MF6's `openfile` error)
