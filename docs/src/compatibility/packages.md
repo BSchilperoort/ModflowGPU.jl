@@ -22,14 +22,8 @@ conditions, package data and stress-period data (`GRIDDATA`, `PACKAGEDATA`, `PER
 similar blocks) are read as MODFLOW 6 reads them, including `OPEN/CLOSE` files, binary
 arrays and lists, `LAYERED` arrays, `CONSTANT` and `FACTOR`. Numbers are read as
 MODFLOW 6 6.8.2 reads them: an integer may be written as a real (`2.0`, `1e2`), which is
-truncated toward zero, also in dimensions, options and list records. A number missing at
-the end of a line (an option or dimension without its value, a short list record, a block
-header or array control record without its number) is an error with MODFLOW 6's message
-(`Error in block DIMENSIONS. Could not read variable of type INTEGER from the following
-line: 'NROW'.`), except where MODFLOW 6 takes a value: OC `FREQUENCY` without a number is
-0 (no step) and `STEPS` none, `MXITER` keeps 1, and an observation cellid is completed
-with zeros (MODFLOW 6's "outside of the grid" error). A record of keywords and values
-(`REWET WETFCT 1.0 IWETIT 1`) may end before its last members, as in MODFLOW 6.
+truncated toward zero, also in dimensions, options and list records. A missing last
+number is MODFLOW 6's error, or its value (OC `FREQUENCY` 0).
 
 ```@eval
 Main.CompatTables.options_table()
@@ -92,8 +86,7 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
   `ALTERNATIVE_CELL_AVERAGING`) and STO `SS_CONFINED_ONLY` (T6.19); cells of `NEWTON`
   models never dry. An exchange connection with a convertible cell takes the exchange's
   own options, as MODFLOW 6's exchange does: with its `NEWTON` the upstream conductance
-  and its Newton terms (also between models without `NEWTON`; next to a dry cell its head
-  `HDRY`, or the head it kept after a failed ATS6 try), else the standard
+  and its Newton terms (also between models without `NEWTON`), else the standard
   conductance with its `CELL_AVERAGING` or `VARIABLECV`/`DEWATERED` (the models'
   `PERCHED` does not act on exchange connections). A dry cell is rewetted across an
   exchange before the models' own rewetting, with its model's settings and MODFLOW 6's
