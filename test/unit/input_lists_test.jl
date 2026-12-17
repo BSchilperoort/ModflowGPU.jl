@@ -868,3 +868,42 @@ end
         isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == msg
     end
 end
+
+# T6.22 review: a value given twice in a block read by MF6's input data model keeps the
+# first (each `load_*_type` adds a memory-store entry; `mem_setptr` finds the first).
+# mf6 6.8.2 writes `a.hds`, `a.lst`, ... and never opens the second name; `NROW 1` of two
+# NROW lines gives its out-of-grid error. `file`: the file the port uses (nothing: an
+# error, `msg`), checked to be the one mf6 writes.
+@testset "A value given twice keeps the first" begin
+    for c in (
+            (file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  a.hds\n  HEAD  FILEOUT  b.hds", get = s -> s.models[1].oc.head_file, out = "a.hds", other = "b.hds"),
+            (file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  a.hds\n  HEAD  FILEOUT  nodir/b.hds", get = s -> s.models[1].oc.head_file, out = "a.hds", other = "nodir"),
+            (file = "mv.oc", old = "BEGIN options", new = "BEGIN options\n  BUDGETCSV  FILEOUT  a.csv\n  BUDGETCSV  FILEOUT  b.csv", get = s -> s.models[1].oc.budgetcsv_file, out = "a.csv", other = "b.csv"),
+            (file = "mv.nam", old = "SAVE_FLOWS", new = "SAVE_FLOWS\n  LIST  a.lst\n  LIST  b.lst", get = s -> s.models[1].list_file, out = "a.lst", other = "b.lst"),
+            (file = "mv.dis", old = "LENGTH_UNITS  meters", new = "LENGTH_UNITS  meters\n  GRB6  FILEOUT  a.grb\n  GRB6  FILEOUT  b.grb", get = s -> s.models[1].dis.grb_file, out = "a.grb", other = "b.grb"),
+            (file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  nodir/a.hds\n  HEAD  FILEOUT  b.hds", msg = _of_out("nodir/a.hds", 29; binary = true)),
+            (file = "mv.dis", old = "NROW  3", new = "NROW  1\n  NROW  3", msg = "Row number in list (2) is outside of the grid. Node number in list (-1) is outside of the grid. Cell number cannot be determined in line '1  2  3'."),
+        )
+        mktempdir() do tmp
+            dir = joinpath(tmp, "m")
+            cp(joinpath(_MV_MODELS, "missing_values"), dir)
+            chmod(dir, 0o755; recursive = true)
+            p = joinpath(dir, c.file)
+            t = read(p, String)
+            @test occursin(c.old, t)
+            write(p, replace(t, c.old => c.new; count = 1))
+            @testset "$(replace(c.new, '\n' => " / "))" begin
+                if haskey(c, :msg)
+                    @test _mv_port(input_error_of(() -> load_simulation(dir)).msg) == _mv_norm(c.msg)
+                    isfile(RUN_MF6) && @test _of_mf6_error(read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)) == _mv_norm(c.msg)
+                else
+                    @test c.get(load_simulation(dir)) == c.out
+                    if isfile(RUN_MF6)
+                        @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
+                        @test isfile(joinpath(dir, c.out)) && !ispath(joinpath(dir, c.other))
+                    end
+                end
+            end
+        end
+    end
+end

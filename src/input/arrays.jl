@@ -110,7 +110,8 @@ function grid_dims(f::InputFile)
     d = Dict{String, Int}()
     for l in b.lines
         tag = keyword(l, 1)
-        d[tag] = get_int(l, 2; name = tag, block = b.name, caps = true)
+        v = get_int(l, 2; name = tag, block = b.name, caps = true)
+        haskey(d, tag) || (d[tag] = v)  # T6.22 review: a value given twice keeps the first (options.jl)
     end
     function need(n)
         v = get(d, n, 0)

@@ -141,7 +141,7 @@ end
 # name is '' from `load_io_tag`).
 function _filein(ld::_Loader, o::OptionSet, name::AbstractString, tag::AbstractString)
     files = option(o, name, String[])::Vector{String}
-    l = option_line(o, tag)
+    l = option_line(o, tag; last = true)
     for fname in files
         _check_input_file(ld, fname, tag in ("TVK6", "TVS6") ? tag : "$tag FILEIN"; at = l)
         isnothing(l) || _name!(ld, fname, l)
@@ -202,7 +202,7 @@ function _load_tdis(ld::_Loader, fname)
         time_units = _TIME_UNIT_SYMBOLS[i]
     end
     ats = _filein(ld, o, "ats6_filename", "ATS6")
-    length(ats) > 1 && input_error(option_line(o, "ATS6"), "Multiple ATS6 FILEIN entries; only one is allowed")
+    length(ats) > 1 && input_error(option_line(o, "ATS6"; last = true), "Multiple ATS6 FILEIN entries; only one is allowed")
     d = read_options(f, "DIMENSIONS")
     np = option(d, "nper", 1)
     np >= 1 || input_error(option_line(d, "NPER"), "NPER must be greater than zero")
@@ -630,7 +630,7 @@ function _load_boundary(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpe
     obs_files = _filein(ld, o, "obs6_filename", "OBS6")
     # BoundaryPackage.f90 bnd_options: one OBS6 file per package.
     length(obs_files) > 1 && input_error(
-        option_line(o, "OBS6"), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed for a package.",
+        option_line(o, "OBS6"; last = true), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed for a package.",
     )
     obs = isempty(obs_files) ? nothing :
         read_obs_file(_resolve_path(only(obs_files), ld.simdir), kind, dis; simdir = ld.simdir, file = only(obs_files))
@@ -909,7 +909,7 @@ function _load_exchange(ld::_Loader, fname, m1::GwfSpec, m2::GwfSpec, id::Intege
     ld.strict && check_options(o, f.dfn.name, "GWF6-GWF6", "exchange $(m1.name) - $(m2.name)")
     # T6.13: GNC6 (exg-gwfgwf.f90 `source_options`: at most one GNC6 file; `read_gnc`).
     gnc_files = _filein(ld, o, "gnc6_filename", "GNC6")
-    length(gnc_files) > 1 && input_error(option_line(o, "GNC6"), "Multiple GNC6 keywords detected in OPTIONS block. Only one GNC6 entry allowed.")
+    length(gnc_files) > 1 && input_error(option_line(o, "GNC6"; last = true), "Multiple GNC6 keywords detected in OPTIONS block. Only one GNC6 entry allowed.")
     gnc = isempty(gnc_files) ? nothing : _load_gnc(ld, only(gnc_files), "GNC", m1.dis, m1.name, m2.dis, m2.name)
     has_option(o, "mvr6_filename") && unsupported(f.path, "MVR6 on a GWF6-GWF6 exchange (out of scope)")
     data = read_exchange_data(f, grid_dims(m1.dis), grid_dims(m2.dis))
@@ -925,7 +925,7 @@ function _load_exchange(ld::_Loader, fname, m1::GwfSpec, m2::GwfSpec, id::Intege
     # T6.6: OBS6 (Obs.f90: at most one file; exg-gwfgwf.f90 gwf_gwf_rp_obs: every
     # observation names an exchange connection or a boundary name of one).
     obs_files = _filein(ld, o, "obs6_filename", "OBS6")
-    length(obs_files) > 1 && input_error(option_line(o, "OBS6"), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed.")
+    length(obs_files) > 1 && input_error(option_line(o, "OBS6"; last = true), "Multiple OBS6 keywords detected in OPTIONS block. Only one OBS6 entry allowed.")
     obs = isempty(obs_files) ? nothing :
         read_obs_file(_resolve_path(only(obs_files), ld.simdir), :GWFGWF, m1.dis; simdir = ld.simdir, file = only(obs_files))
     if !isnothing(obs)

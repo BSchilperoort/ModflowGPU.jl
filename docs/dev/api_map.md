@@ -114,6 +114,9 @@ it. Underscore-prefixed helpers are omitted.
   'Input file tag not found'; `_second_is_tag`).
   T6.22: a FILEIN/FILEOUT name missing at the end of the line is '' (`load_io_tag`); any
   keyword alone on a line is that keyword (`FILEIN`, `FILEOUT` alone: no effect).
+  T6.22 review: a value given twice keeps the first (`_set_first!`, the memory store; also
+  the DIMENSIONS readers `grid_dims`, `package_options`, TDIS NPER, NEXG); `option_line`
+  gives the first line (`last = true`: the last, for 'Multiple ...' errors).
 - **input/supported.jl**: what the engine supports; the loader checks input against it.
   `MF6UnsupportedError`, `SUPPORTED_OPTIONS`, `SUPPORTED_VALUES`, `SUPPORTED_FEATURES`,
   `UNSUPPORTED_PACKAGES` / `UNSUPPORTED_MODELS`, `check_options`, `check_value`,
