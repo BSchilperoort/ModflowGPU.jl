@@ -406,6 +406,7 @@ function is_null_value(s::AbstractString)
         (!isnothing(c) && typemin(Int32) <= c <= typemax(Int32)) || return false
         t = SubString(t, nextind(t, k))
     end
+    return
 end
 
 """
