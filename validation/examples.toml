@@ -8,6 +8,7 @@ n_simulations = 202
 n_in_scope = 36
 n_cases = 87
 n_out_of_scope = 43
+n_test_models = 8
 
 [examples]
 
@@ -5161,6 +5162,232 @@ budget_file = "mp7-p04-prt.cbb"
 track_file = "mp7-p04-prt.trk"
 trackcsv_file = "mp7-p04-prt.trk.csv"
 packages = ["DISV", "MIP", "PRP", "OC", "FMI"]
+
+[test_models]
+
+[test_models.test201_gwtbuy-henryCHD]
+path = "modflow6-testmodels/mf6/test201_gwtbuy-henryCHD"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "cnc", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[test_models.test201_gwtbuy-henryCHD.models]
+
+[test_models.test201_gwtbuy-henryCHD.models.gwf_henry]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_henry.dis.grb"
+head_file = "gwf_henry.hds"
+budget_file = "gwf_henry.cbc"
+packages = ["DIS", "IC", "NPF", "BUY", "CHD", "WEL", "OC"]
+
+[test_models.test201_gwtbuy-henryCHD.models.gwt_henry]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_henry.ucn"
+budget_file = "gwt_henry.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "CNC", "OC"]
+
+[test_models.test202_gwtbuy-henryCHDm]
+path = "modflow6-testmodels/mf6/test202_gwtbuy-henryCHDm"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "cnc", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[test_models.test202_gwtbuy-henryCHDm.models]
+
+[test_models.test202_gwtbuy-henryCHDm.models.gwf_henry]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_henry.dis.grb"
+head_file = "gwf_henry.hds"
+budget_file = "gwf_henry.cbc"
+packages = ["DIS", "IC", "NPF", "BUY", "CHD", "WEL", "OC"]
+
+[test_models.test202_gwtbuy-henryCHDm.models.gwt_henry]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_henry.ucn"
+budget_file = "gwt_henry.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "CNC", "OC"]
+
+[test_models.test203_gwtbuy-henryGHB]
+path = "modflow6-testmodels/mf6/test203_gwtbuy-henryGHB"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "DIS", "DSP", "GHB", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[test_models.test203_gwtbuy-henryGHB.models]
+
+[test_models.test203_gwtbuy-henryGHB.models.gwf_henry]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_henry.dis.grb"
+head_file = "gwf_henry.hds"
+budget_file = "gwf_henry.cbc"
+packages = ["DIS", "IC", "NPF", "BUY", "GHB", "WEL", "OC"]
+
+[test_models.test203_gwtbuy-henryGHB.models.gwt_henry]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_henry.ucn"
+budget_file = "gwt_henry.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[test_models.test204_gwtbuy-henryGHBm]
+path = "modflow6-testmodels/mf6/test204_gwtbuy-henryGHBm"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "DIS", "DSP", "GHB", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[test_models.test204_gwtbuy-henryGHBm.models]
+
+[test_models.test204_gwtbuy-henryGHBm.models.gwf_henry]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_henry.dis.grb"
+head_file = "gwf_henry.hds"
+budget_file = "gwf_henry.cbc"
+packages = ["DIS", "IC", "NPF", "BUY", "GHB", "WEL", "OC"]
+
+[test_models.test204_gwtbuy-henryGHBm.models.gwt_henry]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_henry.ucn"
+budget_file = "gwt_henry.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[test_models.test205_gwtbuy-henrytidal]
+path = "modflow6-testmodels/mf6/test205_gwtbuy-henrytidal"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "convertible", "convertible_storage", "dsp", "gwt", "imbalance_correction", "newton", "ssm", "transient"]
+packages = ["ADV", "BUY", "DIS", "DRN", "DSP", "FMI", "GHB", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 3200
+nper = 1001
+nstp_total = 1250
+
+[test_models.test205_gwtbuy-henrytidal.models]
+
+[test_models.test205_gwtbuy-henrytidal.models.gwf_henry]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_henry.dis.grb"
+head_file = "gwf_henry.hds"
+budget_file = "gwf_henry.cbc"
+packages = ["DIS", "IC", "NPF", "STO", "BUY", "DRN", "GHB", "WEL", "OC"]
+
+[test_models.test205_gwtbuy-henrytidal.models.gwt_henry]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_henry.ucn"
+budget_file = "gwt_henry.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "FMI", "OC"]
+
+[test_models.test1200_gwtbuy-goswami]
+path = "modflow6-largetestmodels/test1200_gwtbuy-goswami"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "gwt", "ssm"]
+packages = ["ADV", "BUY", "CHD", "DIS", "GHB", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 5512
+nper = 3
+nstp_total = 12000
+
+[test_models.test1200_gwtbuy-goswami.models]
+
+[test_models.test1200_gwtbuy-goswami.models.gwf_goswami]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_goswami.dis.grb"
+head_file = "gwf_goswami.hds"
+budget_file = "gwf_goswami.cbc"
+packages = ["DIS", "IC", "NPF", "BUY", "GHB", "CHD", "OC"]
+
+[test_models.test1200_gwtbuy-goswami.models.gwt_goswami]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_goswami.ucn"
+budget_file = "gwt_goswami.cbc"
+packages = ["DIS", "IC", "ADV", "MST", "SSM", "OC"]
+
+[test_models.test1201_gwtbuy-elderRa60]
+path = "modflow6-largetestmodels/test1201_gwtbuy-elderRa60"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_central", "buy", "cnc", "dsp", "gwt", "newton", "obs", "transient"]
+packages = ["ADV", "BUY", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OBS", "OC", "STO"]
+ncells = 4576
+nper = 200
+nstp_total = 10000
+
+[test_models.test1201_gwtbuy-elderRa60.models]
+
+[test_models.test1201_gwtbuy-elderRa60.models.gwf_elder]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_elder.dis.grb"
+head_file = "gwf_elder.hds"
+budget_file = "gwf_elder.cbc"
+packages = ["DIS", "IC", "NPF", "STO", "BUY", "OC"]
+
+[test_models.test1201_gwtbuy-elderRa60.models.gwt_elder]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_elder.ucn"
+budget_file = "gwt_elder.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "OC", "OBS"]
+
+[test_models.test2001_gwtbuy-elderRa400]
+path = "modflow6-largetestmodels/test2001_gwtbuy-elderRa400"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_central", "buy", "cnc", "dsp", "gwt", "newton", "obs", "transient"]
+packages = ["ADV", "BUY", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OBS", "OC", "STO"]
+ncells = 4576
+nper = 200
+nstp_total = 10000
+
+[test_models.test2001_gwtbuy-elderRa400.models]
+
+[test_models.test2001_gwtbuy-elderRa400.models.gwf_elder]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_elder.dis.grb"
+head_file = "gwf_elder.hds"
+budget_file = "gwf_elder.cbc"
+packages = ["DIS", "IC", "NPF", "STO", "BUY", "OC"]
+
+[test_models.test2001_gwtbuy-elderRa400.models.gwt_elder]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_elder.ucn"
+budget_file = "gwt_elder.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "OC", "OBS"]
 
 [out_of_scope]
 
