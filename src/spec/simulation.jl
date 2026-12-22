@@ -313,7 +313,7 @@ exchanges of `mfsim.nam` (T9.1).
 """
 function gwf_exchange_ids(s::SimulationSpec)
     n = length(s.exchanges) + length(s.flow_transport) + length(s.transport_exchanges)
-    return setdiff(1:n, (x.id for x in s.flow_transport), (x.id for x in s.transport_exchanges))
+    return setdiff(1:n, Int[x.id for x in s.flow_transport], Int[x.id for x in s.transport_exchanges])
 end
 
 """

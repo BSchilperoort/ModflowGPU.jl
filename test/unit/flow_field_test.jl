@@ -72,7 +72,9 @@ function _ff_save_all(dir)
     return dir
 end
 
+# Run mf6 in `dir` when it is available.
 function _ff_mf6(dir)
+    isfile(RUN_MF6) || return dir
     out = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
     @test occursin("Normal termination", out)
     return dir
@@ -126,9 +128,13 @@ function _ff_compare(name, dir; presets = SOLVER_TEST_PRESETS, kw...)
                 base = splitext(basename(m.spec.oc.file))[1]
                 own = _ff_worst(map(_ff_difference, h, _ff_files(m.spec, m.conn, out, base, steps, p.T)))
                 @test all(getfield(own, k) <= tol.own * (k === :head ? 100 : 1) for k in _FF_QUANTITIES)
-                ref = _ff_worst(map(_ff_difference, h, _ff_files(m.spec, m.conn, dir, base, steps, p.T)))
-                @test all(getfield(ref, k) <= getfield(tol.mf6, k) for k in _FF_QUANTITIES)
-                @info "FlowField $name/$(m.spec.name), :$(p.preset), $(length(steps)) step(s): memory vs own files: $(_ff_show(own)); vs mf6: $(_ff_show(ref))"
+                text = "FlowField $name/$(m.spec.name), :$(p.preset), $(length(steps)) step(s): memory vs own files: $(_ff_show(own))"
+                if isfile(RUN_MF6)
+                    ref = _ff_worst(map(_ff_difference, h, _ff_files(m.spec, m.conn, dir, base, steps, p.T)))
+                    @test all(getfield(ref, k) <= getfield(tol.mf6, k) for k in _FF_QUANTITIES)
+                    text *= "; vs mf6: $(_ff_show(ref))"
+                end
+                @info text
             end
         end
     end
@@ -148,48 +154,46 @@ function _ff_disu_vertices(dir)
 end
 
 @testset "FlowField: memory, own files, mf6" begin
-    if isfile(RUN_MF6)
-        models = joinpath(@__DIR__, "..", "models")
-        # DIS convertible with rewetting; DISU staggered; Newton with DRN AUXDEPTHNAME;
-        # AUTO_FLOW_REDUCE; RIV, DRN, EVT and arrays; several models with exchanges: rewetting,
-        # NEWTON, vertical, a mixed solution, DISU with XT3D on the exchange.
-        for name in ("wetdry", "disu_staggered", "newton", "afr", "coupling_rde", ("multimodel/" .* ("rewet_exchange", "par_newton", "vertical_exchange_cv", "rewet_exchange_mixed", "disu_xt3d_all"))...)
-            mktempdir() do tmp
-                dir = joinpath(tmp, "m")
-                cp(joinpath(models, name), dir)
-                name == "disu_staggered" && _ff_disu_vertices(dir)
-                _ff_compare(name, _ff_mf6(_ff_save_all(dir)))
-            end
-        end
-        # The Newton model on DISV.
+    isfile(RUN_MF6) || @info "The flow fields are not compared with mf6: mf6 not found at $RUN_MF6 (set REFERENCE_DIR or MF6)"
+    models = joinpath(@__DIR__, "..", "models")
+    # DIS convertible with rewetting; DISU staggered; Newton with DRN AUXDEPTHNAME;
+    # AUTO_FLOW_REDUCE; RIV, DRN, EVT and arrays; several models with exchanges: rewetting,
+    # NEWTON, vertical, a mixed solution, DISU with XT3D on the exchange, ATS6 with a dry
+    # cell that keeps its head (`keephead`).
+    for name in ("wetdry", "disu_staggered", "newton", "afr", "coupling_rde", ("multimodel/" .* ("rewet_exchange", "par_newton", "vertical_exchange_cv", "rewet_exchange_mixed", "disu_xt3d_all", "exchange_keephead"))...)
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
-            cp(joinpath(models, "newton"), dir)
-            dis = only(load_simulation(dir).models).dis
-            open(io -> _write_grid(io, _dis_as_disv(dis)), joinpath(dir, "nwt.dis"), "w")
-            for f in ("nwt.chd", "nwt.drn", "nwt.rch", "nwt.wel")
-                t = replace(read(joinpath(dir, f), String), r"(?m)^\s+(\d+) (\d+) (\d+) " => s -> (w = parse.(Int, split(s)); "  $(w[1]) $((w[2] - 1) * dis.ncol + w[3]) "))
-                write(joinpath(dir, f), t)
-            end
-            nam = joinpath(dir, "nwt.nam")
-            write(nam, replace(read(nam, String), "DIS6" => "DISV6"))
-            _ff_compare("newton as DISV", _ff_mf6(_ff_save_all(dir)))
+            cp(joinpath(models, name), dir)
+            name == "disu_staggered" && _ff_disu_vertices(dir)
+            _ff_compare(name, _ff_mf6(_ff_save_all(dir)))
         end
-    else
-        @info "Skipping the flow fields against mf6: mf6 not found at $RUN_MF6 (set REFERENCE_DIR or MF6)"
+    end
+    # The Newton model on DISV.
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        cp(joinpath(models, "newton"), dir)
+        dis = only(load_simulation(dir).models).dis
+        open(io -> _write_grid(io, _dis_as_disv(dis)), joinpath(dir, "nwt.dis"), "w")
+        for f in ("nwt.chd", "nwt.drn", "nwt.rch", "nwt.wel")
+            t = replace(read(joinpath(dir, f), String), r"(?m)^\s+(\d+) (\d+) (\d+) " => s -> (w = parse.(Int, split(s)); "  $(w[1]) $((w[2] - 1) * dis.ncol + w[3]) "))
+            write(joinpath(dir, f), t)
+        end
+        nam = joinpath(dir, "nwt.nam")
+        write(nam, replace(read(nam, String), "DIS6" => "DISV6"))
+        _ff_compare("newton as DISV", _ff_mf6(_ff_save_all(dir)))
     end
 end
 
 # --- FMI6: the autotests and MF6's errors ----------------------------------------------------
 
 _ff_error(f) =
-    try
-        f()
-        nothing
-    catch e
-        e isa ModflowGPU.MF6InputError || rethrow()
-        e.msg
-    end
+try
+    f()
+    nothing
+catch e
+    e isa ModflowGPU.MF6InputError || rethrow()
+    e.msg
+end
 
 # The flow fields FMI6 gives transport model `k` of the simulation in `dir`, for all its steps.
 function _ff_fmi(dir, T; k = 1)
@@ -402,21 +406,21 @@ function _ff_wetdry_transport(dir)
     _ff_save_all(dir)
     for (f, t) in (
             "mfsim.nam" => """
-            BEGIN timing
-              TDIS6  wd.tdis
-            END timing
-            BEGIN models
-              GWF6  wd.nam  wd
-              GWT6  t.nam  t
-            END models
-            BEGIN exchanges
-              GWF6-GWT6  t.gwfgwt  wd  t
-            END exchanges
-            BEGIN solutiongroup  1
-              IMS6  wd.ims  wd
-              IMS6  t.ims  t
-            END solutiongroup  1
-            """,
+                BEGIN timing
+                  TDIS6  wd.tdis
+                END timing
+                BEGIN models
+                  GWF6  wd.nam  wd
+                  GWT6  t.nam  t
+                END models
+                BEGIN exchanges
+                  GWF6-GWT6  t.gwfgwt  wd  t
+                END exchanges
+                BEGIN solutiongroup  1
+                  IMS6  wd.ims  wd
+                  IMS6  t.ims  t
+                END solutiongroup  1
+                """,
             "t.gwfgwt" => "BEGIN options\nEND options\n",
             "t.ims" => read(joinpath(dir, "wd.ims"), String),
             "t.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN packages\n  DIS6 wd.dis\n  IC6 t.ic\n  FMI6 t.fmi\n  MST6 t.mst\n  ADV6 t.adv\n  SSM6 t.ssm\n  OC6 t.oc\nEND packages\n",

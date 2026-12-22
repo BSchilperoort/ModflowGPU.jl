@@ -58,6 +58,7 @@ const GROUP_WEIGHTS = Dict{String, Float64}(
     "builder" => 73,
     "synthetic" => 88,
     "kernel_hygiene" => 2,
+    "flow_field" => 230,
 )
 const DEFAULT_WEIGHT = 30.0
 

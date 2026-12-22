@@ -844,6 +844,27 @@ it. Underscore-prefixed helpers are omitted.
   `_spdis_coefficients!`, the weights of the host `_spdis_cell`; areas; per-node `den`; built at
   the first write and kept in `ModelOutput.spdis`), `spdis_kernel!`, `specific_discharge!`;
   `write_spdis(...; cache)`. Tests: disv_disu (device vs host), run (vs MF6).
+  T9.2: `SpdisDevice(m)` for any `GwfModel` or `ModelView`: the kind of every face
+  (`_spdis_face`, `_FACE_*`; `_face_area` is the device `thksatnm`), exchange connections as
+  edges (`_spdis_edges`, now static; `_spdis_edge_sum`), elevations and references `z`;
+  bitwise the host values in Float64. `write_spdis` uses it always in Float64; `:single` models
+  with convertible cells or exchanges keep the host arithmetic in the file
+  (`_spdis_on_device`). Tests: flow_field (device vs host, vs mf6).
+- **flow_field.jl** (T9.2; included after output/csv.jl): the flow field a transport or
+  particle model reads (FlowModelInterface.f90, tsp-fmi.f90, PackageBudget.f90, exg-gwfgwt.f90).
+  `FlowField` (flowja, sat, head + `r`, dry, spdis, strgss, strgsy, `PackageFlows`, icelltype,
+  updated), `zero_flow_field`, `absolute_heads(ff)`. Producers: `GwfFlows(m; spdis)` (the arrays
+  of the model in memory; device copies for a `ModelView`) and `FmiFlows(backend, T, fmi, dis,
+  conn; simdir, component, spdis)` (GWFBUDGET, GWFHEAD, GWFGRID; `_reads_next` has the
+  time-step rules of `advance_bfr`/`advance_hfr`), both advanced with `update_flow!(p, step,
+  last)`. `exchange_flow(x, ie)`: the device flows of a GWF-GWF exchange. Tests: flow_field
+  (memory, own files and mf6's files; fmi01-fmi04; mf6's errors).
+- **transport/cell_status.jl** (T9.2): what a transport model adds to a `FlowField`
+  (tsp-fmi.f90): `CellStatus` and `set_active_status!` (dried and rewetted cells, in passes that
+  give MF6's node order), `saturation_old`/`saturation_old!` (`gwfsatold`),
+  `flow_imbalance`/`flow_correction!` (FLOW_IMBALANCE_CORRECTION: `fmi_fc`, `fmi_cq`),
+  `check_ssm_packages` (SSM6 names against an FMI6 budget file), `DHDRY(T)`. Tests: flow_field
+  (vs libmf6 through validation/libmf6_cell_status.jl, vs the GWT budget file).
 - **solution.jl** (T6.6; included after output/oc.jl): multi-model solutions at run time
   (exg-gwfgwf.f90 `gwf_gwf_calc_simvals`, `gwf_gwf_bd`, `gwf_gwf_chd_bd`,
   `gwf_gwf_bdsav_model`, `gwf_gwf_rp_obs`, `gwf_gwf_save_simvals`). `ExchangeFlows` /

@@ -179,7 +179,7 @@ function _load_fmi(ld::_Loader, e::PackageEntry, mname, component, flow::Bool)
 end
 
 # SSM6. `flowpackages` are the packages of the flow model of the exchange (`nothing` when the
-# flows come from FMI6 files: the names are checked when the budget file is read, T9.3).
+# flows come from FMI6 files: `check_ssm_packages` checks the names, T9.2).
 # `flow_first`: the flow model is before this model in MODELS. `ssm_ar` runs in that order, so
 # otherwise MF6 finds no auxiliary variables and no READASARRAYS in the flow packages yet.
 function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::AbstractDisSpec, flowpackages, flow_first::Bool, np::Integer)
