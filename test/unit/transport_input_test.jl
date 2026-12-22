@@ -46,7 +46,7 @@ function compare_transport_memory(s::SimulationSpec, m::GwtSpec, mem)
         n[] += 1
         ok = v(name) == a[act]
         ok || @info "differs from libmf6" model = m.name name
-        @test ok
+        return @test ok
     end
     given(name, a, default = nothing) = isnothing(a) ? (isnothing(default) || same(name, default)) : same(name, a)
     @testset "IC, ADV, FMI" begin
@@ -244,17 +244,17 @@ function gwtgwt_files()
     data = "BEGIN dimensions\n  NEXG 2\nEND dimensions\nBEGIN exchangedata\n  1 2 5  1 2 1  1 5.0 5.0 10.0  0.0 10.0 mid\n  1 3 5  1 3 1  1 5.0 5.0 10.0  0.0 10.0\nEND exchangedata\n"
     f["sim.gwfgwf"] = "BEGIN options\n  AUXILIARY ANGLDEGX CDIST\n  BOUNDNAMES\nEND options\n" * data
     f["sim.gwtgwt"] = """
-    BEGIN options
-      GWFMODELNAME1 flow
-      GWFMODELNAME2 flow2
-      AUXILIARY ANGLDEGX CDIST
-      BOUNDNAMES
-      PRINT_FLOWS
-      SAVE_FLOWS
-      ADV_SCHEME UTVD
-      OBS6 FILEIN sim.gwtgwt.obs
-    END options
-    """ * data
+        BEGIN options
+          GWFMODELNAME1 flow
+          GWFMODELNAME2 flow2
+          AUXILIARY ANGLDEGX CDIST
+          BOUNDNAMES
+          PRINT_FLOWS
+          SAVE_FLOWS
+          ADV_SCHEME UTVD
+          OBS6 FILEIN sim.gwtgwt.obs
+        END options
+        """ * data
     f["sim.gwtgwt.obs"] = "BEGIN continuous FILEOUT sim.gwtgwt.obs.csv\n  x1 FLOW-JA-FACE 2\n  x2 FLOW-JA-FACE mid\nEND continuous\n"
     return f
 end
@@ -288,24 +288,36 @@ const _TRANSPORT_ERRORS = [
     ("package name", ["trans.nam" => ("  CNC6  trans.cnc" => "  CNC6  trans.cnc  src-1")], "Cannot create package.  Package name  already exists: SRC-1"),
     ("no SSM", ["trans.nam" => ("  SSM6  trans.ssm\n" => "")], "Flow model has boundary packages, but there is no SSM package.  The SSM package must be activated."),
     ("SSM without flow", ["mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => ""), "trans.nam" => ("  FMI6  trans.fmi\n" => "")], ModflowGPU._NO_FLOW_PACKAGES),
-    ("FMI without PACKAGEDATA", ["mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => "")],
-        "Programming error in memory manager. Variable 'FLOWTYPE' in '__INPUT__/TRANS/FMI' cannot be assigned because it does not exist in memory manager."),
-    ("FMI FILEOUT", ["mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => ""), "trans.fmi" => ("END options\n" => "END options\nBEGIN packagedata\n  GWFHEAD FILEOUT trans.ic\nEND packagedata\n")],
-        "Unexpected packagedata input keyword read: \"FILEOUT\"."),
-    ("same solution", ["mfsim.nam" => ("  IMS6  flow.ims  flow\n  IMS6  trans.ims  trans\n" => "  IMS6  flow.ims  flow  trans\n")],
-        "Problem with GWF-GWT exchange GWF-GWT_1.  The GWF model must be solved by a different IMS than the GWT model. Furthermore, the IMS specified for GWF must be listed in mfsim.nam before the IMS for GWT."),
-    ("solution order", ["mfsim.nam" => ("  IMS6  flow.ims  flow\n  IMS6  trans.ims  trans\n" => "  IMS6  trans.ims  trans\n  IMS6  flow.ims  flow\n")],
-        "Problem with GWF-GWT exchange GWF-GWT_1.  The GWF model must be solved by a different IMS than the GWT model. Furthermore, the IMS specified for GWF must be listed in mfsim.nam before the IMS for GWT."),
+    (
+        "FMI without PACKAGEDATA", ["mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => "")],
+        "Programming error in memory manager. Variable 'FLOWTYPE' in '__INPUT__/TRANS/FMI' cannot be assigned because it does not exist in memory manager.",
+    ),
+    (
+        "FMI FILEOUT", ["mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => ""), "trans.fmi" => ("END options\n" => "END options\nBEGIN packagedata\n  GWFHEAD FILEOUT trans.ic\nEND packagedata\n")],
+        "Unexpected packagedata input keyword read: \"FILEOUT\".",
+    ),
+    (
+        "same solution", ["mfsim.nam" => ("  IMS6  flow.ims  flow\n  IMS6  trans.ims  trans\n" => "  IMS6  flow.ims  flow  trans\n")],
+        "Problem with GWF-GWT exchange GWF-GWT_1.  The GWF model must be solved by a different IMS than the GWT model. Furthermore, the IMS specified for GWF must be listed in mfsim.nam before the IMS for GWT.",
+    ),
+    (
+        "solution order", ["mfsim.nam" => ("  IMS6  flow.ims  flow\n  IMS6  trans.ims  trans\n" => "  IMS6  trans.ims  trans\n  IMS6  flow.ims  flow\n")],
+        "Problem with GWF-GWT exchange GWF-GWT_1.  The GWF model must be solved by a different IMS than the GWT model. Furthermore, the IMS specified for GWF must be listed in mfsim.nam before the IMS for GWT.",
+    ),
     ("model order", ["mfsim.nam" => ("flow  trans\nEND" => "trans  flow\nEND")], "Problem with GWF-GWT exchange GWF-GWT_1.  Specified GWF Model does not appear to be of the correct type."),
     ("two flow models", ["mfsim.nam" => ("flow  trans\nEND" => "flow  flow\nEND")], "Problem with GWF-GWT exchange GWF-GWT_1.  Specified GWT Model does not appear to be of the correct type."),
     ("exchange type", ["mfsim.nam" => ("GWF6-GWT6" => "GWF6-ABC6")], "Idm selector subcomponent not found; component=\"EXG\", subcomponent=\"GWFABC\"."),
     ("exchange file", ["mfsim.nam" => ("sim.gwfgwt" => "nofile.gwfgwt")], "Could not open \"nofile.gwfgwt\".  Specified file status OLD."),
-    ("IDOMAIN count", ["trans.dis" => ("1 1 1 1 0" => "1 1 1 1 1")],
-        "GWF and GWT Models do not have the same discretization for exchange GWF-GWT_1.  GWF Model has 15 user nodes and 14 reduced nodes.  GWT Model has 15 user nodes and 15 reduced nodes.  Ensure discretization packages, including IDOMAIN, are identical."),
-    ("IDOMAIN", ["trans.dis" => ("1 1 1 1 0\n    1 1 1 1 1" => "1 1 1 1 1\n    1 1 1 1 0")],
-        "GWF and GWT Models do not have the same discretization for exchange GWF-GWT_1.  GWF Model and GWT Model have different IDOMAIN arrays.  Ensure discretization packages, including IDOMAIN, are identical."),
+    (
+        "IDOMAIN count", ["trans.dis" => ("1 1 1 1 0" => "1 1 1 1 1")],
+        "GWF and GWT Models do not have the same discretization for exchange GWF-GWT_1.  GWF Model has 15 user nodes and 14 reduced nodes.  GWT Model has 15 user nodes and 15 reduced nodes.  Ensure discretization packages, including IDOMAIN, are identical.",
+    ),
+    (
+        "IDOMAIN", ["trans.dis" => ("1 1 1 1 0\n    1 1 1 1 1" => "1 1 1 1 1\n    1 1 1 1 0")],
+        "GWF and GWT Models do not have the same discretization for exchange GWF-GWT_1.  GWF Model and GWT Model have different IDOMAIN arrays.  Ensure discretization packages, including IDOMAIN, are identical.",
+    ),
     ("ADV scheme", ["trans.adv" => ("TVD" => "QUICK")], "Unknown scheme, must be \"UPSTREAM\", \"CENTRAL\", \"TVD\" or \"UTVD\""),
-    ("ADV option", ["trans.adv" => ("SCHEME TVD" => "SCHEMA TVD")], "@any"),
+    ("ADV option", ["trans.adv" => ("SCHEME TVD" => "SCHEMA TVD")], "Input file tag not found: \"SCHEMA\" in block \"OPTIONS\"."),
     ("sorption", ["trans.mst" => ("FREUNDLICH" => "LINEER")], "Unknown sorption type was specified. Sorption must be specified as LINEAR, FREUNDLICH, or LANGMUIR."),
     ("DSP", ["trans.dsp" => ("  alh\n    CONSTANT 1.0\n" => "")], "if dispersivities are specified then ALH and ATH1 are required."),
     ("MST porosity", ["trans.mst" => (r"  porosity\n(.*\n){4}" => "")], "POROSITY not specified in GRIDDATA block."),
@@ -314,46 +326,64 @@ const _TRANSPORT_ERRORS = [
     ("MST SP2", ["trans.mst" => (r"  sp2\n.*\n" => "")], "Freundlich or langmuir sorption is active but SP2 not specified.  SP2 must be specified in GRIDDATA block."),
     ("MST DECAY", ["trans.mst" => (r"  decay\n.*\n" => "")], "First or zero order decay is active but the first rate coefficient is not specified.  DECAY must be specified in GRIDDATA block."),
     ("MST DECAY_SORBED", ["trans.mst" => (r"  decay_sorbed\n.*\n" => "")], "DECAY_SORBED not provided in GRIDDATA block but decay and sorption are active.  Specify DECAY_SORBED in GRIDDATA block."),
-    ("IST DECAY_SORBED without sorption", ["trans.ist" => (r"  decay_sorbed\n.*\n" => ""), "trans.ist" => ("  SORPTION FREUNDLICH\n" => ""), "trans.mst" => ("  SORPTION FREUNDLICH\n" => "")],
-        "DECAY_SORBED not provided in GRIDDATA block but decay and sorption are active.  Specify DECAY_SORBED in GRIDDATA block."),
+    (
+        "IST DECAY_SORBED without sorption", ["trans.ist" => (r"  decay_sorbed\n.*\n" => ""), "trans.ist" => ("  SORPTION FREUNDLICH\n" => ""), "trans.mst" => ("  SORPTION FREUNDLICH\n" => "")],
+        "DECAY_SORBED not provided in GRIDDATA block but decay and sorption are active.  Specify DECAY_SORBED in GRIDDATA block.",
+    ),
     ("IST ZETAIM", ["trans.ist" => (r"  zetaim\n.*\n" => "")], "Dual domain is active but dual domain mass transfer rate (ZETAIM) was not specified.  ZETAIM must be specified in GRIDDATA block."),
     ("IST POROSITY", ["trans.ist" => (r"  porosity\n.*\n" => "")], "Dual domain is active but immobile domain POROSITY was not specified.  POROSITY must be specified in GRIDDATA block."),
     ("IST VOLFRAC", ["trans.ist" => (r"  volfrac\n.*\n" => "")], "Dual domain is active but immobile domain VOLFRAC was not specified.  VOLFRAC must be specified in GRIDDATA block. This is a new requirement for MODFLOW versions later than version 6.4.1."),
     ("IST decay", ["trans.ist" => ("FIRST_ORDER_DECAY" => "ZERO_ORDER_DECAY")], "DECAY must be activated consistently between the MST and IST Packages.  Activate or deactivate DECAY for both Packages."),
-    ("IST sorption", ["trans.ist" => ("FREUNDLICH" => "LANGMUIR")],
-        "SORPTION must be activated consistently between the MST and IST Packages.  Activate or deactivate SORPTION for both Packages.  If activated, the same type of sorption (LINEAR, FREUNDLICH, or LANGMUIR) must be specified in the options block of both the MST and IST Packages."),
+    (
+        "IST sorption", ["trans.ist" => ("FREUNDLICH" => "LANGMUIR")],
+        "SORPTION must be activated consistently between the MST and IST Packages.  Activate or deactivate SORPTION for both Packages.  If activated, the same type of sorption (LINEAR, FREUNDLICH, or LANGMUIR) must be specified in the options block of both the MST and IST Packages.",
+    ),
     ("SSM package", ["trans.ssm" => ("  chd-1" => "  chd-9")], "Flow package cannot be found: CHD-9"),
     ("SSM FILEINPUT package", ["trans.ssm" => ("  wel-1" => "  wel-9")], "Flow package cannot be found: WEL-9"),
-    ("SSM twice", ["trans.ssm" => ("  wel-1  SPC6" => "  chd-1  SPC6")],
-        "A package cannot be specified more than once in the SSM SOURCES block.  The following package was specified more than once: CHD-1"),
+    (
+        "SSM twice", ["trans.ssm" => ("  wel-1  SPC6" => "  chd-1  SPC6")],
+        "A package cannot be specified more than once in the SSM SOURCES block.  The following package was specified more than once: CHD-1",
+    ),
     ("SSM srctype", ["trans.ssm" => ("  AUX  " => "  AUXMIX  ")], "SRCTYPE must be AUX or AUXMIXED.  Found: AUXMIX"),
     ("SSM auxname", ["trans.ssm" => ("  concentration" => "  conc")], "Auxiliary name cannot be found: CONC"),
     ("SSM no auxname", ["trans.ssm" => ("  concentration" => "")], "Auxiliary name cannot be found:"),
-    ("SSM no SOURCES", ["trans.ssm" => ("BEGIN sources\n  chd-1  AUX  concentration\nEND sources\n" => "")], "@any"),
+    ("SSM no SOURCES", ["trans.ssm" => ("BEGIN sources\n  chd-1  AUX  concentration\nEND sources\n" => "")], "Error: Required block \"SOURCES\" not found. Found block \"FILEINPUT\" instead."),
     ("SSM SPC7", ["trans.ssm" => ("  SPC6  FILEIN  trans.wel" => "  SPC7  FILEIN  trans.wel")], "SRCTYPE must be SPC6. Found: SPC7"),
     ("SSM FILEOUT", ["trans.ssm" => ("  FILEIN  trans.wel" => "  FILEOUT  trans.wel")], "SPC6 keyword must be followed by \"FILEIN\" then by filename and optionally by <MIXED>."),
     ("SPC file", ["trans.ssm" => ("trans.wel.spc" => "nofile.spc")], "Could not open \"nofile.spc\".  Specified file status OLD."),
     ("SPC no file", ["trans.ssm" => ("  FILEIN  trans.wel.spc  MIXED" => "  FILEIN")], "Could not open \"\".  Specified file status OLD."),
     ("SPC BNDNO", ["trans.wel.spc" => ("  2 CONC" => "  4 CONC")], "BNDNO 4 on row 2 must be greater than 0 and less than or equal to 3."),
     ("SPC setting", ["trans.wel.spc" => ("  2 CONCENTRATION" => "  2 CONC")], "Unrecognized keystring keyword \"CONC\" in PERIOD block."),
-    ("SPC MAXBOUND 0", ["trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 0")],
-        "Programming error in memory manager. Variable 'CONCENTRATION' in '__INPUT__/TRANS/SSM-SPC1' cannot be assigned because it does not exist in memory manager."),
-    ("SPC no MAXBOUND", ["trans.wel.spc" => ("  MAXBOUND 3\n" => "")],
-        "Programming error in memory manager. Variable 'MAXBOUND' in '__INPUT__/TRANS/SSM-SPC1' cannot be assigned because it does not exist in memory manager."),
-    ("SPC series", ["trans.wel.spc" => ("wellconc" => "noseries")], "@any"),
-    ("SPC MAXBOUND", ["trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 1"), "trans.wel.spc" => ("  2 CONCENTRATION 8.0\n" => "")],
-        "The SPC Package corresponding to flow package WEL-1 has MAXBOUND set less than the number of boundaries active in this package.  Found MAXBOUND equal 1 and number of flow boundaries (NBOUND) equal 2. Increase MAXBOUND in the SPC input file for this package."),
-    ("SPC list for RCHA", ["trans.ssm" => ("  rch-1  SPC6  FILEIN  trans.rch.spc" => "  rch-1  SPC6  FILEIN  trans.wel.spc"), "trans.ssm" => ("  wel-1  SPC6  FILEIN  trans.wel.spc  MIXED\n" => ""),
-        "trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 15")],
-        "Array-based recharge must be used with array-based stress package concentrations.  GWF Package RCH-1 is being used with list-based SPC6 input.  Use array-based SPC6 input instead."),
-    ("SPC array for WEL", ["trans.ssm" => ("trans.wel.spc" => "trans.rch.spc")],
-        "List-based packages must be used with list-based stress package concentrations.  GWF Package WEL-1 is being used with array-based SPC6 input.  Use list-based SPC6 input instead."),
+    (
+        "SPC MAXBOUND 0", ["trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 0")],
+        "Programming error in memory manager. Variable 'CONCENTRATION' in '__INPUT__/TRANS/SSM-SPC1' cannot be assigned because it does not exist in memory manager.",
+    ),
+    (
+        "SPC no MAXBOUND", ["trans.wel.spc" => ("  MAXBOUND 3\n" => "")],
+        "Programming error in memory manager. Variable 'MAXBOUND' in '__INPUT__/TRANS/SSM-SPC1' cannot be assigned because it does not exist in memory manager.",
+    ),
+    ("SPC series", ["trans.wel.spc" => ("wellconc" => "noseries")], "Error in list input. Expected numeric value or time-series name, but found 'NOSERIES'."),
+    (
+        "SPC MAXBOUND", ["trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 1"), "trans.wel.spc" => ("  2 CONCENTRATION 8.0\n" => "")],
+        "The SPC Package corresponding to flow package WEL-1 has MAXBOUND set less than the number of boundaries active in this package.  Found MAXBOUND equal 1 and number of flow boundaries (NBOUND) equal 2. Increase MAXBOUND in the SPC input file for this package.",
+    ),
+    (
+        "SPC list for RCHA", [
+            "trans.ssm" => ("  rch-1  SPC6  FILEIN  trans.rch.spc" => "  rch-1  SPC6  FILEIN  trans.wel.spc"), "trans.ssm" => ("  wel-1  SPC6  FILEIN  trans.wel.spc  MIXED\n" => ""),
+            "trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 15"),
+        ],
+        "Array-based recharge must be used with array-based stress package concentrations.  GWF Package RCH-1 is being used with list-based SPC6 input.  Use array-based SPC6 input instead.",
+    ),
+    (
+        "SPC array for WEL", ["trans.ssm" => ("trans.wel.spc" => "trans.rch.spc")],
+        "List-based packages must be used with list-based stress package concentrations.  GWF Package WEL-1 is being used with array-based SPC6 input.  Use list-based SPC6 input instead.",
+    ),
     ("CNC cell", ["trans.cnc" => ("  1 3 1" => "  1 1 5")], "Cell is outside active grid domain: (1,1,5)"),
     ("CNC AUXMULTNAME", ["trans.cnc" => ("AUXMULTNAME mult" => "AUXMULTNAME m")], "AUXMULTNAME was specified as M but no AUX variable found with this name."),
     ("OC file", ["trans.oc" => ("  CONCENTRATION FILEOUT trans.ucn\n" => "")], " REQUESTING TO SAVE CONCENTRATION BUT CONCENTRATION SAVE FILE NOT SPECIFIED. CONCENTRATION SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS."),
     ("OC HEAD", ["trans.oc" => ("SAVE CONCENTRATION ALL" => "SAVE HEAD ALL")], "Input OC period block rtype not found:  \"HEAD\"."),
-    ("OBS type", ["trans.obs" => ("c1 CONCENTRATION" => "c1 HEAD")], "@any"),
-    ("CNC OBS type", ["trans.cnc.obs" => ("cnc1 CNC" => "cnc1 SRC")], "@any"),
+    ("OBS type", ["trans.obs" => ("c1 CONCENTRATION" => "c1 HEAD")], "Observation type not found: HEAD"),
+    ("CNC OBS type", ["trans.cnc.obs" => ("cnc1 CNC" => "cnc1 SRC")], "Observation type not found: SRC"),
 ]
 
 _gwtgwt_need(what) = "GWT-GWT exchange GWT-GWT_4 requires that $what"
@@ -361,17 +391,25 @@ const _GWTGWT_ERRORS = [
     ("GWFMODELNAME1", ["sim.gwtgwt" => ("  GWFMODELNAME1 flow\n" => "")], _gwtgwt_need("GWFMODELNAME1 be entered in the OPTIONS block.")),
     ("GWFMODELNAME2", ["sim.gwtgwt" => ("  GWFMODELNAME2 flow2\n" => "")], _gwtgwt_need("GWFMODELNAME2 be entered in the OPTIONS block.")),
     ("ANGLDEGX, DSP", ["sim.gwtgwt" => ("ANGLDEGX" => "OTHER")], _gwtgwt_need("ANGLDEGX be specified as an auxiliary variable because dispersion was specified in one or both transport models.")),
-    ("ANGLDEGX, XT3D", ["sim.gwtgwt" => ("ANGLDEGX" => "OTHER"), "trans.nam" => ("  DSP6  trans.dsp\n" => ""), "trans2.nam" => ("  DSP6  trans2.dsp\n" => "")],
-        _gwtgwt_need("ANGLDEGX be specified as an auxiliary variable because XT3D is enabled")),
+    (
+        "ANGLDEGX, XT3D", ["sim.gwtgwt" => ("ANGLDEGX" => "OTHER"), "trans.nam" => ("  DSP6  trans.dsp\n" => ""), "trans2.nam" => ("  DSP6  trans2.dsp\n" => "")],
+        _gwtgwt_need("ANGLDEGX be specified as an auxiliary variable because XT3D is enabled"),
+    ),
     ("XT3D OFF and RHS", ["sim.gwtgwt" => ("  PRINT_FLOWS" => "  DSP_XT3D_OFF\n  DSP_XT3D_RHS")], "DSP_XT3D_OFF and DSP_XT3D_RHS cannot both be set as options."),
     ("ADV_SCHEME", ["sim.gwtgwt" => ("UTVD" => "QUICK")], "Unrecognized input value for ADV_SCHEME option."),
-    ("DEV option", ["sim.gwtgwt" => ("  PRINT_FLOWS" => "  DEV_INTERFACEMODEL_ON")], "@any"),
-    ("solutions", ["mfsim.nam" => ("  IMS6  trans.ims  trans  trans2" => "  IMS6  trans.ims  trans\n  IMS6  trans.ims  trans2")],
-        "Two models are connected in a GWT exchange but they are in different solutions. GWT models must be in same solution: TRANS TRANS2"),
-    ("flow exchange cells", ["sim.gwtgwt" => ("  1 3 5  1 3 1" => "  1 3 5  1 2 1")],
-        "Cannot find GWF-GWF exchange when connecting GWT model TRANS with exchange GWT-GWT_4 to GWF model FLOW. Note: GWF-GWF and GWT-GWT need identical exchange data (both in value and order) for the match to succeed."),
-    ("flow model names", ["sim.gwtgwt" => ("GWFMODELNAME1 flow\n  GWFMODELNAME2 flow2" => "GWFMODELNAME1 flow2\n  GWFMODELNAME2 flow")],
-        "Cannot find GWF-GWF exchange when connecting GWT model TRANS with exchange GWT-GWT_4 to GWF model FLOW. Note: GWF-GWF and GWT-GWT need identical exchange data (both in value and order) for the match to succeed."),
+    ("DEV option", ["sim.gwtgwt" => ("  PRINT_FLOWS" => "  DEV_INTERFACEMODEL_ON")], "Invalid keyword 'DEV_INTERFACEMODEL_ON' detected in block 'OPTIONS'."),
+    (
+        "solutions", ["mfsim.nam" => ("  IMS6  trans.ims  trans  trans2" => "  IMS6  trans.ims  trans\n  IMS6  trans.ims  trans2")],
+        "Two models are connected in a GWT exchange but they are in different solutions. GWT models must be in same solution: TRANS TRANS2",
+    ),
+    (
+        "flow exchange cells", ["sim.gwtgwt" => ("  1 3 5  1 3 1" => "  1 3 5  1 2 1")],
+        "Cannot find GWF-GWF exchange when connecting GWT model TRANS with exchange GWT-GWT_4 to GWF model FLOW. Note: GWF-GWF and GWT-GWT need identical exchange data (both in value and order) for the match to succeed.",
+    ),
+    (
+        "flow model names", ["sim.gwtgwt" => ("GWFMODELNAME1 flow\n  GWFMODELNAME2 flow2" => "GWFMODELNAME1 flow2\n  GWFMODELNAME2 flow")],
+        "Cannot find GWF-GWF exchange when connecting GWT model TRANS with exchange GWT-GWT_4 to GWF model FLOW. Note: GWF-GWF and GWT-GWT need identical exchange data (both in value and order) for the match to succeed.",
+    ),
     ("model 1 type", ["mfsim.nam" => ("sim.gwtgwt  trans  trans2" => "sim.gwtgwt  flow  trans2")], "Problem with GWT-GWT exchange GWT-GWT_4.  First specified GWT Model does not appear to be of the correct type."),
     ("model 2 type", ["mfsim.nam" => ("sim.gwtgwt  trans  trans2" => "sim.gwtgwt  trans  flow2")], "Problem with GWT-GWT exchange GWT-GWT_4.  Second specified GWT Model does not appear to be of the correct type."),
     ("GWF-GWF of a GWT model", ["mfsim.nam" => ("sim.gwfgwf  flow  flow2" => "sim.gwfgwf  flow  trans2")], "Problem with GWF-GWF exchange GWF-GWF_2.  Second specified GWF Model does not appear to be of the correct type."),
@@ -380,16 +418,162 @@ const _GWTGWT_ERRORS = [
     ("obs name", ["sim.gwtgwt.obs" => ("FACE mid" => "FACE top")], "Exchange \"TOP\" for observation \"FLOW-JA-FACE\" is invalid in package \"GWT-GWT_4\""),
 ]
 
+# An mf6 or ported message without the parts that differ in form: the file unit, the block or
+# period named by the port, the doubled parentheses around a cell and the case of names.
+_plain_message(m) = lowercase(
+    replace(m, r" on unit \d+" => "", r" \(block \w+\)" => "", r"^PERIOD \d+: " => "", "((" => "(", "))" => ")"),
+)
+
 @testset "Transport input errors: MF6's messages" begin
     isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the transport input messages are checked against the recorded ones only"
-    for (files, cases) in ((TRANSPORT_SIM, _TRANSPORT_ERRORS), (gwtgwt_files(), _GWTGWT_ERRORS)), (name, edits, msg) in cases
-        mktempdir() do dir
-            write_files(dir, transport_files(edits...; files))
-            e = try load_simulation(dir); nothing; catch err; err; end
-            e isa Union{MF6InputError, Nothing} || (println(name, " !! ", first(sprint(showerror, e), 300)); return)
-            ours = isnothing(e) ? "" : _mv_port(e.msg)
-            theirs = isfile(RUN_MF6) ? _mv_mf6_error(_run_mf6_output(dir)) : nothing
-            println(rpad(name, 30), " | ", ours, "\n", " "^30, " | ", theirs)
+    for (files, cases) in ((TRANSPORT_SIM, _TRANSPORT_ERRORS), (gwtgwt_files(), _GWTGWT_ERRORS))
+        @testset "$name" for (name, edits, msg) in cases
+            mktempdir() do dir
+                write_files(dir, transport_files(edits...; files))
+                e = try
+                    load_simulation(dir)
+                catch err
+                    err
+                end
+                @test e isa MF6InputError
+                e isa MF6InputError || return
+                want = _plain_message(_mv_norm(msg))
+                @test startswith(_plain_message(_mv_port(e.msg)), want)
+                if isfile(RUN_MF6)
+                    theirs = something(_mv_mf6_error(_run_mf6_output(dir)), "mf6 gave no error")
+                    ok = startswith(_plain_message(theirs), want)
+                    ok || @info "mf6 differs" name theirs
+                    @test ok
+                end
+            end
         end
+    end
+end
+
+# Rows (number, value) of the listing's tables of list-based SPC6 input of flow package `pkg`.
+function listed_spc(file, pkg)
+    out = Vector{Pair{Int, Float64}}[]
+    reading = false
+    for l in eachline(file)
+        if occursin("INPUT VALUES FOR", l) && occursin("(PACKAGE $pkg)", l)
+            push!(out, [])
+            reading = true
+        elseif reading
+            w = split(replace(l, '|' => ' '))
+            k = isempty(w) ? nothing : tryparse(Int, w[1])
+            if !isnothing(k)
+                push!(out[end], k => parse(Float64, w[end]))
+            elseif !isempty(out[end])
+                reading = false
+            end
+        end
+    end
+    return out
+end
+
+@testset "mf6 runs the test models" begin
+    if isfile(RUN_MF6)
+        for files in (TRANSPORT_SIM, gwtgwt_files())
+            mktempdir() do dir
+                out = _run_mf6_output(write_files(dir, files))
+                @test occursin("Normal termination of simulation", out)
+                # The SPC6 list as mf6 prints it, all MAXBOUND rows (it is not in libmf6's memory).
+                rows = listed_spc(joinpath(dir, "trans.lst"), "WEL-1")
+                p1, p2 = load_simulation(dir).transport[1].ssm.sources[2].spc.periods.data
+                @test p1.bndno == [1, 2] && rows[1] == [1 => p1.value[1], 2 => p1.value[2], 3 => 0.0]
+                @test only(p2.bndno) == 1 && rows[end][2] == (2 => p1.value[2])
+            end
+        end
+    else
+        @info "Skipping the mf6 runs of the transport test models: mf6 not found at $RUN_MF6"
+    end
+end
+
+const _TRANSPORT_AUTOTESTS = joinpath(REFERENCE_DIR, "autotests")
+
+# Autotests compared with libmf6: small, together with every package and discretization.
+const _TRANSPORT_MEMORY_CASES = (
+    "adv04", "disu01", "dsp02", "dsp04", "dsp05_noadv", "dvscale", "fmi02", "ist01", "ist02", "mst02", "mst03",
+    "mst06_noadv", "mst07_1storder", "mst08", "spc_ts", "src01", "ssm02", "ssm03", "ssm04", "ats_gwtgwt",
+)
+
+@testset "Transport input equals libmf6's memory" begin
+    if !libmf6_available()
+        @info "Skipping the comparison of transport input with libmf6: see docs/dev/reference_tooling.md"
+    else
+        for (files, n) in ((TRANSPORT_SIM, 20), (gwtgwt_files(), 40))
+            mktempdir() do dir
+                s = load_simulation(write_files(dir, files))
+                mem = libmf6_transport(dir)
+                @test sum(m -> compare_transport_memory(s, m, mem), s.transport) >= n
+            end
+        end
+        if isdir(_TRANSPORT_AUTOTESTS)
+            auto = TOML.parsefile(joinpath(@__DIR__, "..", "..", "validation", "autotests.toml"))["autotests"]
+            @testset "$name" for name in _TRANSPORT_MEMORY_CASES
+                case, c = first(sort!(collect(auto[name]["cases"]); by = first))
+                for folder in c["folders"]
+                    dir = joinpath(_TRANSPORT_AUTOTESTS, name, case, folder)
+                    s = load_simulation(dir)
+                    isempty(s.transport) && continue
+                    # An FMI6 model reads files of the flow folder next to it.
+                    mktempdir() do tmp
+                        cp(joinpath(_TRANSPORT_AUTOTESTS, name, case), joinpath(tmp, "case"))
+                        mem = libmf6_transport(joinpath(tmp, "case", folder))
+                        @test sum(m -> compare_transport_memory(s, m, mem), s.transport) > 0
+                    end
+                end
+            end
+        end
+    end
+end
+
+# The inventory of phases 9-11 (T9.0): every simulation folder of the transport cards loads,
+# except those with a package or model of a later card.
+@testset "Transport inventory loads" begin
+    validation = joinpath(@__DIR__, "..", "..", "validation")
+    sims = Tuple{String, String}[]
+    for (name, c) in TOML.parsefile(joinpath(validation, "examples.toml"))["cases"]
+        any(startswith("GT"), c["tiers"]) || continue
+        append!(sims, [("$name/$f", joinpath(REFERENCE_DIR, "mf6examples", c["path"], f)) for f in c["folders"]])
+    end
+    for (name, x) in TOML.parsefile(joinpath(validation, "autotests.toml"))["autotests"], (case, c) in x["cases"]
+        # Modules without a tier: those of the transport cards.
+        startswith(x["tier"], "GT") || (isempty(x["tier"]) && !startswith(name, r"prt|gwe")) || continue
+        append!(sims, [("$name/$case/$f", joinpath(_TRANSPORT_AUTOTESTS, name, case, f)) for f in c["folders"]])
+    end
+    # (part of the name, start of the message)
+    rejected = [
+        (r"^ex-gwt-(henry-[ab]|rotate|saltlake)/|^henry", "unsupported: BUY6 package"),  # T9.14
+        (r"^ex-gwt-synthetic-valley/mf6gwf", "unsupported: SFR6 package"),
+        (r"^ex-gwt-keating/mf6prt", "unsupported: PRT6 model"),
+        (r"^tsp_adv_ats.*gwe", "unsupported: GWE6 model"),
+        (r"^ex-gwt-adv-schemes.*/gwf_", "unsupported: NPF6 option EXPORT_ARRAY_ASCII"),
+    ]
+    ntransport = nflow = nrejected = missing_dirs = 0
+    for (name, dir) in sort!(sims)
+        isdir(dir) || (missing_dirs += 1; continue)
+        k = findfirst(((re, _),) -> occursin(re, name), rejected)
+        s = try
+            Base.CoreLogging.with_logger(() -> load_simulation(dir), Base.CoreLogging.NullLogger())
+        catch err
+            err isa Union{MF6InputError, MF6UnsupportedError} || rethrow()
+            err
+        end
+        if isnothing(k)
+            s isa SimulationSpec || @info "does not load" name s
+            @test s isa SimulationSpec
+            s isa SimulationSpec && (isempty(s.transport) ? (nflow += 1) : (ntransport += 1))
+        else
+            nrejected += 1
+            @test s isa MF6UnsupportedError && startswith(s.msg, rejected[k][2])
+            # An output option of the flow model only: read with strict = false.
+            occursin("EXPORT_ARRAY_ASCII", rejected[k][2]) && @test load_simulation(dir; strict = false) isa SimulationSpec
+        end
+    end
+    if missing_dirs > 0
+        @info "Skipping $missing_dirs of $(length(sims)) transport simulations: not in $REFERENCE_DIR (docs/dev/reference_tooling.md)"
+    else
+        @test (ntransport, nflow, nrejected) == (162, 26, 51)
     end
 end

@@ -397,8 +397,8 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
         for strict in (true, false)
             e = unsupported_error_of(() -> load_variant(edit("gwf.nam", "  OC6", "  SFR6  gwf.sfr  sfr\n  OC6"); strict))
             @test e.msg == "unsupported: SFR6 package 'SFR' in model 'GWF'" && basename(e.file) == "gwf.nam"
-            e = unsupported_error_of(() -> load_variant(edit("mfsim.nam", "END models", "  gwt6  t.nam  trans\nEND models"); strict))
-            @test startswith(e.msg, "unsupported: GWT6 model 'TRANS'")
+            e = unsupported_error_of(() -> load_variant(edit("mfsim.nam", "END models", "  gwe6  t.nam  trans\nEND models"); strict))
+            @test startswith(e.msg, "unsupported: GWE6 model 'TRANS'")
             e = unsupported_error_of(() -> load_variant(edit("gwf.riv", "SAVE_FLOWS", "MOVER"); strict))
             @test startswith(e.msg, "unsupported: RIV6 option MOVER")
         end
@@ -543,7 +543,7 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
                 e = unsupported_error_of(() -> load_simulation(joinpath(exdir, "ex-gwf-drn-p01a"); strict))
                 @test e.msg == "unsupported: SFR6 package 'SFR-1' in model 'EX-GWF-DRN-P01'"
                 e = unsupported_error_of(() -> load_simulation(joinpath(exdir, "ex-gwt-henry-a"); strict))
-                @test startswith(e.msg, "unsupported: GWT6 model 'TRANS'")
+                @test startswith(e.msg, "unsupported: BUY6 package 'BUY' in model 'FLOW'")
             end
         end
     end

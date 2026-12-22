@@ -4,7 +4,8 @@
 # Runs the simulation through ModflowInterface.jl and writes `<outdir>/memory.jls`, a
 # serialized (standard library) `Vector{Dict{String, Vector}}`: every non-empty Int32 and
 # Float64 variable of the GWT6 models of mfsim.nam, after initialisation (entry 1) and at the
-# end of the simulation (entry 2). The simulation is copied to <outdir>/model.
+# end of the simulation (entry 2). The simulation runs in <simdir> (an FMI6 model reads files next to it): pass
+# a copy.
 #
 #   julia --project=reference/julia-env/mf6.8.2 validation/libmf6_transport.jl <simdir> <outdir>
 #
@@ -37,10 +38,8 @@ end
 function main(simdir, outdir)
     ispath(outdir) && error("output directory exists: $outdir")
     mkpath(outdir)
-    workdir = joinpath(outdir, "model")
-    cp(simdir, workdir)
-    prefixes = gwt_models(workdir)
-    mf = ModflowModel(workdir)
+    prefixes = gwt_models(simdir)
+    mf = ModflowModel(simdir)
     BMI.initialize(mf)
     out = [snapshot(mf, prefixes)]
     while BMI.get_current_time(mf) < BMI.get_end_time(mf)

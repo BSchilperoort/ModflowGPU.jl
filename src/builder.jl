@@ -349,7 +349,7 @@ function oc_record(action::Symbol, rtype::AbstractString, setting::Symbol = :all
 end
 
 function oc_record(text::AbstractString)
-    r = _oc_record(InputLine(text, "oc_record", 0))
+    r = _oc_record(InputLine(text, "oc_record", 0), OC_RTYPES["gwf-oc"])
     return oc_record(r.action, r.rtype, r.setting, r.steps)
 end
 
