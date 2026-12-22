@@ -82,7 +82,7 @@ its parity test and results row. All rows also need T9.3.
   MF6's messages. The engine still rejects GWT with a clear message.
 - Done when: every in-scope example of tiers GT1–GT6 loads into a `SimulationSpec`.
 
-**T9.2 Flow field on the device (L).** Depends: T9.0, T9.1.
+**T9.2 Flow field on the device (L).** Done 2026-12-22. Depends: T9.0, T9.1.
 - Read: `Model/TransportModel/tsp-fmi.f90` (`fmi_ad`, `set_active_status`, `gwfsatold`,
   `initialize_gwfterms_from_bfr`), `Model/ModelUtilities/FlowModelInterface.f90`,
   `Exchange/exg-gwfgwt.f90` (`exg_ar`, `gwfbnd2gwtfmi`), `src/output/spdis.jl`.
@@ -138,6 +138,12 @@ its parity test and results row. All rows also need T9.3.
   - MF6's checks of `cnc_rp` and `cnc_ck` (duplicate cells, negative values), and its handling
     of CG with an asymmetric transport matrix (`_check_asymmetric`).
   - Remove `_read_only` from `docs/compat_tables.jl` once a GWT model runs.
+- From T9.2: call `update_flow!` in every `prepare_solve` of the transport model, as mf6 calls
+  `fmi_ad`: also when ATS repeats a step (FMI6 then reads the next records) and in every
+  MXITER pass. Call `check_ssm_packages(spec, packages)` after building `FmiFlows`. mf6's
+  storage term adds `strgss·delt` without the porosity. Still missing: the listing messages for
+  dried and rewetted cells (`CellStatus.event`) and of FMI. `set_active_status!` needs one pass
+  per link in a chain of rewetted cells: measure it on a large rewetting model.
 - Done when: they meet section 4.2 on both backends, and `mt3dms-p01a` runs through
   `ModflowGPU.run` from its folder.
 
@@ -149,6 +155,8 @@ its parity test and results row. All rows also need T9.3.
   `DEPENDENT_VARIABLE_SCALING`.
 - Use cases: autotests `src01`, `src02_ha`, `ssm01fmi`, `ssm02`–`ssm05`, `spc_ts`, `obs01`,
   `obs02`, `dvscale`.
+- From T9.2: the MAXBOUND check of SPC6 against the flow package needs NBOUND of the budget file
+  when the flow comes from FMI6.
 - From T9.1: DEPENDENT_VARIABLE_SCALING must be set for all models of a solution (error in
   `sln_ar`); FLOW-JA-FACE observations between cells that are not connected. For all packages,
   GWF too: mf6 does not read a PERIOD block after the one for period NPER, so blocks 3, 2 with
@@ -211,6 +219,8 @@ its parity test and results row. All rows also need T9.3.
   `Model/Connection/GwtGwtConnection.f90`, `GwtInterfaceModel.f90`.
 - Deliver: GWT6-GWT6 exchanges with ADV_SCHEME, DSP_XT3D_OFF and DSP_XT3D_RHS, on top of the
   GWF exchange engine (T6.6, T6.15), and MF6's check that both exchanges have the same data.
+- From T9.2: `exchange_flow` (device view of the exchange flows) has no direct test yet.
+  `CellStatus` uses the connectivity of each model alone.
 - Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
   `ats_gwtgwt`, `gwtgwt_oldexg`.
 - Done when: they pass, and a split model equals the single model in the autotests that

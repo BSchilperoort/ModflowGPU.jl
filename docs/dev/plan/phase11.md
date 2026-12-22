@@ -23,6 +23,10 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
 - Deliver: definitions, specs, loader and checks for PRT6, EMS6, MIP, PRP and OC, with FMI6 as
   the flow source. The net boundary flow per cell and per face (IFLOWFACE), from the package
   flows of the `FlowField`. The particle state as arrays on the device.
+- From T9.2: with a GWF6-PRT6 exchange, mf6 never links the storage flows (`inmst` stays 0), but
+  it uses them from FMI6 files. `GwfFlows` always has them, so ignore them with the exchange.
+  The dry and rewet rule of PRT differs from `set_active_status!`: a cell with IBOUND 0 and a
+  wet flow cell becomes active.
 - Use cases: all PRT examples and autotest inputs of PLAN.md section 4.3 parse; autotest `fmi`
   for the flow input; `iflowface`, `faceflows` for the face flows.
 - Done when: the inputs load, and face flows equal MF6's on DIS and DISV.

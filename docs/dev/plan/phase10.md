@@ -32,6 +32,9 @@ T9.8, T9.11.
   stay active (`idryinactive = 0`); temperature output; builder functions.
 - Precision: store temperatures as offsets from a reference per cell, if measurements show
   that `:single` needs it. Confirm the criteria of PLAN.md section 4.2 for temperature.
+- From T9.1 and T9.2: the loaders of ADV, SSM, FMI, IC and OC take the component name; the GWE
+  spec goes next to `GwtSpec`. The tests of unsupported models use GWE6 and must move on. GWE
+  does not call `set_active_status!`.
 - Use cases: autotests `decay01`, `decay02`, `ssm01`–`ssm03`, `fmi01`, `obs`, `bad_input`; and
   a pure advection run that equals the matching GWT run when the solid stores no heat.
 - Done when: they meet section 4.2 on both backends.
