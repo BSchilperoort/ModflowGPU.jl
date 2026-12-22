@@ -175,7 +175,7 @@ using ModflowGPU: MF6InputError, InputFile, InputBlock, parse_blocks, read_input
             )
             @test n in names
         end
-        @test !any(n -> startswith(n, "gwt-") || startswith(n, "gwe-") || startswith(n, "prt-"), names)
+        @test !any(n -> startswith(n, "gwe-") || startswith(n, "prt-"), names)
 
         npf = dfn_definition("GWF-NPF")
         @test npf.idm
@@ -206,7 +206,7 @@ using ModflowGPU: MF6InputError, InputFile, InputBlock, parse_blocks, read_input
         @test isnothing(dfn_block(dfn_definition("utl-ts"), "OPTIONS"))
         @test !dfn_definition("sln-ims").idm
         @test [b.name for b in dfn_definition("sim-nam").blocks] == ["OPTIONS", "TIMING", "MODELS", "EXCHANGES", "SOLUTIONGROUP"]
-        @test_throws ArgumentError dfn_definition("gwt-adv")
+        @test_throws ArgumentError dfn_definition("gwe-adv")
 
         @test dfn_name("WEL6") == "gwf-wel"
         @test dfn_name("dis6") == "gwf-dis"

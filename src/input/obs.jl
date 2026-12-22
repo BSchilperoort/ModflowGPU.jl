@@ -80,7 +80,7 @@ Base.show(io::IO, o::ObsSpec) = print(
     OBS_TYPES
 
 The observation types of each owner (`*_df_obs`): `:GWF` for the model (gwf-obs.f90
-`gwf_obs_df`: `HEAD`, `DRAWDOWN`, `FLOW-JA-FACE`), and the stress packages by kind
+`gwf_obs_df`: `HEAD`, `DRAWDOWN`, `FLOW-JA-FACE`), `:GWT` for a GWT model, and the stress packages by kind
 (`chd_df_obs`, `wel_df_obs`, ...). `TO-MVR` is accepted and gives `OBSNODATA`, since
 MVR is not supported; `WEL-REDUCTION` gives it without AUTO_FLOW_REDUCE.
 """
@@ -95,7 +95,17 @@ const OBS_TYPES = Dict{Symbol, Vector{String}}(
     :EVT => ["EVT"],
     # T6.6: GWF-GWF exchanges (exg-gwfgwf.f90 `gwf_gwf_df_obs`).
     :GWFGWF => ["FLOW-JA-FACE"],
+    # T9.1: GWT models (tsp-obs.f90 `tsp_obs_df`), CNC, SRC (`cnc_df_obs`, `src_df_obs`) and
+    # GWT-GWT exchanges (exg-gwtgwt.f90 `gwt_gwt_df_obs`).
+    :GWT => ["CONCENTRATION", "FLOW-JA-FACE"],
+    :CNC => ["CNC"],
+    :SRC => ["SRC", "TO-MVR"],
+    :GWTGWT => ["FLOW-JA-FACE"],
 )
+
+# The owners whose ID strings are those of a model, and of an exchange.
+const _OBS_MODELS = (:GWF, :GWT)
+const _OBS_EXCHANGES = (:GWFGWF, :GWTGWT)
 
 # exg-gwfgwf.f90 `gwf_gwf_process_obsID`: `read(string, '(i10)', iostat=istat)`, an
 # optional sign and digits in the first 10 characters (T6.20).
@@ -163,8 +173,8 @@ end
 """
     read_obs_file(path, owner, dis; simdir = dirname(path), file = path) -> ObsSpec
 
-Read the OBS6 file `path` of `owner` (`:GWF` for the model, `:GWFGWF` for a GWF-GWF
-exchange (T6.6: `cells` holds the exchange number), else the package kind, e.g. `:GHB`) on
+Read the OBS6 file `path` of `owner` (`:GWF` or `:GWT` for the model, `:GWFGWF` or
+`:GWTGWT` for an exchange (T6.6: `cells` holds the exchange number), else the package kind, e.g. `:GHB`) on
 the grid of `dis` (Obs.f90 `obs_ar`): the OPTIONS block (DIGITS, PRINT_INPUT),
 then CONTINUOUS blocks, one output file each. Each observation's type must be one of
 `OBS_TYPES[owner]` and its ID string a cellid of an active cell (two for
@@ -220,15 +230,15 @@ function read_obs_file(
             idw = collect(eachtoken(idstring))
             cells = Int[]
             boundname = ""
-            if owner === :GWF
+            if owner in _OBS_MODELS
                 push!(cells, _obs_cellid(idw, 1, g, idom, l, idstring))
                 type == "FLOW-JA-FACE" && push!(cells, _obs_cellid(idw, 1 + length(g.mshape), g, idom, l, idstring))
-            elseif owner === :GWFGWF && !isnothing(_obs_i10(idw[1]))
+            elseif owner in _OBS_EXCHANGES && !isnothing(_obs_i10(idw[1]))
                 # T6.6, exg-gwfgwf.f90 `gwf_gwf_process_obsID`: the exchange number (checked
                 # against NEXG by the loader, `gwf_gwf_rp_obs`), or a boundary name. T6.20:
                 # MF6 reads it with the format `(i10)`, not list-directed: digits only.
                 push!(cells, _obs_i10(idw[1]))
-            elseif owner === :GWFGWF || (isnothing(parse_int(idw[1])) && !is_null_value(idw[1]))
+            elseif owner in _OBS_EXCHANGES || (isnothing(parse_int(idw[1])) && !is_null_value(idw[1]))
                 # DefaultObsIdProcessor: not an integer, a boundary name (upper case); the
                 # same for an exchange ID that is not an `(i10)` integer. T6.24: a null value
                 # (`3*`) reads as an integer (`iostat` 0): a cellid, whose index MF6 leaves

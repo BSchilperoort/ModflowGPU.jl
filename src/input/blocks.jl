@@ -439,7 +439,7 @@ function select_blocks(
             if plan.tail == "PERIOD"
                 # IdmMf6File.f90 dynamic_read_ionper
                 v = get_int(b.header, 3; name = "stress period number", block = b.name, caps = true)
-                v > last || input_error(b.header, "period numbers not increasing: found $v but last period block was $last")
+                v > last || input_error(b.header, "Error in stress period $last. Period numbers not increasing.  Found $v but last period block was assigned $last.")
                 last = v
             end
             push!(kept, b)

@@ -168,18 +168,6 @@ Base.@kwdef struct SolutionGroupSpec
 end
 
 """
-    PackageEntry(ftype, file, name)
-
-One line of a model name file's PACKAGES block: file type (`"WEL6"`), file name (as
-written) and package name (upper case; MF6's default when not given).
-"""
-struct PackageEntry
-    ftype::String
-    file::String
-    name::String
-end
-
-"""
     GwfSpec
 
 One GWF6 model.
@@ -272,6 +260,12 @@ built in memory), the `mfsim.nam` options (`continue_on_nonconvergence` (CONTINU
 `print_input`), `tdis`, the GWF `models` (in `mfsim.nam` order), `exchanges` and
 `solution_groups`. Look up a model with `model_spec(spec, name)`.
 
+T9.1: `transport` holds the GWT models (`GwtSpec`), `flow_transport` the GWF6-GWT6
+exchanges (`FlowTransportExchangeSpec`) and `transport_exchanges` the GWT6-GWT6 exchanges
+(`TransportExchangeSpec`), each in `mfsim.nam` order. The `id` of the last two is MF6's number
+of the exchange among all exchanges; the GWF6-GWF6 `exchanges` have the numbers left over, in
+order (`gwf_exchange_ids(spec)`). Transport models can be loaded, not run yet.
+
 A plain host-side description in Float64, with no device data. It is made by
 [`load_simulation`](@ref) (from MF6 input files) or [`build_simulation`](@ref) (from
 Julia arrays), and taken by [`run_simulation`](@ref), [`initialize`](@ref) and
@@ -297,20 +291,41 @@ Base.@kwdef struct SimulationSpec
     models::Vector{GwfSpec}
     exchanges::Vector{ExchangeSpec} = ExchangeSpec[]
     solution_groups::Vector{SolutionGroupSpec}
+    transport::Vector{AbstractTransportSpec} = AbstractTransportSpec[]
+    flow_transport::Vector{FlowTransportExchangeSpec} = FlowTransportExchangeSpec[]
+    transport_exchanges::Vector{TransportExchangeSpec} = TransportExchangeSpec[]
 end
 
-Base.show(io::IO, s::SimulationSpec) = print(
-    io, "SimulationSpec(", length(s.models), " model(s): ", join((m.name for m in s.models), ", "),
-    "; ", nper(s.tdis), " period(s); ", length(s.exchanges), " exchange(s))",
-)
+function Base.show(io::IO, s::SimulationSpec)
+    names = [[m.name for m in s.models]; [m.name for m in s.transport]]
+    nexg = length(s.exchanges) + length(s.flow_transport) + length(s.transport_exchanges)
+    return print(
+        io, "SimulationSpec(", length(names), " model(s): ", join(names, ", "),
+        "; ", nper(s.tdis), " period(s); ", nexg, " exchange(s))",
+    )
+end
 
 """
-    model_spec(spec::SimulationSpec, name) -> GwfSpec
+    gwf_exchange_ids(spec::SimulationSpec) -> Vector{Int}
 
-The model `name` (case-insensitive).
+MF6's number of each GWF6-GWF6 exchange of `spec.exchanges`: its position among all
+exchanges of `mfsim.nam` (T9.1).
+"""
+function gwf_exchange_ids(s::SimulationSpec)
+    n = length(s.exchanges) + length(s.flow_transport) + length(s.transport_exchanges)
+    return setdiff(1:n, (x.id for x in s.flow_transport), (x.id for x in s.transport_exchanges))
+end
+
+"""
+    model_spec(spec::SimulationSpec, name) -> Union{GwfSpec, AbstractTransportSpec}
+
+The model `name` (case-insensitive), a GWF or a transport model.
 """
 function model_spec(spec::SimulationSpec, name::AbstractString)
-    i = findfirst(m -> m.name == uppercase(name), spec.models)
-    isnothing(i) && throw(ArgumentError("no model \"$name\" in the simulation (models: $(join((m.name for m in spec.models), ", ")))"))
-    return spec.models[i]
+    for ms in (spec.models, spec.transport)
+        i = findfirst(m -> m.name == uppercase(name), ms)
+        isnothing(i) || return ms[i]
+    end
+    names = [[m.name for m in spec.models]; [m.name for m in spec.transport]]
+    throw(ArgumentError("no model \"$name\" in the simulation (models: $(join(names, ", ")))"))
 end

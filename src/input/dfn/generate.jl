@@ -13,9 +13,10 @@
 # (`julia --project=@runic -m Runic --inplace src/input/dfn`).
 #
 # Scope: every DFN of the simulation (`sim-*`), the solutions (`sln-*`), GWF models
-# (`gwf-*`), the utilities (`utl-*`: ts, tas, obs, tvk, ...) and the GWF-GWF exchange
-# (`exg-gwfgwf`). GWT/GWE/PRT/CHF/OLF models and their exchanges are out of scope
-# (PLAN.md section 1).
+# (`gwf-*`), GWT models (`gwt-*`, T9.1), the utilities (`utl-*`: ts, tas, obs, tvk, spc,
+# ...) and the exchanges between GWF and GWT models (`exg-gwfgwf`, `exg-gwfgwt`,
+# `exg-gwtgwt`). GWE and PRT models and their exchanges are added by T10.1 and T11.1;
+# CHF and OLF are out of scope (PLAN.md section 1).
 #
 # The parsing rules follow MF6's `utils/idmloader/scripts/dfn2f90.py`: an entry starts
 # at a `block` line and ends at a blank line; `optional` defaults to false and `tagged`
@@ -24,13 +25,15 @@
 # `keystring`. As in dfn2f90.py an empty OPTIONS block is prepended to DFNs without one
 # (utl-ats: `ats.f90` reads an OPTIONS block; utl-laktab, utl-sfrtab: IDM), except for
 # the time-series files, which MF6 reads without looking for OPTIONS (NO_OPTIONS:
-# utl-ts, utl-tas). Descriptions are dropped.
+# utl-ts, utl-tas). Descriptions are dropped. ADV_SCHEME of exg-gwtgwt also gets the value
+# `utvd`, which its DFN misses but exg-gwtgwt.f90 `source_options` accepts.
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, "..", "..", ".."))
 const REFERENCE_DIR = get(ENV, "REFERENCE_DIR", joinpath(REPO_ROOT, "reference"))
 const OUTPUT = joinpath(@__DIR__, "definitions.jl")
 
-in_scope(stem) = any(p -> startswith(stem, p), ("sim-", "sln-", "gwf-", "utl-")) || stem == "exg-gwfgwf"
+in_scope(stem) = any(p -> startswith(stem, p), ("sim-", "sln-", "gwf-", "gwt-", "utl-")) ||
+    stem in ("exg-gwfgwf", "exg-gwfgwt", "exg-gwtgwt")
 
 const KNOWN_KEYS = Set(
     [
@@ -49,6 +52,11 @@ const TYPE_MAP = Dict(
     "string" => :string, "record" => :record, "recarray" => :recarray,
     "keystring" => :keystring,
 )
+
+function valid_values(attrs)
+    v = String.(split(get(attrs, "valid", "")))
+    return attrs["name"] == "adv_scheme" && !("utvd" in v) ? [v; "utvd"] : v
+end
 
 struct Entry
     attrs::Dict{String, String}
@@ -116,7 +124,7 @@ function make_variable(a, path, line)
         numeric_index = isflag(a, "numeric_index"),
         jagged_array = get(a, "jagged_array", ""),
         default_value = get(a, "default_value", ""),
-        valid = String.(split(get(a, "valid", ""))),
+        valid = valid_values(a),
         mf6internal = get(a, "mf6internal", ""),
         mf6dimension = get(a, "mf6dimension", ""),
         just_data = isflag(a, "just_data"),

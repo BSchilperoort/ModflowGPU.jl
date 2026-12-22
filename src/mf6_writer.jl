@@ -632,6 +632,7 @@ SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 ```
 """
 function write_simulation(dir::AbstractString, spec::SimulationSpec)
+    check_no_transport(spec)  # T9.1
     for m in spec.models
         # T7.2: MF6 has no spherical DIS; a DIS file would be read with plane geometry.
         m.dis isa DisSpec && !isnothing(m.dis.spherical) && throw(

@@ -205,6 +205,13 @@ it. Underscore-prefixed helpers are omitted.
 - **spec/packages.jl** (T6.13): `GncSpec` (GNC6: `print_input`, `print_flows`, `explicit`,
   `i2kn`, `numalphaj`; per GNCDATA record user nodes `noden`, `nodem`, `nodesj[:, k]` (0:
   none) and `alphasj[:, k]`). Tests: gnc.
+- **spec/transport.jl** (T9.1): GWT6 specs. `AdvSpec`, `DspSpec`, `MstSpec`, `IstSpec`,
+  `SsmSpec` / `SsmSource` (`srctype` :aux/:auxmixed/:spc6/:spc6mixed), `SpcSpec` / `SpcPeriod`
+  (SPC6 list, or `ArrayPeriod`), `FmiSpec`, `AbstractTransportSpec`, `GwtSpec` (grid, IC, OC,
+  OBS and CNC/SRC `BoundarySpec`s are the shared types), `FlowTransportExchangeSpec`,
+  `TransportExchangeSpec`. In `SimulationSpec`: `transport`, `flow_transport`,
+  `transport_exchanges`; `gwf_exchange_ids(spec)`: MF6 numbers of `exchanges`. Tests:
+  transport_input.
 - **spec/simulation.jl**: simulation-level specs. `TdisSpec` (`nper`), `ImsSpec`
   (`ims_defaults`), `SolutionGroupSpec`, `PackageEntry`, `GwfSpec`, `ExchangeSpec`,
   `SimulationSpec`, `model_spec`. Tests: simulation_loader.
@@ -258,6 +265,11 @@ it. Underscore-prefixed helpers are omitted.
 
 ## Discretization and connectivity (host)
 
+- **input/transport.jl** (T9.1): GWT6 loader: `_load_gwt` and one `_load_*` per package,
+  `_load_transport_exchange`, `_check_flow_transport` (solutions, model types),
+  `_check_flow_exchanges` (gwt.f90, exg-gwtgwt.f90 checks), `check_no_transport` (the engine's
+  rejection). Tests: transport_input (libmf6 memory via validation/libmf6_transport.jl, mf6's
+  messages, the phase 9 inventory).
 - **discretization/connectivity.jl**: MF6 CSR connectivity layout (PLAN.md 3.3).
   `Connectivity` (ia/ja/jas/isym/ihc, cl1/cl2/hwva/anglex, top/bot/area/xc/yc, reduced
   numbering; T6.4: `grid` = `:dis`/`:disv`/`:disu`, xc/yc empty for DISU without vertices),
@@ -977,6 +989,8 @@ it. Underscore-prefixed helpers are omitted.
   `EXTRA_PARITY_EXAMPLES`; `rad_disu_confined` (T6.4:
   ex-gwf-rad-disu with ICONVERT 0, written from the reference run at test time).
   T6.6: Tier 7 (several models, exchanges) in `parity_examples`.
+- **transport_models.jl** (T9.1): `TRANSPORT_SIM`, the input files (name => text) of a small
+  GWF6 + GWT6 simulation with every phase 9 package; `write_files(dir, files)`.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
   `run_libmf6_script` (validation/libmf6_connectivity.jl, libmf6_first_solve.jl), `libmf6_connectivity`, `write_dis_simulation` (synthetic DIS sims; DISV/DISU since T6.4),
   `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve; T6.20: PTCDEL).

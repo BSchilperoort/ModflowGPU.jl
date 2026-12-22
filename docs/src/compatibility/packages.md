@@ -371,11 +371,13 @@ scope. These parts of MODFLOW 6 will not be supported:
 ## Planned models and packages
 
 These parts of MODFLOW 6 are not available yet. A simulation that contains one is
-rejected with an [`MF6UnsupportedError`](@ref).
+rejected with an [`MF6UnsupportedError`](@ref). For transport, the input is already read and
+checked: [`load_simulation`](@ref) returns the description of a simulation with GWT6 models,
+and running it gives the error.
 
 | Model or package | Status |
 | :-- | :-- |
-| Groundwater transport (GWT) | planned, first |
+| Groundwater transport (GWT) | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |
