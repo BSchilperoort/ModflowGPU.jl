@@ -6,7 +6,8 @@
 mf6examples_sha256 = "cf40b4b900aa6ba19fbd108f0857b192ed90c8bed2a9ebdb7642565c1b9cc406"
 n_simulations = 202
 n_in_scope = 36
-n_out_of_scope = 166
+n_cases = 87
+n_out_of_scope = 43
 
 [examples]
 
@@ -2681,73 +2682,2491 @@ auxiliary = "ANGLDEGX CDIST"
 boundnames = true
 xt3d = true
 
-[out_of_scope]
+[cases]
 
-[out_of_scope.ex-gwe-ates]
+[cases.ex-gwe-ates]
 path = "ex-gwe-ates"
-reason = "part of a GWE example; model GWE; exchange GWF6-GWE6"
+tiers = ["GE3"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "cnd", "disv", "gwe", "ssm", "transient"]
+packages = ["ADV", "CND", "DISV", "EST", "IC", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 4874
+nper = 127
+nstp_total = 127
 
-[out_of_scope.ex-gwe-barends__mf6gwe]
-path = "ex-gwe-barends/mf6gwe"
-reason = "part of a GWE example; model GWE"
+[cases.ex-gwe-ates.models]
 
-[out_of_scope.ex-gwe-barends__mf6gwf]
-path = "ex-gwe-barends/mf6gwf"
-reason = "part of a GWE example"
-gwf_only = true
-packages = ["DIS", "IC", "NPF", "OC", "STO", "WEL"]
+[cases.ex-gwe-ates.models.gwf-ates]
+type = "GWF6"
+folder = "."
+head_file = "gwf-ates.hds"
+budget_file = "gwf-ates.cbc"
+packages = ["DISV", "NPF", "IC", "STO", "WEL", "OC"]
 
-[out_of_scope.ex-gwe-bhe__mf6gwe]
-path = "ex-gwe-bhe/mf6gwe"
-reason = "part of a GWE example; model GWE"
+[cases.ex-gwe-ates.models.gwe-ates]
+type = "GWE6"
+folder = "."
+temperature_file = "gwe-ates.ucn"
+budget_file = "gwe-ates.cbc"
+packages = ["DISV", "IC", "ADV", "EST", "CND", "SSM", "OC"]
 
-[out_of_scope.ex-gwe-bhe__mf6gwf]
-path = "ex-gwe-bhe/mf6gwf"
-reason = "part of a GWE example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "STO"]
+[cases.ex-gwe-barends]
+path = "ex-gwe-barends"
+tiers = ["GE2"]
+folders = ["mf6gwf", "mf6gwe"]
+flow = "files"
+requires = ["adv_tvd", "cnd", "ctp", "dsp_xt3d", "fmi", "gwe", "ssm"]
+packages = ["ADV", "CND", "CTP", "DIS", "EST", "FMI", "IC", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 50000
+nper = 1
+nstp_total = 10
+
+[cases.ex-gwe-barends.models]
+
+[cases.ex-gwe-barends.models.gwf-barends]
+type = "GWF6"
+folder = "mf6gwf"
+head_file = "ex-gwe-barends.hds"
+budget_file = "ex-gwe-barends.cbc"
+packages = ["DIS", "NPF", "IC", "STO", "WEL", "WEL", "OC"]
+
+[cases.ex-gwe-barends.models.gwe-barends]
+type = "GWE6"
+folder = "mf6gwe"
+temperature_file = "gwe-barends.ucn"
+budget_file = "gwe-barends.cbc"
+packages = ["DIS", "IC", "ADV", "CND", "EST", "CTP", "SSM", "OC", "FMI"]
+
+[cases.ex-gwe-bhe]
+path = "ex-gwe-bhe"
+tiers = ["GE2"]
+folders = ["mf6gwf", "mf6gwe"]
+flow = "files"
+requires = ["adv_tvd", "cnd", "dsp_xt3d", "esl", "fmi", "gwe", "ssm"]
+packages = ["ADV", "CHD", "CND", "DIS", "ESL", "EST", "FMI", "IC", "NPF", "OC", "SSM", "STO"]
+ncells = 6400
+nper = 18
+nstp_total = 180
+
+[cases.ex-gwe-bhe.models]
+
+[cases.ex-gwe-bhe.models.gwf-bhe]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "gwf-bhe.dis.grb"
+head_file = "ex-gwe-bhe.hds"
+budget_file = "ex-gwe-bhe.cbc"
+packages = ["DIS", "NPF", "IC", "STO", "CHD", "OC"]
+
+[cases.ex-gwe-bhe.models.gwe-bhe]
+type = "GWE6"
+folder = "mf6gwe"
+temperature_file = "gwe-bhe.ucn"
+budget_file = "gwe-bhe.cbc"
+packages = ["DIS", "IC", "ADV", "CND", "EST", "SSM", "ESL", "OC", "FMI"]
+
+[cases.ex-gwe-geotherm]
+path = "ex-gwe-geotherm"
+tiers = ["GE3"]
+folders = ["mf6gwf", "mf6gwe"]
+flow = "files"
+requires = ["adv_tvd", "cnd", "disv", "dsp_xt3d", "esl", "fmi", "gwe", "ssm", "transient", "xt3d"]
+packages = ["ADV", "CHD", "CND", "DISV", "ESL", "EST", "FMI", "IC", "NPF", "OC", "SSM", "STO"]
+ncells = 18815
+nper = 50
+nstp_total = 61
+
+[cases.ex-gwe-geotherm.models]
+
+[cases.ex-gwe-geotherm.models.gwf-geotherm]
+type = "GWF6"
+folder = "mf6gwf"
+head_file = "ex-gwe-geotherm.hds"
+budget_file = "ex-gwe-geotherm.cbc"
+packages = ["DISV", "NPF", "IC", "STO", "CHD", "CHD", "OC"]
+
+[cases.ex-gwe-geotherm.models.gwe-geotherm]
+type = "GWE6"
+folder = "mf6gwe"
+temperature_file = "gwe-geotherm.ucn"
+budget_file = "gwe-geotherm.cbc"
+packages = ["DISV", "IC", "ADV", "CND", "EST", "ESL", "SSM", "OC", "FMI"]
+
+[cases.ex-gwe-prt]
+path = "ex-gwe-prt"
+tiers = ["GE3", "PT4"]
+folders = ["gwf", "gwe", "prt"]
+flow = "files"
+requires = ["adv_tvd", "cnd", "disv", "dsp_xt3d", "fmi", "gwe", "prt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CND", "DISV", "EST", "FMI", "IC", "MIP", "NPF", "OC", "PRP", "SSM", "STO", "WEL"]
+ncells = 1692
+nper = 1
+nstp_total = 1000
+
+[cases.ex-gwe-prt.models]
+
+[cases.ex-gwe-prt.models.ex-gwe-prt-gwf]
+type = "GWF6"
+folder = "gwf"
+grb_file = "ex-gwe-prt-gwf.disv.grb"
+head_file = "ex-gwe-prt-gwf.hds"
+budget_file = "ex-gwe-prt-gwf.cbc"
+packages = ["DISV", "WEL", "NPF", "STO", "IC", "OC", "CHD"]
+
+[cases.ex-gwe-prt.models.ex-gwe-prt-gwe]
+type = "GWE6"
+folder = "gwe"
+temperature_file = "ex-gwe-prt-gwe.ucn"
+budget_file = "ex-gwe-prt-gwe.cbc"
+packages = ["DISV", "IC", "ADV", "CND", "EST", "SSM", "OC", "FMI"]
+
+[cases.ex-gwe-prt.models.ex-gwe-prt-prt]
+type = "PRT6"
+folder = "prt"
+track_file = "ex-gwe-prt-prt.trk"
+trackcsv_file = "ex-gwe-prt-prt.trk.csv"
+packages = ["DISV", "MIP", "PRP", "OC", "FMI"]
+
+[cases.ex-gwe-radial-slow]
+path = "ex-gwe-radial-slow"
+tiers = ["GE3"]
+folders = ["mf6gwf", "mf6gwe-b"]
+flow = "files"
+requires = ["adv_tvd", "cnd", "disv", "dsp_xt3d", "esl", "fmi", "gwe", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CND", "DISV", "ESL", "EST", "FMI", "IC", "NPF", "OC", "SSM", "STO"]
+ncells = 19981
+nper = 52
+nstp_total = 124
+
+[cases.ex-gwe-radial-slow.models]
+
+[cases.ex-gwe-radial-slow.models.gwf-radial]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "gwf-radial.disv.grb"
+head_file = "ex-gwe-radial-slow.hds"
+budget_file = "ex-gwe-radial-slow.cbc"
+packages = ["DISV", "NPF", "IC", "STO", "CHD", "CHD", "OC"]
+
+[cases.ex-gwe-radial-slow.models.gwe-radial]
+type = "GWE6"
+folder = "mf6gwe-b"
+temperature_file = "gwe-radial.ucn"
+budget_file = "gwe-radial.cbc"
+packages = ["DISV", "IC", "ADV", "CND", "EST", "ESL", "SSM", "OC", "FMI"]
+
+[cases.ex-gwe-vsc]
+path = "ex-gwe-vsc"
+tiers = ["GE5"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "cnc", "cnd", "ctp", "dsp", "gwe", "gwt", "ssm", "transient", "vsc"]
+packages = ["ADV", "CHD", "CNC", "CND", "CTP", "DIS", "DSP", "EST", "IC", "MST", "NPF", "OC", "SSM", "STO", "VSC", "WEL"]
+ncells = 1426
+nper = 2
+nstp_total = 732
+
+[cases.ex-gwe-vsc.models]
+
+[cases.ex-gwe-vsc.models.ex-gwf-vsc-01]
+type = "GWF6"
+folder = "."
+grb_file = "ex-gwf-vsc-01.dis.grb"
+head_file = "ex-gwf-vsc-01.hds"
+budget_file = "ex-gwf-vsc-01.bud"
+packages = ["DIS", "NPF", "IC", "STO", "WEL", "CHD", "CHD", "OC"]
+
+[cases.ex-gwe-vsc.models.ex-gwf-vsc-02]
+type = "GWF6"
+folder = "."
+grb_file = "ex-gwf-vsc-02.dis.grb"
+head_file = "ex-gwf-vsc-02.hds"
+budget_file = "ex-gwf-vsc-02.bud"
+packages = ["DIS", "NPF", "IC", "STO", "WEL", "CHD", "CHD", "VSC", "OC"]
+
+[cases.ex-gwe-vsc.models.ex-gwt-vsc-01]
+type = "GWT6"
+folder = "."
+concentration_file = "ex-gwt-vsc-01.ucn"
+budget_file = "ex-gwt-vsc-01.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwe-vsc.models.ex-gwt-vsc-02]
+type = "GWT6"
+folder = "."
+concentration_file = "ex-gwt-vsc-02.ucn"
+budget_file = "ex-gwt-vsc-02.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwe-vsc.models.ex-gwe-vsc-02]
+type = "GWE6"
+folder = "."
+temperature_file = "ex-gwe-vsc-02.ucn"
+packages = ["DIS", "EST", "IC", "ADV", "CTP", "CND", "SSM", "OC"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_sin2-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_central.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_central.models.gwt_s_sin2_cen]
+type = "GWT6"
+folder = "gwt_structured_sin2-wave_central"
+concentration_file = "gwt_s_sin2_cen.ucn"
+budget_file = "gwt_s_sin2_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_sin2-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_tvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_tvd.models.gwt_s_sin2_tvd]
+type = "GWT6"
+folder = "gwt_structured_sin2-wave_tvd"
+concentration_file = "gwt_s_sin2_tvd.ucn"
+budget_file = "gwt_s_sin2_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_sin2-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_upstream.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_upstream.models.gwt_s_sin2_up]
+type = "GWT6"
+folder = "gwt_structured_sin2-wave_upstream"
+concentration_file = "gwt_s_sin2_up.ucn"
+budget_file = "gwt_s_sin2_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_sin2-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_utvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_sin2-wave_utvd.models.gwt_s_sin2_utvd]
+type = "GWT6"
+folder = "gwt_structured_sin2-wave_utvd"
+concentration_file = "gwt_s_sin2_utvd.ucn"
+budget_file = "gwt_s_sin2_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_square-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_central.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_central.models.gwt_s_sqr_cen]
+type = "GWT6"
+folder = "gwt_structured_square-wave_central"
+concentration_file = "gwt_s_sqr_cen.ucn"
+budget_file = "gwt_s_sqr_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_square-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_tvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_tvd.models.gwt_s_sqr_tvd]
+type = "GWT6"
+folder = "gwt_structured_square-wave_tvd"
+concentration_file = "gwt_s_sqr_tvd.ucn"
+budget_file = "gwt_s_sqr_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_square-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_upstream.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_upstream.models.gwt_s_sqr_up]
+type = "GWT6"
+folder = "gwt_structured_square-wave_upstream"
+concentration_file = "gwt_s_sqr_up.ucn"
+budget_file = "gwt_s_sqr_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_square-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_utvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_square-wave_utvd.models.gwt_s_sqr_utvd]
+type = "GWT6"
+folder = "gwt_structured_square-wave_utvd"
+concentration_file = "gwt_s_sqr_utvd.ucn"
+budget_file = "gwt_s_sqr_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_step-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_central.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_central.models.gwt_s_step_cen]
+type = "GWT6"
+folder = "gwt_structured_step-wave_central"
+concentration_file = "gwt_s_step_cen.ucn"
+budget_file = "gwt_s_step_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_step-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_tvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_tvd.models.gwt_s_step_tvd]
+type = "GWT6"
+folder = "gwt_structured_step-wave_tvd"
+concentration_file = "gwt_s_step_tvd.ucn"
+budget_file = "gwt_s_step_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_step-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_upstream.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_upstream.models.gwt_s_step_up]
+type = "GWT6"
+folder = "gwt_structured_step-wave_upstream"
+concentration_file = "gwt_s_step_up.ucn"
+budget_file = "gwt_s_step_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_structured", "gwt_structured_step-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2500
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_utvd.models.gwf_structured]
+type = "GWF6"
+folder = "gwf_structured"
+grb_file = "gwf_structured.disv.grb"
+head_file = "gwf_structured.hds"
+budget_file = "gwf_structured.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__structured_step-wave_utvd.models.gwt_s_step_utvd]
+type = "GWT6"
+folder = "gwt_structured_step-wave_utvd"
+concentration_file = "gwt_s_step_utvd.ucn"
+budget_file = "gwt_s_step_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_sin2-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_central.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_central.models.gwt_t_sin2_cen]
+type = "GWT6"
+folder = "gwt_triangle_sin2-wave_central"
+concentration_file = "gwt_t_sin2_cen.ucn"
+budget_file = "gwt_t_sin2_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_sin2-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_tvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_tvd.models.gwt_t_sin2_tvd]
+type = "GWT6"
+folder = "gwt_triangle_sin2-wave_tvd"
+concentration_file = "gwt_t_sin2_tvd.ucn"
+budget_file = "gwt_t_sin2_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_sin2-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_upstream.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_upstream.models.gwt_t_sin2_up]
+type = "GWT6"
+folder = "gwt_triangle_sin2-wave_upstream"
+concentration_file = "gwt_t_sin2_up.ucn"
+budget_file = "gwt_t_sin2_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_sin2-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_utvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_sin2-wave_utvd.models.gwt_t_sin2_utvd]
+type = "GWT6"
+folder = "gwt_triangle_sin2-wave_utvd"
+concentration_file = "gwt_t_sin2_utvd.ucn"
+budget_file = "gwt_t_sin2_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_square-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_central.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_central.models.gwt_t_sqr_cen]
+type = "GWT6"
+folder = "gwt_triangle_square-wave_central"
+concentration_file = "gwt_t_sqr_cen.ucn"
+budget_file = "gwt_t_sqr_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_square-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_tvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_tvd.models.gwt_t_sqr_tvd]
+type = "GWT6"
+folder = "gwt_triangle_square-wave_tvd"
+concentration_file = "gwt_t_sqr_tvd.ucn"
+budget_file = "gwt_t_sqr_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_square-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_upstream.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_upstream.models.gwt_t_sqr_up]
+type = "GWT6"
+folder = "gwt_triangle_square-wave_upstream"
+concentration_file = "gwt_t_sqr_up.ucn"
+budget_file = "gwt_t_sqr_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_square-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_utvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_square-wave_utvd.models.gwt_t_sqr_utvd]
+type = "GWT6"
+folder = "gwt_triangle_square-wave_utvd"
+concentration_file = "gwt_t_sqr_utvd.ucn"
+budget_file = "gwt_t_sqr_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_step-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_central.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_central.models.gwt_t_step_cen]
+type = "GWT6"
+folder = "gwt_triangle_step-wave_central"
+concentration_file = "gwt_t_step_cen.ucn"
+budget_file = "gwt_t_step_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_step-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_tvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_tvd.models.gwt_t_step_tvd]
+type = "GWT6"
+folder = "gwt_triangle_step-wave_tvd"
+concentration_file = "gwt_t_step_tvd.ucn"
+budget_file = "gwt_t_step_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_step-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_upstream.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_upstream.models.gwt_t_step_up]
+type = "GWT6"
+folder = "gwt_triangle_step-wave_upstream"
+concentration_file = "gwt_t_step_up.ucn"
+budget_file = "gwt_t_step_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_triangle", "gwt_triangle_step-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2633
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_utvd.models.gwf_triangle]
+type = "GWF6"
+folder = "gwf_triangle"
+grb_file = "gwf_triangle.disv.grb"
+head_file = "gwf_triangle.hds"
+budget_file = "gwf_triangle.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__triangle_step-wave_utvd.models.gwt_t_step_utvd]
+type = "GWT6"
+folder = "gwt_triangle_step-wave_utvd"
+concentration_file = "gwt_t_step_utvd.ucn"
+budget_file = "gwt_t_step_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_sin2-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_central.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_central.models.gwt_v_sin2_cen]
+type = "GWT6"
+folder = "gwt_voronoi_sin2-wave_central"
+concentration_file = "gwt_v_sin2_cen.ucn"
+budget_file = "gwt_v_sin2_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_sin2-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_tvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_tvd.models.gwt_v_sin2_tvd]
+type = "GWT6"
+folder = "gwt_voronoi_sin2-wave_tvd"
+concentration_file = "gwt_v_sin2_tvd.ucn"
+budget_file = "gwt_v_sin2_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_sin2-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_upstream.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_upstream.models.gwt_v_sin2_up]
+type = "GWT6"
+folder = "gwt_voronoi_sin2-wave_upstream"
+concentration_file = "gwt_v_sin2_up.ucn"
+budget_file = "gwt_v_sin2_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_sin2-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_utvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_sin2-wave_utvd.models.gwt_v_sin2_utvd]
+type = "GWT6"
+folder = "gwt_voronoi_sin2-wave_utvd"
+concentration_file = "gwt_v_sin2_utvd.ucn"
+budget_file = "gwt_v_sin2_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_square-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_central.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_central.models.gwt_v_sqr_cen]
+type = "GWT6"
+folder = "gwt_voronoi_square-wave_central"
+concentration_file = "gwt_v_sqr_cen.ucn"
+budget_file = "gwt_v_sqr_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_square-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_tvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_tvd.models.gwt_v_sqr_tvd]
+type = "GWT6"
+folder = "gwt_voronoi_square-wave_tvd"
+concentration_file = "gwt_v_sqr_tvd.ucn"
+budget_file = "gwt_v_sqr_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_square-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_upstream.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_upstream.models.gwt_v_sqr_up]
+type = "GWT6"
+folder = "gwt_voronoi_square-wave_upstream"
+concentration_file = "gwt_v_sqr_up.ucn"
+budget_file = "gwt_v_sqr_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_square-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_utvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_square-wave_utvd.models.gwt_v_sqr_utvd]
+type = "GWT6"
+folder = "gwt_voronoi_square-wave_utvd"
+concentration_file = "gwt_v_sqr_utvd.ucn"
+budget_file = "gwt_v_sqr_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_central]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_step-wave_central"]
+flow = "files"
+requires = ["adv_central", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_central.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_central.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_central.models.gwt_v_step_cen]
+type = "GWT6"
+folder = "gwt_voronoi_step-wave_central"
+concentration_file = "gwt_v_step_cen.ucn"
+budget_file = "gwt_v_step_cen.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_tvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_step-wave_tvd"]
+flow = "files"
+requires = ["adv_tvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_tvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_tvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_tvd.models.gwt_v_step_tvd]
+type = "GWT6"
+folder = "gwt_voronoi_step-wave_tvd"
+concentration_file = "gwt_v_step_tvd.ucn"
+budget_file = "gwt_v_step_tvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_upstream]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_step-wave_upstream"]
+flow = "files"
+requires = ["ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_upstream.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_upstream.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_upstream.models.gwt_v_step_up]
+type = "GWT6"
+folder = "gwt_voronoi_step-wave_upstream"
+concentration_file = "gwt_v_step_up.ucn"
+budget_file = "gwt_v_step_up.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_utvd]
+path = "ex-gwt-adv-schemes"
+tiers = ["GT3"]
+folders = ["gwf_voronoi", "gwt_voronoi_step-wave_utvd"]
+flow = "files"
+requires = ["adv_utvd", "ats", "cnc", "disv", "fmi", "gwt", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "CNC", "DISV", "FMI", "IC", "MST", "NPF", "OC", "RCH", "SSM"]
+ncells = 2603
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_utvd.models]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_utvd.models.gwf_voronoi]
+type = "GWF6"
+folder = "gwf_voronoi"
+grb_file = "gwf_voronoi.disv.grb"
+head_file = "gwf_voronoi.hds"
+budget_file = "gwf_voronoi.bud"
+packages = ["NPF", "IC", "DISV", "OC", "CHD", "RCH"]
+
+[cases.ex-gwt-adv-schemes__voronoi_step-wave_utvd.models.gwt_v_step_utvd]
+type = "GWT6"
+folder = "gwt_voronoi_step-wave_utvd"
+concentration_file = "gwt_v_step_utvd.ucn"
+budget_file = "gwt_v_step_utvd.cbc"
+packages = ["MST", "SSM", "ADV", "FMI", "OC", "DISV", "CNC", "IC"]
+
+[cases.ex-gwt-gwtgwt-p10]
+path = "ex-gwt-gwtgwt-p10"
+tiers = ["GT6"]
+folders = ["."]
+flow = "memory"
+requires = ["dsp", "dsp_xt3d", "exchange_gwfgwf", "exchange_gwtgwt", "gwt", "sorption_linear", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "RCHA", "SSM", "STO", "WEL"]
+ncells = 9760
+nper = 1
+nstp_total = 500
+
+[cases.ex-gwt-gwtgwt-p10.models]
+
+[cases.ex-gwt-gwtgwt-p10.models.gwf-outer]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-outer.dis.grb"
+head_file = "gwf-outer.hds"
+budget_file = "gwf-outer.bud"
+packages = ["DIS", "IC", "NPF", "STO", "CHD", "RCHA", "OC"]
+
+[cases.ex-gwt-gwtgwt-p10.models.gwf-inner]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-inner.dis.grb"
+head_file = "gwf-inner.hds"
+budget_file = "gwf-inner.bud"
+packages = ["DIS", "IC", "NPF", "STO", "RCHA", "WEL", "OC"]
+
+[cases.ex-gwt-gwtgwt-p10.models.gwt-outer]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-outer.ucn"
+budget_file = "gwt-outer.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-gwtgwt-p10.models.gwt-inner]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-inner.ucn"
+budget_file = "gwt-inner.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-hecht-mendez-b]
+path = "ex-gwt-hecht-mendez-b"
+tiers = ["Size"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "dsp_xt3d", "fmi", "gwt", "sorption_linear", "src", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OC", "SRC", "SSM", "STO"]
+ncells = 266513
+nper = 1
+nstp_total = 25
+
+[cases.ex-gwt-hecht-mendez-b.models]
+
+[cases.ex-gwt-hecht-mendez-b.models.gwf-hecht-mendez]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "gwf-hecht-mendez.dis.grb"
+head_file = "gwf-hecht-mendez.hds"
+budget_file = "gwf-hecht-mendez.bud"
+packages = ["DIS", "IC", "NPF", "STO", "CHD", "OC"]
+
+[cases.ex-gwt-hecht-mendez-b.models.gwt-hecht-mendez]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "gwt-hecht-mendez.ucn"
+budget_file = "gwt-hecht-mendez.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "SRC", "FMI", "OC"]
+
+[cases.ex-gwt-hecht-mendez-c]
+path = "ex-gwt-hecht-mendez-c"
+tiers = ["Size"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "dsp_xt3d", "fmi", "gwt", "sorption_linear", "src", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OC", "SRC", "SSM", "STO"]
+ncells = 266513
+nper = 1
+nstp_total = 33
+
+[cases.ex-gwt-hecht-mendez-c.models]
+
+[cases.ex-gwt-hecht-mendez-c.models.gwf-hecht-mendez]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "gwf-hecht-mendez.dis.grb"
+head_file = "gwf-hecht-mendez.hds"
+budget_file = "gwf-hecht-mendez.bud"
+packages = ["DIS", "IC", "NPF", "STO", "CHD", "OC"]
+
+[cases.ex-gwt-hecht-mendez-c.models.gwt-hecht-mendez]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "gwt-hecht-mendez.ucn"
+budget_file = "gwt-hecht-mendez.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "SRC", "FMI", "OC"]
+
+[cases.ex-gwt-henry-a]
+path = "ex-gwt-henry-a"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "DIS", "DSP", "GHB", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[cases.ex-gwt-henry-a.models]
+
+[cases.ex-gwt-henry-a.models.flow]
+type = "GWF6"
+folder = "."
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "BUY", "GHB", "WEL", "OC"]
+
+[cases.ex-gwt-henry-a.models.trans]
+type = "GWT6"
+folder = "."
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "MST", "IC", "ADV", "DSP", "SSM", "OC"]
+
+[cases.ex-gwt-henry-b]
+path = "ex-gwt-henry-b"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "dsp", "gwt", "ssm"]
+packages = ["ADV", "BUY", "DIS", "DSP", "GHB", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 3200
+nper = 1
+nstp_total = 500
+
+[cases.ex-gwt-henry-b.models]
+
+[cases.ex-gwt-henry-b.models.flow]
+type = "GWF6"
+folder = "."
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "BUY", "GHB", "WEL", "OC"]
+
+[cases.ex-gwt-henry-b.models.trans]
+type = "GWT6"
+folder = "."
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "MST", "IC", "ADV", "DSP", "SSM", "OC"]
+
+[cases.ex-gwt-keating]
+path = "ex-gwt-keating"
+tiers = ["GT5", "PT5"]
+folders = ["mf6gwf", "mf6gwt", "mf6prt"]
+flow = "files"
+requires = ["convertible", "dsp", "fmi", "gwt", "imbalance_correction", "newton", "obs", "prt", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MIP", "MST", "NPF", "OBS", "OC", "PRP", "RCH", "SSM"]
+ncells = 32000
+nper = 2
+nstp_total = 3000
+
+[cases.ex-gwt-keating.models]
+
+[cases.ex-gwt-keating.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "RCH", "OC"]
+
+[cases.ex-gwt-keating.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OC", "OBS"]
+
+[cases.ex-gwt-keating.models.track]
+type = "PRT6"
+folder = "mf6prt"
+budget_file = "track.cbc"
+track_file = "track.trk"
+trackcsv_file = "track.trk.csv"
+packages = ["DIS", "MIP", "PRP", "OC", "FMI"]
+
+[cases.ex-gwt-moc3d-p01a]
+path = "ex-gwt-moc3d-p01a"
+tiers = ["GT1"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "fmi", "gwt", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 122
+nper = 1
+nstp_total = 240
+
+[cases.ex-gwt-moc3d-p01a.models]
+
+[cases.ex-gwt-moc3d-p01a.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p01a.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-moc3d-p01b]
+path = "ex-gwt-moc3d-p01b"
+tiers = ["GT1"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "fmi", "gwt", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 122
+nper = 1
+nstp_total = 240
+
+[cases.ex-gwt-moc3d-p01b.models]
+
+[cases.ex-gwt-moc3d-p01b.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p01b.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-moc3d-p01c]
+path = "ex-gwt-moc3d-p01c"
+tiers = ["GT1"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "fmi", "gwt", "obs", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 122
+nper = 1
+nstp_total = 240
+
+[cases.ex-gwt-moc3d-p01c.models]
+
+[cases.ex-gwt-moc3d-p01c.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p01c.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-moc3d-p01d]
+path = "ex-gwt-moc3d-p01d"
+tiers = ["GT1"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "decay_first_order", "dsp", "fmi", "gwt", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 122
+nper = 1
+nstp_total = 240
+
+[cases.ex-gwt-moc3d-p01d.models]
+
+[cases.ex-gwt-moc3d-p01d.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p01d.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-moc3d-p02]
+path = "ex-gwt-moc3d-p02"
+tiers = ["GT2"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "dsp", "fmi", "gwt", "obs", "src", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SRC", "SSM", "WEL"]
+ncells = 14400
+nper = 1
+nstp_total = 400
+
+[cases.ex-gwt-moc3d-p02.models]
+
+[cases.ex-gwt-moc3d-p02.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p02.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SRC", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-moc3d-p02tg]
+path = "ex-gwt-moc3d-p02tg"
+tiers = ["GT5"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "disv", "dsp", "dsp_xt3d", "fmi", "gwt", "obs", "src", "ssm", "xt3d"]
+packages = ["ADV", "CHD", "DISV", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SRC", "SSM", "WEL"]
+ncells = 27800
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-moc3d-p02tg.models]
+
+[cases.ex-gwt-moc3d-p02tg.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.disv.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DISV", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-moc3d-p02tg.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DISV", "IC", "MST", "ADV", "DSP", "FMI", "SRC", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p01a]
+path = "ex-gwt-mt3dms-p01a"
+tiers = ["GT1"]
+folders = ["."]
+flow = "memory"
+requires = ["cnc", "convertible", "gwt", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 101
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p01a.models]
+
+[cases.ex-gwt-mt3dms-p01a.models.gwf-p01-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p01-mf6.dis.grb"
+head_file = "gwf-p01-mf6.hds"
+budget_file = "gwf-p01-mf6.cbc"
+packages = ["DIS", "NPF", "IC", "CHD", "OC"]
+
+[cases.ex-gwt-mt3dms-p01a.models.gwt-p01-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p01-mf6.ucn"
+budget_file = "gwt-p01-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p01b]
+path = "ex-gwt-mt3dms-p01b"
+tiers = ["GT1"]
+folders = ["."]
+flow = "memory"
+requires = ["cnc", "convertible", "dsp", "gwt", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 101
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p01b.models]
+
+[cases.ex-gwt-mt3dms-p01b.models.gwf-p01-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p01-mf6.dis.grb"
+head_file = "gwf-p01-mf6.hds"
+budget_file = "gwf-p01-mf6.cbc"
+packages = ["DIS", "NPF", "IC", "CHD", "OC"]
+
+[cases.ex-gwt-mt3dms-p01b.models.gwt-p01-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p01-mf6.ucn"
+budget_file = "gwt-p01-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p01c]
+path = "ex-gwt-mt3dms-p01c"
+tiers = ["GT1"]
+folders = ["."]
+flow = "memory"
+requires = ["cnc", "convertible", "dsp", "gwt", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 101
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p01c.models]
+
+[cases.ex-gwt-mt3dms-p01c.models.gwf-p01-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p01-mf6.dis.grb"
+head_file = "gwf-p01-mf6.hds"
+budget_file = "gwf-p01-mf6.cbc"
+packages = ["DIS", "NPF", "IC", "CHD", "OC"]
+
+[cases.ex-gwt-mt3dms-p01c.models.gwt-p01-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p01-mf6.ucn"
+budget_file = "gwt-p01-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p01d]
+path = "ex-gwt-mt3dms-p01d"
+tiers = ["GT1"]
+folders = ["."]
+flow = "memory"
+requires = ["cnc", "convertible", "decay_first_order", "dsp", "gwt", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 101
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p01d.models]
+
+[cases.ex-gwt-mt3dms-p01d.models.gwf-p01-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p01-mf6.dis.grb"
+head_file = "gwf-p01-mf6.hds"
+budget_file = "gwf-p01-mf6.cbc"
+packages = ["DIS", "NPF", "IC", "CHD", "OC"]
+
+[cases.ex-gwt-mt3dms-p01d.models.gwt-p01-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p01-mf6.ucn"
+budget_file = "gwt-p01-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p02a]
+path = "ex-gwt-mt3dms-p02a"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "obs", "sorption_freundlich", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02a.models]
+
+[cases.ex-gwt-mt3dms-p02a.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02a.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p02b]
+path = "ex-gwt-mt3dms-p02b"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "obs", "sorption_langmuir", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02b.models]
+
+[cases.ex-gwt-mt3dms-p02b.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02b.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p02c]
+path = "ex-gwt-mt3dms-p02c"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02c.models]
+
+[cases.ex-gwt-mt3dms-p02c.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02c.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p02d]
+path = "ex-gwt-mt3dms-p02d"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "ist", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02d.models]
+
+[cases.ex-gwt-mt3dms-p02d.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02d.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "IST", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p02e]
+path = "ex-gwt-mt3dms-p02e"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "ist", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02e.models]
+
+[cases.ex-gwt-mt3dms-p02e.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02e.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "IST", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p02f]
+path = "ex-gwt-mt3dms-p02f"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["dsp", "fmi", "gwt", "ist", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 1500
+
+[cases.ex-gwt-mt3dms-p02f.models]
+
+[cases.ex-gwt-mt3dms-p02f.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p02f.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "IST", "FMI", "SSM", "OBS", "OC"]
+
+[cases.ex-gwt-mt3dms-p03]
+path = "ex-gwt-mt3dms-p03"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["cnc", "dsp", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 1426
+nper = 2
+nstp_total = 732
+
+[cases.ex-gwt-mt3dms-p03.models]
+
+[cases.ex-gwt-mt3dms-p03.models.gwf-p03-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p03-mf6.dis.grb"
+head_file = "gwf-p03-mf6.hds"
+budget_file = "gwf-p03-mf6.bud"
+packages = ["DIS", "NPF", "IC", "STO", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p03.models.gwt_p03-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p03-mf6.ucn"
+budget_file = "gwt_p03-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p04a]
+path = "ex-gwt-mt3dms-p04a"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 10000
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p04a.models]
+
+[cases.ex-gwt-mt3dms-p04a.models.gwf-p04-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p04-mf6.dis.grb"
+head_file = "gwf-p04-mf6.hds"
+budget_file = "gwf-p04-mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p04a.models.gwt_p04-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p04-mf6.ucn"
+budget_file = "gwt_p04-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p04b]
+path = "ex-gwt-mt3dms-p04b"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 10000
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p04b.models]
+
+[cases.ex-gwt-mt3dms-p04b.models.gwf-p04-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p04-mf6.dis.grb"
+head_file = "gwf-p04-mf6.hds"
+budget_file = "gwf-p04-mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p04b.models.gwt_p04-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p04-mf6.ucn"
+budget_file = "gwt_p04-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p04c]
+path = "ex-gwt-mt3dms-p04c"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 10000
+nper = 1
+nstp_total = 100
+
+[cases.ex-gwt-mt3dms-p04c.models]
+
+[cases.ex-gwt-mt3dms-p04c.models.gwf-p04-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p04-mf6.dis.grb"
+head_file = "gwf-p04-mf6.hds"
+budget_file = "gwf-p04-mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p04c.models.gwt_p04-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p04-mf6.ucn"
+budget_file = "gwt_p04-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p05]
+path = "ex-gwt-mt3dms-p05"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "cnc", "dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 961
+nper = 1
+nstp_total = 27
+
+[cases.ex-gwt-mt3dms-p05.models]
+
+[cases.ex-gwt-mt3dms-p05.models.gwf-p05-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p05-mf6.dis.grb"
+head_file = "gwf-p05-mf6.hds"
+budget_file = "gwf-p05-mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p05.models.gwt_p05-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p05-mf6.ucn"
+budget_file = "gwt_p05-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "CNC", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p06]
+path = "ex-gwt-mt3dms-p06"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "dsp", "gwt", "obs", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OBS", "OC", "SSM", "STO", "WEL"]
+ncells = 961
+nper = 2
+nstp_total = 1460
+
+[cases.ex-gwt-mt3dms-p06.models]
+
+[cases.ex-gwt-mt3dms-p06.models.gwf-p06-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p06-mf6.dis.grb"
+head_file = "gwf-p06-mf6.hds"
+budget_file = "gwf-p06-mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p06.models.gwt_p06-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p06-mf6.ucn"
+budget_file = "gwt_p06-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC", "OBS"]
+
+[cases.ex-gwt-mt3dms-p07]
+path = "ex-gwt-mt3dms-p07"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "dsp", "dsp_xt3d", "gwt", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "WEL"]
+ncells = 2520
+nper = 1
+nstp_total = 10
+
+[cases.ex-gwt-mt3dms-p07.models]
+
+[cases.ex-gwt-mt3dms-p07.models.gwf-p07-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p07-mf6.dis.grb"
+head_file = "gwf-p07-mf6.hds"
+budget_file = "gwf-p07-mf6.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p07.models.gwt-p07-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p07-mf6.ucn"
+budget_file = "gwt-p07-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p08]
+path = "ex-gwt-mt3dms-p08"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "cnc", "convertible", "dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "RCHA", "SSM", "STO"]
+ncells = 1350
+nper = 2
+nstp_total = 1460
+
+[cases.ex-gwt-mt3dms-p08.models]
+
+[cases.ex-gwt-mt3dms-p08.models.gwf_p08_mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf_p08_mf6.dis.grb"
+head_file = "gwf_p08_mf6.hds"
+budget_file = "gwf_p08_mf6.bud"
+packages = ["DIS", "NPF", "STO", "IC", "CHD", "RCHA", "OC"]
+
+[cases.ex-gwt-mt3dms-p08.models.gwt_p08_mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt_p08_mf6.ucn"
+budget_file = "gwt_p08_mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC", "CNC"]
+
+[cases.ex-gwt-mt3dms-p09]
+path = "ex-gwt-mt3dms-p09"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "dsp", "dsp_xt3d", "gwt", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM", "STO", "WEL"]
+ncells = 252
+nper = 2
+nstp_total = 730
+
+[cases.ex-gwt-mt3dms-p09.models]
+
+[cases.ex-gwt-mt3dms-p09.models.gwf-p09-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p09-mf6.dis.grb"
+head_file = "gwf-p09-mf6.hds"
+budget_file = "gwf-p09-mf6.bud"
+packages = ["DIS", "IC", "NPF", "STO", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p09.models.gwt-p09-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p09-mf6.ucn"
+budget_file = "gwt-p09-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dms-p10]
+path = "ex-gwt-mt3dms-p10"
+tiers = ["GT2"]
+folders = ["."]
+flow = "memory"
+requires = ["dsp", "dsp_xt3d", "gwt", "sorption_linear", "ssm", "transient"]
+packages = ["ADV", "CHD", "DIS", "DSP", "IC", "MST", "NPF", "OC", "RCHA", "SSM", "STO", "WEL"]
+ncells = 9760
+nper = 1
+nstp_total = 500
+
+[cases.ex-gwt-mt3dms-p10.models]
+
+[cases.ex-gwt-mt3dms-p10.models.gwf-p10-mf6]
+type = "GWF6"
+folder = "."
+grb_file = "gwf-p10-mf6.dis.grb"
+head_file = "gwf-p10-mf6.hds"
+budget_file = "gwf-p10-mf6.bud"
+packages = ["DIS", "IC", "NPF", "STO", "CHD", "RCHA", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dms-p10.models.gwt-p10-mf6]
+type = "GWT6"
+folder = "."
+concentration_file = "gwt-p10-mf6.ucn"
+budget_file = "gwt-p10-mf6.cbc"
+packages = ["DIS", "IC", "ADV", "DSP", "MST", "SSM", "OC"]
+
+[cases.ex-gwt-mt3dsupp631]
+path = "ex-gwt-mt3dsupp631"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["decay_zero_order", "dsp", "fmi", "gwt", "obs", "ssm"]
+packages = ["ADV", "CHD", "DIS", "DSP", "FMI", "IC", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 101
+nper = 2
+nstp_total = 100
+
+[cases.ex-gwt-mt3dsupp631.models]
+
+[cases.ex-gwt-mt3dsupp631.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dsupp631.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+packages = ["DIS", "IC", "MST", "ADV", "DSP", "FMI", "SSM", "OBS"]
+
+[cases.ex-gwt-mt3dsupp632a]
+path = "ex-gwt-mt3dsupp632a"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["cnc", "decay_zero_order", "dsp", "fmi", "gwt", "ist", "obs", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 401
+nper = 2
+nstp_total = 100
+
+[cases.ex-gwt-mt3dsupp632a.models]
+
+[cases.ex-gwt-mt3dsupp632a.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dsupp632a.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+packages = ["DIS", "IC", "MST", "IST", "ADV", "DSP", "FMI", "CNC", "SSM", "OBS"]
+
+[cases.ex-gwt-mt3dsupp632b]
+path = "ex-gwt-mt3dsupp632b"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["cnc", "decay_zero_order", "dsp", "fmi", "gwt", "ist", "obs", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 401
+nper = 2
+nstp_total = 100
+
+[cases.ex-gwt-mt3dsupp632b.models]
+
+[cases.ex-gwt-mt3dsupp632b.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dsupp632b.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+packages = ["DIS", "IC", "MST", "IST", "ADV", "DSP", "FMI", "CNC", "SSM", "OBS"]
+
+[cases.ex-gwt-mt3dsupp632c]
+path = "ex-gwt-mt3dsupp632c"
+tiers = ["GT4"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["cnc", "decay_zero_order", "dsp", "fmi", "gwt", "ist", "obs", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "FMI", "IC", "IST", "MST", "NPF", "OBS", "OC", "SSM", "WEL"]
+ncells = 401
+nper = 2
+nstp_total = 100
+
+[cases.ex-gwt-mt3dsupp632c.models]
+
+[cases.ex-gwt-mt3dsupp632c.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "WEL", "OC"]
+
+[cases.ex-gwt-mt3dsupp632c.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+packages = ["DIS", "IC", "MST", "IST", "ADV", "DSP", "FMI", "CNC", "SSM", "OBS"]
+
+[cases.ex-gwt-rotate]
+path = "ex-gwt-rotate"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "buy", "gwt"]
+packages = ["ADV", "BUY", "DIS", "IC", "MST", "NPF", "OC"]
+ncells = 24000
+nper = 1
+nstp_total = 1000
+
+[cases.ex-gwt-rotate.models]
+
+[cases.ex-gwt-rotate.models.flow]
+type = "GWF6"
+folder = "."
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "BUY", "OC"]
+
+[cases.ex-gwt-rotate.models.trans]
+type = "GWT6"
+folder = "."
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "MST", "IC", "ADV", "OC"]
+
+[cases.ex-gwt-saltlake]
+path = "ex-gwt-saltlake"
+tiers = ["GT7"]
+folders = ["."]
+flow = "memory"
+requires = ["buy", "cnc", "dsp", "gwt", "ssm", "transient"]
+packages = ["ADV", "BUY", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "RCH", "SSM", "STO"]
+ncells = 7695
+nper = 1
+nstp_total = 400
+
+[cases.ex-gwt-saltlake.models]
+
+[cases.ex-gwt-saltlake.models.flow]
+type = "GWF6"
+folder = "."
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "STO", "IC", "BUY", "CHD", "RCH", "OC"]
+
+[cases.ex-gwt-saltlake.models.trans]
+type = "GWT6"
+folder = "."
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "MST", "IC", "ADV", "DSP", "SSM", "CNC", "OC"]
+
+[cases.ex-gwt-stallman]
+path = "ex-gwt-stallman"
+tiers = ["GE1"]
+folders = ["."]
+flow = "memory"
+requires = ["adv_tvd", "cnc", "dsp", "gwt", "sorption_linear", "ssm"]
+packages = ["ADV", "CHD", "CNC", "DIS", "DSP", "IC", "MST", "NPF", "OC", "SSM"]
+ncells = 120
+nper = 600
+nstp_total = 3600
+
+[cases.ex-gwt-stallman.models]
+
+[cases.ex-gwt-stallman.models.flow]
+type = "GWF6"
+folder = "."
+grb_file = "flow.dis.grb"
+head_file = "flow.hds"
+budget_file = "flow.bud"
+packages = ["DIS", "NPF", "IC", "CHD", "OC"]
+
+[cases.ex-gwt-stallman.models.trans]
+type = "GWT6"
+folder = "."
+concentration_file = "trans.ucn"
+budget_file = "trans.cbc"
+packages = ["DIS", "MST", "IC", "ADV", "DSP", "SSM", "CNC", "OC"]
+
+[cases.ex-gwt-synthetic-valley]
+path = "ex-gwt-synthetic-valley"
+tiers = ["GT5"]
+folders = ["mf6gwf", "mf6gwt"]
+flow = "files"
+requires = ["adv_tvd", "convertible", "disv", "dsp", "dsp_xt3d", "flow_lak", "flow_sfr", "fmi", "gwt", "newton", "ssm", "xt3d"]
+packages = ["ADV", "DISV", "DRN", "DSP", "EVTA", "FMI", "IC", "LAK", "MST", "NPF", "OC", "RCHA", "SFR", "SSM", "WEL"]
+ncells = 37812
+nper = 1
+nstp_total = 60
+
+[cases.ex-gwt-synthetic-valley.models]
+
+[cases.ex-gwt-synthetic-valley.models.flow]
+type = "GWF6"
+folder = "mf6gwf"
+grb_file = "flow.disv.grb"
+head_file = "flow.hds"
+budget_file = "flow.cbc"
+packages = ["DISV", "IC", "NPF", "RCHA", "EVTA", "WEL", "DRN", "SFR", "LAK", "OC"]
+
+[cases.ex-gwt-synthetic-valley.models.trans]
+type = "GWT6"
+folder = "mf6gwt"
+concentration_file = "trans.ucn"
+packages = ["DISV", "IC", "ADV", "DSP", "MST", "FMI", "SSM", "OC"]
+
+[cases.ex-prt-mp7-p01]
+path = "ex-prt-mp7-p01"
+tiers = ["PT1"]
+folders = ["gwf", "prt"]
+flow = "files"
+requires = ["convertible", "fmi", "prt"]
+packages = ["DIS", "FMI", "IC", "MIP", "NPF", "OC", "PRP", "RCHA", "RIV", "WEL"]
+ncells = 1260
+nper = 1
+nstp_total = 1
+
+[cases.ex-prt-mp7-p01.models]
+
+[cases.ex-prt-mp7-p01.models.mp7-p01-gwf]
+type = "GWF6"
+folder = "gwf"
+grb_file = "mp7-p01-gwf.dis.grb"
+head_file = "mp7-p01-gwf.hds"
+budget_file = "mp7-p01-gwf.cbb"
+packages = ["DIS", "IC", "NPF", "RCHA", "WEL", "RIV", "OC"]
+
+[cases.ex-prt-mp7-p01.models.mp7-p01-prt]
+type = "PRT6"
+folder = "prt"
+budget_file = "mp7-p01-prt.cbb"
+track_file = "mp7-p01-prt.trk"
+trackcsv_file = "mp7-p01-prt.trk.csv"
+packages = ["DIS", "MIP", "PRP", "PRP", "OC", "FMI"]
+
+[cases.ex-prt-mp7-p02]
+path = "ex-prt-mp7-p02"
+tiers = ["PT3"]
+folders = ["gwf", "prt"]
+flow = "files"
+requires = ["convertible", "disv", "fmi", "prt", "reversed_flow", "xt3d"]
+packages = ["DISV", "FMI", "IC", "MIP", "NPF", "OC", "PRP", "RCHA", "RIV", "WEL"]
+ncells = 1953
+nper = 1
+nstp_total = 1
+
+[cases.ex-prt-mp7-p02.models]
+
+[cases.ex-prt-mp7-p02.models.mp7-p02-gwf]
+type = "GWF6"
+folder = "gwf"
+grb_file = "mp7-p02-gwf.disv.grb"
+head_file = "mp7-p02-gwf.hds"
+budget_file = "mp7-p02-gwf.cbb"
+packages = ["DISV", "IC", "NPF", "RCHA", "WEL", "RIV", "OC"]
+
+[cases.ex-prt-mp7-p02.models.mp7-p02-prt]
+type = "PRT6"
+folder = "prt"
+budget_file = "mp7-p02-prt.bud"
+track_file = "mp7-p02-prt.trk"
+trackcsv_file = "mp7-p02-prt.trk.csv"
+packages = ["DISV", "MIP", "PRP", "PRP", "OC", "FMI"]
+
+[cases.ex-prt-mp7-p03]
+path = "ex-prt-mp7-p03"
+tiers = ["PT2"]
+folders = ["gwf", "prt"]
+flow = "files"
+requires = ["convertible", "convertible_storage", "fmi", "prt", "transient"]
+packages = ["DIS", "DRN", "FMI", "IC", "MIP", "NPF", "OC", "PRP", "RCHA", "RIV", "STO", "WEL"]
+ncells = 1260
+nper = 3
+nstp_total = 12
+
+[cases.ex-prt-mp7-p03.models]
+
+[cases.ex-prt-mp7-p03.models.mp7-p03-gwf]
+type = "GWF6"
+folder = "gwf"
+grb_file = "mp7-p03-gwf.dis.grb"
+head_file = "mp7-p03-gwf.hds"
+budget_file = "mp7-p03-gwf.cbb"
+packages = ["DIS", "IC", "NPF", "RCHA", "STO", "WEL", "RIV", "DRN", "OC"]
+
+[cases.ex-prt-mp7-p03.models.mp7-p03-prt]
+type = "PRT6"
+folder = "prt"
+budget_file = "mp7-p03-prt.cbb"
+trackcsv_file = "mp7-p03-prt.trk.csv"
+packages = ["DIS", "MIP", "PRP", "OC", "FMI"]
+
+[cases.ex-prt-mp7-p04]
+path = "ex-prt-mp7-p04"
+tiers = ["PT3"]
+folders = ["gwf", "prt"]
+flow = "files"
+requires = ["disv", "fmi", "prt", "reversed_flow", "xt3d"]
+packages = ["CHD", "DISV", "FMI", "IC", "MIP", "NPF", "OC", "PRP", "WEL"]
+ncells = 1974
+nper = 1
+nstp_total = 1
+
+[cases.ex-prt-mp7-p04.models]
+
+[cases.ex-prt-mp7-p04.models.mp7-p04-gwf]
+type = "GWF6"
+folder = "gwf"
+grb_file = "mp7-p04-gwf.disv.grb"
+head_file = "mp7-p04-gwf.hds"
+budget_file = "mp7-p04-gwf.cbb"
+packages = ["DISV", "IC", "WEL", "NPF", "CHD", "OC"]
+
+[cases.ex-prt-mp7-p04.models.mp7-p04-prt]
+type = "PRT6"
+folder = "prt"
+budget_file = "mp7-p04-prt.cbb"
+track_file = "mp7-p04-prt.trk"
+trackcsv_file = "mp7-p04-prt.trk.csv"
+packages = ["DISV", "MIP", "PRP", "OC", "FMI"]
+
+[out_of_scope]
 
 [out_of_scope.ex-gwe-danckwerts]
 path = "ex-gwe-danckwerts"
-reason = "part of a GWE example; model GWE; package UZF; exchange GWF6-GWE6"
-
-[out_of_scope.ex-gwe-geotherm__mf6gwe]
-path = "ex-gwe-geotherm/mf6gwe"
-reason = "part of a GWE example; model GWE"
-
-[out_of_scope.ex-gwe-geotherm__mf6gwf]
-path = "ex-gwe-geotherm/mf6gwf"
-reason = "part of a GWE example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "STO"]
-
-[out_of_scope.ex-gwe-prt__gwe]
-path = "ex-gwe-prt/gwe"
-reason = "part of a GWE example; model GWE"
-
-[out_of_scope.ex-gwe-prt__gwf]
-path = "ex-gwe-prt/gwf"
-reason = "part of a GWE example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "STO", "WEL"]
-
-[out_of_scope.ex-gwe-prt__prt]
-path = "ex-gwe-prt/prt"
-reason = "part of a GWE example; model PRT"
-
-[out_of_scope.ex-gwe-radial-slow__mf6gwe-b]
-path = "ex-gwe-radial-slow/mf6gwe-b"
-reason = "part of a GWE example; model GWE"
-
-[out_of_scope.ex-gwe-radial-slow__mf6gwf]
-path = "ex-gwe-radial-slow/mf6gwf"
-reason = "part of a GWE example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "STO"]
-
-[out_of_scope.ex-gwe-vsc]
-path = "ex-gwe-vsc"
-reason = "part of a GWE example; model GWT; model GWE; package VSC; exchange GWF6-GWT6; exchange GWF6-GWE6"
+reason = "package UZF; package UZE"
 
 [out_of_scope.ex-gwf-csub-p01]
 path = "ex-gwf-csub-p01"
@@ -2977,516 +5396,18 @@ reason = "package SFR"
 gwf_only = true
 packages = ["DIS", "IC", "NPF", "OC", "SFR", "STO"]
 
-[out_of_scope.ex-gwt-adv-schemes__gwf_structured]
-path = "ex-gwt-adv-schemes/gwf_structured"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "RCH"]
-
-[out_of_scope.ex-gwt-adv-schemes__gwf_triangle]
-path = "ex-gwt-adv-schemes/gwf_triangle"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "RCH"]
-
-[out_of_scope.ex-gwt-adv-schemes__gwf_voronoi]
-path = "ex-gwt-adv-schemes/gwf_voronoi"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "RCH"]
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_sin2-wave_central]
-path = "ex-gwt-adv-schemes/gwt_structured_sin2-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_sin2-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_structured_sin2-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_sin2-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_structured_sin2-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_sin2-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_structured_sin2-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_square-wave_central]
-path = "ex-gwt-adv-schemes/gwt_structured_square-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_square-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_structured_square-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_square-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_structured_square-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_square-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_structured_square-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_step-wave_central]
-path = "ex-gwt-adv-schemes/gwt_structured_step-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_step-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_structured_step-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_step-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_structured_step-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_structured_step-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_structured_step-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_sin2-wave_central]
-path = "ex-gwt-adv-schemes/gwt_triangle_sin2-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_sin2-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_sin2-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_sin2-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_triangle_sin2-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_sin2-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_sin2-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_square-wave_central]
-path = "ex-gwt-adv-schemes/gwt_triangle_square-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_square-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_square-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_square-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_triangle_square-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_square-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_square-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_step-wave_central]
-path = "ex-gwt-adv-schemes/gwt_triangle_step-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_step-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_step-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_step-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_triangle_step-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_triangle_step-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_triangle_step-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_sin2-wave_central]
-path = "ex-gwt-adv-schemes/gwt_voronoi_sin2-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_sin2-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_sin2-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_sin2-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_voronoi_sin2-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_sin2-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_sin2-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_square-wave_central]
-path = "ex-gwt-adv-schemes/gwt_voronoi_square-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_square-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_square-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_square-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_voronoi_square-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_square-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_square-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_step-wave_central]
-path = "ex-gwt-adv-schemes/gwt_voronoi_step-wave_central"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_step-wave_tvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_step-wave_tvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_step-wave_upstream]
-path = "ex-gwt-adv-schemes/gwt_voronoi_step-wave_upstream"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-adv-schemes__gwt_voronoi_step-wave_utvd]
-path = "ex-gwt-adv-schemes/gwt_voronoi_step-wave_utvd"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-gwtgwt-p10]
-path = "ex-gwt-gwtgwt-p10"
-reason = "part of a GWT example; model GWT; exchange GWT6-GWT6; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-hecht-mendez-b__mf6gwf]
-path = "ex-gwt-hecht-mendez-b/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "STO"]
-
-[out_of_scope.ex-gwt-hecht-mendez-b__mf6gwt]
-path = "ex-gwt-hecht-mendez-b/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-hecht-mendez-c__mf6gwf]
-path = "ex-gwt-hecht-mendez-c/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "STO"]
-
-[out_of_scope.ex-gwt-hecht-mendez-c__mf6gwt]
-path = "ex-gwt-hecht-mendez-c/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-henry-a]
-path = "ex-gwt-henry-a"
-reason = "part of a GWT example; model GWT; package BUY; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-henry-b]
-path = "ex-gwt-henry-b"
-reason = "part of a GWT example; model GWT; package BUY; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-keating__mf6gwf]
-path = "ex-gwt-keating/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "RCH"]
-
-[out_of_scope.ex-gwt-keating__mf6gwt]
-path = "ex-gwt-keating/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-keating__mf6prt]
-path = "ex-gwt-keating/mf6prt"
-reason = "part of a GWT example; model PRT"
-
-[out_of_scope.ex-gwt-moc3d-p01a__mf6gwf]
-path = "ex-gwt-moc3d-p01a/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p01a__mf6gwt]
-path = "ex-gwt-moc3d-p01a/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-moc3d-p01b__mf6gwf]
-path = "ex-gwt-moc3d-p01b/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p01b__mf6gwt]
-path = "ex-gwt-moc3d-p01b/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-moc3d-p01c__mf6gwf]
-path = "ex-gwt-moc3d-p01c/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p01c__mf6gwt]
-path = "ex-gwt-moc3d-p01c/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-moc3d-p01d__mf6gwf]
-path = "ex-gwt-moc3d-p01d/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p01d__mf6gwt]
-path = "ex-gwt-moc3d-p01d/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-moc3d-p02__mf6gwf]
-path = "ex-gwt-moc3d-p02/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p02__mf6gwt]
-path = "ex-gwt-moc3d-p02/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-moc3d-p02tg__mf6gwf]
-path = "ex-gwt-moc3d-p02tg/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-moc3d-p02tg__mf6gwt]
-path = "ex-gwt-moc3d-p02tg/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p01a]
-path = "ex-gwt-mt3dms-p01a"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p01b]
-path = "ex-gwt-mt3dms-p01b"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p01c]
-path = "ex-gwt-mt3dms-p01c"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p01d]
-path = "ex-gwt-mt3dms-p01d"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p02a__mf6gwf]
-path = "ex-gwt-mt3dms-p02a/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02a__mf6gwt]
-path = "ex-gwt-mt3dms-p02a/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p02b__mf6gwf]
-path = "ex-gwt-mt3dms-p02b/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02b__mf6gwt]
-path = "ex-gwt-mt3dms-p02b/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p02c__mf6gwf]
-path = "ex-gwt-mt3dms-p02c/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02c__mf6gwt]
-path = "ex-gwt-mt3dms-p02c/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p02d__mf6gwf]
-path = "ex-gwt-mt3dms-p02d/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02d__mf6gwt]
-path = "ex-gwt-mt3dms-p02d/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p02e__mf6gwf]
-path = "ex-gwt-mt3dms-p02e/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02e__mf6gwt]
-path = "ex-gwt-mt3dms-p02e/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p02f__mf6gwf]
-path = "ex-gwt-mt3dms-p02f/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dms-p02f__mf6gwt]
-path = "ex-gwt-mt3dms-p02f/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dms-p03]
-path = "ex-gwt-mt3dms-p03"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p04a]
-path = "ex-gwt-mt3dms-p04a"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p04b]
-path = "ex-gwt-mt3dms-p04b"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p04c]
-path = "ex-gwt-mt3dms-p04c"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p05]
-path = "ex-gwt-mt3dms-p05"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p06]
-path = "ex-gwt-mt3dms-p06"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p07]
-path = "ex-gwt-mt3dms-p07"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p08]
-path = "ex-gwt-mt3dms-p08"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p09]
-path = "ex-gwt-mt3dms-p09"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dms-p10]
-path = "ex-gwt-mt3dms-p10"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-mt3dsupp631__mf6gwf]
-path = "ex-gwt-mt3dsupp631/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dsupp631__mf6gwt]
-path = "ex-gwt-mt3dsupp631/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dsupp632a__mf6gwf]
-path = "ex-gwt-mt3dsupp632a/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dsupp632a__mf6gwt]
-path = "ex-gwt-mt3dsupp632a/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dsupp632b__mf6gwf]
-path = "ex-gwt-mt3dsupp632b/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dsupp632b__mf6gwt]
-path = "ex-gwt-mt3dsupp632b/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dsupp632c__mf6gwf]
-path = "ex-gwt-mt3dsupp632c/mf6gwf"
-reason = "part of a GWT example"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-gwt-mt3dsupp632c__mf6gwt]
-path = "ex-gwt-mt3dsupp632c/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-mt3dsupp82__mf6gwf]
-path = "ex-gwt-mt3dsupp82/mf6gwf"
-reason = "part of a GWT example; package MAW; package MVR"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "MAW", "MVR", "NPF", "OC"]
-
-[out_of_scope.ex-gwt-mt3dsupp82__mf6gwt]
-path = "ex-gwt-mt3dsupp82/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-prudic2004t2__mf6gwf]
-path = "ex-gwt-prudic2004t2/mf6gwf"
-reason = "part of a GWT example; package LAK; package SFR; package MVR"
-gwf_only = true
-packages = ["CHD", "DIS", "IC", "LAK", "MVR", "NPF", "OC", "RCHA", "SFR"]
-
-[out_of_scope.ex-gwt-prudic2004t2__mf6gwt]
-path = "ex-gwt-prudic2004t2/mf6gwt"
-reason = "part of a GWT example; model GWT"
-
-[out_of_scope.ex-gwt-rotate]
-path = "ex-gwt-rotate"
-reason = "part of a GWT example; model GWT; package BUY; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-saltlake]
-path = "ex-gwt-saltlake"
-reason = "part of a GWT example; model GWT; package BUY; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-stallman]
-path = "ex-gwt-stallman"
-reason = "part of a GWT example; model GWT; exchange GWF6-GWT6"
-
-[out_of_scope.ex-gwt-synthetic-valley__mf6gwf]
-path = "ex-gwt-synthetic-valley/mf6gwf"
-reason = "part of a GWT example; package SFR; package LAK"
-gwf_only = true
-packages = ["DISV", "DRN", "EVTA", "IC", "LAK", "NPF", "OC", "RCHA", "SFR", "WEL"]
-
-[out_of_scope.ex-gwt-synthetic-valley__mf6gwt]
-path = "ex-gwt-synthetic-valley/mf6gwt"
-reason = "part of a GWT example; model GWT"
+[out_of_scope.ex-gwt-mt3dsupp82]
+path = "ex-gwt-mt3dsupp82"
+reason = "package MVT; package MWT"
+
+[out_of_scope.ex-gwt-prudic2004t2]
+path = "ex-gwt-prudic2004t2"
+reason = "package LKT; package MVT; package SFT"
 
 [out_of_scope.ex-gwt-uzt-2d-a]
 path = "ex-gwt-uzt-2d-a"
-reason = "part of a GWT example; model GWT; package UZF; exchange GWF6-GWT6"
+reason = "package UZF; package UZT"
 
 [out_of_scope.ex-gwt-uzt-2d-b]
 path = "ex-gwt-uzt-2d-b"
-reason = "part of a GWT example; model GWT; package UZF; exchange GWF6-GWT6"
-
-[out_of_scope.ex-prt-mp7-p01__gwf]
-path = "ex-prt-mp7-p01/gwf"
-reason = "part of a PRT example"
-gwf_only = true
-packages = ["DIS", "IC", "NPF", "OC", "RCHA", "RIV", "WEL"]
-
-[out_of_scope.ex-prt-mp7-p01__prt]
-path = "ex-prt-mp7-p01/prt"
-reason = "part of a PRT example; model PRT"
-
-[out_of_scope.ex-prt-mp7-p02__gwf]
-path = "ex-prt-mp7-p02/gwf"
-reason = "part of a PRT example"
-gwf_only = true
-packages = ["DISV", "IC", "NPF", "OC", "RCHA", "RIV", "WEL"]
-
-[out_of_scope.ex-prt-mp7-p02__prt]
-path = "ex-prt-mp7-p02/prt"
-reason = "part of a PRT example; model PRT"
-
-[out_of_scope.ex-prt-mp7-p03__gwf]
-path = "ex-prt-mp7-p03/gwf"
-reason = "part of a PRT example"
-gwf_only = true
-packages = ["DIS", "DRN", "IC", "NPF", "OC", "RCHA", "RIV", "STO", "WEL"]
-
-[out_of_scope.ex-prt-mp7-p03__prt]
-path = "ex-prt-mp7-p03/prt"
-reason = "part of a PRT example; model PRT"
-
-[out_of_scope.ex-prt-mp7-p04__gwf]
-path = "ex-prt-mp7-p04/gwf"
-reason = "part of a PRT example"
-gwf_only = true
-packages = ["CHD", "DISV", "IC", "NPF", "OC", "WEL"]
-
-[out_of_scope.ex-prt-mp7-p04__prt]
-path = "ex-prt-mp7-p04/prt"
-reason = "part of a PRT example; model PRT"
+reason = "package UZF; package UZT"
