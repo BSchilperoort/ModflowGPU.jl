@@ -37,11 +37,11 @@ julia --project=benchmark benchmark/hardware.jl rocm          # hardware baselin
 
 `MFGPU_TEST_JOBS=N` (N > 1) runs the groups in N worker processes (`test/parallel.jl`), the
 long `run` group split by model, and prints a combined summary with test counts; it exits with
-an error if any worker fails (logs: `MFGPU_TEST_LOGDIR`). Measured on this machine (16 cores,
-61 GB), full suite, identical counts and results: CPU 17.5 min serial, 9.7 min with N=4, 5.4 min
-with N=8 (floor: the slowest `run` models, about 4 min); rocm 23.9 min serial, 16.7 min with
-N=3. Use N=8 on CPU and N=3 on rocm (a worker uses about 1 GB of the 16 GB GPU; a process peaks
-at 1.5 to 4 GB of host memory). `Pkg.test()` is serial unless the variable is set (CI sets 3).
+an error if any worker fails (logs: `MFGPU_TEST_LOGDIR`). Full suite on this machine (16 cores,
+61 GB) on 2026-12-22, after T9.2: CPU 14 min with N=8 (305,190 checks), rocm 37 min with N=3
+(306,195 checks). Serial runs were not timed again; in T6.8 they took about 3 times as long as N=8
+on CPU and 1.4 times as long as N=3 on rocm. Use N=8 on CPU and N=3 on rocm (a worker uses
+about 1 GB of the 16 GB GPU; a process peaks at 1.5 to 4 GB of host memory). `Pkg.test()` is serial unless the variable is set (CI sets 3).
 
 `test/` and `benchmark/` are workspace projects of the package (`[workspace]` in `Project.toml`), so there is
 one `Manifest.toml` at the root (not committed). It includes AMDGPU, so the GPU test command
