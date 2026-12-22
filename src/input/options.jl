@@ -83,6 +83,13 @@ function option_line(o::OptionSet, tag::AbstractString; last::Bool = false)
     return isnothing(i) ? nothing : o.lines[i]
 end
 
+# T9.1: options with their own message for a value that is not `valid` (tsp-adv.f90,
+# gwt-mst.f90 and gwt-ist.f90 `source_options`).
+const _VALUE_MESSAGES = Dict(
+    "scheme" => "Unknown scheme, must be \"UPSTREAM\", \"CENTRAL\", \"TVD\" or \"UTVD\"",
+    "sorption" => "Unknown sorption type was specified. Sorption must be specified as LINEAR, FREUNDLICH, or LANGMUIR.",
+)
+
 # T6.21: a number missing at the end of the line is MF6's `ReadScalarError` (`load_tag`
 # reads it with GetInteger/GetDouble; the keywords are upper case in MF6's line).
 function _dfn_value(l::InputLine, v::DfnVariable, i::Int, block::AbstractString)
@@ -96,7 +103,7 @@ function _dfn_value(l::InputLine, v::DfnVariable, i::Int, block::AbstractString)
         t = something(token(l, i), "")
         s = v.preserve_case ? String(t) : uppercase(t)
         if !isempty(v.valid) && !(lowercase(s) in v.valid)
-            input_error(l, "Unrecognized input value for $(uppercase(v.name)) option.")
+            input_error(l, get(_VALUE_MESSAGES, v.name, "Unrecognized input value for $(uppercase(v.name)) option."))
         end
         return s
     end

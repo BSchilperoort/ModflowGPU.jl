@@ -162,7 +162,7 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
     ("utl-spca", "OPTIONS") => ["READASARRAYS", "PRINT_INPUT", "TAS6"],
     ("exg-gwtgwt", "OPTIONS") => [
         "GWFMODELNAME1", "GWFMODELNAME2", "AUXILIARY", "AUX", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS",
-        "ADV_SCHEME", "DSP_XT3D_OFF", "DSP_XT3D_RHS", "OBS6", "DEV_INTERFACEMODEL_ON",
+        "ADV_SCHEME", "DSP_XT3D_OFF", "DSP_XT3D_RHS", "OBS6",
     ],
     ("sln-ims", "OPTIONS") => ["PRINT_OPTION", "COMPLEXITY", "NO_PTC", "CSV_OUTER_OUTPUT", "CSV_INNER_OUTPUT", "ATS_OUTER_MAXIMUM_FRACTION"],  # T6.2: NO_PTC; T6.17: CSV; T6.16: ATS
     ("sln-ims", "NONLINEAR") => [

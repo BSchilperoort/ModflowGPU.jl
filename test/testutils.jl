@@ -59,3 +59,18 @@ function input_error_of(f)
     @test false
     return nothing
 end
+
+# The first error of mf6's ERROR REPORT, and a message with its blanks normalized (the
+# port's `(line: "...")` suffix removed).
+_mv_norm(s) = replace(strip(s), r"\s+" => " ")
+function _mv_mf6_error(out)
+    i = findfirst("ERROR REPORT:", out)
+    isnothing(i) && return nothing
+    rest = out[(last(i) + 1):end]
+    j = findfirst("UNIT ERROR REPORT", rest)
+    rest = isnothing(j) ? rest : rest[1:(first(j) - 1)]
+    items = split(rest, r"\n\s*\d+\.\s"; keepempty = false)
+    # URWORD's message has the file unit (`fmtmsgout3`), which the port leaves out.
+    return _mv_norm(replace(first(filter(!isempty ∘ strip, items)), r"^\s*File unit \d+: " => ""))
+end
+_mv_port(msg) = _mv_norm(replace(msg, r" \(line: \".*\"\)$"s => ""))

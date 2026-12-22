@@ -206,7 +206,7 @@ const TRANSPORT_SIM = Dict(
     "trans.adv" => "BEGIN options\n  SCHEME TVD\n  ATS_PERCEL 0.5\nEND options\n",
     "trans.dsp" => """
     BEGIN options
-      XT3D_RHS
+      XT3D_OFF
     END options
     BEGIN griddata
       diffc

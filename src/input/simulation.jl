@@ -1259,6 +1259,9 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
         _name!(ld, fname, l)
         if !(etype in ("GWF6-GWF6", "GWF6-GWT6", "GWT6-GWT6"))
             occursin(r"^[A-Z]+6-[A-Z]+6$", etype) || input_error(l, "Unknown simulation exchange type: $etype")
+            # T9.1: not a type of MF6 (IdmExgDfnSelector.f90).
+            etype in ("GWF6-GWE6", "GWE6-GWE6", "GWF6-PRT6", "CHF6-GWF6", "OLF6-GWF6") ||
+                input_error(l, "Idm selector subcomponent not found; component=\"EXG\", subcomponent=\"$(replace(etype, r"6|-" => ""))\".")
             unsupported(sim.path, "$etype exchange (only exchanges between GWF6 and GWT6 models are read)")
         end
         strict && check_feature(sim.path, :exchange, "$etype exchange ($n1 - $n2)")

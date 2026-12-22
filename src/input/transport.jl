@@ -37,6 +37,12 @@ const _GWT_FTYPES = (;
 
 _throw_errors(path, errs) = isempty(errs) ? nothing : throw(MF6InputError(path, 0, join(errs, "\n")))
 
+# MF6 looks up a variable of its input memory that the file did not give and has no message
+# for: the error of the memory manager.
+_not_in_memory(path, name, where) = throw(
+    MF6InputError(path, 0, "Programming error in memory manager. Variable '$name' in '__INPUT__/$where' cannot be assigned because it does not exist in memory manager."),
+)
+
 # The word `i` of a record as IDM reads it: upper case, '' when missing.
 _word(l::InputLine, i) = uppercase(something(token(l, i), ""))
 
@@ -161,6 +167,7 @@ function _load_fmi(ld::_Loader, e::PackageEntry, mname, component, flow::Bool)
     f, o = _package_input(ld, e, component, "model '$mname'")
     files = Pair{String, String}[]
     b = find_block(f, "PACKAGEDATA")
+    isnothing(b) && !flow && _not_in_memory(f.path, "FLOWTYPE", "$mname/FMI")
     for l in (isnothing(b) ? InputLine[] : b.lines)
         flow || _word(l, 2) == "FILEIN" || input_error(l, "Unexpected packagedata input keyword read: \"$(_word(l, 2))\".")
         push!(files, _word(l, 1) => String(something(token(l, 3), "")))
@@ -190,7 +197,7 @@ function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::Abstract
     # IDM loads the SPC6 files before SSM looks at the records.
     fb = find_block(f, "FILEINPUT")
     flines = isnothing(fb) ? InputLine[] : fb.lines
-    spcs = [_load_spc(ld, l, String(something(token(l, 4), "")), mname, component, dis, np) for l in flines]
+    spcs = [_load_spc(ld, l, String(something(token(l, 4), "")), mname, component, dis, np, n) for (n, l) in enumerate(flines)]
     if !isnothing(flowpackages) && isempty(flowpackages)  # `ssm_ar`
         throw(MF6InputError(f.path, 0, _NO_FLOW_PACKAGES))
     end
@@ -218,7 +225,8 @@ const _NO_FLOW_PACKAGES = "SSM package does not detect any boundary flows that r
     "exchange or activate FMI package and provide a budget file that contains boundary flows.  If no boundary flows are present in " *
     "corresponding GWF model then this SSM package should be removed."
 
-function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::AbstractDisSpec, np::Integer)
+# The SPC6 file `fname` of FILEINPUT record `n` (line `l`).
+function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::AbstractDisSpec, np::Integer, n::Integer)
     _name!(ld, fname, l)
     f = _periods_upto(_read_package(ld, fname, "SPC6", component), np)
     o = read_options(f, "OPTIONS")
@@ -232,20 +240,22 @@ function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::Abst
         _, timearrayseries = _load_time_series(ld, f, ts_files, tas_files, periods, g)
         return SpcSpec(; readasarrays = true, timearrayseries, periods, common...)
     end
-    maxbound = option(read_options(f, "DIMENSIONS"), "maxbound", 0)
+    d = read_options(f, "DIMENSIONS")
+    has_option(d, "maxbound") || _not_in_memory(f.path, "MAXBOUND", "$mname/SSM-SPC$n")
+    maxbound = option(d, "maxbound", 0)
+    maxbound > 0 || _not_in_memory(f.path, "CONCENTRATION", "$mname/SSM-SPC$n")
     # Mf6FileKeystring.f90 `rp`: rows `bndno CONCENTRATION|TEMPERATURE value`; `apply_items`
     # checks BNDNO when all rows of the block are read.
     blocks = find_blocks(f, "PERIOD")
     data = SpcPeriod[]
     for b in blocks
         p = SpcPeriod(Int32[], Symbol[], Float64[], Symbol[])
-        for (r, l) in enumerate(b.lines)
-            r > maxbound && input_error(l, "Input error: keystring row count exceeds pre-allocated maxbound=$maxbound.")
-            n = get_int(l, 1; name = "BNDNO", block = b.name)
+        for l in b.lines
+            k = get_int(l, 1; name = "BNDNO", block = b.name)
             var = Symbol(keyword(l, 2))
             var in (:CONCENTRATION, :TEMPERATURE) || input_error(l, "Unrecognized keystring keyword \"$var\" in PERIOD block.")
             v, ts = _keystring_value(l, 3, var, b.name, !isempty(ts_files))
-            push!(p.bndno, n)
+            push!(p.bndno, k)
             push!(p.var, var)
             push!(p.value, v)
             push!(p.ts, ts)
@@ -300,9 +310,8 @@ function _load_gwt(ld::_Loader, fname, mname, np::Integer, gwf::Union{Nothing, G
     dis = _load_dis(ld, entries[findfirst(e -> startswith(e.ftype, "DIS"), entries)], mname, "GWT")
     fmi = load(_load_fmi, "FMI6", "GWT", !isnothing(gwf))
     # The flow packages known here: those of the flow model, none without flows, and
-    # `nothing` when an FMI6 budget file names them.
-    flowpackages = !isnothing(gwf) ? gwf.boundaries :
-        (!isnothing(fmi) && any(p -> first(p) == "GWFBUDGET", fmi.files)) ? nothing : BoundarySpec[]
+    # `nothing` with FMI6 files, whose budget file names them.
+    flowpackages = !isnothing(gwf) ? gwf.boundaries : isnothing(fmi) ? BoundarySpec[] : nothing
     isnothing(entry("SSM6")) && !isnothing(flowpackages) && !isempty(flowpackages) &&
         throw(MF6InputError(nam.path, 0, "Flow model has boundary packages, but there is no SSM package.  The SSM package must be activated."))
     ic = _load_ic(ld, entry("IC6"), mname, dis, "GWT")
@@ -372,6 +381,9 @@ function _load_transport_exchange(ld::_Loader, fname, m1::GwtSpec, m2::GwtSpec, 
     f = _read_package(ld, fname, "GWT6-GWT6", "EXG")
     o = read_options(f, "OPTIONS")
     has_option(o, "mvt6_filename") && unsupported(f.path, "MVT6 on a GWT6-GWT6 exchange (T12.9)")
+    # A development option: LoadMf6File.f90 rejects it in a release build.
+    has_option(o, "dev_interfacemodel_on") &&
+        input_error(option_line(o, "DEV_INTERFACEMODEL_ON"), "Invalid keyword 'DEV_INTERFACEMODEL_ON' detected in block 'OPTIONS'.")
     ld.strict && check_options(o, f.dfn.name, "GWT6-GWT6", "exchange $(m1.name) - $(m2.name)")
     data = _exchange_data(f, m1, m2)
     name = "GWT-GWT_$id"
