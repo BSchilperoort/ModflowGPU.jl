@@ -62,7 +62,7 @@ const GROUP_WEIGHTS = Dict{String, Float64}(
     "arraygrid" => 170,
     "csv" => 90,
     "transport_input" => 70,
-    "transport" => 150,  # T9.3
+    "transport" => 230,  # T9.3
 )
 const DEFAULT_WEIGHT = 30.0
 
