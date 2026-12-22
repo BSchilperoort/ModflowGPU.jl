@@ -49,6 +49,7 @@ end
 @info "Running tests on backend $(ModflowGPU.backend_name(TEST_BACKEND))"
 
 include("testutils.jl")
+include("compare.jl")
 include("input_files.jl")
 include("libmf6_oracle.jl")
 include("grids.jl")
