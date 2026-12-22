@@ -483,18 +483,26 @@ end
     simulation_solutions(sim::SimulationSpec) -> Vector{NamedTuple}
 
 The IMS solutions of `sim` in the order of the solution groups (T6.15): per solution
-`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s in the order of
-the solution's model list; every model when the only solution lists none) and `exchanges`
+`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s, or T9.3 the one
+`GwtSpec`, in the order of the solution's model list; every model when the only solution lists none) and `exchanges`
 (the numbers of the GWF-GWF exchanges between its models). An exchange between models of
 two solutions is MF6's input error (`gwf_gwf_df`, T6.19), an `MF6InputError`.
 """
 function simulation_solutions(sim::SimulationSpec)
-    check_no_transport(sim)  # T9.1
+    # T9.3: one transport model per solution (GWT6-GWT6 exchanges: T9.10).
+    isempty(sim.transport_exchanges) || unsupported("mfsim.nam", "GWT6-GWT6 exchange")
     nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
-    out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Vector{GwfSpec}, Vector{Int}}}[]
+    out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Union{Vector{GwfSpec}, Vector{GwtSpec}}, Vector{Int}}}[]
     for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions
-        names = (isempty(ims.models) && nsol == 1) ? [m.name for m in sim.models] : ims.models
-        push!(out, (; group = ig, ims, models = GwfSpec[model_spec(sim, n) for n in names], exchanges = Int[]))
+        names = (isempty(ims.models) && nsol == 1) ? [[m.name for m in sim.models]; [m.name for m in sim.transport]] : ims.models
+        models = [model_spec(sim, n) for n in names]
+        if any(m -> m isa AbstractTransportSpec, models)
+            length(models) == 1 || unsupported(isempty(ims.file) ? "mfsim.nam" : ims.file, "a transport model with other models in one IMS solution ($(join(names, ", ")))")
+            models = GwtSpec[only(models)]
+        else
+            models = GwfSpec[models...]
+        end
+        push!(out, (; group = ig, ims, models, exchanges = Int[]))
     end
     where = Dict(m.name => k for (k, s) in enumerate(out) for m in s.models)
     # T6.19: exg-gwfgwf.f90 `gwf_gwf_df`, MF6's input error (`store_error_filename` stops

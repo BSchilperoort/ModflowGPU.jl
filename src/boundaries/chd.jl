@@ -5,6 +5,9 @@
 # replaces its row by `h_n = head` (`sln_ls`); active neighbours see it as a fixed head.
 # Its flow comes from the connection flows after the solve (`calc_chd_rate`).
 
+"The packages that fix the dependent variable of their cells: CHD, and CNC of GWT (cnc.jl)."
+const ConstantPackage = Union{BoundaryPackage{:CHD}, BoundaryPackage{:CNC}}
+
 bound_columns(::BoundaryKind{:CHD}) = ("head",)
 head_columns(::BoundaryKind{:CHD}) = (1,)
 
@@ -20,12 +23,12 @@ head_columns(::BoundaryKind{:CHD}) = (1,)
 end
 
 """
-    apply_chd_heads!(h, pkg::BoundaryPackage{:CHD}) -> h
+    apply_chd_heads!(h, pkg::ConstantPackage) -> h
 
 Set the offset head of every constant-head cell to its CHD head (`chd_ad`: `xnew = xold
-= head`; call it for the old heads too).
+= head`; call it for the old heads too); CNC: the concentration (`cnc_ad`).
 """
-function apply_chd_heads!(h, pkg::BoundaryPackage{:CHD})
+function apply_chd_heads!(h, pkg::ConstantPackage)
     pkg.nbound == 0 && return h
     chd_heads_kernel!(get_backend(h), _WG)(h, pkg.nodelist, pkg.bound; ndrange = pkg.nbound)
     return h
@@ -68,9 +71,10 @@ end
 end
 
 """
-    calc_chd_rate!(pkg::BoundaryPackage{:CHD}, flowja, ia, ja, ibound; exg = nothing) -> pkg
+    calc_chd_rate!(pkg::ConstantPackage, flowja, ia, ja, ibound; exg = nothing) -> pkg
 
-The CHD flows after all connection flows are in `flowja` (`calc_chd_rate`): per record,
+The CHD flows (CNC: mass rates) after all connection flows are in `flowja` (`calc_chd_rate`,
+`cnc_cq`): per record,
 `simvals = −Σ flowja` over the cell's connections (the net flow from the boundary into
 the model), `ratein` and `rateout` its split over the connections to active cells (the
 listing's CHD in/out), and the rate is added to `flowja` at the diagonal `ia[n]`. `ia`,
@@ -78,7 +82,7 @@ listing's CHD in/out), and the rate is added to `flowja` at the diagonal `ia[n]`
 cell is in one record only, so the diagonal update needs no atomics. `exg` (T6.6): the
 exchange entries of a multi-model solution (a Bool per entry), left out of the sums.
 """
-function calc_chd_rate!(pkg::BoundaryPackage{:CHD}, flowja, ia, ja, ibound; exg = nothing)
+function calc_chd_rate!(pkg::ConstantPackage, flowja, ia, ja, ibound; exg = nothing)
     pkg.nbound == 0 && return pkg
     chd_rate_kernel!(get_backend(flowja), _WG)(pkg.simvals, pkg.ratein, pkg.rateout, flowja, pkg.nodelist, ia, ja, ibound, exg; ndrange = pkg.nbound)
     return pkg

@@ -11,12 +11,13 @@ What [`run_simulation`](@ref) returns. Fields:
   (cells with IDOMAIN > 0, in MF6's reduced node order), in the model's length units; with
   several models (T6.6) the nodes of every model, one model after the other in the order
   of the solution (`models[k].nodes` gives each model's range); T6.15: with several
-  solutions the models of solution 1, then those of solution 2, ...;
+  solutions the models of solution 1, then those of solution 2, ...; T9.3: a transport
+  model has its concentrations here;
 - `steps::Vector{StepResult}`: per time step its [`StepResult`](@ref) (time, iterations;
   T6.15: one per solution and time step); T6.16: with adaptive time stepping (ATS6) the
   steps taken, and in `retried` the tries of time steps that did not converge and were
   retried with a shorter step (empty without ATS6);
-- `budgets::Vector{ModelBudget}`: per time step the volumetric budget
+- `budgets::Vector{ModelBudget}`: per time step the volumetric (transport model: mass) budget
   ([`ModelBudget`](@ref)); with several models one per model and time step (in the order
   of `models`; `ModelBudget.model` is the model's name);
 - `head_file`, `budget_file`, `listing_file`: the paths of the output files (`""` when
@@ -50,7 +51,7 @@ result.heads[child.nodes]                                 # its final heads
 filter(b -> b.model == child.name, result.budgets)        # its budgets
 ```
 """
-struct RunResult{M <: GwfModel}
+struct RunResult{M <: NumericalModel}
     model::M
     T::Type
     Ts::Type
@@ -104,7 +105,8 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 Run the MF6 simulation in directory `simdir` (the directory with `mfsim.nam`), or a
 loaded or built [`SimulationSpec`](@ref), from start to end. Each IMS solution of the
 simulation has one GWF model, or several connected by GWF6-GWF6 exchanges (T6.6; solved as
-one system, as MF6 does); several solutions (T6.15) are solved one after the other in
+one system, as MF6 does), or one GWT model (T9.3) with the flows of its GWF6-GWT6 exchange
+or of the files in FMI6; several solutions (T6.15) are solved one after the other in
 every time step. Each time step applies the stress-period data, solves the
 heads with the outer (Picard) iterations, computes flows and the budget, and writes the
 output that the OC package of each model asks for: the head file, the budget file and the
@@ -192,7 +194,7 @@ function run_simulation(
         (; name = _vname(v), nodes = _vrange(v) .+ hoff[s.viewsol[k]], head_file = f[1], budget_file = f[2], listing_file = f[3], obs_files = of, grb_file = f[4])
     end
     csv = reduce(vcat, (copy(sol.csv.paths) for sol in s.sols if !isnothing(sol.csv)); init = String[])
-    heads = reduce(vcat, (absolute_heads(sol.model) for sol in s.sols))
+    heads = reduce(vcat, (dependent_values(sol.model) for sol in s.sols))
     return RunResult(s.model, s.T, s.Ts, s.Tp, s.results, s.budgets, heads, allconv, paths..., obs, models, csv, s.retried)
 end
 
@@ -211,9 +213,9 @@ deprecated) for code that calls `ModflowGPU.run`.
 """
 const run = run_simulation
 
-function _listing_header(io::IO, m::Union{GwfModel, ModelView}, ps::PicardSolver, T, Ts, Tp, backend)
+function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     st = ps.settings
-    println(io, "ModflowGPU listing file (MODFLOW 6 groundwater flow on KernelAbstractions)")
+    println(io, "ModflowGPU listing file (MODFLOW 6 ", _model_type(_vspec(m)), " on KernelAbstractions)")
     println(io, " MODEL: ", _vname(m), ", ", _vconn(m).nodes, " active cells, ", _vconn(m).nja, " connections")
     if m isa ModelView
         mm = m.model
@@ -229,7 +231,7 @@ function _listing_header(io::IO, m::Union{GwfModel, ModelView}, ps::PicardSolver
     return nothing
 end
 
-function _write_step(out::ModelOutput, m::Union{GwfModel, ModelView}, step::TimeStep, r::OuterResult, b::ModelBudget, sim::SimulationSpec; exflows = nothing)
+function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::ModelBudget, sim::SimulationSpec; exflows = nothing)
     io = out.listing
     oc = _vspec(m).oc
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
@@ -238,14 +240,16 @@ function _write_step(out::ModelOutput, m::Union{GwfModel, ModelView}, step::Time
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step
     # with budget output only moves no array between device and host).
-    save_head, print_head = oc_selected(oc, :save, "HEAD", step), oc_selected(oc, :print, "HEAD", step)
-    heads = (save_head || print_head) ? absolute_heads(m) : nothing
+    rtype = dependent_name(_vspec(m))
+    save_head, print_head = oc_selected(oc, :save, rtype, step), oc_selected(oc, :print, rtype, step)
+    heads = (save_head || print_head) ? dependent_values(m) : nothing
     save_head && write_heads(out, m, step, heads)
     print_head && write_head_listing(io, m, step, heads)
     # set_print_flag: also at the end of a period and after a failed step (without CONTINUE).
     if oc_selected(oc, :print, "BUDGET", step) || step.endofperiod || (!r.converged && !sim.continue_on_nonconvergence)
         terms = [(t.name, t.package, t.cum_in, t.cum_out, t.rate_in, t.rate_out) for t in b.terms]
-        write_listing_budget(io, step.kstp, step.kper, terms)
+        labels = _budget_labels(_vspec(m))
+        write_listing_budget(io, step.kstp, step.kper, terms; labels.title, labels.unit)
     end
     # Observations (T6.7, gwf_ot_obs): every time step.
     isnothing(out.obs) || write_observations(out.obs, _vmodel(m), step.totim)

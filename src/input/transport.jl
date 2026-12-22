@@ -424,11 +424,11 @@ end
 """
     check_no_transport(sim::SimulationSpec)
 
-Throw an `MF6UnsupportedError` when `sim` has transport models: they are read (T9.1) but
-cannot be run or written yet (phase 9). Called where the engine and the writer start.
+Throw an `MF6UnsupportedError` when `sim` has transport models, which `write_simulation` cannot
+write yet (T9.11).
 """
 function check_no_transport(sim::SimulationSpec)
     isempty(sim.transport) && return nothing
     m = first(sim.transport)
-    return unsupported(isempty(m.file) ? m.name : m.file, "running or writing a GWT6 model ('$(m.name)'): transport input is only read so far")
+    return unsupported(isempty(m.file) ? m.name : m.file, "writing a GWT6 model ('$(m.name)')")
 end

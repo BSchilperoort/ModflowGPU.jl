@@ -43,10 +43,9 @@ binary grid file is written when the output is opened (`dis_ar` → `write_grb`,
 NOGRB; `grb_path`, `""` without one). T6.10: `spdis`, the device geometry of DATA-SPDIS
 (`SpdisDevice`, built at the first write; `nothing` before or on the host path).
 
-    ModelOutput(m::GwfModel, simdir, outdir)
-    ModelOutput(v::ModelView, simdir, outdir)
-
-T6.6: one per model of a multi-model solution (`ModelView`).
+    ModelOutput(m, simdir, outdir)
+`m`: a `GwfModel`, a `ModelView` (T6.6: one per model of a multi-model solution) or a
+`TransportModel` (T9.3: `head` is the concentration file; no grid file).
 """
 struct ModelOutput
     head::Union{Nothing, IO}
@@ -80,7 +79,7 @@ function _output_path(simdir, outdir, name; binary::Bool = false, at = nothing)
     return p
 end
 
-function ModelOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outdir::AbstractString)
+function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
     spec = _vspec(m)
     oc = spec.oc
     ocfile = isnothing(oc) ? nothing : _input_name(simdir, oc.file)
@@ -89,7 +88,8 @@ function ModelOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outd
     lname = isempty(spec.list_file) ? splitext(basename(spec.file))[1] * ".lst" : spec.list_file
     lp = _output_path(simdir, outdir, lname; at = _input_name(simdir, spec.file))
     # T6.9: DATA-SPDIS (`calc_spdis` needs ANGLDEGX and, on DISU, the vertices).
-    spec.npf.save_specific_discharge && check_spdis(spec.dis, _vconn(m), spec.npf.file)
+    flow = spec isa GwfSpec
+    flow && spec.npf.save_specific_discharge && check_spdis(spec.dis, _vconn(m), spec.npf.file)
     # T6.7: the observations first (input errors before any file is opened).
     obs = ObservationOutput(m, simdir, outdir)
     # T6.9: the binary grid file (DiscretizationBase.f90 `dis_ar`: GRB6 FILEOUT, else the
@@ -97,7 +97,7 @@ function ModelOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outd
     gp = ""
     head = budget = nothing
     try  # T6.10: on an error, close what is open
-        if !spec.dis.nogrb
+        if flow && !spec.dis.nogrb
             dis = spec.dis
             ext = dis isa DisSpec ? "dis" : dis isa DisvSpec ? "disv" : "disu"
             name = !isempty(dis.grb_file) ? dis.grb_file : isempty(dis.file) ? lowercase(spec.name) * ".$ext.grb" : dis.file * ".grb"
@@ -127,12 +127,12 @@ end
 """
     write_heads(o::ModelOutput, m::GwfModel, step, heads)
 
-Append the absolute heads `heads` (Float64, per reduced node) to the head file
+Append the absolute heads `heads` (Float64, per reduced node; T9.3: or the concentrations) to the head file
 (`gwf_ot_dv`, `record_array`): HNOFLO in user nodes outside the reduced grid.
 """
-function write_heads(o::ModelOutput, m::Union{GwfModel, ModelView}, step::TimeStep, heads::Vector{Float64})
+function write_heads(o::ModelOutput, m, step::TimeStep, heads::Vector{Float64})
     isnothing(o.head) && return nothing
-    write_head_record(o.head, o.layout, heads; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = _vconn(m).nodeuser)
+    write_head_record(o.head, o.layout, heads; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = _vconn(m).nodeuser, text = dependent_name(_vspec(m)))
     return nothing
 end
 
@@ -304,16 +304,17 @@ end
 """
     write_head_listing(io, m::GwfModel, step, heads)
 
-PRINT HEAD: the heads by layer in the listing file (10 values per line, `%12.4E`;
+PRINT HEAD (T9.3: or CONCENTRATION): the values by layer in the listing file (10 values per line, `%12.4E`;
 OC HEAD PRINT_FORMAT is not applied).
 """
-function write_head_listing(io::IO, m::Union{GwfModel, ModelView}, step::TimeStep, heads::Vector{Float64})
+function write_head_listing(io::IO, m, step::TimeStep, heads::Vector{Float64})
     layout = OutputLayout(_vspec(m).dis)
     v = head_output_values(layout, heads; nodeuser = _vconn(m).nodeuser)
     nlay = layout.kind === :disu ? 1 : layout.nlay
     per = length(v) ÷ nlay
+    name = dependent_name(_vspec(m))
     for k in 1:nlay
-        @printf(io, "\n  HEAD IN LAYER %3d AT END OF TIME STEP %3d IN STRESS PERIOD %4d\n", k, step.kstp, step.kper)
+        @printf(io, "\n  %s IN LAYER %3d AT END OF TIME STEP %3d IN STRESS PERIOD %4d\n", name, k, step.kstp, step.kper)
         vals = view(v, ((k - 1) * per + 1):(k * per))
         for (i, x) in enumerate(vals)
             @printf(io, "%12.4E", x)

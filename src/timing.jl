@@ -190,6 +190,17 @@ function sln_dt!(c::TdisClock, iouttot::Integer, mxiter::Integer, atsfrac::Float
 end
 
 """
+    ats_submit_delt!(c::TdisClock, dt) -> c
+
+A step length `dt` that a model asks for its own stability in an adaptive period (ats.f90
+`ats_submit_delt` without `idir`; T9.3: ATS_PERCEL). Call it before `sln_dt!`.
+"""
+function ats_submit_delt!(c::TdisClock, dt::Float64)
+    (is_adaptive(c, c.kper) && dt > 0.0 && dt < c.dtstable) && (c.dtstable = dt)
+    return c
+end
+
+"""
     tdis_set_timestep!(c::TdisClock) -> TimeStep
 
 Set the length of the step and the times at its end (tdis.f90 `tdis_set_timestep`): in an

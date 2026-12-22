@@ -1358,5 +1358,6 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
         memory_print_option = option(o, "memory_print_option", ""), profile_option = option(o, "profile_option", ""),
         maxerrors = option(o, "maxerrors", 0), print_input = option(o, "print_input", false),
         tdis, models, exchanges, solution_groups = groups, transport, flow_transport, transport_exchanges,
+        model_names = isempty(transport) ? String[] : String[m for (_, m) in models_in],
     )
 end

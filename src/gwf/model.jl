@@ -3,6 +3,14 @@
 # sections 3.3, 3.4 and 3.7).
 
 """
+    NumericalModel
+
+A model on a device that one IMS solution solves: `GwfModel`, or a transport model
+(`TransportModel`, T9.3).
+"""
+abstract type NumericalModel end
+
+"""
     GwfModel{T}
 
 A GWF model ready to run on a device in precision `T` (state and assembly):
@@ -62,7 +70,7 @@ With convertible cells IBOUND changes during the outer iterations (`wetdry!`: dr
 `variable` (T6.14, for tests): `true`/`false` forces the head-dependent XT3D/GNC path on
 or off for a model with XT3D or GNC6 (default `xt3d_variable`).
 """
-mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <: NpfModel{T}, S <: LinearSystem{T}, ST, V <: AbstractVector{T}, VI <: AbstractVector{Int32}, X}
+mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <: NpfModel{T}, S <: LinearSystem{T}, ST, V <: AbstractVector{T}, VI <: AbstractVector{Int32}, X} <: NumericalModel
     const spec::GwfSpec
     const backend::B
     const conn::Connectivity

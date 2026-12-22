@@ -294,6 +294,7 @@ Base.@kwdef struct SimulationSpec
     transport::Vector{AbstractTransportSpec} = AbstractTransportSpec[]
     flow_transport::Vector{FlowTransportExchangeSpec} = FlowTransportExchangeSpec[]
     transport_exchanges::Vector{TransportExchangeSpec} = TransportExchangeSpec[]
+    model_names::Vector{String} = String[]
 end
 
 function Base.show(io::IO, s::SimulationSpec)
