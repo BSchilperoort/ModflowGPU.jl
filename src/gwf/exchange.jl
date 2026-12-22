@@ -476,7 +476,7 @@ errors of `validate_exchange`.
 """
 function solution_setup(sim::SimulationSpec, isol::Integer = 1)
     sol = simulation_solutions(sim)[isol]
-    return solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = sol.exchanges)
+    return solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges])
 end
 
 """

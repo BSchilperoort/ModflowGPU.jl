@@ -179,7 +179,7 @@ function _load_fmi(ld::_Loader, e::PackageEntry, mname, component, flow::Bool)
 end
 
 # SSM6. `flowpackages` are the packages of the flow model of the exchange (`nothing` when the
-# flows come from FMI6 files: the names are checked when the budget file is read, T9.3).
+# flows come from FMI6 files: `check_ssm_packages` checks the names, T9.2).
 # `flow_first`: the flow model is before this model in MODELS. `ssm_ar` runs in that order, so
 # otherwise MF6 finds no auxiliary variables and no READASARRAYS in the flow packages yet.
 function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::AbstractDisSpec, flowpackages, flow_first::Bool, np::Integer)
@@ -223,6 +223,7 @@ function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::Abstract
     )
 end
 
+const _NO_SSM = "Flow model has boundary packages, but there is no SSM package.  The SSM package must be activated."
 const _NO_FLOW_PACKAGES = "SSM package does not detect any boundary flows that require SSM terms.  Activate GWF-GWT (or GWF-GWE, as appropriate) " *
     "exchange or activate FMI package and provide a budget file that contains boundary flows.  If no boundary flows are present in " *
     "corresponding GWF model then this SSM package should be removed."
@@ -316,7 +317,7 @@ function _load_gwt(ld::_Loader, fname, mname, np::Integer, gwf::Union{Nothing, G
     # `nothing` with FMI6 files, whose budget file names them.
     flowpackages = !isnothing(gwf) ? gwf.boundaries : isnothing(fmi) ? BoundarySpec[] : nothing
     isnothing(entry("SSM6")) && !isnothing(flowpackages) && !isempty(flowpackages) &&
-        throw(MF6InputError(nam.path, 0, "Flow model has boundary packages, but there is no SSM package.  The SSM package must be activated."))
+        throw(MF6InputError(nam.path, 0, _NO_SSM))
     ic = _load_ic(ld, entry("IC6"), mname, dis, "GWT")
     mst = _load_mst(ld, entry("MST6"), mname, dis)
     adv = load(_load_adv, "ADV6", "GWT")

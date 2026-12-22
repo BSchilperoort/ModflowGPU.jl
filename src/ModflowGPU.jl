@@ -163,6 +163,8 @@ include("output/oc.jl")
 include("solution.jl")
 include("output/spdis.jl")
 include("output/csv.jl")
+include("flow_field.jl")
+include("transport/cell_status.jl")
 
 # Running a simulation
 include("stepping.jl")

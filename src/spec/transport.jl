@@ -156,7 +156,7 @@ Source and sink mixing (SSM6; tsp-ssm.f90): `print_flows`, `save_flows` and `sou
 SOURCES records followed by the FILEINPUT records. A flow package without a record has
 sources of concentration zero and sinks of the cell concentration. With a GWF6-GWT6 exchange
 the names are checked against the flow model; with FMI6 files that needs the budget file
-(T9.3).
+(`check_ssm_packages`).
 """
 Base.@kwdef struct SsmSpec
     print_flows::Bool = false

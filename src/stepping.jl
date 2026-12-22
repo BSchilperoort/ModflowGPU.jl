@@ -293,7 +293,7 @@ function initialize(
     # `solution_groups_create`, `assign_exchanges`).
     solspecs = simulation_solutions(sim)
     for sol in solspecs
-        _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], sol.exchanges)
+        _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], gwf_exchange_ids(sim)[sol.exchanges])
     end
     write_output && _check_output_dir(outdir)
     T, Ts, Tp = resolve_precision(backend, precision)
@@ -303,7 +303,7 @@ function initialize(
     runs = Any[]
     for sol in solspecs
         multi = length(sol.models) > 1 || !isempty(sol.exchanges)
-        m = multi ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = sol.exchanges), nper(sim.tdis)) :
+        m = multi ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges]), nper(sim.tdis)) :
             GwfModel(backend, T, only(sol.models), nper(sim.tdis))
         # T6.10: NOCHECK (SimulationCreate.f90 `isimcheck = 0`): no `bnd_ck` in `gwf_ad`.
         for pkg in m.packages

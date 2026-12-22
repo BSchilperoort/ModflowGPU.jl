@@ -916,18 +916,15 @@ function set_bound!(pkg::BoundaryPackage, r::AbstractVector{Float64})
     return pkg
 end
 
-# Copy the node list of `pkg` to the device and rebuild the node→record map (counting sort
-# of the records by node; stable: record order within a node). Uses the host buffers
-# `nodeptr_host` and `noderec_host`.
-function _upload_structure!(pkg::BoundaryPackage)
-    n = pkg.nbound
-    nodes = pkg.conn.nodes
-    ptr = pkg.nodeptr_host
-    rec = pkg.noderec_host
+# The node→record map of the first `n` records of `nodelist` (reduced nodes, 0 without a
+# cell): counting sort of the records by node; stable: record order within a node. `ptr` has
+# `nodes + 1` entries, `rec` at least `n`.
+function _node_records!(ptr::Vector{Int32}, rec::Vector{Int32}, nodelist::AbstractVector{Int32}, n::Integer)
+    nodes = length(ptr) - 1
     fill!(ptr, Int32(0))
     fill!(rec, Int32(0))
     for i in 1:n
-        nd = pkg.nodelist_host[i]
+        nd = nodelist[i]
         nd > 0 && (ptr[nd + 1] += Int32(1))
     end
     ptr[1] = 1
@@ -936,7 +933,7 @@ function _upload_structure!(pkg::BoundaryPackage)
     end
     # Fill: `ptr[nd]` advances to the end of node nd's range, then shift back.
     for i in 1:n
-        nd = pkg.nodelist_host[i]
+        nd = nodelist[i]
         nd > 0 || continue
         rec[ptr[nd]] = i
         ptr[nd] += Int32(1)
@@ -945,9 +942,16 @@ function _upload_structure!(pkg::BoundaryPackage)
         ptr[nd] = ptr[nd - 1]
     end
     ptr[1] = 1
+    return nothing
+end
+
+# Copy the node list of `pkg` to the device and rebuild the node→record map, with the host
+# buffers `nodeptr_host` and `noderec_host`.
+function _upload_structure!(pkg::BoundaryPackage)
+    _node_records!(pkg.nodeptr_host, pkg.noderec_host, pkg.nodelist_host, pkg.nbound)
     copyto!(pkg.nodelist, pkg.nodelist_host)
-    copyto!(pkg.nodeptr, ptr)
-    copyto!(pkg.noderec, rec)
+    copyto!(pkg.nodeptr, pkg.nodeptr_host)
+    copyto!(pkg.noderec, pkg.noderec_host)
     return pkg
 end
 
