@@ -57,7 +57,7 @@ const GROUP_WEIGHTS = Dict{String, Float64}(
     "obs" => 30,
     "builder" => 73,
     "synthetic" => 88,
-    "kernel_hygiene" => 2,
+    "kernel_hygiene" => 340,  # on rocm; nothing to do on the CPU
     "flow_field" => 230,
 )
 const DEFAULT_WEIGHT = 30.0

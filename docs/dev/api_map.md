@@ -841,7 +841,7 @@ it. Underscore-prefixed helpers are omitted.
   cells, `sat0` otherwise) and `write_sat` (DATA-SAT, `sav_sat`). Tests: convertible (vs mf6).
   T6.10: DATA-SPDIS on the device for a model alone in its solution without convertible
   cells (`_spdis_on_device`): `SpdisDevice` (per-connection weights from
-  `_spdis_coefficients!`, the weights of the host `_spdis_cell`; areas; per-node `den`; built at
+  `_spdis_coefficients!`, shared with the host version; areas; per-node `den`; built at
   the first write and kept in `ModelOutput.spdis`), `spdis_kernel!`, `specific_discharge!`;
   `write_spdis(...; cache)`. Tests: disv_disu (device vs host), run (vs MF6).
   T9.2: `SpdisDevice(m)` for any `GwfModel` or `ModelView`: the kind of every face
@@ -852,7 +852,7 @@ it. Underscore-prefixed helpers are omitted.
   (`_spdis_on_device`). Tests: flow_field (device vs host, vs mf6).
 - **flow_field.jl** (T9.2; included after output/csv.jl): the flow field a transport or
   particle model reads (FlowModelInterface.f90, tsp-fmi.f90, PackageBudget.f90, exg-gwfgwt.f90).
-  `FlowField` (flowja, sat, head + `r`, dry, spdis, strgss, strgsy, `PackageFlows`, icelltype,
+  `FlowField` (flowja, sat, head + `r`, dry, spdis, strgss, strgsy, `PackageFlows`,
   updated), `zero_flow_field`, `absolute_heads(ff)`. Producers: `GwfFlows(m; spdis)` (the arrays
   of the model in memory; device copies for a `ModelView`) and `FmiFlows(backend, T, fmi, dis,
   conn; simdir, component, spdis)` (GWFBUDGET, GWFHEAD, GWFGRID; `_reads_next` has the

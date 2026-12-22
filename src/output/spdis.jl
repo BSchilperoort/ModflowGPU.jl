@@ -102,6 +102,7 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
     out = zeros(3, nodes)
     nix, niy, di, vi = Float64[], Float64[], Float64[], Float64[]
     viz, diz = Float64[], Float64[]
+    cx, cy, wix, wiy, bix, biy = (Float64[] for _ in 1:6)
     for n in 1:nodes
         empty!(nix); empty!(niy); empty!(di); empty!(vi); empty!(viz); empty!(diz)
         for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
@@ -140,77 +141,26 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
                 push!(vi, area > 0 ? q / area : 0.0)
             end
         end
-        out[:, n] .= _spdis_cell(nix, niy, di, vi, viz, diz)
+        nc, ncz = length(vi), length(viz)
+        resize!(cx, nc + ncz); resize!(cy, nc)
+        den = _spdis_coefficients!(cx, cy, 1:nc, (nc + 1):(nc + ncz), nix, niy, di, diz, wix, wiy, bix, biy)
+        for ic in 1:nc
+            out[1, n] += cx[ic] * vi[ic]
+            out[2, n] += cy[ic] * vi[ic]
+        end
+        den != 0 && (out[1, n] /= den; out[2, n] /= den)
+        for iz in 1:ncz
+            out[3, n] += cx[nc + iz] * viz[iz]
+        end
     end
     return out
 end
 
-# The weighting of `calc_spdis` for one cell (DEM10 = 1e-10).
-function _spdis_cell(nix, niy, di, vi, viz, diz)
-    ncz = length(viz)
-    vz = 0.0
-    if ncz == 1
-        vz += viz[1]  # 0.0 for -0.0, as the sum of MF6
-    elseif ncz > 1
-        dsumz = sum(diz)
-        dsumz = dsumz + 1.0e-10 * dsumz
-        denom = ncz - 1.0
-        for iz in 1:ncz
-            w = dsumz > 0 ? 1.0 - diz[iz] / dsumz : 0.0
-            vz += (w / denom) * viz[iz]
-        end
-    end
-    nc = length(vi)
-    wix = [di[ic] * abs(nix[ic]) for ic in 1:nc]
-    wiy = [di[ic] * abs(niy[ic]) for ic in 1:nc]
-    dsumx = sum(wix; init = 0.0)
-    dsumy = sum(wiy; init = 0.0)
-    dsumx = dsumx + 1.0e-10 * dsumx
-    dsumy = dsumy + 1.0e-10 * dsumy
-    for ic in 1:nc
-        wix[ic] = (dsumx - wix[ic]) * abs(nix[ic])
-        wiy[ic] = (dsumy - wiy[ic]) * abs(niy[ic])
-    end
-    bix = similar(wix)
-    biy = similar(wiy)
-    dsumx = 0.0
-    dsumy = 0.0
-    for ic in 1:nc
-        bix[ic] = wix[ic] * sign1(nix[ic])
-        biy[ic] = wiy[ic] * sign1(niy[ic])
-        dsumx += wix[ic] * abs(nix[ic])
-        dsumy += wiy[ic] * abs(niy[ic])
-    end
-    dsumx > 0 && (dsumx = 1.0 / dsumx)
-    dsumy > 0 && (dsumy = 1.0 / dsumy)
-    axy = 0.0
-    ayx = 0.0
-    for ic in 1:nc
-        bix[ic] *= dsumx
-        biy[ic] *= dsumy
-        axy += bix[ic] * niy[ic]
-        ayx += biy[ic] * nix[ic]
-    end
-    vx = 0.0
-    vy = 0.0
-    for ic in 1:nc
-        vx += (bix[ic] - axy * biy[ic]) * vi[ic]
-        vy += (biy[ic] - ayx * bix[ic]) * vi[ic]
-    end
-    denom = 1.0 - axy * ayx
-    if denom != 0
-        vx /= denom
-        vy /= denom
-    end
-    return (vx, vy, vz)
-end
-
-# T6.10: the weights of `_spdis_cell`, which depend only on the geometry, for
-# `SpdisDevice`: with `hor`/`ver` the CSR positions of the horizontal/vertical
-# connections, `cx[hor] = bix − axy·biy`, `cy[hor] = biy − ayx·bix`, `cx[ver]` the vertical
-# weights (1 for a single connection); returns `den = 1 − axy·ayx`. The same operations in
-# the same order as `_spdis_cell`, so `Σ cx·vi / den` is its `vx` bitwise. `wix`, `wiy`,
-# `bix`, `biy` are scratch vectors.
+# The weights of `calc_spdis` for one cell (DEM10 = 1e-10), which depend only on the
+# geometry: `Σ cx·vi / den` and `Σ cy·vi / den` over the horizontal connections `hor` are its
+# `vx` and `vy`, `Σ cx·viz` over the vertical connections `ver` its `vz`. `cx[hor] =
+# bix − axy·biy`, `cy[hor] = biy − ayx·bix`, `cx[ver]` the vertical weights (1 for a single
+# connection); returns `den = 1 − axy·ayx`. `wix`, `wiy`, `bix`, `biy` are scratch vectors.
 function _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix, biy)
     ncz = length(diz)
     if ncz == 1

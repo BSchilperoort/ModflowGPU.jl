@@ -61,6 +61,7 @@ function _ff_save_all(dir)
         t = read(f, String)
         if endswith(f, ".npf")
             t = replace(t, r"(?mi)^\s*SAVE_\w+\s*\n" => "")
+            occursin(r"BEGIN options"i, t) || (t = "BEGIN options\nEND options\n" * t)
             write(f, replace(t, r"BEGIN options"i => "BEGIN options\n  SAVE_FLOWS\n  SAVE_SPECIFIC_DISCHARGE\n  SAVE_SATURATION"))
         elseif endswith(f, ".oc")
             b = splitext(basename(f))[1]
@@ -119,7 +120,7 @@ const _FF_TOL = Dict(
     Float32 => (; own = 1.0e-5, mf6 = (; flowja = 5.0e-4, spdis = 1.0e-3, sat = 1.0e-4, head = 1.0e-3, storage = 1.0e-4, package = 1.0e-4)),
 )
 
-function _ff_compare(name, dir; presets = SOLVER_TEST_PRESETS, kw...)
+function _ff_compare(name, dir; presets = name == "newton" ? SOLVER_TEST_PRESETS : TEST_PRESETS, kw...)
     for_each_precision(; presets) do p
         mktempdir() do out
             specs, steps, host = _ff_run(dir, out, p.preset; kw...)
@@ -157,10 +158,11 @@ end
     isfile(RUN_MF6) || @info "The flow fields are not compared with mf6: mf6 not found at $RUN_MF6 (set REFERENCE_DIR or MF6)"
     models = joinpath(@__DIR__, "..", "models")
     # DIS convertible with rewetting; DISU staggered; Newton with DRN AUXDEPTHNAME;
-    # AUTO_FLOW_REDUCE; RIV, DRN, EVT and arrays; several models with exchanges: rewetting,
+    # AUTO_FLOW_REDUCE; RIV, DRN, EVT and arrays; auxiliary values from time series and of
+    # packages whose records change (READARRAYGRID); several models with exchanges: rewetting,
     # NEWTON, vertical, a mixed solution, DISU with XT3D on the exchange, ATS6 with a dry
     # cell that keeps its head (`keephead`).
-    for name in ("wetdry", "disu_staggered", "newton", "afr", "coupling_rde", ("multimodel/" .* ("rewet_exchange", "par_newton", "vertical_exchange_cv", "rewet_exchange_mixed", "disu_xt3d_all", "exchange_keephead"))...)
+    for name in ("wetdry", "disu_staggered", "newton", "afr", "coupling_rde", "ts_tas", "arraygrid", ("multimodel/" .* ("rewet_exchange", "par_newton", "vertical_exchange_cv", "rewet_exchange_mixed", "disu_xt3d_all", "exchange_keephead"))...)
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
             cp(joinpath(models, name), dir)
@@ -184,6 +186,20 @@ end
     end
 end
 
+@testset "GwfFlows: auxiliary values are copied only when they change" begin
+    s = initialize(joinpath(@__DIR__, "..", "models", "newton"); backend = TEST_BACKEND, precision = :single, write_output = false)
+    p = GwfFlows(only(s.views); spdis = false)
+    ModflowGPU.update(s)
+    k = only(findall(x -> x.name == "DRN", update_flow!(p).packages))
+    aux = p.field.packages[k].aux
+    values = Array(aux)
+    fill!(aux, -7.0f0)
+    ModflowGPU.update(s)
+    update_flow!(p)
+    @test all(==(-7.0f0), Array(aux)) && !any(==(-7.0f0), values)
+    finalize_simulation(s)
+end
+
 # --- FMI6: the autotests and MF6's errors ----------------------------------------------------
 
 _ff_error(f) =
@@ -200,7 +216,7 @@ function _ff_fmi(dir, T; k = 1)
     sim = load_simulation(dir)
     t = sim.transport[k]
     p = FmiFlows(TEST_BACKEND, T, t.fmi, t.dis, build_connectivity(t.dis); simdir = dir)
-    isnothing(t.ssm) || ModflowGPU.check_ssm_packages(t.ssm, p.field.packages)
+    ModflowGPU.check_ssm_packages(t, p.field.packages)
     steps = ModflowGPU.time_steps(sim.tdis)
     return p, steps, [_ff_host(update_flow!(p, st, st === steps[end])) for st in steps]
 end
@@ -219,12 +235,12 @@ end
             write(joinpath(tight[case], "gwf", "$case.ims"), "BEGIN nonlinear\n  OUTER_DVCLOSE 1.0e-10\n  OUTER_MAXIMUM 50\nEND nonlinear\nBEGIN linear\n  INNER_MAXIMUM 200\n  INNER_DVCLOSE 1.0e-11\n  INNER_RCLOSE 1.0e-11\nEND linear\n")
             _ff_mf6(joinpath(tight[case], "gwf"))
         end
-        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+        for_each_precision() do p
             # fmi01: a file without boundary packages, with a flow imbalance.
             dir = joinpath(_FF_AUTOTESTS, "fmi01", "fmi01a_fc")
             f, _, h = _ff_fmi(dir, p.T)
             @test only(h).flowja == p.T[0.01, 0.01, -0.01, 0.0, -0.01, 0.01, 0.01] && only(h).sat == ones(3) && only(h).head == ones(3)
-            @test isempty(only(h).packages) && isempty(only(h).strgss) && isempty(f.field.icelltype)
+            @test isempty(only(h).packages) && isempty(only(h).strgss)
 
             # fmi02: 3 + 3 flow steps for as many transport steps (a), 1 + 1 for 3 + 3 (b), and
             # two mismatches (c, d); fmi03: two transport models; fmi04: with GWFGRID.
@@ -234,7 +250,7 @@ end
                 )
                 dir = joinpath(_FF_AUTOTESTS, name, case)
                 name == "fmi02" && isfile(RUN_MF6) && (dir = tight[case])
-                own, gsteps, host = mktempdir(out -> _ff_run(joinpath(dir, "gwf"), out, p.preset))
+                _, gsteps, host = mktempdir(out -> _ff_run(joinpath(dir, "gwf"), out, p.preset))
                 for k in eachindex(load_simulation(joinpath(dir, "gwt")).transport)
                     f, steps, h = _ff_fmi(joinpath(dir, "gwt"), p.T; k)
                     isnothing(updated) || @test [x.updated for x in h] == updated
@@ -247,7 +263,6 @@ end
                     d = _ff_worst(ds)
                     tol = name != "fmi02" || isfile(RUN_MF6) ? _FF_TOL[p.T].mf6 : (; flowja = 0.01, spdis = 0.02, sat = 0.0, head = 0.0, storage = 0.0, package = 0.02)
                     @test all(getfield(d, q) <= getfield(tol, q) for q in _FF_QUANTITIES)
-                    name == "fmi04" && @test f.field.icelltype == ModflowGPU._mf6_icelltype(only(own).spec.npf)
                     @info "FMI6 $case model $k vs the GWF model in memory, :$(p.preset): $(_ff_show(d))"
                 end
             end
@@ -296,6 +311,7 @@ end
             "heads end" => d -> (fmi(bud, hds)(d); _ff_filter_heads(hdsfile(d), s -> s.kper == 1 && s.kstp < 3)),
             "head step missing" => d -> (fmi(bud, hds)(d); _ff_filter_heads(hdsfile(d), s -> !(s.kper == 1 && s.kstp == 2))),
             "head period missing" => d -> (fmi(bud, hds)(d); _ff_filter_heads(hdsfile(d), s -> s.kper == 2)),
+            "no SSM" => d -> (f = joinpath(d, "gwt", "gwtfmi02_a_gwt.nam"); write(f, replace(read(f, String), r"(?mi)^\s*SSM6.*\n" => ""))),
             "SSM package" => ssm("  NOPACK AUX CONCENTRATION\n"),
             "SSM auxiliary" => ssm("  CHD-1 AUX NOAUX\n"),
         ]
@@ -381,7 +397,7 @@ _ff_dev(a) = ModflowGPU._device_copy(TEST_BACKEND, a)
             ib = Int32[wasdry[k] ? 0 : (rnd() < 0.1 && !isdry[k]) ? -1 : 1 for k in 1:n]
             cref, ibref = copy(c), copy(ib)
             wet = _ff_status_reference!(cref, ibref, sat, isdry, q, conn.ia, conn.ja)
-            field = FlowField(_ff_dev(p.T.(q)), _ff_dev(p.T.(sat)), ff.head, ff.r, _ff_dev(Int32.(isdry)), ff.spdis, ff.strgss, ff.strgsy, ff.packages, Int32[], true)
+            field = FlowField(_ff_dev(p.T.(q)), _ff_dev(p.T.(sat)), ff.head, ff.r, _ff_dev(Int32.(isdry)), ff.spdis, ff.strgss, ff.strgsy, ff.packages, true)
             st = CellStatus(TEST_BACKEND, p.T, n)
             copyto!(st.ibound, ib)
             dc = _ff_dev(p.T.(c))

@@ -50,7 +50,6 @@ precision `T` (T9.2). `nodes` and `nja` are those of the model alone:
 - `strgss`, `strgsy` `(nodes)`: the rates of STO-SS and STO-SY into the cell, each empty when
   the flow model does not have the term (`igwfstrgss`, `igwfstrgsy`);
 - `packages`: the stress packages in the order of the flow model (`PackageFlows`);
-- `icelltype` (host, by user node): NPF ICELLTYPE, empty when not known (`igwfceltyp`);
 - `updated`: whether the last `update_flow!` changed the flows (MF6's `iflowsupdated`).
 
 The arrays may belong to the flow model: read them only, and only until it solves again.
@@ -66,7 +65,6 @@ mutable struct FlowField{V <: AbstractVector, VI <: AbstractVector{Int32}, M <: 
     const strgss::V
     const strgsy::V
     const packages::Vector{PackageFlows}
-    icelltype::Vector{Int32}
     updated::Bool
 end
 
@@ -87,7 +85,7 @@ function zero_flow_field(backend::Backend, ::Type{T}, conn::Connectivity; spdis:
     z(dims...) = KernelAbstractions.zeros(backend, T, dims...)
     return FlowField(
         z(conn.nja), KernelAbstractions.ones(backend, T, n), z(n), zeros(n), KernelAbstractions.zeros(backend, Int32, 0),
-        z(3, spdis ? n : 0), z(strgss ? n : 0), z(strgsy ? n : 0), PackageFlows[], Int32[], true,
+        z(3, spdis ? n : 0), z(strgss ? n : 0), z(strgsy ? n : 0), PackageFlows[], true,
     )
 end
 
@@ -142,7 +140,7 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
         own(mm.h), _vsetup(m).r, KernelAbstractions.zeros(backend, Int32, isnothing(mm.wd) ? 0 : n),
         spdis ? sd.out : KernelAbstractions.zeros(backend, T, 3, 0),
         ss ? own(mm.sto.strgss) : zt(0), sy ? own(mm.sto.strgsy) : zt(0),
-        collect(PackageFlows, packages), _mf6_icelltype(spec.npf), true,
+        collect(PackageFlows, packages), true,
     )
     split = part ? (; jamap = _device_copy(backend, m.part.jamap), ia = _device_copy(backend, conn.ia)) : nothing
     return GwfFlows(field, m, sd, split, fill((-1, (NaN, NaN)), length(packages)))
@@ -153,7 +151,8 @@ end
     update_flow!(p::FmiFlows, step::TimeStep, last::Bool) -> FlowField
 
 The flow field at the end of time step `step` (tsp-fmi.f90 `fmi_ad`, without
-`set_active_status`). `last` tells whether it is the last step of the simulation
+`set_active_status`). As in MF6, call it in every `prepare_solve` of the transport or particle
+model, also when a step is tried again: an `FmiFlows` then applies its rules once more. `last` tells whether it is the last step of the simulation
 (`endofsimulation`). A `GwfFlows` takes the state of its model, so call it after the
 model's `finalize_solve`.
 """
@@ -183,7 +182,7 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         pf.nbound = pkg.nbound
         off > 0 && pkg.nbound > 0 && shift_nodes_kernel!(backend, _WG)(pf.nodelist, pkg.nodelist, Int32(off); ndrange = pkg.nbound)
         now = (pkg.iblock, pkg.tswindow)
-        if !isempty(pf.aux) && p.auxfor[k] != now
+        if !isempty(pf.aux) && !isequal(p.auxfor[k], now)  # the window is NaN without time series
             a = eltype(ff.head).(_record_aux(pkg))
             copyto!(pf.aux, 1, a, 1, length(a))
             p.auxfor[k] = now
@@ -269,7 +268,6 @@ function FmiFlows(
     ) where {T}
     errs = String[]
     budget = heads = nothing
-    icelltype = Int32[]
     for (type, fname) in fmi.files
         path = _resolve_path(fname, simdir)
         if !isfile(path)
@@ -279,7 +277,7 @@ function FmiFlows(
         elseif type == "GWFHEAD"
             heads = open_head_file(path)
         elseif type == "GWFGRID"
-            icelltype = _fmi_grid(path, fmi, dis, conn, component, errs)
+            _check_fmi_grid(path, fmi, dis, conn, component, errs)
         elseif type == "GWFMOVER"
             # gwt.f90/gwe.f90 `ar`: MVT6 is needed, which the loader rejects. PRT reads the file
             # and does not use it.
@@ -299,7 +297,6 @@ function FmiFlows(
     texts = [strip(r.text) for r in view(recs, 1:nterms)]
     _throw_errors(fmi.file, [component === :PRT ? uppercase(msg) : msg for (t, msg) in _FMI_NOT_FOUND if !(t in texts)])
     field = zero_flow_field(backend, T, conn; spdis, strgss = "STO-SS" in texts, strgsy = "STO-SY" in texts)
-    field.icelltype = icelltype
     zi(n) = KernelAbstractions.zeros(backend, Int32, n)
     for (t, r) in zip(texts, recs)
         t in _FMI_ARRAYS && continue
@@ -313,16 +310,16 @@ function FmiFlows(
     end
     if !isnothing(heads)  # heads may be HDRY
         field = FlowField(
-            field.flowja, field.sat, field.head, field.r, zi(conn.nodes), field.spdis, field.strgss, field.strgsy, field.packages, field.icelltype, true,
+            field.flowja, field.sat, field.head, field.r, zi(conn.nodes), field.spdis, field.strgss, field.strgsy, field.packages, true,
         )
     end
     return FmiFlows(field, conn, budget, heads, nterms, 0, 0)
 end
 
 # `read_grid`: the GWFGRID file must have the grid of this model (only compared when both
-# have the same type, as MF6). Returns its ICELLTYPE. MF6 stops at such an error, with those
-# found before it (`errs`).
-function _fmi_grid(path, fmi::FmiSpec, dis::AbstractDisSpec, conn::Connectivity, component, errs)
+# have the same type, as MF6). MF6 stops at such an error, with those found before it (`errs`).
+# Its ICELLTYPE (`gwfceltyp`) is not used: no code of MF6 6.8.2 reads that array.
+function _check_fmi_grid(path, fmi::FmiSpec, dis::AbstractDisSpec, conn::Connectivity, component, errs)
     g = read_grb(path)
     if g.grid == (dis isa DisSpec ? "DIS" : dis isa DisvSpec ? "DISV" : "DISU")
         text = "$(component)FMI"
@@ -340,7 +337,7 @@ function _fmi_grid(path, fmi::FmiSpec, dis::AbstractDisSpec, conn::Connectivity,
         end
         _throw_errors(fmi.file, errs)
     end
-    return haskey(g, "ICELLTYPE") ? Vector{Int32}(vec(g["ICELLTYPE"])) : Int32[]
+    return nothing
 end
 
 function update_flow!(p::FmiFlows, step::TimeStep, last::Bool)

@@ -174,13 +174,18 @@ end
 end
 
 """
-    check_ssm_packages(ssm::SsmSpec, packages::Vector{PackageFlows})
+    check_ssm_packages(spec::AbstractTransportSpec, packages::Vector{PackageFlows})
 
-The flow packages of SSM6 against those of a `FlowField` from FMI6 files, with MF6's errors
-(tsp-ssm.f90 `ssm_ar`, `source_sources`, `source_fileinput`). With a GWF6-GWT6 exchange the
+The SSM6 package of a transport model (or its absence) against the flow packages of a
+`FlowField` from FMI6 files, with MF6's errors (gwt.f90 `gwt_df`; tsp-ssm.f90 `ssm_ar`, `source_sources`, `source_fileinput`). With a GWF6-GWT6 exchange the
 loader checks them.
 """
-function check_ssm_packages(ssm::SsmSpec, packages::Vector{PackageFlows})
+function check_ssm_packages(spec::AbstractTransportSpec, packages::Vector{PackageFlows})
+    ssm = spec.ssm
+    if isnothing(ssm)
+        isempty(packages) || throw(MF6InputError(spec.file, 0, _NO_SSM))
+        return nothing
+    end
     isempty(packages) && throw(MF6InputError(ssm.file, 0, _NO_FLOW_PACKAGES))
     for aux in (true, false)  # SOURCES, then FILEINPUT: MF6 stops at the end of each block
         errs = String[]
