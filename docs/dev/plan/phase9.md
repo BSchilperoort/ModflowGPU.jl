@@ -147,6 +147,19 @@ its parity test and results row. All rows also need T9.3.
 - Done when: they meet section 4.2 on both backends, and `mt3dms-p01a` runs through
   `ModflowGPU.run` from its folder.
 
+**T9.3a, T9.3b, T9.3c Trim the test suite.** Depends: T9.3. Cards A, C and B of
+`docs/dev/test_suite.md`, in this order, with the owner's decisions recorded there.
+
+**T9.15 CHD outflow in a wetting model (S).** Depends: T9.3.
+- Found in the review of T9.3: in the wetting model of the transport tests (`wetdry_transport`)
+  with extra RCH and CNC, the CHD outflow in period 4, step 1 is 347.947 and mf6's is 347.982,
+  while the heads agree to 1e-11 m. In `:double` with the flow in memory it gives concentration
+  differences of 0.9 to 3.4e-5, above the 1e-6 limit; with mf6's flows (FMI6) they are 1.1e-14.
+- Deliver: the cause, from the Fortran (`gwf-chd.f90`, `gwf-npf.f90`, `gwf.f90`), a fix in the GWF
+  engine if ours is wrong, and a test.
+- Done when: the budgets agree within the GWF criteria, or the difference is explained in
+  `docs/src/compatibility/differences.md` as unavoidable.
+
 **T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
   `tsp-obs.f90`.
@@ -161,6 +174,9 @@ its parity test and results row. All rows also need T9.3.
   `sln_ar`); FLOW-JA-FACE observations between cells that are not connected. For all packages,
   GWF too: mf6 does not read a PERIOD block after the one for period NPER, so blocks 3, 2 with
   NPER 3 are accepted; our block reader does not know NPER and rejects them.
+- From T9.3: `test/transport_runs.jl` strips OBS6 from the reference models; restore it. Check
+  the NOCHECK option together with CNC. This card and T9.5–T9.10 each remove the packages they
+  add from the `NOT_RUN*` lists in `docs/compat_tables.jl`.
 - Done when: the autotests pass and budgets match per package.
 
 **T9.5 Dispersion without XT3D (M).** Depends: T9.3.
@@ -169,6 +185,8 @@ its parity test and results row. All rows also need T9.3.
   ellipse and the coefficients are kernels, computed again only when the flow changed.
 - Use cases: `mt3dms-p01b`, `p03`, `p02c`, `keating` (Newton flow with
   FLOW_IMBALANCE_CORRECTION); autotests `dsp01`, and the XT3D_OFF cases of `dsp02`–`dsp05`.
+- From T9.3: concentrations in dry cells of a NEWTON flow model (`keating`) are not determined,
+  in mf6 either: leave those cells out of the comparison.
 - Done when: they meet section 4.2; the assembly test passes on DIS, DISV and DISU.
 
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.
@@ -221,6 +239,8 @@ its parity test and results row. All rows also need T9.3.
   GWF exchange engine (T6.6, T6.15), and MF6's check that both exchanges have the same data.
 - From T9.2: `exchange_flow` (device view of the exchange flows) has no direct test yet.
   `CellStatus` uses the connectivity of each model alone.
+- From T9.3: a `TransportModel` holds one GWT model. Several GWT models in one solution need a
+  merged one, as `GwfModel` has. GWT models whose flow models share a solution already run.
 - Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
   `ats_gwtgwt`, `gwtgwt_oldexg`.
 - Done when: they pass, and a split model equals the single model in the autotests that
@@ -233,6 +253,8 @@ its parity test and results row. All rows also need T9.3.
   `write_simulation` for GWT.
 - Use cases: a round trip builder → files → mf6 against builder → engine; address tests against
   libmf6 on `mt3dms-p03`.
+- From T9.3: `write_simulation` drops EXPORT_ARRAY_ASCII. Add a budget check of the
+  FLOW-CORRECTION term to the `transport` test group; only `flow_field` checks that rate now.
 - Done when: the round trip and the address tests pass.
 
 **T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11.

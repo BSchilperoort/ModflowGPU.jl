@@ -1,7 +1,14 @@
 # Test suite: why it is slow, and a plan to trim it
 
-Analysis of 2026-12-22 on `main` at 91b9229 (after T9.2). Nothing has been carried out; the owner
-decides first (choices at the end). (m) = measured, (e) = estimated.
+Analysis of 2026-12-22 on `main` at 91b9229 (after T9.2). (m) = measured, (e) = estimated.
+
+**Decided by the owner (2026-12-22):** carry it out right after T9.3, before T9.4, one card at a
+time: card A (T9.3a), card C (T9.3b), card B (T9.3c).
+- Card B **without step 4**: the feature groups keep the comparison of rocm with the CPU backend in
+  all presets.
+- Card B step 5: nwt-p02a, nwt-p02b, hwell-a and lgrv-gr run in `:double` only at milestones, and in
+  the other presets as now.
+- The precompiled workload for users (choice 4) is a separate card, later.
 
 ## Conclusion
 The suite is slow because it **compiles the same code again and again**, not because it checks
