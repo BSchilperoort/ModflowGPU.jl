@@ -297,7 +297,10 @@ function initialize(
     for sol in solspecs
         _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], gwf_exchange_ids(sim)[sol.exchanges])
     end
-    write_output && _check_output_dir(outdir)
+    if write_output
+        _check_output_dir(outdir)
+        write_array_exports(sim, outdir)  # T9.3: EXPORT_ARRAY_ASCII
+    end
     T, Ts, Tp = resolve_precision(backend, precision)
     # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
     clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)

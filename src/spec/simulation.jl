@@ -252,6 +252,20 @@ Base.@kwdef struct ExchangeSpec
 end
 
 """
+    ArrayExport
+
+One input array that EXPORT_ARRAY_ASCII writes at the start of a run (T9.3): the start of the
+file name (`<model>-<package>.<array>`), the number of `layers` (one file each; 0: one file for
+the whole array), the number of values per line `ncol` and the `values`.
+"""
+struct ArrayExport
+    name::String
+    layers::Int
+    ncol::Int
+    values::Vector
+end
+
+"""
     SimulationSpec
 
 A whole simulation: `simdir` (the directory file names are relative to; `""` for specs
@@ -264,7 +278,9 @@ T9.1: `transport` holds the GWT models (`GwtSpec`), `flow_transport` the GWF6-GW
 exchanges (`FlowTransportExchangeSpec`) and `transport_exchanges` the GWT6-GWT6 exchanges
 (`TransportExchangeSpec`), each in `mfsim.nam` order. The `id` of the last two is MF6's number
 of the exchange among all exchanges; the GWF6-GWF6 `exchanges` have the numbers left over, in
-order (`gwf_exchange_ids(spec)`). Transport models can be loaded, not run yet.
+order (`gwf_exchange_ids(spec)`). T9.3: `model_names` lists all models in `mfsim.nam` order
+(empty without transport models) and `array_exports` the arrays of EXPORT_ARRAY_ASCII
+(`ArrayExport`; `write_simulation` does not write the option).
 
 A plain host-side description in Float64, with no device data. It is made by
 [`load_simulation`](@ref) (from MF6 input files) or [`build_simulation`](@ref) (from
@@ -295,6 +311,7 @@ Base.@kwdef struct SimulationSpec
     flow_transport::Vector{FlowTransportExchangeSpec} = FlowTransportExchangeSpec[]
     transport_exchanges::Vector{TransportExchangeSpec} = TransportExchangeSpec[]
     model_names::Vector{String} = String[]
+    array_exports::Vector{ArrayExport} = ArrayExport[]
 end
 
 function Base.show(io::IO, s::SimulationSpec)

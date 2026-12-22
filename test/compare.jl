@@ -46,14 +46,14 @@ files. The scale is that of the whole file, not of each array: a uniform initial
 temperature or a plume that has almost left the model would give a scale near zero.
 `Inf` if the files do not save the same texts at the same times.
 """
-function dependent_file_difference(ref::AbstractString, ours::AbstractString; scale::Symbol = :max)
+function dependent_file_difference(ref::AbstractString, ours::AbstractString; scale::Symbol = :max, time_rtol = 1.0e-12)
     a, b = ModflowGPU.open_head_file(ref), ModflowGPU.open_head_file(ours)
     length(a) == length(b) || return Inf
     total = (0.0, Inf, -Inf, 0.0)
     for i in 1:length(a)
         x, y = a.steps[i], b.steps[i]
         same = x.kstp == y.kstp && x.kper == y.kper && strip(x.text) == strip(y.text) &&
-            isapprox(x.totim, y.totim; rtol = 1.0e-12)
+            isapprox(x.totim, y.totim; rtol = time_rtol)
         same || return Inf
         r = _difference_range(ModflowGPU.read_head(a, i), ModflowGPU.read_head(b, i))
         total = (max(total[1], r[1]), min(total[2], r[2]), max(total[3], r[3]), max(total[4], r[4]))

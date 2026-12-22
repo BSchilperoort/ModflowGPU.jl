@@ -116,6 +116,29 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
     end
 end
 
+"""
+    write_array_exports(sim::SimulationSpec, outdir)
+
+The files of EXPORT_ARRAY_ASCII (IdmLogger.f90 `idm_export_*`; T9.3): `<model>-<package>.<array>.txt`,
+or per layer `....l<k>.txt`, one line per row, integers as `I0`, reals as `G0.10`.
+"""
+function write_array_exports(sim::SimulationSpec, outdir::AbstractString)
+    text(x::Integer) = string(x)
+    text(x::Float64) = x == 0 ? ".000000000" : obs_format(x, 10)
+    for e in sim.array_exports
+        len = length(e.values) ÷ max(e.layers, 1)
+        for k in 1:max(e.layers, 1)
+            open(_output_path(sim.simdir, outdir, e.layers == 0 ? "$(e.name).txt" : "$(e.name).l$k.txt"), "w") do io
+                for i in ((k - 1) * len + 1):e.ncol:(k * len)
+                    foreach(j -> print(io, text(e.values[j]), " "), i:(i + e.ncol - 1))
+                    println(io)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
 function Base.close(o::ModelOutput)
     isnothing(o.head) || close(o.head)
     isnothing(o.budget) || close(o.budget)

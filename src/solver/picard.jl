@@ -54,7 +54,8 @@ A transport model (T9.3; docs/dev/precision.md) has no fixed floors, as concentr
 natural size (kg/m³ or mg/L): OUTER_DVCLOSE is at least `eps(Float32)·max|c|` over the cells
 that are not dry, without a cap, and INNER_DVCLOSE at least `eps(Float32)` times the larger of
 `max|c|` and `max|res/a_nn|`, the size of the correction to come, from the first outer iteration
-on. Its INNER_RCLOSE floor takes the row sums of `formulate!(::TransportModel)`.
+on. The same floors with `eps(Float64)` hold in Float64: they matter only where concentrations
+grow without bound (the CENTRAL scheme on a Voronoi grid: 3e7, closures 1e-9). Its INNER_RCLOSE floor takes the row sums of `formulate!(::TransportModel)`.
 """
 const FLOAT32_CLOSURES = (;
     outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, dvclose_head_factor = 1.0, dvclose_head_cap = 1.0e-2, inner_rclose_factor = 1.0,
@@ -67,8 +68,8 @@ Outer-iteration settings of one solution (host, Float64): `dvclose` (OUTER_DVCLO
 `maxiter` (OUTER_MAXIMUM), `krylov::KrylovSettings` (inner solver), `ims::ImsSpec` (for the
 under-relaxation), `symmetric` (CG: the constant-head columns go to the right-hand side,
 `sln_ls`), and the Float32 floors `dvclose_head_factor` and `rclose_floor_factor` (see
-`FLOAT32_CLOSURES`; 0 for Float64), and `relative` (T9.3, a transport model in Float32: no fixed
-floors, see `FLOAT32_CLOSURES`).
+`FLOAT32_CLOSURES`; 0 for Float64), and `relative` (T9.3, a transport model: no fixed floors, but
+those relative to the solution, in `T` = Float64 too; see `FLOAT32_CLOSURES`).
 
     PicardSettings(ims::ImsSpec, T; relative = false, closures = nothing, preconditioner = :auto, precond_options = (;))
 
@@ -113,12 +114,15 @@ function PicardSettings(
             dvclose = max(dvclose, f.outer_dvclose)
             kdv = max(kdv, f.inner_dvclose)
         end
+    end
+    if T === Float32 || relative
+        f = FLOAT32_CLOSURES
         head_factor = f.dvclose_head_factor
         # The absolute residual criteria (options 0, 1, 2 and the absolute part of 4).
         k.icnvgopt != 3 && (floor_factor = f.inner_rclose_factor)
     end
     krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc)
-    return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, head_factor, floor_factor, relative && T === Float32)
+    return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, head_factor, floor_factor, relative)
 end
 
 """
