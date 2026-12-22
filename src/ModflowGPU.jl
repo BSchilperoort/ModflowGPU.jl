@@ -94,10 +94,12 @@ include("input/supported.jl")
 include("spec/grid.jl")
 include("input/obs.jl")
 include("spec/packages.jl")
+include("spec/transport.jl")
 include("spec/simulation.jl")
 
 # MF6 simulation loader (input files → SimulationSpec)
 include("input/simulation.jl")
+include("input/transport.jl")
 
 # Discretization and connectivity (host only)
 include("discretization/connectivity.jl")

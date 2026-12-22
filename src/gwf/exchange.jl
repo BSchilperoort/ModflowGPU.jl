@@ -489,6 +489,7 @@ the solution's model list; every model when the only solution lists none) and `e
 two solutions is MF6's input error (`gwf_gwf_df`, T6.19), an `MF6InputError`.
 """
 function simulation_solutions(sim::SimulationSpec)
+    check_no_transport(sim)  # T9.1
     nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
     out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Vector{GwfSpec}, Vector{Int}}}[]
     for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions

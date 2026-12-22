@@ -164,6 +164,9 @@ Output control (OC6).
 - `head_print_format`: `PrintFormat` or `nothing`.
 - `periods::StressPeriods{Vector{OcRecord}}`: the PERIOD blocks (`read_oc_periods`); record
   types are checked (`HEAD`, `BUDGET`).
+
+T9.1: in a transport model `head_file` and `head_print_format` are those of the model's
+dependent variable (GWT: `CONCENTRATION`), which is also the record type instead of `HEAD`.
 """
 Base.@kwdef struct OcSpec
     head_file::String = ""
@@ -175,6 +178,18 @@ Base.@kwdef struct OcSpec
 end
 
 """
+    PackageEntry(ftype, file, name)
+
+One line of a model name file's PACKAGES block: file type (`"WEL6"`), file name (as
+written) and package name (upper case; MF6's default when not given).
+"""
+struct PackageEntry
+    ftype::String
+    file::String
+    name::String
+end
+
+"""
     BOUNDARY_KINDS
 
 The stress packages a `BoundarySpec{Kind}` can hold: `:CHD`, `:WEL`, `:RCH`, `:GHB`,
@@ -182,10 +197,14 @@ The stress packages a `BoundarySpec{Kind}` can hold: `:CHD`, `:WEL`, `:RCH`, `:G
 """
 const BOUNDARY_KINDS = (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT)
 
+# T9.1: the boundary packages of a GWT model that a `BoundarySpec{Kind}` holds.
+const TRANSPORT_BOUNDARY_KINDS = (:CNC, :SRC)
+
 """
     BoundarySpec{Kind}
 
-A stress package of kind `Kind` (one of `BOUNDARY_KINDS`; `boundary_kind(b)`). Period
+A stress package of kind `Kind` (one of `BOUNDARY_KINDS`, or `:CNC`, `:SRC` in a GWT model,
+T9.1; `boundary_kind(b)`). Period
 data are those of T1.3 in user node numbers; cellids in inactive cells have been rejected
 by the loader ("Cell is outside active grid domain"), and the conversion to reduced nodes
 is T2.1/T2.3's.
@@ -210,6 +229,8 @@ is T2.1/T2.3's.
   one of the same name, as MF6's hash table does); `timearrayseries`: the series of the
   TAS6 files by name (T6.3). Both are evaluated per time step by the boundary framework
   (`advance_time_series!`).
+- `highest_saturated` (SRC, HIGHEST_SATURATED: the source goes to the highest saturated cell
+  at or below the given one).
 """
 Base.@kwdef struct BoundarySpec{Kind}
     name::String
@@ -240,6 +261,7 @@ Base.@kwdef struct BoundarySpec{Kind}
     schema::Union{Nothing, ListSchema} = nothing
     periods::Union{StressPeriods{PeriodList}, StressPeriods{ArrayPeriod}}
     file::String = ""
+    highest_saturated::Bool = false
 end
 
 """

@@ -985,8 +985,8 @@ end
     OcRecord(action, rtype, setting, steps)
 
 One OC PERIOD record, `SAVE HEAD ALL` or `PRINT BUDGET STEPS 1 5`: `action` is `:save`
-or `:print`, `rtype` the record type in upper case (`"HEAD"`, `"BUDGET"`; checked by the
-loader), `setting` one of `:all`, `:first`, `:last`, `:frequency`, `:steps`, and `steps`
+or `:print`, `rtype` the record type in upper case (`"HEAD"`, `"BUDGET"`; `"CONCENTRATION"`
+in a GWT model), `setting` one of `:all`, `:first`, `:last`, `:frequency`, `:steps`, and `steps`
 the integers of FREQUENCY (one) or STEPS (TimeStepSelect.f90 `read`).
 """
 struct OcRecord
@@ -1000,13 +1000,13 @@ Base.:(==)(a::OcRecord, b::OcRecord) =
     a.action === b.action && a.rtype == b.rtype && a.setting === b.setting && a.steps == b.steps
 Base.hash(a::OcRecord, h::UInt) = hash((a.action, a.rtype, a.setting, a.steps), h)
 
-function _oc_record(l::InputLine)
+function _oc_record(l::InputLine, rtypes)
     a = keyword(l, 1)
     action = a == "SAVE" ? :save : a == "PRINT" ? :print : input_error(l, "Looking for PRINT or SAVE. Found: $a")
     rtype = keyword(l, 2)
     # OutputControl.f90 `oc_rp` checks the record type before the setting (T6.21: also a
     # missing one, '').
-    rtype in ("BUDGET", "HEAD") || input_error(l, "Input OC period block rtype not found:  \"$rtype\".")
+    rtype in rtypes || input_error(l, "Input OC period block rtype not found:  \"$rtype\".")
     w = keyword(l, 3)
     steps = Int[]
     if w == "ALL"
@@ -1045,6 +1045,9 @@ function _oc_record(l::InputLine)
     return OcRecord(action, rtype, setting, steps)
 end
 
+# The output data objects of the models (gwf-oc.f90 `oc_ar`, gwt-oc.f90 `oc_ar`), by OC DFN.
+const OC_RTYPES = Dict("gwf-oc" => ("BUDGET", "HEAD"), "gwt-oc" => ("BUDGET", "CONCENTRATION"))
+
 """
     read_oc_periods(f::InputFile) -> StressPeriods{Vector{OcRecord}}
 
@@ -1058,7 +1061,8 @@ appended, ALL/FIRST/LAST flags accumulate and a later FREQUENCY replaces an earl
 """
 function read_oc_periods(f::InputFile)
     blocks = find_blocks(f, "PERIOD")
-    return StressPeriods([block_number(b) for b in blocks], [OcRecord[_oc_record(l) for l in b.lines] for b in blocks])
+    rtypes = OC_RTYPES[f.dfn.name]
+    return StressPeriods([block_number(b) for b in blocks], [OcRecord[_oc_record(l, rtypes) for l in b.lines] for b in blocks])
 end
 
 # ---------------------------------------------------------------------------------------
@@ -1211,7 +1215,7 @@ end
 """
     read_exchange_data(f::InputFile, g1::GridDims, g2::GridDims) -> ExchangeData
 
-Read the EXCHANGEDATA of the GWF6-GWF6 exchange file `f` (DFN `exg-gwfgwf`), connecting
+Read the EXCHANGEDATA of the GWF6-GWF6 or GWT6-GWT6 (T9.1) exchange file `f`, connecting
 a model with grid `g1` (`cellidm1`) to one with grid `g2` (`cellidm2`; the same grid for
 an exchange of a model with itself, such as `ex-gwf-spbc`). The records follow the list
 rules of `lists.jl` (StructArray.read_param: GetInteger for the cellids and IHC,
@@ -1222,8 +1226,8 @@ error (MF6 rejects it when it converts it to a node number; the message here is 
 of `check_cellid`).
 """
 function read_exchange_data(f::InputFile, g1::GridDims, g2::GridDims)
-    (isnothing(f.dfn) || f.dfn.name != "exg-gwfgwf") &&
-        throw(ArgumentError("read_exchange_data: $(f.path) was not read as a GWF6-GWF6 exchange file"))
+    (isnothing(f.dfn) || !(f.dfn.name in ("exg-gwfgwf", "exg-gwtgwt"))) &&
+        throw(ArgumentError("read_exchange_data: $(f.path) was not read as a GWF6-GWF6 or GWT6-GWT6 exchange file"))
     o = package_options(f)
     nexg = nothing
     d = find_block(f, "DIMENSIONS")
@@ -1252,16 +1256,16 @@ end
 # Dispatch
 # ---------------------------------------------------------------------------------------
 
-const _LIST_PACKAGES = ("gwf-chd", "gwf-wel", "gwf-drn", "gwf-riv", "gwf-ghb", "gwf-rch", "gwf-evt")
+const _LIST_PACKAGES = ("gwf-chd", "gwf-wel", "gwf-drn", "gwf-riv", "gwf-ghb", "gwf-rch", "gwf-evt", "gwt-cnc", "gwt-src")
 const _ARRAY_PACKAGES = ("gwf-rcha", "gwf-evta")
 const _ARRAYGRID_PACKAGES = ("gwf-chdg", "gwf-welg", "gwf-drng", "gwf-rivg", "gwf-ghbg")
 
 """
     read_period_data(f::InputFile, g::GridDims; simdir = dirname(f.path))
 
-The period data of a GWF package with PERIOD blocks, by DFN definition:
+The period data of a GWF or GWT package with PERIOD blocks, by DFN definition:
 
-- list stress packages (CHD, WEL, DRN, RIV, GHB, RCH, EVT): `(ListSchema,
+- list stress packages (CHD, WEL, DRN, RIV, GHB, RCH, EVT; GWT: CNC, SRC): `(ListSchema,
   StressPeriods{PeriodList})` (`read_list_periods`);
 - READASARRAYS packages (RCHA, EVTA): `StressPeriods{ArrayPeriod}`;
 - READARRAYGRID packages (CHDG, WELG, DRNG, RIVG, GHBG): `(ListSchema,
@@ -1277,6 +1281,6 @@ function read_period_data(f::InputFile, g::GridDims; simdir::AbstractString = di
     n in _ARRAY_PACKAGES && return read_array_periods(f, g; simdir)
     n in _ARRAYGRID_PACKAGES && return read_arraygrid_periods(f, g; simdir)
     n == "gwf-sto" && return read_sto_periods(f)
-    n == "gwf-oc" && return read_oc_periods(f)
+    n in ("gwf-oc", "gwt-oc") && return read_oc_periods(f)
     throw(MF6InputError(f.path, 0, "unsupported: period data of package $(f.dfn.subcomponent) ($n)"))
 end

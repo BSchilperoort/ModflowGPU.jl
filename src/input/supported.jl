@@ -2,8 +2,9 @@
 # only). Later cards extend these tables when they implement a feature.
 #
 # Two levels:
-# 1. Out of scope (PLAN.md section 1): models other than GWF6, exchanges other than
-#    GWF6-GWF6, EMS6 solutions, and the packages in `UNSUPPORTED_PACKAGES`. They are
+# 1. Out of scope (PLAN.md section 1) or not read yet: models other than GWF6 and GWT6,
+#    exchanges other than those between them, EMS6 solutions, and the packages in
+#    `UNSUPPORTED_PACKAGES` and `UNSUPPORTED_TRANSPORT_PACKAGES`. They are
 #    always an error ("unsupported: SFR6 package 'SFR-1' in model 'GWF'"), also with
 #    `strict = false`: there is no spec for them.
 # 2. In scope but not implemented yet. `load_simulation(simdir; strict = true)` rejects
@@ -20,6 +21,11 @@
 # decides how much of that printing it reproduces. Output files are accepted and
 # owned by later cards: DIS GRB6 and OC HEAD/BUDGET FILEOUT by T2.8, OBS6 files by T6.7
 # (read and written since T6.7: src/input/obs.jl, src/output/obs.jl).
+# GWT models (T9.1): the tables have every option the specs hold (src/spec/transport.jl), so
+# that strict loading reads them. The engine does not run any of it yet: it rejects every
+# simulation with a transport model (`check_no_transport`). The cards of phase 9 replace that
+# by checks of what is still missing. Not in the tables (rejected): EXPORT_ARRAY_ASCII and
+# the NETCDF options, as for GWF.
 # Time series (T6.3): TS6 files and list values given as time-series names (`TsRef`, in
 # any column whose DFN entry allows a time series, auxiliary variables included), TAS6
 # files (RCHA, EVTA: `TAS6 FILEIN`) and TIMEARRAYSERIES arrays are the `:timeseries`
@@ -63,14 +69,23 @@ CSUB, BUY, VSC, API): always an error. HFB6 is supported since T6.11, GNC6 since
 const UNSUPPORTED_PACKAGES = ("SFR6", "LAK6", "MAW6", "UZF6", "MVR6", "CSUB6", "BUY6", "VSC6", "API6")
 
 """
+    UNSUPPORTED_TRANSPORT_PACKAGES
+
+GWT package file types that are always an error (T9.1): the advanced transport packages and
+the mover SFT, LKT, MWT, UZT, MVT (T12.9) and API.
+"""
+const UNSUPPORTED_TRANSPORT_PACKAGES = ("SFT6", "LKT6", "MWT6", "UZT6", "MVT6", "API6")
+
+"""
     UNSUPPORTED_MODELS
 
-Model types that are out of scope: always an error.
+Model types that are out of scope or not read yet (GWE6: T10.1): always an error.
 """
-const UNSUPPORTED_MODELS = ("GWT6", "GWE6", "PRT6", "CHF6", "OLF6")
+const UNSUPPORTED_MODELS = ("GWE6", "PRT6", "CHF6", "OLF6")
 
 # Options every list stress package shares (gwf-chd, -wel, -drn, -riv, -ghb, -rch, -evt).
 const _STRESS_OPTIONS = ["AUXILIARY", "AUX", "AUXMULTNAME", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "TS6", "OBS6"]
+const _DIS_OPTIONS = ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS"]
 # Options of the READARRAYGRID variants (gwf-chdg, -welg, -drng, -rivg, -ghbg; T6.18).
 const _GRID_OPTIONS = ["READARRAYGRID", "AUXILIARY", "AUX", "AUXMULTNAME", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "OBS6"]
 
@@ -126,6 +141,29 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
         "AUXILIARY", "AUX", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "CELL_AVERAGING", "VARIABLECV", "NEWTON",
         "XT3D", "OBS6", "DEV_INTERFACEMODEL_ON", "GNC6",  # T6.13: GNC6
     ],
+    # T9.1: GWT models and their exchanges (MVT6 is rejected by the loader).
+    ("gwt-nam", "OPTIONS") => ["LIST", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "DEPENDENT_VARIABLE_SCALING"],
+    ("gwt-dis", "OPTIONS") => _DIS_OPTIONS,
+    ("gwt-disv", "OPTIONS") => _DIS_OPTIONS,
+    ("gwt-disu", "OPTIONS") => [_DIS_OPTIONS; "VERTICAL_OFFSET_TOLERANCE"],
+    ("gwt-ic", "OPTIONS") => String[],
+    ("gwt-oc", "OPTIONS") => ["BUDGET", "CONCENTRATION", "BUDGETCSV"],
+    ("gwt-adv", "OPTIONS") => ["SCHEME", "ATS_PERCEL"],
+    ("gwt-dsp", "OPTIONS") => ["XT3D_OFF", "XT3D_RHS"],
+    ("gwt-mst", "OPTIONS") => ["SAVE_FLOWS", "FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
+    ("gwt-ist", "OPTIONS") => [
+        "SAVE_FLOWS", "BUDGET", "BUDGETCSV", "SORPTION", "FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "CIM", "SORBATE",
+    ],
+    ("gwt-ssm", "OPTIONS") => ["PRINT_FLOWS", "SAVE_FLOWS"],
+    ("gwt-fmi", "OPTIONS") => ["SAVE_FLOWS", "FLOW_IMBALANCE_CORRECTION"],
+    ("gwt-cnc", "OPTIONS") => _STRESS_OPTIONS,
+    ("gwt-src", "OPTIONS") => [_STRESS_OPTIONS; "HIGHEST_SATURATED"],
+    ("utl-spc", "OPTIONS") => ["PRINT_INPUT", "TS6"],
+    ("utl-spca", "OPTIONS") => ["READASARRAYS", "PRINT_INPUT", "TAS6"],
+    ("exg-gwtgwt", "OPTIONS") => [
+        "GWFMODELNAME1", "GWFMODELNAME2", "AUXILIARY", "AUX", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS",
+        "ADV_SCHEME", "DSP_XT3D_OFF", "DSP_XT3D_RHS", "OBS6", "DEV_INTERFACEMODEL_ON",
+    ],
     ("sln-ims", "OPTIONS") => ["PRINT_OPTION", "COMPLEXITY", "NO_PTC", "CSV_OUTER_OUTPUT", "CSV_INNER_OUTPUT", "ATS_OUTER_MAXIMUM_FRACTION"],  # T6.2: NO_PTC; T6.17: CSV; T6.16: ATS
     ("sln-ims", "NONLINEAR") => [
         "OUTER_DVCLOSE", "OUTER_MAXIMUM", "UNDER_RELAXATION", "UNDER_RELAXATION_GAMMA",
@@ -164,7 +202,7 @@ T6.4), `:convertible` (NPF ICELLTYPE /= 0 in an active cell) and `:convertible_s
 (STO ICONVERT /= 0 with a transient period), T6.1. Features not in the set are rejected:
 
 - `:newton`: NEWTON in the model name file (supported since T6.2);
-- `:multi_model`: more than one GWF model (supported since T6.6; T6.15: in several solutions too);
+- `:multi_model`: more than one model (supported since T6.6; T6.15: in several solutions too);
 - `:exchange`: GWF6-GWF6 exchanges (supported since T6.6);
 - `:multi_solution`: more than one solution (supported since T6.15, without exchanges between
   the solutions);
