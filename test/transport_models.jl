@@ -370,43 +370,43 @@ function core_transport_files(edits...)
         "BEGIN period 1\n  STEADY-STATE\nEND period\nBEGIN period 2\n  TRANSIENT\nEND period\n"
     files["flow.npf"] = replace(files["flow.npf"], "CONSTANT 0" => "CONSTANT 1")
     files["flow.wel"] = """
-        BEGIN options
-          AUXILIARY cwell
-        END options
-        BEGIN dimensions
-          MAXBOUND 3
-        END dimensions
-        BEGIN period 1
-          1 2 2 1.0 40.0
-          2 2 4 -0.5 1000.0
-          3 2 3 -0.7 0.0
-        END period
-        BEGIN period 3
-          1 2 2 2.0 10.0
-          3 2 3 -4.0 1.5
-        END period
-        """
+    BEGIN options
+      AUXILIARY cwell
+    END options
+    BEGIN dimensions
+      MAXBOUND 3
+    END dimensions
+    BEGIN period 1
+      1 2 2 1.0 40.0
+      2 2 4 -0.5 1000.0
+      3 2 3 -0.7 0.0
+    END period
+    BEGIN period 3
+      1 2 2 2.0 10.0
+      3 2 3 -4.0 1.5
+    END period
+    """
     files["flow.chd"] = replace(files["flow.chd"], "1 1 1 11.0" => "1 1 1 9.6", "1 3 5 10.0" => "1 3 5 9.0")
     files["trans.mst"] = "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\nEND griddata\n"
     files["trans.adv"] = "BEGIN options\n  SCHEME CENTRAL\nEND options\n"
     files["trans.ssm"] = "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN sources\n  chd-1  AUX  concentration\n  wel-1  AUXMIXED  cwell\nEND sources\n"
     files["trans.cnc"] = """
-        BEGIN options
-          AUXILIARY mult
-          AUXMULTNAME mult
-          TS6 FILEIN trans.cnc.ts
-        END options
-        BEGIN dimensions
-          MAXBOUND 2
-        END dimensions
-        BEGIN period 1
-          1 3 1 2.0 1.5
-        END period
-        BEGIN period 2
-          1 3 1 inlet 1.0
-          3 1 4 0.0 1.0
-        END period
-        """
+    BEGIN options
+      AUXILIARY mult
+      AUXMULTNAME mult
+      TS6 FILEIN trans.cnc.ts
+    END options
+    BEGIN dimensions
+      MAXBOUND 2
+    END dimensions
+    BEGIN period 1
+      1 3 1 2.0 1.5
+    END period
+    BEGIN period 2
+      1 3 1 inlet 1.0
+      3 1 4 0.0 1.0
+    END period
+    """
     files["trans.cnc.ts"] = "BEGIN attributes\n  NAME inlet\n  METHOD linear\nEND attributes\nBEGIN timeseries\n  0.0 1.0\n  20.0 9.0\nEND timeseries\n"
     files["trans.oc"] = "BEGIN options\n  BUDGET FILEOUT trans.cbc\n  BUDGETCSV FILEOUT trans.bud.csv\n  CONCENTRATION FILEOUT trans.ucn\nEND options\n" *
         "BEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n"
