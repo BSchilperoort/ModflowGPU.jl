@@ -111,6 +111,27 @@ The table is produced by the script `docs/parity/collect.jl` in the repository, 
 runs the parity tests of the test suite on a machine with a GPU and the MODFLOW 6
 reference runs. It is not regenerated when the manual is built.
 
+### Transport
+
+The transport examples and MODFLOW 6 autotests whose packages ModflowGPU runs (see
+[Transport models](@ref)). Each runs with the flows of MODFLOW 6 from files, so that only the
+transport model is compared, and, where the flow model is part of the test, also with our
+flow model in the same simulation. Differences are relative: the largest concentration
+difference over all cells and saved steps to the largest concentration, and the
+largest difference of a budget rate to the total inflow of its time step. The limits are 1e-6 in `:double` and
+`:mixed`, and 1e-4 in `:single`. One case has the limit 1e-3: `adv02__adv02b` in `:single` with our own
+flow model. Its heads of about 100 m give rounded flows that are out of balance by up to 2e-5
+of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CORRECTION` of
+FMI6 removes it).
+
+```@eval
+Main.CompatTables.transport_parity_table()
+```
+
+The `CENTRAL` scheme is unstable on the Voronoi grid, in MODFLOW 6 as well (the concentrations
+grow without bound, and any difference with them), so those three cases are compared
+over their first 40 seconds.
+
 ### Feature test models
 
 Some features are not used by any of the models above. They are compared with MODFLOW 6

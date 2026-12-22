@@ -342,3 +342,21 @@ GwfConductanceUtils.f90, GwfStorageUtils.f90 and gwf-wel.f90 (6.8.2).
   results agree when the inactive records are last (the GHBG of test/models/arraygrid).
 - No BOUNDNAMES, TS6 or TAS6 in the READARRAYGRID DFNs; NETCDF arrays and
   EXPORT_ARRAY_NETCDF are rejected.
+
+## Transport (T9.3)
+
+- **AUXMIXED sinks** (tsp-ssm.f90 `ssm_term`): for a sink whose auxiliary concentration is below
+  the concentration of the cell MF6 6.8.2 gets a mass rate of zero: `hcof` and `rhs` are both
+  zero. Where the auxiliary concentration is higher the sink takes the cell's.
+- **Sinks in cells with a negative concentration** take nothing (`ssm_term`), with AUX and without a source.
+- **CENTRAL weights** (CentralDifferenceScheme.f90) take half the full cell thickness on vertical
+  connections, also in partly saturated cells.
+- **ADV6 without flow between cells**: without ADV6 there is no advective term at all, while SSM and
+  storage act.
+- **Retry of a failed ATS step** (gwt.f90 `gwt_ad`): the concentrations restart from the old ones, which are
+  zero in a cell that is dry; the flow model keeps the cells that rewetted in the failed try.
+- **MXITER > 1** (`sgp_ca`): `gwt_ad` runs in every pass, so the concentrations of a pass are the
+  old ones of the next, as the heads are for GWF (T6.15).
+- **EXPORT_ARRAY_ASCII** (IdmLogger.f90): zero is written as `.000000000`, other reals as G0.10, a blank
+  after each value; one file per layer on DIS and DISV, one file on DISU.
+- **Output**: GWT models write no binary grid file.

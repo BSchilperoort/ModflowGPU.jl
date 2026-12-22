@@ -98,6 +98,9 @@ function _check_cond_mult!(errors, kname, b, i, ccol)
     return errors
 end
 
+# The cell of record `i` as MF6 prints it (`noder_to_string`).
+_record_cell(pkg, i) = _shape_string(cellid(pkg.grid, Int(pkg.conn.nodeuser[pkg.nodelist_host[i]]) - Int(pkg.uoffset)))
+
 function _throw_record_errors(pkg, errors)
     isempty(errors) || throw(MF6InputError(pkg.spec.file, 0, "$(pkg.spec.name): " * join(errors, "\n")))
     return nothing
@@ -128,7 +131,7 @@ support yet (MVR), `MF6InputError` for invalid EVT dimensions
 kinds without a formulation.
 """
 function check_boundary_spec(spec::BoundarySpec{K}) where {K}
-    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT) ||
+    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT, :CNC) ||
         throw(ArgumentError("$(spec.name): boundary package $K has no engine formulation yet"))
     spec.mover && throw(MF6UnsupportedError(spec.file, "unsupported: MOVER option of $(spec.name)"))
     if K === :WEL
@@ -156,8 +159,8 @@ are allocated for `maxbound` records (NCPL for READASARRAYS) and filled by
 Device arrays: `nodelist` (reduced node per record, 0 when the record has no cell),
 `bound` `(ncol, maxbound)` (multiplier applied, head-like columns as offsets), `hcof`,
 `rhs`, `simvals`; `nodeptr` `(nodes + 1)` and `noderec` `(maxbound)`, the node→record CSR
-map (records of node `n` are `noderec[nodeptr[n]:nodeptr[n+1]-1]`, in record order). CHD
-also has `ratein` and `rateout` (`calc_chd_rate`; empty for other kinds).
+map (records of node `n` are `noderec[nodeptr[n]:nodeptr[n+1]-1]`, in record order). CHD and CNC
+also have `ratein` and `rateout` (`calc_chd_rate`; empty for other kinds).
 
 Host fields: `spec`, `nbound`, `iblock` (index of the PERIOD block in force, 0 before the
 first one), `nodelist_host`, `bound_user` (the values as given: absolute, before the
@@ -237,7 +240,7 @@ function BoundaryPackage{K, T}(
     ncol = length(bound_layout(BoundaryKind{K}(), spec))
     zi(n) = KernelAbstractions.zeros(backend, Int32, n)
     zt(dims...) = KernelAbstractions.zeros(backend, T, dims...)
-    nchd = K === :CHD ? maxbound : 0
+    nchd = K in (:CHD, :CNC) ? maxbound : 0
     staging, pinned = _staging_buffer(backend, T, ncol, maxbound)
     return BoundaryPackage(
         spec, conn, grid, zi(maxbound), zt(ncol, maxbound), zt(maxbound), zt(maxbound), zt(maxbound),
@@ -959,22 +962,29 @@ end
     boundary_ibound(conn::Connectivity, packages, current = nothing) -> Vector{Int32}
 
 The IBOUND array by reduced node for the boundary kernels: 1 for active cells and −1 for
-constant-head cells (the nodes of the CHD packages among `packages`, `chd_rp`). A cell
-given twice as constant head is an error ("Cell is already a constant head"). With
+constant-head cells (the nodes of the CHD packages among `packages`, `chd_rp`; in a transport
+model the constant-concentration cells of CNC, `cnc_rp`). A cell given twice is an error
+("Cell is already a constant head"). With
 `current` (T6.1, the IBOUND in force), its dry cells (0) stay 0 unless they become constant
 heads, and its constant-head cells become active (`chd_rp`).
 """
 function boundary_ibound(conn::Connectivity, packages, current::Union{Nothing, AbstractVector{<:Integer}} = nothing)
     ibound = isnothing(current) ? ones(Int32, conn.nodes) : Int32[c < 0 ? Int32(1) : Int32(c) for c in current]
     for pkg in packages
-        boundary_kind(pkg) === :CHD || continue
+        kind = boundary_kind(pkg)
+        kind in (:CHD, :CNC) || continue
+        twice = String[]
         for i in 1:pkg.nbound
             n = pkg.nodelist_host[i]
             n > 0 || continue
-            ibound[n] < 0 &&
-                throw(MF6InputError(pkg.spec.file, 0, "Cell is already a constant head (reduced node $n, user node $(conn.nodeuser[n]))."))
+            if ibound[n] < 0
+                kind === :CHD &&
+                    throw(MF6InputError(pkg.spec.file, 0, "Cell is already a constant head (reduced node $n, user node $(conn.nodeuser[n]))."))
+                push!(twice, "Cell is already a constant concentration: $(_record_cell(pkg, i))")
+            end
             ibound[n] = -1
         end
+        isempty(twice) || throw(MF6InputError(pkg.spec.file, 0, join(twice, "\n")))
     end
     return ibound
 end
@@ -1088,7 +1098,7 @@ The flow from the package into the model per record, `simvals[i] = hcof·h' − 
 constant-head and inactive cells. Not for CHD: use `calc_chd_rate!`.
 """
 function calc_simvals!(pkg::BoundaryPackage{K}, h, ibound) where {K}
-    K === :CHD && throw(ArgumentError("calc_simvals!: CHD flows come from calc_chd_rate!"))
+    K in (:CHD, :CNC) && throw(ArgumentError("calc_simvals!: $K flows come from calc_chd_rate!"))
     pkg.nbound == 0 && return pkg
     backend = get_backend(pkg.simvals)
     boundary_simvals_kernel!(backend, _WG)(pkg.simvals, pkg.nodelist, pkg.hcof, pkg.rhs, h, ibound; ndrange = pkg.nbound)

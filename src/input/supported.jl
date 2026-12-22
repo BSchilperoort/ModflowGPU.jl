@@ -22,10 +22,9 @@
 # owned by later cards: DIS GRB6 and OC HEAD/BUDGET FILEOUT by T2.8, OBS6 files by T6.7
 # (read and written since T6.7: src/input/obs.jl, src/output/obs.jl).
 # GWT models (T9.1): the tables have every option the specs hold (src/spec/transport.jl), so
-# that strict loading reads them. The engine does not run any of it yet: it rejects every
-# simulation with a transport model (`check_no_transport`). The cards of phase 9 replace that
-# by checks of what is still missing. Not in the tables (rejected): EXPORT_ARRAY_ASCII and
-# the NETCDF options, as for GWF.
+# that strict loading reads them. What the engine does not run yet it rejects when a run
+# starts (`check_transport_spec`, T9.3). Not in the tables (rejected): the NETCDF options, as
+# for GWF.
 # Time series (T6.3): TS6 files and list values given as time-series names (`TsRef`, in
 # any column whose DFN entry allows a time series, auxiliary variables included), TAS6
 # files (RCHA, EVTA: `TAS6 FILEIN`) and TIMEARRAYSERIES arrays are the `:timeseries`
@@ -85,7 +84,7 @@ const UNSUPPORTED_MODELS = ("GWE6", "PRT6", "CHF6", "OLF6")
 
 # Options every list stress package shares (gwf-chd, -wel, -drn, -riv, -ghb, -rch, -evt).
 const _STRESS_OPTIONS = ["AUXILIARY", "AUX", "AUXMULTNAME", "BOUNDNAMES", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "TS6", "OBS6"]
-const _DIS_OPTIONS = ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS"]
+const _DIS_OPTIONS = ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS", "EXPORT_ARRAY_ASCII"]
 # Options of the READARRAYGRID variants (gwf-chdg, -welg, -drng, -rivg, -ghbg; T6.18).
 const _GRID_OPTIONS = ["READARRAYGRID", "AUXILIARY", "AUX", "AUXMULTNAME", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "OBS6"]
 
@@ -100,10 +99,10 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
     ("sim-nam", "OPTIONS") => ["CONTINUE", "NOCHECK", "MEMORY_PRINT_OPTION", "PROFILE_OPTION", "MAXERRORS", "PRINT_INPUT"],
     ("sim-tdis", "OPTIONS") => ["TIME_UNITS", "START_DATE_TIME", "ATS6"],  # T6.16: ATS6
     ("gwf-nam", "OPTIONS") => ["LIST", "PRINT_INPUT", "PRINT_FLOWS", "SAVE_FLOWS", "NEWTON"],  # T6.2: NEWTON [UNDER_RELAXATION]
-    ("gwf-dis", "OPTIONS") => ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS"],
+    ("gwf-dis", "OPTIONS") => _DIS_OPTIONS,
     # T6.4: vertex and unstructured grids.
-    ("gwf-disv", "OPTIONS") => ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "CRS"],
-    ("gwf-disu", "OPTIONS") => ["LENGTH_UNITS", "NOGRB", "GRB6", "XORIGIN", "YORIGIN", "ANGROT", "VERTICAL_OFFSET_TOLERANCE", "CRS"],
+    ("gwf-disv", "OPTIONS") => _DIS_OPTIONS,
+    ("gwf-disu", "OPTIONS") => [_DIS_OPTIONS; "VERTICAL_OFFSET_TOLERANCE"],
     # T2.2: harmonic, LOGARITHMIC, AMT-LMK, AMT-HMK, K22/K33/ANGLE*; T2.8: specific discharge.
     ("gwf-npf", "OPTIONS") => [
         "SAVE_FLOWS", "PRINT_FLOWS", "ALTERNATIVE_CELL_AVERAGING", "SAVE_SPECIFIC_DISCHARGE", "K22OVERK", "K33OVERK",
@@ -112,12 +111,13 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
         "XT3D", "RHS",  # T6.5
         "SAVE_SATURATION",  # T6.10
         "TVK6",  # T6.12
+        "EXPORT_ARRAY_ASCII",  # T9.3, also of the other packages with GRIDDATA
     ],
-    ("gwf-sto", "OPTIONS") => ["SAVE_FLOWS", "STORAGECOEFFICIENT", "SS_CONFINED_ONLY", "TVS6"],  # T6.12: TVS6
+    ("gwf-sto", "OPTIONS") => ["SAVE_FLOWS", "STORAGECOEFFICIENT", "SS_CONFINED_ONLY", "TVS6", "EXPORT_ARRAY_ASCII"],  # T6.12: TVS6
     # T6.12: time-varying K and storage (PRINT_INPUT is accepted; the settings are not printed).
     ("utl-tvk", "OPTIONS") => ["PRINT_INPUT", "TS6"],
     ("utl-tvs", "OPTIONS") => ["DISABLE_STORAGE_CHANGE_INTEGRATION", "PRINT_INPUT", "TS6"],
-    ("gwf-ic", "OPTIONS") => String[],
+    ("gwf-ic", "OPTIONS") => ["EXPORT_ARRAY_ASCII"],
     ("gwf-hfb", "OPTIONS") => ["PRINT_INPUT"],  # T6.11
     ("gwf-oc", "OPTIONS") => ["BUDGET", "HEAD", "BUDGETCSV"],  # T6.17: BUDGETCSV
     ("gwf-chd", "OPTIONS") => _STRESS_OPTIONS,
@@ -146,13 +146,14 @@ const SUPPORTED_OPTIONS = Dict{Tuple{String, String}, Vector{String}}(
     ("gwt-dis", "OPTIONS") => _DIS_OPTIONS,
     ("gwt-disv", "OPTIONS") => _DIS_OPTIONS,
     ("gwt-disu", "OPTIONS") => [_DIS_OPTIONS; "VERTICAL_OFFSET_TOLERANCE"],
-    ("gwt-ic", "OPTIONS") => String[],
+    ("gwt-ic", "OPTIONS") => ["EXPORT_ARRAY_ASCII"],
     ("gwt-oc", "OPTIONS") => ["BUDGET", "CONCENTRATION", "BUDGETCSV"],
     ("gwt-adv", "OPTIONS") => ["SCHEME", "ATS_PERCEL"],
-    ("gwt-dsp", "OPTIONS") => ["XT3D_OFF", "XT3D_RHS"],
-    ("gwt-mst", "OPTIONS") => ["SAVE_FLOWS", "FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
+    ("gwt-dsp", "OPTIONS") => ["XT3D_OFF", "XT3D_RHS", "EXPORT_ARRAY_ASCII"],
+    ("gwt-mst", "OPTIONS") => ["SAVE_FLOWS", "FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE", "EXPORT_ARRAY_ASCII"],
     ("gwt-ist", "OPTIONS") => [
         "SAVE_FLOWS", "BUDGET", "BUDGETCSV", "SORPTION", "FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "CIM", "SORBATE",
+        "EXPORT_ARRAY_ASCII",
     ],
     ("gwt-ssm", "OPTIONS") => ["PRINT_FLOWS", "SAVE_FLOWS"],
     ("gwt-fmi", "OPTIONS") => ["SAVE_FLOWS", "FLOW_IMBALANCE_CORRECTION"],

@@ -127,6 +127,7 @@ include("boundaries/ghb.jl")
 include("boundaries/riv.jl")
 include("boundaries/drn.jl")
 include("boundaries/evt.jl")
+include("boundaries/cnc.jl")
 
 # Assembly and residual (KA kernels)
 include("solver/csr.jl")
@@ -165,6 +166,9 @@ include("output/spdis.jl")
 include("output/csv.jl")
 include("flow_field.jl")
 include("transport/cell_status.jl")
+include("transport/advection.jl")
+include("transport/model.jl")
+include("transport/output.jl")
 
 # Running a simulation
 include("stepping.jl")

@@ -16,6 +16,7 @@ const TEST_GROUPS = [
     "simulation_loader" => ["unit/simulation_loader_test.jl"],
     "transport_input" => ["unit/transport_input_test.jl"],  # T9.1
     "flow_field" => ["unit/flow_field_test.jl"],  # T9.2
+    "transport" => ["unit/transport_test.jl", "parity/transport_test.jl"],  # T9.3
     "connectivity" => ["unit/connectivity_test.jl", "parity/connectivity_test.jl"],
     "disv_disu" => ["unit/disv_disu_test.jl"],
     "spherical" => ["unit/spherical_test.jl"],  # T7.2

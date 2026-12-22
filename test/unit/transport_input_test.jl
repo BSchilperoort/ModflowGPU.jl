@@ -4,25 +4,11 @@
 # autotests.toml) loads. Tests that need `reference/` skip with a message without it.
 using ModflowGPU: load_simulation, SimulationSpec, GwtSpec, DisuSpec, MF6InputError, MF6UnsupportedError, SsmSource,
     SpcPeriod, ArrayPeriod, PrintFormat, OcRecord, boundary_kind, period_data, nper, idomain_user, model_spec, gwf_exchange_ids,
-    write_simulation, run_simulation, initialize, SUPPORTED_OPTIONS, simulation_solutions
+    write_simulation, SUPPORTED_OPTIONS
 using Serialization: deserialize
 using TOML: TOML
 
-include("../transport_models.jl")
-
-"`TRANSPORT_SIM` with the replacements `file => (old => new)`; `old` must occur."
-function transport_files(edits...; files = TRANSPORT_SIM)
-    out = copy(files)
-    for (file, (old, new)) in edits
-        @test occursin(old, out[file])
-        out[file] = replace(out[file], old => new; count = 1)
-    end
-    return out
-end
 load_files(files; strict = true) = mktempdir(d -> load_simulation(write_files(d, files); strict))
-
-# mf6 in `dir`: its output.
-_run_mf6_output(dir) = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
 
 "libmf6's memory of the GWT models of `simdir`: after initialisation, and at the end."
 function libmf6_transport(simdir)
@@ -181,16 +167,14 @@ end
     end
 end
 
-@testset "GWT models: read, not run" begin
+@testset "GWT models: not written, unsupported packages" begin
     s = load_files(TRANSPORT_SIM)
-    for f in (() -> run_simulation(s), () -> initialize(s), () -> mktempdir(d -> write_simulation(d, s)), () -> simulation_solutions(s))
-        e = try
-            f()
-        catch err
-            err
-        end
-        @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: running or writing a GWT6 model ('TRANS')")
+    e = try
+        mktempdir(d -> write_simulation(d, s))
+    catch err
+        err
     end
+    @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: writing a GWT6 model ('TRANS')")
     unsupported_of(files; strict = true) = try
         load_files(files; strict)
     catch err
@@ -206,57 +190,6 @@ end
         e = unsupported_of(transport_files("flow.nam" => ("  OC6" => "  BUY6  flow.buy\n  OC6")); strict)
         @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: BUY6 package")
     end
-    e = unsupported_of(transport_files("trans.mst" => ("  SAVE_FLOWS" => "  EXPORT_ARRAY_ASCII")))
-    @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: MST6 option EXPORT_ARRAY_ASCII")
-end
-
-# Two flow and two transport models side by side (the grids of TRANSPORT_SIM), each pair
-# joined by an exchange of its rightmost and leftmost columns (rows 2 and 3).
-function gwtgwt_files()
-    f = copy(TRANSPORT_SIM)
-    f["mfsim.nam"] = """
-    BEGIN options
-    END options
-    BEGIN timing
-      TDIS6  sim.tdis
-    END timing
-    BEGIN models
-      GWF6  flow.nam  flow
-      GWF6  flow2.nam  flow2
-      GWT6  trans.nam  trans
-      GWT6  trans2.nam  trans2
-    END models
-    BEGIN exchanges
-      GWF6-GWT6  sim.gwfgwt  flow  trans
-      GWF6-GWF6  sim.gwfgwf  flow  flow2
-      GWF6-GWT6  sim.gwfgwt  flow2  trans2
-      GWT6-GWT6  sim.gwtgwt  trans  trans2
-    END exchanges
-    BEGIN solutiongroup  1
-      IMS6  flow.ims  flow  flow2
-      IMS6  trans.ims  trans  trans2
-    END solutiongroup  1
-    """
-    for (file, text) in TRANSPORT_SIM
-        base, rest = split(file, '.'; limit = 2)
-        base in ("flow", "trans") && rest != "ims" && (f["$(base)2.$rest"] = replace(text, "flow." => "flow2.", "trans." => "trans2."))
-    end
-    data = "BEGIN dimensions\n  NEXG 2\nEND dimensions\nBEGIN exchangedata\n  1 2 5  1 2 1  1 5.0 5.0 10.0  0.0 10.0 mid\n  1 3 5  1 3 1  1 5.0 5.0 10.0  0.0 10.0\nEND exchangedata\n"
-    f["sim.gwfgwf"] = "BEGIN options\n  AUXILIARY ANGLDEGX CDIST\n  BOUNDNAMES\nEND options\n" * data
-    f["sim.gwtgwt"] = """
-        BEGIN options
-          GWFMODELNAME1 flow
-          GWFMODELNAME2 flow2
-          AUXILIARY ANGLDEGX CDIST
-          BOUNDNAMES
-          PRINT_FLOWS
-          SAVE_FLOWS
-          ADV_SCHEME UTVD
-          OBS6 FILEIN sim.gwtgwt.obs
-        END options
-        """ * data
-    f["sim.gwtgwt.obs"] = "BEGIN continuous FILEOUT sim.gwtgwt.obs.csv\n  x1 FLOW-JA-FACE 2\n  x2 FLOW-JA-FACE mid\nEND continuous\n"
-    return f
 end
 
 @testset "GWT6-GWT6 exchange" begin
@@ -564,7 +497,6 @@ end
         (r"^ex-gwt-synthetic-valley/mf6gwf", "unsupported: SFR6 package"),
         (r"^ex-gwt-keating/mf6prt", "unsupported: PRT6 model"),
         (r"^tsp_adv_ats.*gwe", "unsupported: GWE6 model"),
-        (r"^ex-gwt-adv-schemes.*/gwf_", "unsupported: NPF6 option EXPORT_ARRAY_ASCII"),
     ]
     ntransport = nflow = nrejected = missing_dirs = 0
     for (name, dir) in sort!(sims)
@@ -583,13 +515,11 @@ end
         else
             nrejected += 1
             @test s isa MF6UnsupportedError && startswith(s.msg, rejected[k][2])
-            # An output option of the flow model only: read with strict = false.
-            occursin("EXPORT_ARRAY_ASCII", rejected[k][2]) && @test load_simulation(dir; strict = false) isa SimulationSpec
         end
     end
     if missing_dirs > 0
         @info "Skipping $missing_dirs of $(length(sims)) transport simulations: not in $REFERENCE_DIR (docs/dev/reference_tooling.md)"
     else
-        @test (ntransport, nflow, nrejected) == (162, 26, 51)
+        @test (ntransport, nflow, nrejected) == (162, 62, 15)
     end
 end

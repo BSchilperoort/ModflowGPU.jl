@@ -13,4 +13,8 @@ using TOML: TOML
     @test isempty(missing_rows)
     @test all(r -> r["passed"], values(rows))
     @test all(r -> issubset(["cpu"], keys(r["results"])), values(rows))
+    # T9.3: a row for every transport case and origin of the flows.
+    have = Set((r["name"], r["flow"]) for r in toml["transport"])
+    @test all(((c, flows),) -> all(f -> (replace(c, "autotest-" => ""), string(f)) in have, flows), transport_cases())
+    @test all(r -> r["passed"], toml["transport"])
 end

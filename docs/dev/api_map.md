@@ -265,9 +265,9 @@ it. Underscore-prefixed helpers are omitted.
 
 ## Discretization and connectivity (host)
 
-- **input/transport.jl** (T9.1): GWT6 loader: `_load_gwt` and one `_load_*` per package,
+- **input/transport.jl** (T9.1; EXPORT_ARRAY_ASCII T9.3): GWT6 loader: `_load_gwt` and one `_load_*` per package,
   `_load_transport_exchange`, `_check_flow_transport` (solutions, model types),
-  `_check_flow_exchanges` (gwt.f90, exg-gwtgwt.f90 checks), `check_no_transport` (the engine's
+  `_check_flow_exchanges` (gwt.f90, exg-gwtgwt.f90 checks), `check_no_transport` (the writer's
   rejection). Tests: transport_input (libmf6 memory via validation/libmf6_transport.jl, mf6's
   messages, the phase 9 inventory).
 - **discretization/connectivity.jl**: MF6 CSR connectivity layout (PLAN.md 3.3).
@@ -728,6 +728,7 @@ it. Underscore-prefixed helpers are omitted.
   `xvar_formulate_system!` (with `jac`, off-diagonals every time), `wetdry!` and
   `apply_period!` call `_xvar_ibound!`, TVK6 `_xvar_tvk!`, HFB6 `xvar_hfb!`;
   `_current_properties`. budget.jl `calc_flows!`: `xvar_flowja!`.
+  T9.3: `abstract type NumericalModel` (`GwfModel`, `TransportModel`): what a `Simulation` steps.
 - **solver/underrelax.jl**: `sln_underrelax`. `UnderRelaxation` (SIMPLE, COOLEY host
   scalars, DBD device state), `underrelax!` (`relax_update_kernel!`,
   `dbd_update_kernel!`); Adapt. Tests: picard (vs a host port), run (variants vs MF6).
@@ -762,6 +763,9 @@ it. Underscore-prefixed helpers are omitted.
   Tests: picard, run, stepping.
   T6.6: the colouring of a merged model is `solution_colors`.
   T6.17: `OuterState(ps; trace)`, field `trace` (an `InnerTrace` or `nothing`), passed to `solve!`.
+  T9.3: works on a `NumericalModel` through accessors (`_matrix_csr`, `_matrix_colors`, `_dependent`,
+  `_ibound`, `_newton`, `_wets`, `_scale_changes`, `_dxmax_function`, `ptc_period`);
+  `PicardSettings(...; relative)`: closure floors relative to the largest concentration.
 - **budget.jl**: `gwf_cq`/`gwf_bd`. `npf_flowja!` (one work item per entry, T4.5; T6.1 `connection_terms`, STO-SY term), `calc_flows!` (NPF, STO, packages with
   `bnd_cf` + `simvals`, CHD `calc_chd_rate!`, `csr_diagsum`), `BudgetTerm`, `ModelBudget`
   (`total_rate_in`/`_out`, `total_cum_in`/`_out`, `percent_discrepancy`,
@@ -831,6 +835,8 @@ it. Underscore-prefixed helpers are omitted.
   T6.15: `write_conversions(io, ::ModelView, ...)` (the view's cells of the merged model's
   conversions, and before each block the `CELL ... REWET FROM GWF MODEL ...` lines of
   `exgrewet`), `_write_conversion_block`.
+  T9.3: `ModelOutput` for a transport model (concentration file, no GRB); `write_array_exports`
+  (EXPORT_ARRAY_ASCII, `SimulationSpec.array_exports`). Tests: transport.
 - **output/spdis.jl** (T6.9; included after solution.jl): DATA-SPDIS (gwf-npf.f90
   `calc_spdis`, `sav_spdis`, `set_edge_properties`; GwfConductanceUtils.f90 `thksatnm`;
   exg-gwfgwf.f90 `gwf_gwf_set_flow_to_npf`). `check_spdis` (DISU needs ANGLDEGX and vertices),
@@ -861,10 +867,31 @@ it. Underscore-prefixed helpers are omitted.
   (memory, own files and mf6's files; fmi01-fmi04; mf6's errors).
 - **transport/cell_status.jl** (T9.2): what a transport model adds to a `FlowField`
   (tsp-fmi.f90): `CellStatus` and `set_active_status!` (dried and rewetted cells, in passes that
-  give MF6's node order), `saturation_old`/`saturation_old!` (`gwfsatold`),
-  `flow_imbalance`/`flow_correction!` (FLOW_IMBALANCE_CORRECTION: `fmi_fc`, `fmi_cq`),
+  give MF6's node order), `saturation_old` (`gwfsatold`),
+  `flow_imbalance` (FLOW_IMBALANCE_CORRECTION: `fmi_fc`),
   `check_ssm_packages` (SSM6 names against an FMI6 budget file), `DHDRY(T)`. Tests: flow_field
   (vs libmf6 through validation/libmf6_cell_status.jl, vs the GWT budget file).
+- **transport/advection.jl** (T9.3; tsp-adv.f90, InterpolationScheme/): `UpstreamScheme`,
+  `CentralScheme(wlow)`, `face_weight(scheme, jas, n, m, ii, q)` (weight of cell `m` in the face
+  concentration), `central_weights(conn)` (host), `advection_scheme`, `_courant_term` (`adv_dt`).
+  Tests: transport.
+- **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
+  <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
+  scheme, pore volumes, `c`/`cold`, `packages` (CNC), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
+  `check_transport_spec` (what does not run yet: remove a line with the card that adds it),
+  `apply_period!`, `start_timestep!(m, step, last; retry)` (`gwt_ad`: old concentrations,
+  `update_flow!`, `set_active_status!`, CNC), `courant_timestep` (ATS_PERCEL), `formulate!` (matrix
+  and flux-form residual in one kernel), `calc_flows!` (`gwt_cq`), `model_budget!` (`gwt_bd`),
+  `_budget_terms` (the budget terms in MF6's order), `dependent_values`, `dependent_name`.
+  Terms of a cell: `node_term(term, n, c, cold) -> (hcof, rate, size)` with `StorageTerm`,
+  `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), listed in `_node_terms(m)`; a new
+  process is a new term there. The accessors of the outer loop (`_matrix_csr`, `_dependent`,
+  `_ibound`, `_newton`, `_wets`, ...) are here for a transport model, in solver/picard.jl for GWF.
+  Tests: transport (unit and parity), kernel_hygiene.
+- **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS,
+  SSM lists `SSM_<package>`, FLOW-CORRECTION, CNC) and the listing lines of a transport model. Tests: transport.
+- **boundaries/cnc.jl** (T9.3; gwt-cnc.f90): CNC as a kind of the boundary framework, on the CHD code
+  (`apply_chd_heads!`, `calc_chd_rate!`); `check_records` (negative concentration). Tests: transport.
 - **solution.jl** (T6.6; included after output/oc.jl): multi-model solutions at run time
   (exg-gwfgwf.f90 `gwf_gwf_calc_simvals`, `gwf_gwf_bd`, `gwf_gwf_chd_bd`,
   `gwf_gwf_bdsav_model`, `gwf_gwf_rp_obs`, `gwf_gwf_save_simvals`). `ExchangeFlows` /
@@ -968,6 +995,8 @@ it. Underscore-prefixed helpers are omitted.
   skip HDRY for them; T6.20: `_sync_keephead!` to the device, `xvar_keephead!`; T6.21:
   also `mixed_keephead!`). The steady-state warning in `prepare_time_step` at the first step
   of a period (`gwf_rp`). Tests: ats.
+  T9.3: a solution can be one `TransportModel` (built after the flow models); addresses `X`, `XOLD`,
+  `IBOUND` and CNC packages; ATS_PERCEL through `ats_submit_delt!` (timing.jl).
 - **bmi.jl** (T3.3, T8.9): BasicModelInterface methods on `Simulation`, all 41 functions
   of the spec. `BMI.initialize(Simulation, config_file)` (no keywords; `_bmi_config`
   reads the TOML configuration file, or takes a directory / mfsim.nam with defaults),
@@ -1011,7 +1040,13 @@ it. Underscore-prefixed helpers are omitted.
   ex-gwf-rad-disu with ICONVERT 0, written from the reference run at test time).
   T6.6: Tier 7 (several models, exchanges) in `parity_examples`.
 - **transport_models.jl** (T9.1): `TRANSPORT_SIM`, the input files (name => text) of a small
-  GWF6 + GWT6 simulation with every phase 9 package; `write_files(dir, files)`.
+  GWF6 + GWT6 simulation with every phase 9 package; `write_files(dir, files)`. T9.3:
+  `core_transport_files(edits...)` (only what runs), `transport_files` (edits that must match),
+  `gwtgwt_files`, `add_transport!` (a GWT model for a flow model on disk), `wetdry_transport`,
+  `save_all_flows`.
+- **transport_runs.jl** (T9.3): the cases of T9.3: `transport_cases()`, `transport_limit(case, preset, flow)`,
+  `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
+  `mf6_solution_iterations`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
   `run_libmf6_script` (validation/libmf6_connectivity.jl, libmf6_first_solve.jl), `libmf6_connectivity`, `write_dis_simulation` (synthetic DIS sims; DISV/DISU since T6.4),
   `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve; T6.20: PTCDEL).

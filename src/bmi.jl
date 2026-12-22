@@ -234,7 +234,7 @@ function _bmi_units(s::Simulation, name::AbstractString)
     u = var.units
     if length(parts) == 3 && parts[3] == "BOUND"
         k = _bmi_kind(_package(s, parts[1], parts[2]))
-        u = k === :CHD ? "L" : k === :WEL ? "L3/T" : k === :RCH ? "L/T" : "none"
+        u = k === :CHD ? "L" : k === :WEL ? "L3/T" : k === :RCH ? "L/T" : k === :CNC ? "M/L3" : "none"
     end
     u == "L" && return L
     u == "L2" && return L * "2"

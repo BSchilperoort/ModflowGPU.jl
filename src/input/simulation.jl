@@ -83,8 +83,9 @@ struct _Loader
     simdir::String
     strict::Bool
     named::Dict{String, InputLine}
+    exports::Vector{ArrayExport}
 end
-_Loader(simdir, strict) = _Loader(simdir, strict, Dict{String, InputLine}())
+_Loader(simdir, strict) = _Loader(simdir, strict, Dict{String, InputLine}(), ArrayExport[])
 
 _name!(ld::_Loader, fname, l::InputLine) = (get!(ld.named, String(fname), l); nothing)
 
@@ -335,6 +336,20 @@ function _read_cell2d(b::InputBlock, ncell::Integer, nvert::Integer)
     return xy, icv
 end
 
+# T9.3: the GRIDDATA arrays of a package with EXPORT_ARRAY_ASCII (LoadMf6File.f90
+# `load_*_type`, IdmLogger.f90 `idm_export`): one file per layer on DIS and DISV grids
+# (`distype_export_dim`), except for arrays without layers (`flat`), and one file on DISU.
+function _export_arrays!(ld::_Loader, o, mname, package, arrays, g::GridDims; flat = ())
+    option(o, "export_array_ascii", false) || return nothing
+    for name in sort!(collect(keys(arrays)))
+        a = arrays[name]
+        layers = (length(g.mshape) == 1 || name in flat) ? 0 : g.mshape[1]
+        ncol = layers == 0 ? (ndims(a) == 2 ? size(a, 1) : length(a)) : last(g.mshape)
+        push!(ld.exports, ArrayExport(lowercase("$mname-$package.$name"), layers, ncol, vec(a)))
+    end
+    return nothing
+end
+
 function _load_dis(ld::_Loader, e::PackageEntry, mname, component = "GWF")
     f = _read_package(ld, e.file, e.ftype, component)
     ctx = "model '$mname'"
@@ -348,6 +363,7 @@ function _load_dis(ld::_Loader, e::PackageEntry, mname, component = "GWF")
     g = grid_dims(f)
     gd = find_block(f, "GRIDDATA")
     arrays = read_array_block(gd, f.dfn, g; simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, kind, arrays, g; flat = ("delr", "delc", "top"))
     req(n) = _required(arrays, n, f.path)
     common = _dis_options(o)
     # T6.22: DiscretizationBase.f90 `dis_ar` opens the GRB6 FILEOUT file (`write_grb`)
@@ -419,6 +435,7 @@ function _load_npf(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, np
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, ctx)
     arrays = read_array_block(find_block(f, "GRIDDATA"), f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, "NPF", arrays, grid_dims(dis))
     icelltype = vec(_required(arrays, "icelltype", f.path))
     k = vec(_required(arrays, "k", f.path))
     k22overk = option(o, "k22overk", false)
@@ -467,6 +484,7 @@ function _load_sto(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, np
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, ctx)
     arrays = read_array_block(find_block(f, "GRIDDATA"), f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, "STO", arrays, grid_dims(dis))
     iconvert = vec(_required(arrays, "iconvert", f.path))
     ss = vec(_required(arrays, "ss", f.path))
     sy = _opt_array(arrays, "sy")
@@ -493,6 +511,7 @@ function _load_ic(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, com
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "model '$mname'")
     arrays = read_array_block(find_block(f, "GRIDDATA"), f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, "IC", arrays, grid_dims(dis))
     return IcSpec(; strt = vec(_required(arrays, "strt", f.path)), file = _rel(ld, f.path))
 end
 
@@ -1358,5 +1377,7 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
         memory_print_option = option(o, "memory_print_option", ""), profile_option = option(o, "profile_option", ""),
         maxerrors = option(o, "maxerrors", 0), print_input = option(o, "print_input", false),
         tdis, models, exchanges, solution_groups = groups, transport, flow_transport, transport_exchanges,
+        model_names = isempty(transport) ? String[] : String[m for (_, m) in models_in],
+        array_exports = ld.exports,
     )
 end

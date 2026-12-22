@@ -1,7 +1,6 @@
 # T9.2: what a transport model adds to the `FlowField` of its flow model (tsp-fmi.f90): the
 # cell status when flow cells dry and rewet (`set_active_status`), the saturation at the
-# start of the step (`gwfsatold`) and FLOW_IMBALANCE_CORRECTION (`fmi_fc`, `fmi_cq`). Device
-# kernels; used by the transport model from T9.3 on.
+# start of the step (`gwfsatold`) and FLOW_IMBALANCE_CORRECTION (`fmi_fc`).
 
 """
     DHDRY(T)
@@ -131,22 +130,6 @@ and `sy` 0 without the term.
 @inline saturation_old(sat, vcell, ss, sy, delt) = (vcell * sat + ss * delt + sy * delt) / vcell
 
 """
-    saturation_old!(satold, ff::FlowField, vcell, delt) -> satold
-
-`saturation_old` for every cell on the device; `vcell` the cell volumes.
-"""
-function saturation_old!(satold, ff::FlowField, vcell, delt::Real)
-    T = eltype(satold)
-    saturation_old_kernel!(get_backend(satold), _WG)(satold, ff.sat, vcell, ff.strgss, ff.strgsy, T(delt); ndrange = length(satold))
-    return satold
-end
-
-@kernel function saturation_old_kernel!(satold, @Const(sat), @Const(vcell), @Const(strgss), @Const(strgsy), delt)
-    n = @index(Global)
-    @inbounds satold[n] = saturation_old(sat[n], vcell[n], _or_zero(strgss, n), _or_zero(strgsy, n), delt)
-end
-
-"""
     flow_imbalance(flowja, ia, n, eqnsclfac)
 
 FLOW_IMBALANCE_CORRECTION of cell `n` as a coefficient of its concentration (tsp-fmi.f90
@@ -154,24 +137,6 @@ FLOW_IMBALANCE_CORRECTION of cell `n` as a coefficient of its concentration (tsp
 (1 for GWT).
 """
 @inline flow_imbalance(flowja, ia, n, eqnsclfac) = @inbounds -flowja[ia[n]] * eqnsclfac
-
-"""
-    flow_correction!(rate, ff::FlowField, c, ibound, ia, eqnsclfac = 1) -> rate
-
-The mass rate of FLOW_IMBALANCE_CORRECTION per cell (`fmi_cq`, the FLOW-CORRECTION budget
-term), 0 for cells that are not active; the caller adds it to the diagonal of its own
-FLOW-JA-FACE.
-"""
-function flow_correction!(rate, ff::FlowField, c, ibound, ia, eqnsclfac::Real = 1)
-    flow_correction_kernel!(get_backend(rate), _WG)(rate, ff.flowja, c, ibound, ia, eltype(rate)(eqnsclfac); ndrange = length(rate))
-    return rate
-end
-
-@kernel function flow_correction_kernel!(rate, @Const(flowja), @Const(c), @Const(ibound), @Const(ia), eqnsclfac)
-    n = @index(Global)
-    T = eltype(rate)
-    @inbounds rate[n] = ibound[n] > Int32(0) ? flow_imbalance(flowja, ia, n, eqnsclfac) * c[n] : zero(T)
-end
 
 """
     check_ssm_packages(spec::AbstractTransportSpec, packages::Vector{PackageFlows})

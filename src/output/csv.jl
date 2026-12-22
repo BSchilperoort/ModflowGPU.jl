@@ -63,13 +63,14 @@ function has_csv_output(sim::SimulationSpec)
     for g in sim.solution_groups, ims in g.solutions
         (isempty(ims.csv_outer_output) && isempty(ims.csv_inner_output)) || return true
     end
-    return any(_has_model_csv, sim.models)
+    return any(_has_model_csv, sim.models) || any(_has_model_csv, sim.transport)
 end
 
+_has_model_csv(spec::AbstractTransportSpec) = !isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)
 _has_model_csv(spec::GwfSpec) = (!isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)) || any(b -> !isempty(b.afrcsv_file), spec.boundaries)
 
 """
-    CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSolver, outdir) -> CsvOutput or nothing
+    CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::PicardSolver, outdir) -> CsvOutput or nothing
 
 Open the CSV files the input of solution `ims` of `sim` (model `m`, outer solver `ps`) asks
 for (`nothing` when none), under `outdir` (the names as given, relative to the simulation
@@ -77,11 +78,13 @@ directory), and write the headers MF6 writes before the first time step (`writeC
 `wel_afr_csv_init`); the budget CSV header follows with the first row (`writecsv`). T6.15:
 one per IMS solution.
 """
-function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::GwfModel, ps::PicardSolver, outdir::AbstractString)
+function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::PicardSolver, outdir::AbstractString)
     views = model_views(m)
     (isempty(ims.csv_outer_output) && isempty(ims.csv_inner_output) && !any(v -> _has_model_csv(_vspec(v)), views)) && return nothing
     names = String[_vname(v) for v in views]
-    ids = Int[something(findfirst(s -> s.name == n, sim.models), k) for (k, n) in enumerate(names)]
+    # MF6 numbers all models of mfsim.nam (T9.3: `model_names` with transport models).
+    allnames = isempty(sim.model_names) ? String[[s.name for s in sim.models]; [s.name for s in sim.transport]] : sim.model_names
+    ids = Int[something(findfirst(==(n), allnames), k) for (k, n) in enumerate(names)]
     ranges = UnitRange{Int}[_vrange(v) for v in views]
     nodeuser = Vector{Int32}[_vconn(v).nodeuser for v in views]
     paths = String[]
@@ -283,12 +286,12 @@ function write_afr_csv(io::IO, pkg::BoundaryPackage, m::GwfModel, step::TimeStep
 end
 
 """
-    csv_time_step!(c::CsvOutput, m::GwfModel, budgets, step::TimeStep)
+    csv_time_step!(c::CsvOutput, m::NumericalModel, budgets, step::TimeStep)
 
 The CSV output at the end of a time step: the budget CSV rows of the models (`budgets`,
 the step's `ModelBudget` of each model view) and the WEL AUTO_FLOW_REDUCE_CSV rows.
 """
-function csv_time_step!(c::CsvOutput, m::GwfModel, budgets::AbstractVector{ModelBudget}, step::TimeStep)
+function csv_time_step!(c::CsvOutput, m::NumericalModel, budgets::AbstractVector{ModelBudget}, step::TimeStep)
     for (k, io) in enumerate(c.budget)
         isnothing(io) && continue
         write_budget_csv(io, budgets[k], step.totim; header = !c.budget_header[k])

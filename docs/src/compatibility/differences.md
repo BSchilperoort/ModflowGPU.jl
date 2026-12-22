@@ -91,6 +91,10 @@ libmf6's), but:
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
 
+A transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. Their flows
+are only the rounding of the flow solution (about 1e-13), so their concentration is not determined
+and can differ from MODFLOW 6's in every precision. No mass is involved.
+
 ## XT3D
 
 The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15), but:
@@ -176,6 +180,10 @@ Float32, which MODFLOW 6 cannot:
   rounding level of the residual. Once a
   step's head change meets `OUTER_DVCLOSE` but its linear solve did not converge, the
   inner `INNER_DVCLOSE` is raised to the head resolution for the rest of that step.
+- **Transport models** have no fixed floors, as concentrations have no natural size:
+  `OUTER_DVCLOSE` and `INNER_DVCLOSE` are at least the rounding of the largest concentration
+  (about 1e-7 of it). This also holds in `:double` (about 2e-16 of it), where it only
+  matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
 - **Results differ from MODFLOW 6** by up to about 1e-4 m in heads, and budgets by
   about 1e-6 to 1e-4 of the total inflow; where conductances or storage coefficients are
   very large, single flows differ by more ([Comparing results](@ref "Acceptance limits")).
@@ -205,8 +213,8 @@ ModflowGPU writes a short model listing file with:
 - the budget tables, in MODFLOW 6's format, when OC prints the budget, at the end of every
   stress period and after a step that did not converge (as MODFLOW 6 does), so they can be
   read with [`read_listing_budgets`](@ref) like MODFLOW 6's;
-- the heads, when OC prints them, 10 values per line in `%12.4E`; `HEAD PRINT_FORMAT` is
-  not applied;
+- the heads or concentrations, when OC prints them, 10 values per line in `%12.4E`;
+  `HEAD PRINT_FORMAT` and `CONCENTRATION PRINT_FORMAT` are not applied;
 - the cell conversions of a model with convertible cells (`CELL CONVERSIONS FOR ITER.=...`,
   the cells that became dry or wet), as MODFLOW 6 writes them, before the iteration count
   of the step (those of the starting heads after the header; with ATS6 also those of a

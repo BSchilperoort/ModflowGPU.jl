@@ -1071,3 +1071,82 @@ this is the Float32 accuracy of this Newton model, not of the exchange; the test
 for these two. The `:single` Newton runs need many inner iterations (2345 for
 ifmod_newton against 1450 in `:double`): Float32 BiCGSTAB on the Newton matrices of the
 nearly dry start.
+
+## Transport: closures, criteria and the flow in memory (T9.3)
+
+**Formulation.** Residual and budgets as in PLAN.md section 3.8 (`transport_formulate_kernel!`):
+`Σ q·w_m·(c_m − c_n) + c_n·Σ q` with `Σ q` by compensated summation, storage
+`−V_new/Δt·(c − c_old) + (strgss + strgsy)·c_old`. MF6's concentrations and flows of every step in
+our equations (`test/parity/transport_test.jl`) leave, relative to the largest sum of the
+magnitudes of the terms of a cell, 2.2e-16 in `:double` and 3.7e-8 in `:single` (limits 1e-8 and
+`8·eps32` = 9.5e-7), with the flow imbalance and storage of a convertible flow model included.
+
+**Closures.** Concentrations have no natural size, so the fixed floors of the heads (1e-6 m) do
+not apply. With `eps` that of the state `T`, for every preset:
+
+| Closure | Floor | Why |
+| --- | --- | --- |
+| OUTER_DVCLOSE | `eps·max\|c\|` over the cells that are not dry, every outer iteration, no cap | the resolution of the concentrations |
+| INNER_DVCLOSE | `eps·max(max\|c\|, max\|res/a_nn\|)`, every outer iteration | the first correction of a step can be larger than `c` (a source reaching clean water) and is not resolved below its own rounding |
+| INNER_RCLOSE | `eps32·max_n Σ\|terms\|` (`:single`, as for heads) | rounding of the residual |
+
+In Float64 they only act where concentrations grow without bound: CENTRAL on the Voronoi grid
+reaches 3e7, and 1e-9 is then below the rounding, so the outer loop never ended.
+
+**Measured against mf6 6.8.2** (all cases of `test/transport_runs.jl`; ROCm and CPU give bitwise
+equal results). Largest relative difference, concentration / budgets:
+
+| Cases | Flow | `:double`, `:mixed` | `:single` |
+| --- | --- | --- | --- |
+| adv01–04 (8 runs) | FMI6 | 3.1e-10 / 2.9e-11 | 2.4e-6 / 2.6e-6 |
+| | memory | 2.1e-9 / 4.0e-11 | 8.1e-4 / 1.0e-4 |
+| disu01 | FMI6 | 3.2e-11 | 2.1e-7 |
+| | memory | 7.8e-10 | 1.2e-6 |
+| mt3dms-p01a | FMI6 | 8.8e-15 / 8.2e-16 | 7.0e-7 / 4.4e-7 |
+| | memory | 9.4e-14 / 4.8e-14 | 6.7e-6 / 4.6e-6 |
+| adv-schemes, upstream (9) | FMI6 | 1.7e-10 / 1.6e-10 | 3.5e-6 / 7.3e-6 |
+| adv-schemes, central (9) | FMI6 | 6.2e-8 / 2.1e-8 | 1.0e-5 / 9.1e-7 |
+| tsp_adv_ats, _dtadj (3) | FMI6 | 3.8e-12 / 4e-15 | 7.6e-7 / 9.5e-7 |
+| | memory | 4.6e-12 / 5e-15 | 4.4e-6 / 1.4e-6 |
+| core model (STO, CNC, SSM, 3 layers) | memory | 1.0e-10 / 2.8e-10 | 5.7e-7 / 4.0e-6 |
+| wetdry (cells dry and rewet), both schemes | memory | 9.7e-11 / 8.3e-12 | 2.6e-5 / 2.6e-4 |
+| ats02 with retries | memory | 2.3e-10 / 5.2e-9 | 6.1e-8 / 1.4e-6 |
+
+**Exception: adv02b in `:single` with the flow in memory, 1e-3 instead of 1e-4** for
+concentrations and budgets; the 12 other cases with the flow in memory stay below 2.2e-5. adv02b
+(CENTRAL, pure advection, heads falling over 98 m) gives 8.1e-4 with our Float32 flow model and
+3.0e-7 with mf6's flows in Float32. The heads are offsets of up to 98 m, so each flow is rounded
+separately by up to `eps32·C·|h'|`, and a cell ends up with an imbalance of 2.3e-5 of the flow through
+it. The equation keeps the term `c·Σq`, as MF6's does, and pure advection sums it over the 100 cells of
+the path. `:mixed` does not have it.
+Taking `Σq` from the sources and storage of the cell instead is what FLOW_IMBALANCE_CORRECTION does.
+Measured on adv02b: concentrations 5.7e-6, but a FLOW-CORRECTION term of 5.1e-4 of the total inflow,
+which without the option would be missing from the mass balance. It is also not MF6's equation where
+the flow model leaves a real imbalance (loose closures), which Float32 flows do not tell from rounding.
+So it is not done by default; a user can set the option.
+
+**Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
+in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water
+(cell 2594 of sin2). mf6's solver leaves about 1e-20 there and ours the closure, 1e-10, so the same growth
+shows in mf6 about 100 steps later (3e2 at 255 s, 6e6 at 300 s). The end of the run says nothing about
+the equations, so these three run for 40 of the 300 s (38 steps), against mf6 run at test time;
+that also covers the square wave, which has no reference run. Over all 300 s mf6's concentrations
+satisfy our equations (the residual test).
+
+**Time steps.** ATS_PERCEL follows the flows: in `:single` the step lengths differ from mf6's by up
+to 3e-6 relative, so the times in the files are compared to 1e-5 there.
+
+**Iterations** (`:double`, totals over the run, outer / inner; mf6 with its ILU0, ours with multicolour
+ILU0, both BiCGSTAB): p01a 200/622 (mf6 200/300), adv01a 400/1012 (400/600), adv04a 400/731 (400/1821),
+structured sin2 central 375/1224 (375/13210), structured step central 362/1201 (363/19887), triangle square
+upstream 672/1970 (672/23340), triangle square central 724/1991 (724/26429), Voronoi sin2 upstream 620/1556
+(620/3560). In 1-D mf6's natural ordering is nearly exact (1.5 inner iterations per outer) and the
+colouring needs 2.5 to 3. mf6's large counts on the 2-D grids were not investigated; the absolute guards of its
+stagnation tests at these closures (differences.md) are a likely cause.
+
+**Rewetting chains** (`set_active_status!`, T9.2: one pass per link of a chain of cells that rewet
+in one step, each from its lower-numbered neighbour). 2 M cells (2×1000×1000) on ROCm, `:double` /
+`:single`: 0.16 / 0.11 ms without rewetting; 2.3 / 1.9 ms with 30 % of the cells rewetting at random;
+20 / 17 ms when every cell rewets with flows in random directions; 197 / 150 ms for chains of 1000 cells and 413 / 315 ms for 2000
+links, the worst case of this grid. About 0.2 ms per pass, once per time step with rewetting: no other
+algorithm is needed.

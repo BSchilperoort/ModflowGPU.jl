@@ -130,7 +130,7 @@ sim = initialize("path/to/simulation")
 sim.istep, length(sim.steps)   # (0, number of time steps)
 ```
 """
-mutable struct Simulation{M <: GwfModel, P <: PicardSolver, A <: BudgetAccumulator}
+mutable struct Simulation{M <: NumericalModel, P <: PicardSolver, A <: BudgetAccumulator}
     const spec::SimulationSpec
     const model::M
     const solver::P
@@ -188,13 +188,13 @@ end
     SolutionRun
 
 One IMS solution of a [`Simulation`](@ref) (T6.15, internal): its `model` (a single model
-or the merged model of a multi-model solution), the outer `solver`, the `OuterState`
+or the merged model of a multi-model solution; T9.3: or a transport model), the outer `solver`, the `OuterState`
 `outer` of the current time step, the `ims` settings, `views` (its models' indices in
 `Simulation.views`), `group` (its solution group), the exchange flows and observations
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
 """
 mutable struct SolutionRun
-    const model::GwfModel
+    const model::NumericalModel
     const solver::PicardSolver
     outer::OuterState
     const ims::ImsSpec
@@ -216,7 +216,7 @@ Base.show(io::IO, s::Simulation) = print(
 
 Start a simulation to be run one time step at a time: load the MF6 simulation in directory
 `simdir` (or take a loaded or built `spec`; GWF models in IMS solutions, connected by
-GWF6-GWF6 exchanges when a solution has several), build the models, the outer solvers and
+GWF6-GWF6 exchanges when a solution has several, and GWT models, one per solution), build the models, the outer solvers and
 the budget accumulators on the device, and open the output files (libmf6's `initialize`).
 The models of a multi-model solution are solved as one system (T6.6); each writes its own
 output files, and its variables have its own addresses (`"<model>/X"`, ...). T6.15: the
@@ -258,8 +258,10 @@ end
 function _check_asymmetric(ims::ImsSpec, models, exchanges, ids)
     ims.linear_acceleration === :cg || return nothing
     gnc_implicit(g) = !isnothing(g) && !g.explicit
+    asymmetric(spec::GwfSpec) = spec.newton || spec.npf.xt3d || gnc_implicit(spec.gnc)
+    asymmetric(spec::GwtSpec) = !isnothing(spec.adv)  # T9.3: gwt.f90 `gwt_get_iasym`
     for spec in models
-        (spec.newton || spec.npf.xt3d || gnc_implicit(spec.gnc)) && throw(
+        asymmetric(spec) && throw(
             MF6InputError(
                 ims.file, 0,
                 "MODEL **$(uppercase(spec.name))** PRODUCES AN ASYMMETRIC COEFFICIENT MATRIX, BUT THE CONJUGATE GRADIENT METHOD WAS SELECTED. USE BICGSTAB INSTEAD.",
@@ -295,21 +297,38 @@ function initialize(
     for sol in solspecs
         _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], gwf_exchange_ids(sim)[sol.exchanges])
     end
-    write_output && _check_output_dir(outdir)
+    if write_output
+        _check_output_dir(outdir)
+        write_array_exports(sim, outdir)  # T9.3: EXPORT_ARRAY_ASCII
+    end
     T, Ts, Tp = resolve_precision(backend, precision)
     # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
     clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)
     steps = isnothing(clock) ? time_steps(sim.tdis) : TimeStep[]
-    runs = Any[]
-    for sol in solspecs
-        multi = length(sol.models) > 1 || !isempty(sol.exchanges)
-        m = multi ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges]), nper(sim.tdis)) :
+    # T9.3: what the engine cannot run is found before anything is built; the flow models are
+    # built first, as a transport model takes the flows of one (GWF6-GWT6 exchange).
+    foreach(check_transport_spec, sim.transport)
+    istransport(sol) = first(sol.models) isa AbstractTransportSpec
+    models = Vector{Any}(nothing, length(solspecs))
+    multis = [length(sol.models) > 1 || !isempty(sol.exchanges) for sol in solspecs]
+    for (k, sol) in enumerate(solspecs)
+        istransport(sol) && continue
+        models[k] = multis[k] ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges]), nper(sim.tdis)) :
             GwfModel(backend, T, only(sol.models), nper(sim.tdis))
+    end
+    flowviews = Any[v for m in models if !isnothing(m) for v in model_views(m)]
+    for (k, sol) in enumerate(solspecs)
+        istransport(sol) || continue
+        models[k] = _transport_model(backend, T, sim, only(sol.models), flowviews)
+    end
+    runs = Any[]
+    for (k, sol) in enumerate(solspecs)
+        m, multi = models[k], multis[k]
         # T6.10: NOCHECK (SimulationCreate.f90 `isimcheck = 0`): no `bnd_ck` in `gwf_ad`.
         for pkg in m.packages
             pkg.nocheck = sim.nocheck
         end
-        ps = PicardSolver(m, PicardSettings(sol.ims, T; closures, preconditioner, precond_options); Ts, Tp)
+        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = m isa TransportModel, closures, preconditioner, precond_options); Ts, Tp)
         push!(runs, (; sol, m, ps, multi))
     end
     views = Any[]
@@ -372,6 +391,14 @@ function initialize(
         foreach(o -> isnothing(o) || close(o), csvs)
         rethrow()
     end
+end
+
+# T9.3: the model of `spec`, with the flows of the flow model its GWF6-GWT6 exchange names (one
+# of `flowviews`), or of FMI6.
+function _transport_model(backend, T, sim::SimulationSpec, spec::GwtSpec, flowviews)
+    i = findfirst(x -> x.transport == spec.name, sim.flow_transport)
+    flow = isnothing(i) ? nothing : flowviews[findfirst(v -> _vname(v) == sim.flow_transport[i].flow, flowviews)]
+    return TransportModel(backend, T, spec; flow, simdir = sim.simdir)
 end
 
 # T6.2 (from T6.1): output written next to the inputs (the default `outdir`) once overwrote
@@ -437,6 +464,10 @@ function prepare_time_step(s::Simulation, dt::Real = 0.0)
         # its outer iterations in the last try of the previous step), `tdis_set_timestep`.
         c = s.clock
         tdis_set_counters!(c)
+        # T9.3: gwt.f90 `gwt_dt` (ATS_PERCEL), before `sln_dt`.
+        for (k, sol) in enumerate(s.sols)
+            sol.model isa TransportModel && ats_submit_delt!(c, courant_timestep(s.accs[first(sol.views)].reducer, sol.model))
+        end
         for sol in s.sols
             sln_dt!(c, sol.outer.kiter, Int(sol.ims.outer_maximum), _atsfrac(sol.ims))
         end
@@ -503,17 +534,24 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     sol = s.sols[isol]
     # T6.16: the retry of a failed ATS step starts again from the heads at the start of the
     # step (gwf.f90 `gwf_ad` with `iFailedStepRetry > 0`: `x ← xold`), on the device.
-    s.retry > 0 && copyto!(sol.model.h, sol.model.hold)
+    # (A transport model does that in `start_timestep!`.)
+    s.retry > 0 && sol.model isa GwfModel && copyto!(sol.model.h, sol.model.hold)
     # `sln_ad`: MF6 writes the CSV headers at every try of step 1 of period 1.
     step = s.steps[s.istep]
     (s.retry > 0 && step.kper == 1 && step.kstp == 1 && !isnothing(sol.csv)) && csv_retry_headers!(sol.csv)
-    @timed_section :start_timestep start_timestep!(sol.model, step.delt)
+    @timed_section :start_timestep _start_timestep!(s, sol.model, step)
     sol.outer = OuterState(sol.solver; trace = isnothing(sol.csv) ? nothing : sol.csv.trace)
     s.outer = sol.outer
     s.isol = isol
     s.stage = :prepared_solve
     _pull_mirrors!(s)
     return s
+end
+
+_start_timestep!(::Simulation, m::GwfModel, step::TimeStep) = start_timestep!(m, step.delt)
+function _start_timestep!(s::Simulation, m::TransportModel, step::TimeStep)
+    last = isnothing(s.clock) ? s.istep == length(s.steps) : s.clock.endofsimulation
+    return start_timestep!(m, step, last; retry = s.retry > 0)
 end
 
 """
@@ -660,12 +698,12 @@ function do_time_step(s::Simulation)
     # and cumulative volumes of the step (host).
     nres, nbud = length(s.results), length(s.budgets)
     cum = [(copy(a.cum_in), copy(a.cum_out)) for a in s.accs]
-    ib0 = [isnothing(sol.model.wd) ? nothing : copy(sol.model.ibound_host) for sol in s.sols]
+    ib0 = [!_wets(sol.model) ? nothing : copy(sol.model.ibound_host) for sol in s.sols]
     # A `keephead` cell active again (only a constant head can do that: it cannot rewet)
     # has MF6's `x` again; should it go dry later, `x` is HDRY (`sgwf_npf_wetdry`).
     for sol in s.sols
         m = sol.model
-        if any(m.keephead)
+        if m isa GwfModel && any(m.keephead)
             m.keephead .&= m.ibound_host .== 0
             _sync_keephead!(m)
         end
@@ -864,7 +902,7 @@ function finalize_simulation(s::Simulation; free::Bool = true)
     end
     s.stage = :finalized
     if free
-        backend = get_backend(s.model.h)
+        backend = get_backend(s.model)
         backend isa CPU || KernelAbstractions.synchronize(backend)
         for sol in s.sols
             free_device_arrays!((sol.model, sol.solver, sol.outer, sol.exflows))
@@ -953,7 +991,7 @@ end
 # (no copy to read it), else a device array.
 function _check_flag(s::Simulation)
     isnothing(s.check) || return s.check
-    backend = get_backend(s.model.h)
+    backend = get_backend(s.model)
     mapped = host_mapped_zeros(backend, Int32, 1)
     s.check = isnothing(mapped) ? (KernelAbstractions.zeros(backend, Int32, 1), nothing) : mapped
     return s.check
@@ -962,7 +1000,7 @@ end
 # `prepare_solve`: check the device BOUND arrays opened with `device_bound!` in this step.
 function _check_device_writes!(s::Simulation)
     isempty(s.device_writes) && return nothing
-    backend = get_backend(s.model.h)
+    backend = get_backend(s.model)
     flag, host = _check_flag(s)
     for pkg in s.device_writes
         pkg.nbound > 0 || continue
@@ -1074,8 +1112,8 @@ get_var_address(::Simulation, var::AbstractString, component::AbstractString; su
 
 _scalar(x) = [x]
 
-_dis_names(m::GwfModel) = _dis_names(m.spec)
-function _dis_names(spec::GwfSpec)
+_dis_names(m::NumericalModel) = _dis_names(m.spec)
+function _dis_names(spec)
     names = Set(["DIS"])
     for p in spec.packages
         p.ftype in ("DIS6", "DISV6", "DISU6") && push!(names, uppercase(p.name))
@@ -1085,7 +1123,7 @@ end
 
 _tdis_step(s::Simulation) = s.istep > 0 ? s.steps[s.istep] : isnothing(s.clock) ? s.steps[1] : peek_step(s.clock)
 
-_find_package(m::GwfModel, name) = findfirst(p -> uppercase(p.spec.name) == name, m.packages)
+_find_package(m::NumericalModel, name) = findfirst(p -> uppercase(p.spec.name) == name, m.packages)
 
 # T6.6: the model `mname` (upper case) of the simulation (its view), or `nothing`.
 _find_view(s::Simulation, mname) = (k = findfirst(v -> uppercase(_vname(v)) == mname, s.views); isnothing(k) ? nothing : s.views[k])
@@ -1119,7 +1157,8 @@ function _variable(s::Simulation, address::AbstractString)
     mv isa ModelView && return _view_variable(s, mv, address, parts)
     m = isnothing(mv) ? s.model : mv
     mname = isnothing(mv) ? "" : uppercase(m.spec.name)
-    r = m.setup.r
+    # T9.3: concentrations have no reference values.
+    r = m isa GwfModel ? m.setup.r : nothing
     ksol = length(parts) == 2 ? _sln_index(s, parts[1]) : 0
     if ksol > 0
         parts[2] == "MXITER" && return _Variable(s -> _scalar(Int32(s.sols[ksol].solver.settings.maxiter)), nothing, nothing, "-")
@@ -1134,6 +1173,12 @@ function _variable(s::Simulation, address::AbstractString)
         v == "NPER" && return _Variable(s -> _scalar(Int32(nper(s.spec.tdis))), nothing, nothing, "-")
     elseif length(parts) == 2 && parts[1] == mname
         v = parts[2]
+        if m isa TransportModel
+            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> copyto!(m.c, T.(vec(x))), _ -> m.c, "M/L3")
+            v == "XOLD" && return _Variable(_ -> Float64.(Array(m.cold)), nothing, _ -> m.cold, "M/L3")
+            v == "IBOUND" && return _Variable(_ -> Array(m.status.ibound), nothing, _ -> m.status.ibound, "-")
+            v = ""
+        end
         v == "X" && return _Variable(
             _ -> absolute_heads(m),
             (_, x) -> copyto!(m.h, T.(to_offsets(r, vec(x)))),
@@ -1159,13 +1204,13 @@ function _variable(s::Simulation, address::AbstractString)
         v = parts[3]
         v == "BOUND" && return _Variable(
             s -> copy(bound_user!(pkg(s))),
-            (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), m.setup.r)),
+            (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), isnothing(r) ? m.conn.bot : r)),
             s -> pkg(s).bound, "-", s -> pkg(s).bound_version, s -> bound_user!(pkg(s)),
         )
         v == "NODELIST" && return _Variable(
             s -> copy(pkg(s).nodelist_host), nothing, s -> pkg(s).nodelist, "-", s -> pkg(s).bound_version, s -> pkg(s).nodelist_host,
         )
-        v == "SIMVALS" && return _Variable(s -> Float64.(Array(pkg(s).simvals)), nothing, s -> pkg(s).simvals, "L3/T")
+        v == "SIMVALS" && return _Variable(s -> Float64.(Array(pkg(s).simvals)), nothing, s -> pkg(s).simvals, isnothing(r) ? "M/T" : "L3/T")
         v == "NBOUND" && return _Variable(s -> _scalar(Int32(pkg(s).nbound)), nothing, nothing, "-")
         v == "MAXBOUND" && return _Variable(s -> _scalar(Int32(length(pkg(s).nodelist_host))), nothing, nothing, "-")
     end
@@ -1230,7 +1275,8 @@ Every address that [`get_value`](@ref), [`get_value_ptr`](@ref) and the BMI acce
 libmf6 names them, for a model `<model>` with stress packages `<package>`:
 
 - `<model>/X`, `XOLD` (heads now and at the end of the previous step), `HREF` (the
-  per-cell reference heads), `IBOUND`;
+  per-cell reference heads), `IBOUND`; for a transport model (T9.3) `X` and `XOLD` are
+  concentrations and there is no `HREF`;
 - `<model>/DIS/NODEUSER`, `NODEREDUCED`, `TOP`, `BOT`, `AREA`, `NODES`, `NODESUSER`;
 - `<model>/<package>/BOUND`, `NODELIST`, `SIMVALS` (simulated flows), `NBOUND`,
   `MAXBOUND`;
@@ -1254,7 +1300,7 @@ function var_addresses(s::Simulation)
     a = String[]
     for mv in s.views
         mn = uppercase(_vname(mv))
-        append!(a, ["$mn/$v" for v in ("X", "XOLD", "HREF", "IBOUND")])
+        append!(a, ["$mn/$v" for v in (_vmodel(mv) isa TransportModel ? ("X", "XOLD", "IBOUND") : ("X", "XOLD", "HREF", "IBOUND"))])
         append!(a, ["$mn/DIS/$v" for v in ("NODEUSER", "NODEREDUCED", "TOP", "BOT", "AREA", "NODES", "NODESUSER")])
         for ip in _vpackages(mv)
             p = _vmodel(mv).packages[ip]

@@ -1,0 +1,297 @@
+# The transport model (T9.3; src/transport/model.jl, advection.jl, output.jl, src/boundaries/cnc.jl)
+# on small models: the matrix against the residual, the budgets, dry cells, ATS retries and the
+# solution-group Picard loop against mf6 (run at test time), the messages for input MF6 rejects, what
+# is unsupported, EXPORT_ARRAY_ASCII and the API addresses. The cases of the card are in
+# test/parity/transport_test.jl.
+using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, MF6InputError, MF6UnsupportedError,
+    get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions
+using LinearAlgebra: norm
+using ModflowGPU: BMI
+
+_tm_files(edits...) = transport_files(edits...; files = core_transport_files())
+_tm_error(files; run = initialize) = mktempdir() do dir
+    write_files(dir, files)
+    try
+        run(load_simulation(dir))
+        nothing
+    catch e
+        e
+    end
+end
+
+# Lines of the listing about dried and rewetted cells.
+_wetting_lines(path) = filter(l -> occursin(r"DRY CELL", l), readlines(path))
+
+# Run `make(dir)` with mf6 and in the presets, and compare the transport model `t`. `limits`: preset => (concentration, budget).
+function _tm_against_mf6(f, make, t; limits)
+    isfile(RUN_MF6) || return @info "Skipping a transport model against mf6: mf6 not found at $RUN_MF6"
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        make(dir)
+        chmod(dir, 0o755; recursive = true)
+        @test occursin("Normal termination", _run_mf6_output(dir))
+        for_each_precision(; presets = first.(limits)) do p
+            out = joinpath(tmp, String(p.preset))
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+            c, b = Dict(limits)[p.preset]
+            time_rtol = p.preset === :single ? 1.0e-5 : 1.0e-12
+            ours(ext) = (joinpath(dir, "$t.$ext"), joinpath(out, "$t.$ext"))
+            dc = dependent_file_difference(ours("ucn")...; time_rtol)
+            db = budget_file_difference(ours("cbc")...)
+            dl = listing_budget_difference(ours("lst")...)
+            @info "transport model $t, :$(p.preset)" concentration = dc budget = db listing = dl
+            @test r.converged
+            @test dc < c
+            @test db < b
+            @test dl < max(b, 1.0e-5)  # the digits of the listing
+            f(p, r, dir, out)
+        end
+    end
+    return nothing
+end
+
+@testset "The matrix is minus the derivative of the residual" begin
+    for scheme in ("CENTRAL", "UPSTREAM"), symmetric in (false, true)
+        mktempdir() do dir
+            write_files(dir, _tm_files("trans.adv" => ("CENTRAL" => scheme), "flow.wel" => ("40.0" => "0.0"), "flow.wel" => ("1000.0" => "900.0")))
+            s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+            foreach(_ -> ModflowGPU.update(s), 1:3)
+            m = s.sols[2].model
+            @test m isa TransportModel && !isempty(m.correction)
+            n = Int(m.conn.nodes)
+            active = Array(m.status.ibound) .> 0
+            c0 = [2.0 + sin(3.0 * i) for i in 1:n]
+            dc = [active[i] ? cos(5.0 * i) : (symmetric ? 0.0 : 0.3) for i in 1:n]
+            m.offdiag = false
+            residual(c) = (copyto!(m.c, c); ModflowGPU.formulate!(m; symmetric); Array(m.res))
+            # Linear while no concentration passes that of a mixed sink.
+            r0, r1 = residual(c0), residual(c0 .+ dc)
+            a = Array(m.sys.amat)
+            ax = zeros(n)
+            for i in 1:n, k in m.conn.ia[i]:(m.conn.ia[i + 1] - 1)
+                ax[i] += a[k] * dc[m.conn.ja[k]]
+            end
+            @test norm((r1 .- r0 .+ ax)[active]) < 1.0e-12 * norm(ax[active])
+            @test all(iszero, r1[.!active])
+            finalize_simulation(s)
+        end
+    end
+end
+
+@testset "Core model against mf6" begin
+    limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-4, 1.0e-4))
+    _tm_against_mf6(dir -> write_files(mkpath(dir), core_transport_files()), "trans"; limits) do p, r, dir, out
+        a, b = (ModflowGPU.open_budget_file(joinpath(d, "trans.cbc")) for d in (dir, out))
+        record(x) = (x.text, x.imeth, x.modelnam1, x.paknam1, x.modelnam2, x.paknam2, x.kstp, x.kper, x.ndim1, x.ndim2, x.ndim3)
+        @test map(record, a.records) == map(record, b.records)
+        @test filesize(joinpath(dir, "trans.cbc")) == filesize(joinpath(out, "trans.cbc"))
+        csv = [readlines(joinpath(d, "trans.bud.csv")) for d in (dir, out)]
+        @test csv[1][1] == csv[2][1] && length(csv[1]) == length(csv[2])
+        @test occursin("FLOWS PROVIDED BY A GWF MODEL IN THIS SIMULATION", read(joinpath(out, "trans.lst"), String))
+        @test length(r.models) == 2 && r.models[2].name == "TRANS" && isempty(r.models[2].grb_file) && !isfile(joinpath(dir, "trans.dis.grb"))
+    end
+    # The solution group's Picard loop: every pass takes the concentrations of the last as the old ones.
+    make(edits...) = dir -> write_files(mkpath(dir), _tm_files(edits...))
+    group = "mfsim.nam" => ("BEGIN solutiongroup  1\n" => "BEGIN solutiongroup  1\n  MXITER 4\n")
+    _tm_against_mf6((_...) -> nothing, make(group), "trans"; limits = limits[[1, 3]])
+    # No ADV6: storage and sources only. No GWF6-GWT6 exchange and no FMI6 files: zero flows.
+    _tm_against_mf6((_...) -> nothing, make("trans.nam" => ("  ADV6  trans.adv\n" => "")), "trans"; limits = limits[[1, 3]])
+    noflow = make("mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => ""), "trans.nam" => ("  SSM6  trans.ssm\n" => ""), "trans.nam" => ("  FMI6  trans.fmi\n" => ""))
+    _tm_against_mf6(noflow, "trans"; limits = limits[[1, 3]]) do p, r, dir, out
+        @test occursin("FLOWS ARE ASSUMED TO BE ZERO", read(joinpath(out, "trans.lst"), String))
+    end
+end
+
+# Two flow models in one solution (GWF6-GWF6 exchange), each with its transport model: the flows of a
+# `ModelView`. The second transport model is compared (its cells are not the first of the flow solution).
+function _tm_two_flows(dir)
+    files = core_transport_files()
+    for (file, text) in core_transport_files()
+        base, rest = split(file, '.'; limit = 2)
+        base in ("flow", "trans") && (files["$(base)2.$rest"] = replace(text, "flow." => "flow2.", "trans." => "trans2."))
+    end
+    files["mfsim.nam"] = replace(
+        gwtgwt_files()["mfsim.nam"], r"  GWT6-GWT6 [^\n]*\n" => "", "  IMS6  trans.ims  trans  trans2\n" => "  IMS6  trans.ims  trans\n  IMS6  trans2.ims  trans2\n",
+    )
+    files["sim.gwfgwf"] = gwtgwt_files()["sim.gwfgwf"]
+    return write_files(mkpath(dir), files)
+end
+
+@testset "Flows of a model with others in its solution against mf6" begin
+    _tm_against_mf6((_...) -> nothing, _tm_two_flows, "trans2"; limits = (:double => (1.0e-6, 1.0e-6),))
+end
+
+# The wetting model with a constant concentration from the time step on in which its cell rewets:
+# MF6 solves that cell for the rest of the period and holds it from the next period on (`cnc_rp`).
+function _tm_wetdry(dir, scheme)
+    wetdry_transport(dir; sorption = false, scheme)
+    scheme == "CENTRAL" || return dir
+    chmod(dir, 0o755; recursive = true)
+    _edit(joinpath(dir, "wd.tdis")) do s
+        s = replace(s, r"NPER +3" => "NPER 5")
+        s[1:(first(findfirst("BEGIN perioddata", s)) - 1)] *
+            "BEGIN perioddata\n  1.0 1 1.0\n  100.0 5 1.2\n  29.5635 2 1.2\n  70.4365 3 1.2\n  50.0 2 1.0\nEND perioddata\n"
+    end
+    _edit(s -> replace(s, "  OC6" => "  CNC6 t.cnc\n  OC6"), joinpath(dir, "t.nam"))
+    write(joinpath(dir, "t.cnc"), "BEGIN dimensions\n  MAXBOUND 2\nEND dimensions\nBEGIN period 4\n  1 1 2 5.0\n  1 1 5 9.0\nEND period\n")
+    return dir
+end
+
+@testset "Cells that dry and rewet against mf6" begin
+    # The flows of the wetting model in Float32 are off by 1e-4 of the total (docs/dev/precision.md).
+    limits = (:double => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
+    for scheme in ("UPSTREAM", "CENTRAL")
+        _tm_against_mf6(dir -> _tm_wetdry(dir, scheme), "t"; limits) do p, r, dir, out
+            theirs, ours = (_wetting_lines(joinpath(d, "t.lst")) for d in (dir, out))
+            @test length(theirs) == length(ours) > 0
+            p.preset === :double && @test theirs == ours
+        end
+    end
+end
+
+# ats02 of T6.16 with the retries of its review (test/unit/ats_test.jl `_ats02_retry`): period
+# 2 fails twice with cells that rewet in the failed tries.
+function _tm_retry(dir)
+    cp(joinpath(@__DIR__, "..", "models", "ats", "ats02"), dir)
+    chmod(dir, 0o755; recursive = true)
+    f(ext) = joinpath(dir, "gwf_ats02a.$ext")
+    _edit(s -> replace(s, "OUTER_MAXIMUM  50" => "OUTER_MAXIMUM  12"), f("ims"))
+    _edit(s -> replace(s, r"^  1  1.0  1.0e-5  2.0"m => "  1  10.0  1.0e-5  10.0"), f("ats"))
+    _edit(s -> replace(s, r"10.0  1  1.0\nEND"i => "0.5  1  1.0\nEND"), f("tdis"))
+    return add_transport!(dir, "gwf_ats02a", "gwf_ats02a.tdis"; strt = [[1.0], [2.0], [4.0], [8.0], [16.0]], sorption = false)
+end
+
+@testset "Retry of a failed time step against mf6" begin
+    _tm_against_mf6(_tm_retry, "t"; limits = (:double => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))) do p, r, dir, out
+        n = count("will be retried", read(joinpath(dir, "mfsim.lst"), String))
+        @test n > 0 && length(unique(x -> (x.step.kper, x.step.kstp, x.step.delt), r.retried)) == n
+        p.preset === :double && @test _wetting_lines(joinpath(dir, "t.lst")) == _wetting_lines(joinpath(out, "t.lst"))
+    end
+end
+
+@testset "Input MF6 rejects" begin
+    cases = [
+        ("CNC cell twice", ["trans.cnc" => ("  3 1 4 0.0 1.0" => "  1 3 1 0.0 1.0")]),
+        ("CNC negative", ["trans.cnc" => ("  1 3 1 2.0 1.5" => "  1 3 1 -2.0 1.5")]),
+        ("CG with ADV", ["trans.ims" => ("BICGSTAB" => "CG")]),
+    ]
+    for (name, edits) in cases
+        @testset "$name" begin
+            files = _tm_files(edits...)
+            e = _tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false))
+            @test e isa MF6InputError
+            (e isa MF6InputError && isfile(RUN_MF6)) || continue
+            plain(s) = replace(s, r"\s+" => "")
+            theirs = mktempdir(d -> _run_mf6_output(write_files(d, files)))
+            ok = occursin(plain(e.msg), plain(theirs))
+            ok || @info "mf6 differs" name e.msg theirs
+            @test ok
+        end
+    end
+    # Without ADV the matrix is symmetric: CG is accepted.
+    files = _tm_files("trans.ims" => ("BICGSTAB" => "CG"), "trans.nam" => ("  ADV6  trans.adv\n" => ""))
+    @test isnothing(_tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false)))
+end
+
+@testset "Unsupported parts of transport" begin
+    nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
+    mst(line) = "trans.mst" => ("  SAVE_FLOWS" => "  $line\n  SAVE_FLOWS")
+    grid(txt) = "trans.mst" => ("END griddata" => "$txt\nEND griddata")
+    decay = grid("  decay\n    CONSTANT 0.01")
+    sorbed = grid("  bulk_density\n    CONSTANT 1.6\n  distcoef\n    CONSTANT 0.1")
+    ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
+    extra(names...) = Dict(k => TRANSPORT_SIM[k] for k in names)
+    cases = [
+        ("DSP6 package", [nam("DSP6 trans.dsp")], extra("trans.dsp")),
+        ("ADV6 SCHEME TVD", ["trans.adv" => ("CENTRAL" => "TVD")], extra()),
+        ("ADV6 SCHEME UTVD", ["trans.adv" => ("CENTRAL" => "UTVD")], extra()),
+        ("MST6 option SORPTION", [mst("SORPTION LINEAR"), sorbed], extra()),
+        ("MST6 decay", [mst("FIRST_ORDER_DECAY"), decay], extra()),
+        ("MST6 decay", [mst("ZERO_ORDER_DECAY"), decay], extra()),
+        ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
+        ("SRC6 package 'SRC-1'", [nam("SRC6 trans.src src-1")], extra("trans.src")),
+        ("OBS6 package", [nam("OBS6 trans.obs")], extra("trans.obs")),
+        ("OBS6 of package", ["trans.cnc" => ("  TS6" => "  OBS6 FILEIN trans.cnc.obs\n  TS6")], extra("trans.cnc.obs")),
+        ("SSM6 FILEINPUT (SPC6) of flow package", ["trans.ssm" => ("  wel-1  AUXMIXED  cwell\nEND sources\n" => "END sources\nBEGIN fileinput\n  wel-1 SPC6 FILEIN trans.wel.spc\nEND fileinput\n")], extra("trans.wel.spc", "trans.wel.spc.ts")),
+        ("GWT6 option DEPENDENT_VARIABLE_SCALING", ["trans.nam" => ("  SAVE_FLOWS" => "  DEPENDENT_VARIABLE_SCALING\n  SAVE_FLOWS")], extra()),
+    ]
+    for (what, edits, files) in cases
+        e = _tm_error(merge(_tm_files(edits...), files))
+        ok = e isa MF6UnsupportedError && occursin(what, e.msg)
+        ok || @info "not rejected as expected" what e
+        @test ok
+    end
+    e = _tm_error(gwtgwt_files())
+    @test e isa MF6UnsupportedError && occursin("GWT6-GWT6", e.msg)
+end
+
+@testset "EXPORT_ARRAY_ASCII as mf6 writes it" begin
+    models = joinpath(@__DIR__, "..", "models")
+    # Values with every form of G0.10.
+    values(n) = join((x -> string(x)).([(-1.0)^i * 1.2345678912 * 10.0^(mod(7 * i, 23) - 9) for i in 1:n]), " ")
+    function dis(dir)
+        files = _tm_files("trans.ic" => ("    CONSTANT 0.5" => "    INTERNAL\n    $(values(45))"))
+        for f in ("flow.dis", "flow.npf", "flow.ic", "flow.sto", "trans.mst", "trans.dis", "trans.ic")
+            t = files[f]
+            occursin(r"BEGIN options"i, t) || (t = "BEGIN options\nEND options\n" * t)
+            files[f] = replace(t, r"BEGIN options"i => "BEGIN options\n  EXPORT_ARRAY_ASCII")
+        end
+        return write_files(mkpath(dir), files)
+    end
+    function copied(name)
+        return function (dir)
+            cp(joinpath(models, name), dir)
+            chmod(dir, 0o755; recursive = true)
+            for f in filter(endswith(r"\.(disv|disu|npf|ic)"), readdir(dir; join = true))
+                t = read(f, String)
+                occursin(r"BEGIN options"i, t) || (t = "BEGIN options\nEND options\n" * t)
+                write(f, replace(t, r"BEGIN options"i => "BEGIN options\n  EXPORT_ARRAY_ASCII"; count = 1))
+            end
+            return dir
+        end
+    end
+    if isfile(RUN_MF6)
+        for (name, make) in (("DIS", dis), ("DISV", copied(joinpath("gnc", "gnc_disv"))), ("DISU", copied("disu_staggered")))
+            mktempdir() do tmp
+                dir, out = make(joinpath(tmp, "m")), mkpath(joinpath(tmp, "o"))
+                before = readdir(dir)
+                _run_mf6_output(dir)  # writes the files before the first step
+                theirs = filter(f -> endswith(f, ".txt"), setdiff(readdir(dir), before))
+                ModflowGPU.write_array_exports(load_simulation(dir), out)
+                @test !isempty(theirs) && theirs == readdir(out)
+                differs = filter(f -> read(joinpath(dir, f)) != read(joinpath(out, f)), theirs)
+                isempty(differs) || @info "EXPORT_ARRAY_ASCII differs" name differs
+                @test isempty(differs)
+            end
+        end
+    else
+        @info "Skipping EXPORT_ARRAY_ASCII against mf6: mf6 not found at $RUN_MF6"
+    end
+end
+
+@testset "API of a transport model" begin
+    mktempdir() do dir
+        write_files(dir, core_transport_files())
+        s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+        ModflowGPU.update(s)
+        c = get_value(s, "TRANS/X")
+        @test length(c) == 44 && c[Int(s.sols[2].model.conn.nodereduced[11])] == 3.0  # the constant concentration 2.0·1.5
+        @test get_value(s, "TRANS/IBOUND")[11] == -1 || count(==(-1), get_value(s, "TRANS/IBOUND")) == 1
+        @test_throws ArgumentError get_value(s, "TRANS/HREF")
+        @test BMI.get_var_units(s, "TRANS/X") == "M/L3" && BMI.get_var_units(s, "TRANS/CNC-1/BOUND") == "M/L3"
+        @test BMI.get_grid_size(s, BMI.get_var_grid(s, "TRANS/X")) == length(c)
+        # New concentrations are the old ones of the next step; a new constant concentration holds.
+        set_value(s, "TRANS/X", fill(2.0, length(c)))
+        prepare_time_step(s)
+        foreach(k -> (prepare_solve(s, k); k == 1 && (while !ModflowGPU.solve(s, 1) end; finalize_solve(s, 1))), 1:2)
+        old = get_value(s, "TRANS/XOLD")
+        ib = get_value(s, "TRANS/IBOUND")
+        @test all(==(2.0), old[ib .> 0])
+        while !ModflowGPU.solve(s, 2) end
+        finalize_solve(s, 2)
+        @test finalize_time_step(s)
+        @test get_value(s, "TRANS/X") != old
+        @test !all(iszero, get_value(s, "TRANS/CNC-1/SIMVALS"))
+        finalize_simulation(s)
+    end
+end

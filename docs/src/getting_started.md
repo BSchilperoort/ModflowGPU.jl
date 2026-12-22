@@ -291,23 +291,23 @@ The [GPU guide](gpu.md) explains the presets, their accuracy and memory use in m
 
 ModflowGPU never ignores input silently. Input that it does not support stops the run
 with an [`MF6UnsupportedError`](@ref) that names the file, the package and the option,
-before anything runs. For example, after adding the DIS option `EXPORT_ARRAY_ASCII`
-(writing the grid arrays to text files, not supported) to the DIS file:
+before anything runs. For example, after adding the DIS option `EXPORT_ARRAY_NETCDF`
+(writing the grid arrays to a NetCDF file, not supported) to the DIS file:
 
 ```jldoctest gs; filter = r"\(/.*flow\.dis\)" => "(flow.dis)"
 julia> dis_file = joinpath(simdir, "flow.dis");
 
 julia> original = read(dis_file, String);
 
-julia> write(dis_file, replace(original, "BEGIN OPTIONS" => "BEGIN OPTIONS\n  EXPORT_ARRAY_ASCII"));
+julia> write(dis_file, replace(original, "BEGIN OPTIONS" => "BEGIN OPTIONS\n  EXPORT_ARRAY_NETCDF"));
 
 julia> run_simulation(simdir)
-ERROR: MF6UnsupportedError: unsupported: DIS6 option EXPORT_ARRAY_ASCII (model 'FLOW') (/tmp/jl_A1b2C3/flow/flow.dis)
+ERROR: MF6UnsupportedError: unsupported: DIS6 option EXPORT_ARRAY_NETCDF (model 'FLOW') (/tmp/jl_A1b2C3/flow/flow.dis)
 [...]
 ```
 
 Packages and options that ModflowGPU does not support (SFR, LAK, MAW, UZF, MVR, CSUB, the
-transport models, the `MOVER` option of the stress packages, ...) give the same error.
+dispersion package of transport models, the `MOVER` option of the stress packages, ...) give the same error.
 [Supported packages](compatibility/packages.md) lists what is supported.
 
 Reading is strict by default. [`load_simulation`](@ref) with `strict = false` reads all

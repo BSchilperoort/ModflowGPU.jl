@@ -69,6 +69,7 @@ function _load_dsp(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec)
     f, o = _package_input(ld, e, "GWT", "model '$mname'")
     b = find_block(f, "GRIDDATA")
     arrays = isnothing(b) ? Dict{String, Array}() : read_array_block(b, f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, "DSP", arrays, grid_dims(dis))
     # gwt-dsp.f90 `source_griddata`: `idisp` counts these four, not ATV.
     if any(k -> haskey(arrays, k), ("alh", "alv", "ath1", "ath2")) && !(haskey(arrays, "alh") && haskey(arrays, "ath1"))
         throw(MF6InputError(f.path, 0, "if dispersivities are specified then ALH and ATH1 are required."))
@@ -119,6 +120,7 @@ end
 function _load_mst(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec)
     f, o = _package_input(ld, e, "GWT", "model '$mname'")
     arrays = read_array_block(find_block(f, "GRIDDATA"), f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, "MST", arrays, grid_dims(dis))
     errs = String[]
     haskey(arrays, "porosity") || push!(errs, "POROSITY not specified in GRIDDATA block.")
     common = _sorption_decay(ld, f, o, arrays, errs; sorbed_always = false)
@@ -129,6 +131,7 @@ end
 function _load_ist(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, mst::MstSpec)
     f, o = _package_input(ld, e, "GWT", "package '$(e.name)', model '$mname'")
     arrays = read_array_block(find_block(f, "GRIDDATA"), f.dfn, grid_dims(dis); simdir = ld.simdir)
+    _export_arrays!(ld, o, mname, e.name, arrays, grid_dims(dis))
     budget_file = _fileout(ld, o, "budgetfile", "BUDGET"; binary = true)
     budgetcsv_file = _fileout(ld, o, "budgetcsvfile", "BUDGETCSV")
     cim_file = _fileout(ld, o, "cimfile", "CIM"; binary = true)
@@ -424,11 +427,11 @@ end
 """
     check_no_transport(sim::SimulationSpec)
 
-Throw an `MF6UnsupportedError` when `sim` has transport models: they are read (T9.1) but
-cannot be run or written yet (phase 9). Called where the engine and the writer start.
+Throw an `MF6UnsupportedError` when `sim` has transport models, which `write_simulation` cannot
+write yet (T9.11).
 """
 function check_no_transport(sim::SimulationSpec)
     isempty(sim.transport) && return nothing
     m = first(sim.transport)
-    return unsupported(isempty(m.file) ? m.name : m.file, "running or writing a GWT6 model ('$(m.name)'): transport input is only read so far")
+    return unsupported(isempty(m.file) ? m.name : m.file, "writing a GWT6 model ('$(m.name)')")
 end
