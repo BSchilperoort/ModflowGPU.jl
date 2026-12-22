@@ -17,8 +17,11 @@ const ADV_SCHEMES = [
     "ex-gwt-adv-schemes__$(g)_$(w)_$s" for g in ("structured", "triangle", "voronoi") for w in ("sin2-wave", "square-wave", "step-wave")
         for s in ("upstream", "central")
 ]
-# mf6 is unstable here (concentrations -2e10 to 5e9): no reference.
-const NO_REFERENCE = "ex-gwt-adv-schemes__voronoi_square-wave_central"
+# The CENTRAL scheme is unstable on the Voronoi grid: a difference grows by a factor of about 45 in
+# 20 time steps, in mf6 too (concentrations up to 5e9 for the square wave, for which there is no
+# reference run). These cases run for the first 40 s of 300 s, about 40 steps, against mf6 run here.
+_is_unstable(case) = occursin(r"voronoi.*central", case)
+const STABLE_TIME = 40.0
 
 transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
 
@@ -42,11 +45,21 @@ function transport_rundir(f, case, flow::Symbol)
     return mktempdir() do tmp
         run = joinpath(tmp, "run")
         cp(src, run)
-        foreach(p -> chmod(p, 0o755), [d for (d, _, _) in walkdir(run)])
+        for (d, _, files) in walkdir(run)
+            chmod(d, 0o755)
+            foreach(x -> chmod(joinpath(d, x), 0o644), files)
+        end
         sub = ""
         if startswith(case, "ex-gwt-adv-schemes")
             sub = only(filter(startswith("gwt_"), readdir(run)))
             flow === :fmi || error("$case reads its flows from files")
+            if _is_unstable(case)
+                dir = joinpath(run, sub)
+                _edit(s -> replace(s, r"300\.0+ +60" => "$STABLE_TIME 8"), joinpath(dir, "ex-gwt-adv-schemes.tdis"))
+                foreach(rm, filter(endswith(r"\.(ucn|cbc|lst)"), readdir(dir; join = true)))
+                _run_mf6(dir)
+                src = run
+            end
         else
             nam, name = _transport_model_entry(run)
             _edit(s -> _drop_lines(s, r"^\s*OBS6"i), joinpath(run, nam))
@@ -56,10 +69,26 @@ function transport_rundir(f, case, flow::Symbol)
     end
 end
 
-# Replace the flow model of the simulation in `dir` by an FMI6 package on its output files.
+function _run_mf6(dir)
+    out = read(Cmd(`$RUN_MF6`; dir), String)
+    return occursin("Normal termination", out) || error("mf6 failed in $dir")
+end
+
+# Replace the flow model of the simulation in `dir` by an FMI6 package on MF6's output files. The
+# reference runs do not save the saturations and specific discharge FMI6 needs: mf6 runs again
+# (a second or less; the flows are the same).
 function _use_flow_files!(dir, nam, name)
     sim = joinpath(dir, "mfsim.nam")
     flow = String(match(r"^\s*gwf6\s+(\S+)\.nam"im, read(sim, String))[1])
+    file(ext) = joinpath(dir, "$flow.$ext")
+    options(txt) = s -> replace(s, r"(BEGIN options\s*\n)"i => SubstitutionString("\\1$txt\n"); count = 1)
+    _edit(s -> options("SAVE_FLOWS")(_drop_lines(s, r"^\s*SAVE_FLOWS"i)), file("nam"))
+    _edit(s -> options("SAVE_FLOWS\nSAVE_SPECIFIC_DISCHARGE\nSAVE_SATURATION")(_drop_lines(s, r"^\s*SAVE_"i)), file("npf"))
+    write(
+        file("oc"), "BEGIN OPTIONS\n HEAD FILEOUT flow.hds\n BUDGET FILEOUT flow.bud\nEND OPTIONS\n" *
+            "BEGIN PERIOD 1\n SAVE HEAD FIRST\n SAVE BUDGET FIRST\nEND PERIOD\n",
+    )
+    _run_mf6(dir)
     _edit(sim) do s
         s = _drop_lines(s, r"^\s*(gwf6|GWF6-GWT6)\s"i)
         _drop_lines(s, Regex("^\\s*ims6\\s+$flow\\.ims", "i"))
@@ -67,7 +96,7 @@ function _use_flow_files!(dir, nam, name)
     _edit(s -> replace(s, r"^(\s*)(MST6)"im => s"\1FMI6 flows.fmi\n\1\2"), joinpath(dir, nam))
     write(
         joinpath(dir, "flows.fmi"),
-        "BEGIN OPTIONS\nEND OPTIONS\nBEGIN PACKAGEDATA\n GWFHEAD FILEIN $flow.hds\n GWFBUDGET FILEIN $flow.cbc\nEND PACKAGEDATA\n",
+        "BEGIN OPTIONS\nEND OPTIONS\nBEGIN PACKAGEDATA\n GWFHEAD FILEIN flow.hds\n GWFBUDGET FILEIN flow.bud\nEND PACKAGEDATA\n",
     )
     return nothing
 end
@@ -96,14 +125,16 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         return (;
             r.converged, conc = dif(dependent_file_difference, m.head_file; time_rtol), budget = dif(budget_file_difference, m.budget_file),
             listing = dif(listing_budget_difference, m.listing_file), iterations = its, steps = length(mine),
-            mf6 = mf6_solution_iterations(joinpath(ref, "mfsim.lst"), nsol), flows = nsol == 1 ? 0.0 :
+            mf6 = mf6_solution_iterations(ref), flows = nsol == 1 ? 0.0 :
                 dif(dependent_file_difference, first(r.models).head_file; scale = :range, time_rtol),
         )
     end
 end
 
-"Total outer and inner iterations of the last of the `nsol` solutions of an mfsim.lst."
-function mf6_solution_iterations(path, nsol)
+"Total outer and inner iterations of the last solution of the simulation mf6 ran in `dir`."
+function mf6_solution_iterations(dir)
+    nsol = count(r"^\s*ims6\s"im, read(joinpath(dir, "mfsim.nam"), String))
+    path = joinpath(dir, "mfsim.lst")
     outer = inner = 0
     for (k, m) in enumerate(eachmatch(r"(\d+) CALLS TO NUMERICAL SOLUTION IN TIME STEP +\d+ STRESS PERIOD +\d+\s*\n\s*(\d+) TOTAL ITERATIONS", read(path, String)))
         k % nsol == 0 || continue
