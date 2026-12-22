@@ -1,0 +1,243 @@
+# Phase 9: Groundwater Transport (GWT), Milestone E
+
+Task cards for this phase of [PLAN.md](../../../PLAN.md). Read PLAN.md sections 1–4 and 6
+first: section 3.8 has the architecture of this phase, 4.2 the criteria, 4.3 the use cases.
+
+Size: S ≈ < 1 day of agent work, M ≈ 1–3 days, L ≈ > 3 days. The order and what can run in
+parallel is in PLAN.md section 6. Fortran files are under `reference/modflow6/src/`.
+Example names are short: `mt3dms-p01a` is `reference/mf6examples/ex-gwt-mt3dms-p01a`.
+Autotest names are short too: `adv01` is `reference/modflow6/autotest/test_gwt_adv01.py`
+(`tsp_*` and `gwtgwt_*` have no `gwt_` prefix).
+
+**Rules for every card of this phase**
+- Port the input checks and error messages of a package together with the package.
+- New kernels run in `:single`, `:mixed` and `:double`, on the CPU backend and on rocm, and
+  are added to the kernel-hygiene workload.
+- Heads and flows of existing GWF models stay bitwise equal. Report the `global5m` timing.
+- Every parity example gets a row in the results page (`docs/parity/collect.jl`).
+- Options that are not ported yet stay rejected with `MF6UnsupportedError`. A model must never
+  run with a silently ignored option.
+
+**Which cards an example needs.** Every example in this table uses SSM, and many use OBS, so
+both come early. An example is owned by the card in its row that is merged last; that card adds
+its parity test and results row. All rows also need T9.3.
+
+| Examples | Needs |
+| --- | --- |
+| `mt3dms-p01a`; `adv-schemes` with upstream or central (18 runs) | – |
+| `adv-schemes` with TVD or UTVD (18 runs) | T9.7 |
+| `mt3dms-p01b`, `p03` | T9.5 |
+| `mt3dms-p02c`, `keating` | T9.4 (OBS), T9.5 |
+| `mt3dms-p04a`, `p04c` | T9.6 |
+| `mt3dms-p04b`, `p05`, `p07`, `p08`, `p09`, `synthetic-valley` | T9.6, T9.7 |
+| `mt3dms-p06`, `moc3d-p01a`, `p01b`, `moc3d-p02` | T9.4, T9.5, T9.7 |
+| `moc3d-p02tg` | T9.4, T9.6, T9.7 |
+| `mt3dms-p01c`, `p01d` | T9.5, T9.8 |
+| `mt3dms-p02a`, `p02b`, `mt3dsupp631` | T9.4, T9.5, T9.8 |
+| `moc3d-p01c`, `p01d` | T9.4, T9.5, T9.7, T9.8 |
+| `ex-gwt-stallman` | T9.5, T9.7, T9.8 |
+| `mt3dms-p10` | T9.6, T9.8 |
+| `hecht-mendez-b`, `-c` | T9.4 (SRC), T9.6, T9.7, T9.8 |
+| `mt3dms-p02d`–`f`, `mt3dsupp632a`–`c` | T9.4, T9.5, T9.9 |
+| `gwtgwt-p10` | T9.6, T9.8, T9.10 |
+
+---
+
+**T9.0 Reference runs and test models for phases 9–11 (M).** Depends: nothing.
+- Read: `docs/dev/reference_tooling.md`, `docs/dev/examples_inventory.md`,
+  `validation/make_examples_toml.jl`, `validation/run_reference.jl`.
+- Deliver:
+  1. **Inventory.** GWT, GWE and PRT simulations in `validation/examples.toml`, with tier
+     (PLAN.md section 4.3) and `requires`. Out-of-scope packages keep their reason.
+  2. **Runs of several folders.** `run_reference.jl` handles examples whose flow and transport
+     are separate simulations (`mf6gwf/`, `mf6gwt/`, …) and runs them in order. The `tight`
+     variant patches both the flow and the transport IMS. Some transport models may not
+     converge at 1e-9: record the tightest closure that works per example.
+  3. **Reversed flow files** for `mp7-p02` and `mp7-p04`: our own HDS and CBC readers and
+     writers, time steps in reverse order, flows with the opposite sign. Both runs fail
+     without them.
+  4. **Autotest inputs.** A script that writes the inputs of the autotests named in PLAN.md
+     section 4.3 into `reference/autotests/`, using a throwaway Python environment (`uv`) with
+     FloPy, and runs mf6 on them. FloPy is not installed on this machine. Pin its version.
+  5. **External models.** Fetch the density models from MODFLOW-ORG `modflow6-testmodels` and
+     `modflow6-largetestmodels` at a pinned commit (for T9.14).
+  6. **Comparison helpers** for concentration and temperature files (HDS layout with another
+     text), budgets with transport terms, and particle tracks (sorted, PLAN.md section 4.2).
+- Done when: every in-scope case of section 4.3 has a `tight` reference run, or a written
+  reason why not. The existing GWF inventory and tests are unchanged.
+- Known: all `ex-gwt-*`, `ex-gwe-*` and `ex-prt-*` simulations run with mf6 6.8.2 apart from
+  item 3. `ex-gwt-rotate` takes about 3 minutes, all others less than 1.
+
+**T9.1 Input: GWT6, exchanges, FMI6 (M).** Depends: nothing.
+- Read: DFN files `gwt-*.dfn`, `exg-gwfgwt.dfn`, `utl-spc.dfn`, `utl-spca.dfn`;
+  `Exchange/exg-gwfgwt.f90`; `Model/GroundWaterTransport/gwt.f90` (`ftype_check`, package
+  creation).
+- Deliver: definitions for the GWT packages (`src/input/dfn/generate.jl`), specs and loader for
+  GWT6 models, the GWF6-GWT6 exchange and FMI6. The spec layer distinguishes model types
+  without copying the discretization specs. MF6's checks: GWF and GWT in different IMS
+  solutions, GWF first; required packages (DIS*, IC, MST). BUY is
+  rejected until T9.14, and SFT, LKT, MWT, UZT and MVT until T12.9.
+- Also: update the tests that expect `unsupported: GWT6 model`; use GWE6 there until T10.1.
+- Test: all in-scope GWT examples and autotest inputs parse; a set of invalid inputs gives
+  MF6's messages. The engine still rejects GWT with a clear message.
+- Done when: every in-scope example of tiers GT1–GT6 loads into a `SimulationSpec`.
+
+**T9.2 Flow field on the device (L).** Depends: T9.0, T9.1.
+- Read: `Model/TransportModel/tsp-fmi.f90` (`fmi_ad`, `set_active_status`, `gwfsatold`,
+  `initialize_gwfterms_from_bfr`), `Model/ModelUtilities/FlowModelInterface.f90`,
+  `Exchange/exg-gwfgwt.f90` (`exg_ar`, `gwfbnd2gwtfmi`), `src/output/spdis.jl`.
+- Deliver:
+  1. A `FlowField`: flows per connection, saturation, specific discharge, heads, storage
+     rates and the list of package flows, as device arrays in `T`. Nothing in it is specific
+     to transport, since PRT uses it too.
+  2. Producer 1, the GWF model in memory: no copies through the host.
+  3. Producer 2, FMI6: GWFHEAD, GWFBUDGET and GWFGRID with MF6's rules for time steps (one flow
+     step for the whole transport run, or matching steps) and its error messages.
+  4. SPDIS on the device for all grids, convertible cells and several models. Today it is on
+     the device only for a single model with confined cells.
+  5. On the transport side: cell status when cells dry and rewet, with the flow-weighted
+     concentration of a rewetted cell, and `FLOW_IMBALANCE_CORRECTION`.
+- Test: both producers give the same `FlowField` for the same model; compare with DATA-SPDIS,
+  DATA-SAT and FLOW-JA-FACE of mf6 on DIS, DISV, DISU, convertible and Newton examples.
+  Autotests `fmi01`–`fmi04` (time-step rules, GWFGRID).
+- Done when: the comparisons pass in every preset, and SPDIS output of existing models has not
+  changed.
+
+**T9.3 Transport core: storage, advection, CNC, SSM, output (L).** Depends: T9.2.
+- Read: `Model/TransportModel/tsp.f90`, `tsp-adv.f90`, `tsp-ic.f90`, `tsp-oc.f90`,
+  `tsp-ssm.f90` (`ssm_term`, `get_ssm_conc`), `InterpolationScheme/UpstreamScheme.f90`,
+  `CentralDifferenceScheme.f90`; `Model/GroundWaterTransport/gwt.f90`, `gwt-mst.f90`
+  (`mst_fc_sto`, `mst_cq_sto`), `gwt-cnc.f90`.
+- Deliver: a transport model in the solution loop, after its flow model:
+  - porosity and storage, IC, UPSTREAM and CENTRAL advection, CNC with time series;
+  - SSM with SOURCES (AUX and AUXMIXED) for WEL, RCH, EVT, GHB, RIV, DRN and CHD. A sink takes
+    the concentration of the cell, and a negative cell concentration gives no outflow of mass;
+  - ATS_PERCEL (`adv_dt`), through the ATS code of T6.16. All `adv-schemes` runs use it;
+  - OC (concentration, budget), listing and CSV budgets.
+
+  The boundary framework of GWF is reused. The core takes `eqnsclfac` from the start, so that
+  phase 10 adds no second copy.
+- Precision: use the forms of PLAN.md section 3.8. Measure `:single` against `:double` on the
+  cases below. Set the criteria of section 4.2 and the Float32 floors for concentration
+  closures in `docs/dev/precision.md`.
+- Use cases: `mt3dms-p01a` (flow in memory), 18 `adv-schemes` runs (flow from files);
+  autotests `adv01`–`adv04` (upstream and central), `disu01`, `tsp_adv_ats`,
+  `tsp_adv_ats_dtadj`.
+- Done when: they meet section 4.2 on both backends, and `mt3dms-p01a` runs through
+  `ModflowGPU.run` from its folder.
+
+**T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
+- Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
+  `tsp-obs.f90`.
+- Deliver: SRC with HIGHEST_SATURATED; SSM FILEINPUT with SPC6 in list and array form, MIXED,
+  time series and time-array series; OBS6 for concentration, flows and the GWT packages;
+  `DEPENDENT_VARIABLE_SCALING`.
+- Use cases: autotests `src01`, `src02_ha`, `ssm01fmi`, `ssm02`–`ssm05`, `spc_ts`, `obs01`,
+  `obs02`, `dvscale`.
+- Done when: the autotests pass and budgets match per package.
+
+**T9.5 Dispersion without XT3D (M).** Depends: T9.3.
+- Read: `gwt-dsp.f90` (`calcdispellipse`, `calcdispcoef`, `dsp_fc`, `dsp_cq`).
+- Deliver: DIFFC, ALH, ALV, ATH1, ATH2, ATV and their defaults, XT3D_OFF. The dispersion
+  ellipse and the coefficients are kernels, computed again only when the flow changed.
+- Use cases: `mt3dms-p01b`, `p03`, `p02c`, `keating` (Newton flow with
+  FLOW_IMBALANCE_CORRECTION); autotests `dsp01`, and the XT3D_OFF cases of `dsp02`–`dsp05`.
+- Done when: they meet section 4.2; the assembly test passes on DIS, DISV and DISU.
+
+**T9.6 Dispersion with XT3D (L).** Depends: T9.5.
+- XT3D is MF6's default for dispersion. The 2-D and 3-D examples mostly use it.
+- Read: `gwt-dsp.f90`, `Model/ModelUtilities/Xt3dInterface.f90`, `Xt3dAlgorithm.f90`;
+  `src/gwf/xt3d.jl`, `src/gwf/xt3d_var.jl` and the reports of T6.5 and T6.14.
+- Deliver: XT3D coefficients on the device from the dispersion tensor of each cell, computed
+  when the flow changes; XT3D_RHS. The GWF engine computes its coefficients on the host.
+  Share the device version with GWF only if that keeps GWF results bitwise equal.
+- Use cases: `mt3dms-p04a`, `p04c`; with T9.7 also `p04b`, `p05`, `p07`–`p09`,
+  `synthetic-valley` (DISV, flow from mf6); autotests: the XT3D cases of `dsp02`–`dsp06`.
+- Done when: these meet section 4.2, and the cost per step is reported for a grid the size of
+  `hecht-mendez-b` (266,000 cells).
+
+**T9.7 TVD and UTVD (M).** Depends: T9.3.
+- Read: `InterpolationScheme/TVDScheme.f90`, `UTVDScheme.f90`,
+  `Gradient/LeastSquaresGradient.f90`, `CachedGradient.f90`.
+- Deliver: SCHEME TVD and UTVD, with the high-order part on the right-hand side as in MF6.
+- Measure how the outer loop converges in mf6 itself at tight closures. If a limiter stalls,
+  use the loosest closure that keeps both engines within section 4.2, and record it.
+- Use cases: the other 18 `adv-schemes` runs; `moc3d-p01a`, `p01b`, `moc3d-p02`, `mt3dms-p06`;
+  autotests `adv05` and the TVD cases of `adv01`–`adv04`.
+- Done when: all 36 `adv-schemes` runs pass on structured, triangle and Voronoi meshes.
+
+**T9.8 Decay and sorption (M).** Depends: T9.3.
+- Read: `gwt-mst.f90` (`mst_fc_dcy`, `mst_fc_srb`, `mst_fc_dcy_srb`, `get_zero_order_decay`),
+  `Model/TransportModel/Isotherm/`.
+- Deliver: first-order and zero-order decay (a negative zero-order rate is production, which
+  gives groundwater age), linear, Freundlich and Langmuir sorption, decay of the sorbed mass,
+  SORBATE output.
+- Use cases: `mt3dms-p01c`, `p01d`, `p02a`, `p02b`, `mt3dsupp631`, `ex-gwt-stallman` (heat as
+  a solute), `mt3dms-p10`; autotests `mst01`–`mst08`, `moc3d01_zod`.
+  New: an age test on a small synthetic model against mf6.
+- Done when: they meet section 4.2, budgets included.
+
+**T9.9 Immobile domain (IST6) (M).** Depends: T9.8.
+- Read: `gwt-ist.f90` (`ist_fc`, `ist_cq`, `get_ddterm`, `get_hcofrhs`).
+- Deliver: one or more IST packages, with their own sorption and decay, the CIM file and the
+  separate IST budget.
+- Use cases: `mt3dms-p02d`–`p02f`, `mt3dsupp632a`–`c`; autotests `ist01`–`ist03`.
+- Done when: they meet section 4.2 for both domains.
+
+**T9.10 GWT–GWT exchanges (L).** Depends: T9.6, T9.7, T9.8.
+- Read: `Exchange/exg-gwtgwt.f90`, `exg-gwfgwt.f90` (`gwfconn2gwtconn`),
+  `Model/Connection/GwtGwtConnection.f90`, `GwtInterfaceModel.f90`.
+- Deliver: GWT6-GWT6 exchanges with ADV_SCHEME, DSP_XT3D_OFF and DSP_XT3D_RHS, on top of the
+  GWF exchange engine (T6.6, T6.15), and MF6's check that both exchanges have the same data.
+- Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
+  `ats_gwtgwt`, `gwtgwt_oldexg`.
+- Done when: they pass, and a split model equals the single model in the autotests that
+  compare the two.
+
+**T9.11 Stepping API, BMI, builder and writer (M).** Depends: T9.4.
+- Read: `src/stepping.jl`, `src/bmi.jl`, `src/builder.jl`, `src/mf6_writer.jl`.
+- Deliver: libmf6 addresses of the transport model (`<gwt>/X`, CNC and SRC `BOUND`, SPC
+  concentrations) as host mirrors and device arrays; `build_*` functions for the GWT packages;
+  `write_simulation` for GWT.
+- Use cases: a round trip builder → files → mf6 against builder → engine; address tests against
+  libmf6 on `mt3dms-p03`.
+- Done when: the round trip and the address tests pass.
+
+**T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11.
+- Deliver:
+  1. Benchmarks with sections (coefficients, assembly, solve, budgets, output) for
+     `hecht-mendez-b`, `keating`, `synthetic-valley` and `global5m`, against serial mf6.
+  2. A transport model on the synthetic models (`benchmark/synthetic.jl`): porosity, and age
+     as zero-order production, steady flow first, then transient. Compare with mf6 on `tiny`
+     and `indus`; report time and memory at `global5m`.
+  3. The global age run on the real 5′ model, as a test of size and speed. Porosity is a uniform
+     0.2, a stand-in that a map can replace later (PLAN.md section 8, decision 14). Compare only
+     the spatial pattern with Gleeson et al. (2016); the ages themselves are not meaningful.
+  4. Improvements for what the profile shows. Set targets from the baseline before optimising,
+     as in Phase 4.
+- Done when: the numbers are in `benchmark/results/`, flow and transport fit on the GPU at
+  `global5m`, and `hecht-mendez-b` and `-c` meet section 4.2.
+
+**T9.13 User manual and gallery for GWT (M).** Depends: T9.12 (T9.9 and T9.10 merged).
+- Deliver: supported packages, differences, results table, a getting-started section on
+  coupled flow and transport, performance numbers. Gallery pages from the MF6 examples, for
+  instance `mt3dms-p01`, `adv-schemes` and `keating`, and one on groundwater age. Remove GWT
+  from the lists of what is not supported.
+- Done when: the docs build has no warnings. The owner declares Milestone E when
+  T9.14 is merged too.
+
+**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7.
+- Why: saltwater intrusion is a common use of a coupled flow and transport model, and BUY was
+  excluded only because there was no transport model.
+- Read: `Model/GroundWaterFlow/gwf-buy.f90`, `Exchange/exg-gwfgwt.f90`.
+- Deliver: density from one or more concentrations, the hydraulic-head formulation and
+  HHFORMULATION_RHS, terms for CHD, GHB, RIV and DRN, density output. The terms
+  for SFR, LAK and MAW are T12.8.
+  Check the offset form of heads (PLAN.md section 3.7, rule 1): the density terms contain
+  elevations.
+- Use cases: `henry-a`, `henry-b`, `saltlake`, `rotate`; autotests `henry`, `henry_nr`,
+  `henry_gwtgwt`; test models `gwtbuy-henry*`, `goswami`, `elderRa60`, `elderRa400`.
+- Note: Elder-type problems are unstable by nature, so small rounding differences can grow.
+  Compare them over a short time or by integral measures, and say so on the results page.
+- Docs: BUY in the supported packages, and a gallery page for the Henry problem.
+- Done when: the Henry and salt lake cases meet section 4.2 for heads and concentrations.

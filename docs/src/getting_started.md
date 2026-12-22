@@ -306,7 +306,7 @@ ERROR: MF6UnsupportedError: unsupported: DIS6 option EXPORT_ARRAY_ASCII (model '
 [...]
 ```
 
-Packages and options outside the scope of ModflowGPU (SFR, LAK, MAW, UZF, MVR, CSUB, the
+Packages and options that ModflowGPU does not support (SFR, LAK, MAW, UZF, MVR, CSUB, the
 transport models, the `MOVER` option of the stress packages, ...) give the same error.
 [Supported packages](compatibility/packages.md) lists what is supported.
 

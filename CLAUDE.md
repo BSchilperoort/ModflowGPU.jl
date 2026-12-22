@@ -1,8 +1,11 @@
 # ModflowGPU.jl: notes for agents
 
-A GPU port of MODFLOW 6 groundwater flow (GWF) in Julia with KernelAbstractions. The plan and
-architecture are in `PLAN.md`; the task cards are in one file per phase,
-`docs/dev/plan/phase<N>.md` (index in PLAN.md section 5). The conventions below summarise
+A GPU port of MODFLOW 6 in Julia with KernelAbstractions. Groundwater flow (GWF) is finished;
+transport (GWT), energy (GWE), particle tracking (PRT) and the advanced flow packages (SFR,
+LAK, MAW, UZF, MVR) are planned in that order. The plan
+and architecture are in `PLAN.md`; the open task cards are in one file per phase,
+`docs/dev/plan/phase<N>.md` (index in PLAN.md section 5). Results, conclusions and open
+questions of the finished phases are in `docs/dev/history.md`. The conventions below summarise
 PLAN.md section 2. Read your card's phase file and the PLAN.md sections it references
 before starting.
 
