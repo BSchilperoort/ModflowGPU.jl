@@ -12,8 +12,6 @@ using ModflowGPU: FlowField, GwfFlows, FmiFlows, FmiSpec, PackageFlows, CellStat
     build_connectivity, write_head_record
 using Serialization: deserialize
 
-include("../transport_models.jl")
-
 const _FF_AUTOTESTS = joinpath(REFERENCE_DIR, "autotests")
 
 # --- Fields on the host --------------------------------------------------------------------

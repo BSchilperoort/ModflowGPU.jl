@@ -55,6 +55,8 @@ include("libmf6_oracle.jl")
 include("grids.jl")
 include("residual.jl")
 include("run_parity.jl")
+include("transport_models.jl")
+include("transport_runs.jl")
 
 const SELECTED_GROUPS = let
     valid = first.(TEST_GROUPS)

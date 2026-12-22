@@ -431,32 +431,39 @@ function save_all_flows(dir)
     return dir
 end
 
-# test/models/wetdry with a GWT model: IC by cell, MST (with linear sorption for `sorption`), ADV, SSM without sources, the flow
-# correction, everything saved.
-function wetdry_transport(dir; sorption = true, scheme = "UPSTREAM")
+# test/models/wetdry with a GWT model (`add_transport!`).
+function wetdry_transport(dir; kw...)
     cp(joinpath(@__DIR__, "models", "wetdry"), dir)
+    return add_transport!(dir, "wd", "wd.tdis"; strt = [1.0:12.0, 24.0:-1.0:13.0], ims = "wd.ims", kw...)
+end
+
+# Add a GWT model `t` to the simulation of the one flow model `flow` in `dir`, a DIS grid: IC `strt` (a
+# list of values per layer), MST (with linear sorption for `sorption`), ADV, SSM without sources, the flow
+# correction, and everything saved, also of the flow model. `ims`: the IMS file to copy, or
+# `nothing` for that of TRANSPORT_SIM.
+function add_transport!(dir, flow, tdis; strt, ims = nothing, sorption = true, scheme = "UPSTREAM")
     save_all_flows(dir)
     for (f, t) in (
             "mfsim.nam" => """
                 BEGIN timing
-                  TDIS6  wd.tdis
+                  TDIS6  $tdis
                 END timing
                 BEGIN models
-                  GWF6  wd.nam  wd
+                  GWF6  $flow.nam  $flow
                   GWT6  t.nam  t
                 END models
                 BEGIN exchanges
-                  GWF6-GWT6  t.gwfgwt  wd  t
+                  GWF6-GWT6  t.gwfgwt  $flow  t
                 END exchanges
                 BEGIN solutiongroup  1
-                  IMS6  wd.ims  wd
+                  IMS6  $flow.ims  $flow
                   IMS6  t.ims  t
                 END solutiongroup  1
                 """,
             "t.gwfgwt" => "BEGIN options\nEND options\n",
-            "t.ims" => read(joinpath(dir, "wd.ims"), String),
-            "t.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN packages\n  DIS6 wd.dis\n  IC6 t.ic\n  FMI6 t.fmi\n  MST6 t.mst\n  ADV6 t.adv\n  SSM6 t.ssm\n  OC6 t.oc\nEND packages\n",
-            "t.ic" => "BEGIN griddata\n  strt LAYERED\n    INTERNAL\n      $(join(1.0:12.0, " "))\n    INTERNAL\n      $(join(24.0:-1.0:13.0, " "))\nEND griddata\n",
+            "t.ims" => isnothing(ims) ? _TRANSPORT_IMS : read(joinpath(dir, ims), String),
+            "t.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN packages\n  DIS6 $flow.dis\n  IC6 t.ic\n  FMI6 t.fmi\n  MST6 t.mst\n  ADV6 t.adv\n  SSM6 t.ssm\n  OC6 t.oc\nEND packages\n",
+            "t.ic" => "BEGIN griddata\n  strt LAYERED\n$(join(("    INTERNAL\n      $(join(x, " "))\n" for x in strt)))END griddata\n",
             "t.fmi" => "BEGIN options\n  SAVE_FLOWS\n  FLOW_IMBALANCE_CORRECTION\nEND options\n",
             "t.mst" => "BEGIN options\n  SAVE_FLOWS\n$(sorption ? "  SORPTION LINEAR\n" : "")END options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\n" *
                 (sorption ? "  bulk_density\n    CONSTANT 2.0\n  distcoef\n    CONSTANT 0.1\n" : "") * "END griddata\n",
@@ -467,4 +474,66 @@ function wetdry_transport(dir; sorption = true, scheme = "UPSTREAM")
         write(joinpath(dir, f), t)
     end
     return dir
+end
+
+"`files` (default `TRANSPORT_SIM`) with the replacements `file => (old => new)`; `old` must occur."
+function transport_files(edits...; files = TRANSPORT_SIM)
+    out = copy(files)
+    for (file, (old, new)) in edits
+        @test occursin(old, out[file])
+        out[file] = replace(out[file], old => new; count = 1)
+    end
+    return out
+end
+
+# mf6 in `dir`: its output, also of a failed run.
+_run_mf6_output(dir) = read(pipeline(ignorestatus(Cmd(`$RUN_MF6`; dir)); stderr = devnull), String)
+
+# Two flow and two transport models side by side (the grids of TRANSPORT_SIM), each pair
+# joined by an exchange of its rightmost and leftmost columns (rows 2 and 3).
+function gwtgwt_files()
+    f = copy(TRANSPORT_SIM)
+    f["mfsim.nam"] = """
+    BEGIN options
+    END options
+    BEGIN timing
+      TDIS6  sim.tdis
+    END timing
+    BEGIN models
+      GWF6  flow.nam  flow
+      GWF6  flow2.nam  flow2
+      GWT6  trans.nam  trans
+      GWT6  trans2.nam  trans2
+    END models
+    BEGIN exchanges
+      GWF6-GWT6  sim.gwfgwt  flow  trans
+      GWF6-GWF6  sim.gwfgwf  flow  flow2
+      GWF6-GWT6  sim.gwfgwt  flow2  trans2
+      GWT6-GWT6  sim.gwtgwt  trans  trans2
+    END exchanges
+    BEGIN solutiongroup  1
+      IMS6  flow.ims  flow  flow2
+      IMS6  trans.ims  trans  trans2
+    END solutiongroup  1
+    """
+    for (file, text) in TRANSPORT_SIM
+        base, rest = split(file, '.'; limit = 2)
+        base in ("flow", "trans") && rest != "ims" && (f["$(base)2.$rest"] = replace(text, "flow." => "flow2.", "trans." => "trans2."))
+    end
+    data = "BEGIN dimensions\n  NEXG 2\nEND dimensions\nBEGIN exchangedata\n  1 2 5  1 2 1  1 5.0 5.0 10.0  0.0 10.0 mid\n  1 3 5  1 3 1  1 5.0 5.0 10.0  0.0 10.0\nEND exchangedata\n"
+    f["sim.gwfgwf"] = "BEGIN options\n  AUXILIARY ANGLDEGX CDIST\n  BOUNDNAMES\nEND options\n" * data
+    f["sim.gwtgwt"] = """
+        BEGIN options
+          GWFMODELNAME1 flow
+          GWFMODELNAME2 flow2
+          AUXILIARY ANGLDEGX CDIST
+          BOUNDNAMES
+          PRINT_FLOWS
+          SAVE_FLOWS
+          ADV_SCHEME UTVD
+          OBS6 FILEIN sim.gwtgwt.obs
+        END options
+        """ * data
+    f["sim.gwtgwt.obs"] = "BEGIN continuous FILEOUT sim.gwtgwt.obs.csv\n  x1 FLOW-JA-FACE 2\n  x2 FLOW-JA-FACE mid\nEND continuous\n"
+    return f
 end
