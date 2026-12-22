@@ -150,7 +150,7 @@ function _spdis_cell(nix, niy, di, vi, viz, diz)
     ncz = length(viz)
     vz = 0.0
     if ncz == 1
-        vz = viz[1]
+        vz += viz[1]  # 0.0 for -0.0, as the sum of MF6
     elseif ncz > 1
         dsumz = sum(diz)
         dsumz = dsumz + 1.0e-10 * dsumz
@@ -604,18 +604,15 @@ end
 @inline _face_dr(::Nothing, p, T) = zero(T)
 @inline _face_dr(z, p, T) = _or_zero(z.dr, p)
 
-# The velocities of the edges of node `n` added to `(vx, vy, vz)`; `nz` counts the
-# vertical connections.
+# The velocities of the edges of node `n` added to `(vx, vy, vz)`.
 @inline _spdis_edge_sum(::Nothing, n, v, flowja, ibound, cv, z, h) = v
-@inline function _spdis_edge_sum(e, n, (vx, vy, vz, nz), flowja, ibound, cv, z, h)
+@inline function _spdis_edge_sum(e, n, (vx, vy, vz), flowja, ibound, cv, z, h)
     T = typeof(vx)
     @inbounds for k in e.ptr[n]:(e.ptr[n + 1] - Int32(1))
         q = e.sgn[k] * flowja[e.pos[k]]
         g1, g2 = e.g1[k], e.g2[k]
         if e.face[k] == _FACE_VERTICAL
-            v = e.cx[k] * (q / e.area[k])
-            vz = nz == Int32(0) ? v : vz + v
-            nz += Int32(1)
+            vz += e.cx[k] * (q / e.area[k])
         else
             a = (ibound[g1] == Int32(0) || ibound[g2] == Int32(0)) ? zero(T) : _face_area(e.face[k], e.area[k], cv, z, h, g1, g2, e.dr[k])
             vi = a > zero(T) ? q / a : zero(T)
@@ -623,7 +620,7 @@ end
             vy += e.cy[k] * vi
         end
     end
-    return vx, vy, vz, nz
+    return vx, vy, vz
 end
 
 # `calc_spdis` for node `n` of the model with the weights of `SpdisDevice`: the velocities of
@@ -641,7 +638,6 @@ end
         vx = zero(T)
         vy = zero(T)
         vz = zero(T)
-        nz = Int32(0)
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
             _is_exchange(exgentry, ii) && continue
             m = ja[ii]
@@ -649,9 +645,7 @@ end
             f = face[p]
             if f == _FACE_VERTICAL
                 q = n > m ? -flowja[ii] : flowja[ii]
-                v = cx[p] * (q / area[p])
-                vz = nz == Int32(0) ? v : vz + v
-                nz += Int32(1)
+                vz += cx[p] * (q / area[p])
             else
                 a = (ibound[n] == Int32(0) || ibound[m] == Int32(0)) ? zero(T) : _face_area(f, area[p], cv, z, h, n, m, _face_dr(z, p, T))
                 vi = a > zero(T) ? flowja[ii] / a : zero(T)
@@ -659,10 +653,7 @@ end
                 vy += cy[p] * vi
             end
         end
-        vx, vy, vz, nz = _spdis_edge_sum(edges, i, (vx, vy, vz, nz), flowja, ibound, cv, z, h)
-        # The sign of a zero as in MF6: one connection gives its value (maybe -0.0), several
-        # a sum that starts at 0.0.
-        nz > Int32(1) && (vz += zero(T))
+        vx, vy, vz = _spdis_edge_sum(edges, i, (vx, vy, vz), flowja, ibound, cv, z, h)
         dn = den[i]
         if dn != zero(T)
             vx /= dn

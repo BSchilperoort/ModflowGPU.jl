@@ -211,6 +211,26 @@ function workload(dir)
         chmod(d, 0o755; recursive = true)
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_$name"))
     end
+    # T9.2: the flow field of models in memory (specific discharge with convertible cells,
+    # NEWTON, exchanges; dry cells; the parts of a merged model), and the transport kernels.
+    for name in ("wetdry", "newton", joinpath("multimodel", "rewet_exchange"))
+        s = M.initialize(joinpath(dir, basename(name)); backend = BACKEND, precision = :single, write_output = false)
+        flows = [M.GwfFlows(v) for v in s.views]
+        M.update(s)
+        for (v, p) in zip(s.views, flows)
+            ff = M.update_flow!(p)
+            n = length(ff.head)
+            c = KernelAbstractions.ones(BACKEND, T, n)
+            conn = M._vconn(v)
+            ia, ja = M._device_copy(BACKEND, conn.ia), M._device_copy(BACKEND, conn.ja)
+            st = M.CellStatus(BACKEND, T, n)
+            fill!(c, M.DHDRY(T))
+            M.set_active_status!(st, c, ff, ia, ja)
+            M.saturation_old!(similar(c), ff, c, 1.0)
+            M.flow_correction!(similar(c), ff, c, st.ibound, ia)
+        end
+        M.finalize_simulation(s)
+    end
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)
         ims = M.ImsSpec(; linear_acceleration = method, outer_dvclose = 1.0e-5, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-4)

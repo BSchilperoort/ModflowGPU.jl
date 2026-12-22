@@ -254,10 +254,12 @@ mutable struct FmiFlows{F <: FlowField, C}
     ihead::Int
 end
 
+# tsp-fmi.f90 `initialize_gwfterms_from_bfr`; PRT has the same text in capitals
+# (FlowModelInterface.f90).
 const _FMI_NOT_FOUND = (
-    ("DATA-SPDIS", "SPECIFIC DISCHARGE NOT FOUND IN BUDGET FILE. SAVE_SPECIFIC_DISCHARGE AND SAVE_FLOWS MUST BE ACTIVATED IN THE NPF PACKAGE."),
-    ("DATA-SAT", "SATURATION NOT FOUND IN BUDGET FILE. SAVE_SATURATION AND SAVE_FLOWS MUST BE ACTIVATED IN THE NPF PACKAGE."),
-    ("FLOW-JA-FACE", "FLOWJA NOT FOUND IN BUDGET FILE. SAVE_FLOWS MUST BE ACTIVATED IN THE NPF PACKAGE."),
+    ("DATA-SPDIS", "Specific discharge not found in budget file. SAVE_SPECIFIC_DISCHARGE and SAVE_FLOWS must be activated in the NPF package."),
+    ("DATA-SAT", "Saturation not found in budget file. SAVE_SATURATION and SAVE_FLOWS must be activated in the NPF package."),
+    ("FLOW-JA-FACE", "FLOWJA not found in budget file. SAVE_FLOWS must be activated in the NPF package."),
 )
 const _FMI_ARRAYS = ("FLOW-JA-FACE", "DATA-SPDIS", "DATA-SAT", "STO-SS", "STO-SY")
 
@@ -295,7 +297,7 @@ function FmiFlows(
     recs = isnothing(budget) ? BudgetRecord[] : budget.records
     nterms = something(findfirst(r -> (r.kstp, r.kper) != (recs[1].kstp, recs[1].kper), recs), length(recs) + 1) - 1
     texts = [strip(r.text) for r in view(recs, 1:nterms)]
-    _throw_errors(fmi.file, [msg for (t, msg) in _FMI_NOT_FOUND if !(t in texts)])
+    _throw_errors(fmi.file, [component === :PRT ? uppercase(msg) : msg for (t, msg) in _FMI_NOT_FOUND if !(t in texts)])
     field = zero_flow_field(backend, T, conn; spdis, strgss = "STO-SS" in texts, strgsy = "STO-SY" in texts)
     field.icelltype = icelltype
     zi(n) = KernelAbstractions.zeros(backend, Int32, n)
