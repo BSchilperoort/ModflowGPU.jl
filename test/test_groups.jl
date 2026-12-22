@@ -1,5 +1,8 @@
 # Test groups, in run order: group name => test files. A parity file shares the group
 # name of its unit counterpart. The helpers above are loaded regardless of selection.
+# A worker of the parallel driver includes the files of its units in any order, some of them
+# more than once, all in `Main`: two test files must not give one global name two meanings
+# (helpers have a prefix per file, e.g. `_xv_`).
 const TEST_GROUPS = [
     "backend" => ["unit/backend_test.jl"],
     "precision" => ["unit/precision_test.jl"],

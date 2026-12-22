@@ -6,7 +6,8 @@
 using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, MF6InputError, MF6UnsupportedError,
     get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions
 using LinearAlgebra: norm
-using ModflowGPU: BMI
+
+const BMI = ModflowGPU.BMI  # as in the other files: a worker includes them in any order
 
 _tm_files(edits...) = transport_files(edits...; files = core_transport_files())
 _tm_error(files; run = initialize) = mktempdir() do dir

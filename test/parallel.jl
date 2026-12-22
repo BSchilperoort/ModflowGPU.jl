@@ -58,8 +58,15 @@ const FAMILIES = [
 Seconds per unit in a warm worker, for the first run on a machine; later runs use the times of
 the last full run (`UNIT_TIMES_FILE`). Units that are not listed count as `DEFAULT_SECONDS`.
 """
-const UNIT_SECONDS = Dict{String, Float64}()
-const DEFAULT_SECONDS = 30.0
+const UNIT_SECONDS = Dict(
+    "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
+    "xt3d_var[rest]" => 170.0, "xt3d_var[newton]" => 170.0, "xt3d_var[gnc]" => 55.0, "assembly" => 150.0,
+    "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
+    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0,
+    "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
+    "arraygrid" => 45.0, "bmi" => 40.0,
+)
+const DEFAULT_SECONDS = 20.0
 
 "Measured seconds per backend and unit of the last full run that passed (not committed)."
 const UNIT_TIMES_FILE = joinpath(@__DIR__, "unit_times.toml")
