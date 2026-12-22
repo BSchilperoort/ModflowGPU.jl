@@ -145,6 +145,7 @@ end
     # NEWTON, vertical, a mixed solution, DISU with XT3D on the exchange, ATS6 with a dry
     # cell that keeps its head (`keephead`).
     for name in ("wetdry", "disu_staggered", "newton", "afr", "coupling_rde", "ts_tas", "arraygrid", ("multimodel/" .* ("rewet_exchange", "par_newton", "vertical_exchange_cv", "rewet_exchange_mixed", "disu_xt3d_all", "exchange_keephead"))...)
+        test_model_selected(name) || continue
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
             cp(joinpath(models, name), dir)
@@ -153,7 +154,7 @@ end
         end
     end
     # The Newton model on DISV.
-    mktempdir() do tmp
+    test_model_selected("newton as DISV") && mktempdir() do tmp
         dir = joinpath(tmp, "m")
         cp(joinpath(models, "newton"), dir)
         dis = only(load_simulation(dir).models).dis
@@ -168,7 +169,7 @@ end
     end
 end
 
-@testset "GwfFlows: auxiliary values are copied only when they change" begin
+test_model_selected("flow_field_unit") && @testset "GwfFlows: auxiliary values are copied only when they change" begin
     s = initialize(joinpath(@__DIR__, "..", "models", "newton"); backend = TEST_BACKEND, precision = :single, write_output = false)
     p = GwfFlows(only(s.views); spdis = false)
     ModflowGPU.update(s)
@@ -203,7 +204,7 @@ function _ff_fmi(dir, T; k = 1)
     return p, steps, [_ff_host(update_flow!(p, st, st === steps[end])) for st in steps]
 end
 
-@testset "FMI6: autotests fmi01-fmi04" begin
+test_model_selected("flow_field_unit") && @testset "FMI6: autotests fmi01-fmi04" begin
     if isdir(joinpath(_FF_AUTOTESTS, "fmi02")) && isdir(joinpath(_FF_AUTOTESTS, "fmi04"))
         # The flow models of fmi02 have MF6's default closures (flows within 1 % of the converged
         # ones): run them again with tight ones.
@@ -271,7 +272,7 @@ function _ff_filter_heads(f, keep)
     return nothing
 end
 
-@testset "FMI6: MF6's errors" begin
+test_model_selected("flow_field_unit") && @testset "FMI6: MF6's errors" begin
     src = joinpath(_FF_AUTOTESTS, "fmi02", "gwtfmi02_a")
     if isdir(src) && isfile(RUN_MF6)
         fmi(lines...) = d -> write(joinpath(d, "gwt", "gwtfmi02_a_gwt.fmi"), "BEGIN options\nEND options\nBEGIN packagedata\n" * join("  $l\n" for l in lines) * "END packagedata\n")
@@ -354,7 +355,7 @@ end
 
 _ff_dev(a) = ModflowGPU._device_copy(TEST_BACKEND, a)
 
-@testset "Cell status: chains of rewetted cells" begin
+test_model_selected("flow_field_unit") && @testset "Cell status: chains of rewetted cells" begin
     dis = _dis(; delr = ones(9), delc = ones(7), top = fill(10.0, 9, 7), botm = cat(fill(5.0, 9, 7), fill(0.0, 9, 7); dims = 3))
     conn = build_connectivity(dis)
     n, nja = Int(conn.nodes), Int(conn.nja)
@@ -397,7 +398,7 @@ _ff_dev(a) = ModflowGPU._device_copy(TEST_BACKEND, a)
     end
 end
 
-@testset "Cell status, old saturation and flow correction against mf6" begin
+test_model_selected("flow_field_unit") && @testset "Cell status, old saturation and flow correction against mf6" begin
     if isfile(RUN_MF6) && libmf6_available()
         mktempdir() do tmp
             dir = _ff_mf6(wetdry_transport(joinpath(tmp, "m")))

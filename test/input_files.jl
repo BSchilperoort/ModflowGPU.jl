@@ -68,10 +68,12 @@ const EXTRA_PARITY_EXAMPLES = (
 """
     test_model_selected(name) -> Bool
 
-Whether the parity tests (groups assembly and run) include model `name`:
-`MFGPU_TEST_MODELS` (T6.2), a comma-separated list of model names, restricts them to those
-models; unset includes every model. A leading `!` (`!a,b`) selects every model except those
-(the parallel test driver uses it to split the groups by model, test/parallel.jl).
+Whether the tests that run a list of models include model `name`: `MFGPU_TEST_MODELS` (T6.2),
+a comma-separated list of model names, restricts them to those models; unset includes every
+model. A leading `!` (`!a,b`) selects every model except those. The parallel test driver uses it
+to split the groups (test/parallel.jl); in the groups it splits, the tests that run no list of
+models have a name too (T9.3a: `xt3d_var_unit`, `multimodel_unit`, `flow_field_unit`,
+`transport_unit`, `transport_residual`, and the passes of the kernel hygiene test).
 """
 function test_model_selected(name::AbstractString)
     env = strip(get(ENV, "MFGPU_TEST_MODELS", ""))

@@ -6,8 +6,9 @@
 # Set MFGPU_TEST_GROUPS to a comma-separated list of test groups (see TEST_GROUPS below) to
 # run only those; unset runs everything:
 #   MFGPU_TEST_GROUPS=connectivity,npf julia --project=test test/runtests.jl
-# Set MFGPU_TEST_JOBS=N (N > 1) to run the groups in N parallel Julia processes (test/parallel.jl);
-# unset or 1 is the serial run below. `Pkg.test()` is serial unless the variable is set.
+# Set MFGPU_TEST_JOBS=N (N > 1) to run the groups in N parallel worker processes (test/parallel.jl);
+# unset or 1 is the serial run below. `Pkg.test()` is serial unless the variable is set. The
+# workers compile less than a serial run does; MFGPU_TEST_FAST_COMPILE=0 turns that off.
 #   MFGPU_TEST_JOBS=4 julia --project=test test/runtests.jl
 # test/gpu/runtests.jl is the GPU entry: the same suite with MFGPU_TEST_BACKEND (default
 # rocm); every parity test then runs on the GPU, and the run and assembly parity tests also
@@ -17,8 +18,8 @@ using Test
 include("test_groups.jl")
 const TEST_JOBS = something(tryparse(Int, strip(get(ENV, "MFGPU_TEST_JOBS", "1"))), 1)
 if TEST_JOBS > 1
-    # The driver starts worker processes that run this file serially (MFGPU_TEST_JOBS=1)
-    # and loads nothing of the package itself.
+    # The driver starts worker processes that run this file with MFGPU_TEST_WORKER=1
+    # (test/worker.jl) and loads nothing of the package itself.
     include("parallel.jl")
     run_parallel_tests(TEST_JOBS) || exit(1)
     exit(0)
@@ -58,40 +59,29 @@ include("run_parity.jl")
 include("transport_models.jl")
 include("transport_runs.jl")
 
-const SELECTED_GROUPS = let
-    valid = first.(TEST_GROUPS)
-    env = strip(get(ENV, "MFGPU_TEST_GROUPS", ""))
-    selected = isempty(env) ? valid : [lowercase(strip(g)) for g in split(env, ',') if !isempty(strip(g))]
-    unknown = setdiff(selected, valid)
-    isempty(unknown) || error(
-        "Unknown MFGPU_TEST_GROUPS name(s): $(join(unknown, ", ")). Valid groups are: $(join(valid, ", "))",
-    )
-    selected
-end
-
-@info "Running test groups: $(join(SELECTED_GROUPS, ", "))"
-
-# A worker of the parallel driver (test/parallel.jl) writes its test counts to this file.
-const TEST_RESULT_FILE = get(ENV, "MFGPU_TEST_RESULT_FILE", "")
-
-function write_test_counts(counts)
-    return isempty(TEST_RESULT_FILE) || write(TEST_RESULT_FILE, join(counts, ' '))
-end
-
-try
-    ts = @testset "ModflowGPU" begin
+"Run the test files of `groups`; throws a `TestSetException` when a test fails."
+function run_groups(groups)
+    return @testset "ModflowGPU" begin
         for (group, files) in TEST_GROUPS
-            group in SELECTED_GROUPS || continue
+            group in groups || continue
             foreach(include, files)
         end
         # The GPU backend tests belong to the "backend" group.
-        if !(TEST_BACKEND isa CPU) && "backend" in SELECTED_GROUPS
+        if !(TEST_BACKEND isa CPU) && "backend" in groups
             include("gpu/backend_gpu_test.jl")
         end
     end
+end
+
+"Numbers of passed, failed, erroneous and broken tests of a test set."
+function test_counts(ts)
     c = Test.get_test_counts(ts)
-    write_test_counts((c.passes + c.cumulative_passes, c.fails + c.cumulative_fails, c.errors + c.cumulative_errors, c.broken + c.cumulative_broken))
-catch err
-    err isa Test.TestSetException && write_test_counts((err.pass, err.fail, err.error, err.broken))
-    rethrow()
+    return (c.passes + c.cumulative_passes, c.fails + c.cumulative_fails, c.errors + c.cumulative_errors, c.broken + c.cumulative_broken)
+end
+
+if get(ENV, "MFGPU_TEST_WORKER", "0") == "1"
+    include("worker.jl")
+else
+    @info "Running test groups: $(join(selected_groups(), ", "))"
+    run_groups(selected_groups())
 end

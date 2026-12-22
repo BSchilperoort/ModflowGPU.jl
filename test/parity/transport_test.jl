@@ -16,6 +16,7 @@ const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
+        test_model_selected(case) || continue
         if !isdir(transport_reference(case)) || !isfile(RUN_MF6)
             @info "Skipping $case: no reference run or mf6 (set REFERENCE_DIR; docs/dev/reference_tooling.md)"
             continue
@@ -96,7 +97,7 @@ function _voronoi_central(dir)
     return sub
 end
 
-@testset "Universal residual test: transport" begin
+test_model_selected("transport_residual") && @testset "Universal residual test: transport" begin
     # `:single`: the rounding of the concentrations and flows, a few eps of the terms.
     limit(preset) = preset === :single ? 8 * eps(Float32) : 1.0e-8
     models = [
