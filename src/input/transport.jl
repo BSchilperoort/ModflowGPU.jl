@@ -180,7 +180,9 @@ end
 
 # SSM6. `flowpackages` are the packages of the flow model of the exchange (`nothing` when the
 # flows come from FMI6 files: the names are checked when the budget file is read, T9.3).
-function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::AbstractDisSpec, flowpackages, np::Integer)
+# `flow_first`: the flow model is before this model in MODELS. `ssm_ar` runs in that order, so
+# otherwise MF6 finds no auxiliary variables and no READASARRAYS in the flow packages yet.
+function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::AbstractDisSpec, flowpackages, flow_first::Bool, np::Integer)
     f, o = _package_input(ld, e, component, "model '$mname'")
     sources = SsmSource[]
     # tsp-ssm.f90 `source_sources`, `source_fileinput`: the flow package of a record.
@@ -206,14 +208,14 @@ function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::Abstract
         t = _word(l, 2)
         t in ("AUX", "AUXMIXED") || input_error(l, "SRCTYPE must be AUX or AUXMIXED.  Found: $t")
         auxname = _word(l, 3)
-        isnothing(pkg) || auxname in pkg.auxnames || input_error(l, "Auxiliary name cannot be found: $auxname")
+        isnothing(pkg) || (flow_first && auxname in pkg.auxnames) || input_error(l, "Auxiliary name cannot be found: $auxname")
         push!(sources, SsmSource(; package = name, srctype = Symbol(lowercase(t)), auxname))
     end
     for (l, spc) in zip(flines, spcs)
         name, pkg = flowpackage(l)
         _word(l, 2) == "SPC6" || input_error(l, "SRCTYPE must be SPC6. Found: $(_word(l, 2))")
         _word(l, 3) == "FILEIN" || input_error(l, "SPC6 keyword must be followed by \"FILEIN\" then by filename and optionally by <MIXED>.")
-        isnothing(pkg) || _check_spc_flow(spc, pkg, np, _resolve_path(spc.file, ld.simdir))
+        isnothing(pkg) || _check_spc_flow(spc, pkg, flow_first && pkg.readasarrays, np, _resolve_path(spc.file, ld.simdir))
         push!(sources, SsmSource(; package = name, srctype = _word(l, 5) == "MIXED" ? :spc6mixed : :spc6, spc))
     end
     return SsmSpec(;
@@ -269,20 +271,21 @@ function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::Abst
 end
 
 # TspSpc.f90 `check_flow_package`, which `spc_rp` calls in the periods with a PERIOD block of
-# the SPC6 file, and with time series `spc_ad` in every period.
-function _check_spc_flow(spc::SpcSpec, pkg::BoundarySpec, np::Integer, path)
+# the SPC6 file, and with time series `spc_ad` in every period. `readasarrays`: that of the
+# flow package as SSM6 knows it (`_load_ssm`).
+function _check_spc_flow(spc::SpcSpec, pkg::BoundarySpec, readasarrays::Bool, np::Integer, path)
     ts = !isempty(spc.ts_files) || !isempty(spc.tas_files)
     for k in (ts ? (1:np) : spc.periods.iper)
         p = period_data(pkg.periods, k)
-        n = p isa PeriodList ? nbound(p) : 0  # arrays: NCPL in both
+        n = p isa PeriodList ? nbound(p) : pkg.readasarrays && !isempty(pkg.periods.data) ? length(first(pkg.periods.data).layer) : 0  # arrays: NCPL
         !spc.readasarrays && spc.maxbound < n && throw(
             MF6InputError(
                 path, 0, "The SPC Package corresponding to flow package $(pkg.name) has MAXBOUND set less than the number of boundaries active in this package.  " *
                     "Found MAXBOUND equal $(spc.maxbound) and number of flow boundaries (NBOUND) equal $n. Increase MAXBOUND in the SPC input file for this package.",
             ),
         )
-        pkg.readasarrays == spc.readasarrays && continue
-        msg = if pkg.readasarrays
+        readasarrays == spc.readasarrays && continue
+        msg = if readasarrays
             what = boundary_kind(pkg) === :RCH ? "recharge" : "evapotranspiration"
             "Array-based $what must be used with array-based stress package concentrations.  GWF Package $(pkg.name) is being used with " *
                 "list-based SPC6 input.  Use array-based SPC6 input instead."
@@ -299,8 +302,8 @@ end
 # GWT model
 # ---------------------------------------------------------------------------------------
 
-# `gwf` is the flow model of the GWF6-GWT6 exchange, or `nothing`.
-function _load_gwt(ld::_Loader, fname, mname, np::Integer, gwf::Union{Nothing, GwfSpec})
+# `gwf` is the flow model of the GWF6-GWT6 exchange, or `nothing`; `flow_first`: `_load_ssm`.
+function _load_gwt(ld::_Loader, fname, mname, np::Integer, gwf::Union{Nothing, GwfSpec}, flow_first::Bool)
     nam = _read_package(ld, fname, "GWT6", "GWT")
     o = read_options(nam, "OPTIONS")
     entries = _model_packages(ld, nam, mname, _GWT_FTYPES)  # out-of-scope packages fail first
@@ -318,7 +321,7 @@ function _load_gwt(ld::_Loader, fname, mname, np::Integer, gwf::Union{Nothing, G
     mst = _load_mst(ld, entry("MST6"), mname, dis)
     adv = load(_load_adv, "ADV6", "GWT")
     dsp = load(_load_dsp, "DSP6", dis)
-    ssm = load(_load_ssm, "SSM6", "GWT", dis, flowpackages, np)
+    ssm = load(_load_ssm, "SSM6", "GWT", dis, flowpackages, flow_first, np)
     oc = load(_load_oc, "OC6", np, "GWT")
     obs_files, obs = _load_model_obs(ld, entries, :GWT, dis)
     # MF6's order of the package list: by type (GWT_MULTIPKG), then name file order.

@@ -279,6 +279,7 @@ end
 end
 
 # Input mf6 6.8.2 rejects: (name, edits, message), on TRANSPORT_SIM and `gwtgwt_files()`.
+const _GWT_FIRST = "mfsim.nam" => ("GWF6  flow.nam  flow\n  GWT6  trans.nam  trans" => "GWT6  trans.nam  trans\n  GWF6  flow.nam  flow")
 const _TRANSPORT_ERRORS = [
     ("no IC", ["trans.nam" => ("  IC6  trans.ic\n" => "")], "Initial conditions (IC6) package not specified."),
     ("no MST", ["trans.nam" => ("  MST6  trans.mst\n  ADV6  trans.adv\n" => "  ADV6  trans.adv\n"), "trans.nam" => ("  IST6  trans.ist\n" => "")], "Mass storage and transfer (MST6) package not specified."),
@@ -353,6 +354,7 @@ const _TRANSPORT_ERRORS = [
     ("SPC file", ["trans.ssm" => ("trans.wel.spc" => "nofile.spc")], "Could not open \"nofile.spc\".  Specified file status OLD."),
     ("SPC no file", ["trans.ssm" => ("  FILEIN  trans.wel.spc  MIXED" => "  FILEIN")], "Could not open \"\".  Specified file status OLD."),
     ("SPC BNDNO", ["trans.wel.spc" => ("  2 CONC" => "  4 CONC")], "BNDNO 4 on row 2 must be greater than 0 and less than or equal to 3."),
+    ("SPC BNDNO 0", ["trans.wel.spc" => ("  2 CONC" => "  0 CONC")], "BNDNO 0 on row 2 must be greater than 0 and less than or equal to 3."),
     ("SPC setting", ["trans.wel.spc" => ("  2 CONCENTRATION" => "  2 CONC")], "Unrecognized keystring keyword \"CONC\" in PERIOD block."),
     (
         "SPC MAXBOUND 0", ["trans.wel.spc" => ("MAXBOUND 3" => "MAXBOUND 0")],
@@ -378,6 +380,17 @@ const _TRANSPORT_ERRORS = [
         "SPC array for WEL", ["trans.ssm" => ("trans.wel.spc" => "trans.rch.spc")],
         "List-based packages must be used with list-based stress package concentrations.  GWF Package WEL-1 is being used with array-based SPC6 input.  Use list-based SPC6 input instead.",
     ),
+    (
+        "SPC list for RCHA, MAXBOUND", ["trans.ssm" => ("  wel-1  SPC6  FILEIN  trans.wel.spc  MIXED\n" => ""), "trans.ssm" => ("trans.rch.spc" => "trans.wel.spc")],
+        "The SPC Package corresponding to flow package RCH-1 has MAXBOUND set less than the number of boundaries active in this package.  Found MAXBOUND equal 3 and number of flow boundaries (NBOUND) equal 15. Increase MAXBOUND in the SPC input file for this package.",
+    ),
+    # A GWT model before its GWF model: `ssm_ar` runs before the flow packages are read.
+    ("GWT first, AUX", [_GWT_FIRST], "Auxiliary name cannot be found: CONCENTRATION"),
+    (
+        "GWT first, SPC array", [_GWT_FIRST, "trans.ssm" => ("  chd-1  AUX  concentration\n" => "")],
+        "List-based packages must be used with list-based stress package concentrations.  GWF Package RCH-1 is being used with array-based SPC6 input.  Use list-based SPC6 input instead.",
+    ),
+    ("SPC period order", ["trans.wel.spc" => ("BEGIN period 1" => "BEGIN period 2")], "Error in stress period 2. Period numbers not increasing.  Found 2 but last period block was assigned 2."),
     ("CNC cell", ["trans.cnc" => ("  1 3 1" => "  1 1 5")], "Cell is outside active grid domain: (1,1,5)"),
     ("CNC AUXMULTNAME", ["trans.cnc" => ("AUXMULTNAME mult" => "AUXMULTNAME m")], "AUXMULTNAME was specified as M but no AUX variable found with this name."),
     ("OC file", ["trans.oc" => ("  CONCENTRATION FILEOUT trans.ucn\n" => "")], " REQUESTING TO SAVE CONCENTRATION BUT CONCENTRATION SAVE FILE NOT SPECIFIED. CONCENTRATION SAVE FILE MUST BE SPECIFIED IN OUTPUT CONTROL OPTIONS."),
@@ -425,6 +438,9 @@ _plain_message(m) = lowercase(
 )
 
 @testset "Transport input errors: MF6's messages" begin
+    # mf6 has no message for a second flow model or exchange (it stops on a corrupted line).
+    twice = transport_files("mfsim.nam" => ("  GWF6-GWT6  sim.gwfgwt  flow  trans\n" => "  GWF6-GWT6  sim.gwfgwt  flow  trans\n"^2))
+    @test occursin("only one GWF6-GWT6 exchange", input_error_of(() -> load_files(twice)).msg)
     isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the transport input messages are checked against the recorded ones only"
     for (files, cases) in ((TRANSPORT_SIM, _TRANSPORT_ERRORS), (gwtgwt_files(), _GWTGWT_ERRORS))
         @testset "$name" for (name, edits, msg) in cases

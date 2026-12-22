@@ -1333,8 +1333,12 @@ function load_simulation(simdir::AbstractString; strict::Bool = true)
     flow_transport = [FlowTransportExchangeSpec(; flow = n1, transport = n2, id) for (id, fname, n1, n2) in ftexg_in]
     foreach(x -> _check_input_file(ld, x[2], "GWF6-GWT6"), ftexg_in)
     flowof = Dict(x.transport => byname[x.flow] for x in flow_transport)
+    # mf6 6.8.2 has no check of its own: it corrupts its memory and stops on a reading error.
+    length(flowof) == length(flow_transport) || input_error(eb, "a GWT6 model can have only one GWF6-GWT6 exchange")
+    position = Dict(m => k for (k, (_, m)) in enumerate(models_in))
+    flow_first(m) = !haskey(flowof, m) || position[flowof[m].name] < position[m]
     transport = AbstractTransportSpec[
-        _load_gwt(ld, fname, mname, np, get(flowof, mname, nothing)) for (fname, mname) in models_in if mtypes[mname] == "GWT6"
+        _load_gwt(ld, fname, mname, np, get(flowof, mname, nothing), flow_first(mname)) for (fname, mname) in models_in if mtypes[mname] == "GWT6"
     ]
     tbyname = Dict(m.name => m for m in transport)
     solution = Dict(m => k for (k, names) in enumerate(last(sol) for g in groups_in for sol in g[2]) for m in names)
