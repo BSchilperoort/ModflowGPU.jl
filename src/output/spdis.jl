@@ -4,8 +4,10 @@
 # `nja` values as written to the budget file) when NPF SAVE_SPECIFIC_DISCHARGE asks for the
 # DATA-SPDIS budget record. Every cell is independent; the work is a loop over the
 # connections, done only for steps whose budget is saved. T6.10: also on the device
-# (`SpdisDevice`, `spdis_kernel!`) for a model alone in its solution without convertible
-# cells; DATA-SAT (`write_sat`).
+# (`SpdisDevice`, `spdis_kernel!`), T9.2: for every grid, with convertible cells and for each
+# model of a multi-model solution. The host version (Float64 arithmetic on the values of
+# the device) still writes the DATA-SPDIS of `:single` models with convertible cells or
+# exchanges (`_spdis_on_device`) and is the reference of the tests. DATA-SAT (`write_sat`).
 
 # GwfConductanceUtils.f90 `thksatnm`: the saturated thickness of a horizontal connection.
 function _thksatnm(ibn, ibm, ictn, ictm, upstream::Bool, ihc, hn, hm, satn, satm, topn, topm, botn, botm)
@@ -32,14 +34,22 @@ function _thksatnm(ibn, ibm, ictn, ictm, upstream::Bool, ihc, hn, hm, satn, satm
     return 0.5 * (thkn + thkm)
 end
 
-# An exchange connection seen from one of its cells (`set_edge_properties`): the flow `q`
-# (into the cell; vertical: positive upward), `area`, the normal (`nx`, `ny`) and the
-# distance from the cell centre.
+# An exchange connection seen from one of its cells `node` (`set_edge_properties`): the
+# flow into it (vertical: positive upward) is `sgn` times entry `pos` of the solution's
+# FLOW-JA-FACE; `hwva` the width (vertical: the area), `nx`, `ny` the normal and `dist` the
+# distance from the cell centre. The face height comes from the cells `g1` (model 1) and `g2`
+# (model 2), with their ICELLTYPE and the exchange's NEWTON (`thksatnm`).
 struct _SpdisEdge
     node::Int
     ihc::Int
-    q::Float64
-    area::Float64
+    sgn::Int
+    pos::Int
+    g1::Int
+    g2::Int
+    ict1::Int32
+    ict2::Int32
+    newton::Bool
+    hwva::Float64
     nx::Float64
     ny::Float64
     dist::Float64
@@ -85,6 +95,10 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
     h = upstream && !isnothing(cv) ? absolute_heads(m) : zeros(nodes)
     edges = m isa ModelView ? _spdis_edges(m) : _SpdisEdge[]
     eptr = _edge_lookup(edges, nodes)
+    # Of the whole solution, for the edges.
+    fx = isempty(edges) ? Float64[] : Float64.(Array(mm.flowja))
+    satx = isempty(edges) || isnothing(cv) ? nothing : Float64.(Array(cv.sat))
+    hx = isempty(edges) || isnothing(cv) ? nothing : mm.setup.r .+ Float64.(Array(mm.h))
     out = zeros(3, nodes)
     nix, niy, di, vi = Float64[], Float64[], Float64[], Float64[]
     viz, diz = Float64[], Float64[]
@@ -114,14 +128,16 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
         end
         for k in eptr[n]:(eptr[n + 1] - 1)
             e = edges[k]
+            q = e.sgn * fx[e.pos]
             if e.ihc == 0
-                push!(viz, e.q / e.area)
+                push!(viz, q / e.hwva)
                 push!(diz, e.dist)
             else
+                area = e.hwva * _edge_thickness(e, mm, satx, hx)
                 push!(nix, -e.nx)
                 push!(niy, -e.ny)
                 push!(di, e.dist)
-                push!(vi, e.area > 0 ? e.q / e.area : 0.0)
+                push!(vi, area > 0 ? q / area : 0.0)
             end
         end
         out[:, n] .= _spdis_cell(nix, niy, di, vi, viz, diz)
@@ -266,65 +282,58 @@ function _edge_lookup(edges::Vector{_SpdisEdge}, nodes::Int)
     return ptr
 end
 
+# The face height of a horizontal edge (`thksatnm`; T6.15): from the cells' IBOUND, saturations
+# `sat` and heads `h` (of the solution; `nothing` without convertible cells).
+function _edge_thickness(e::_SpdisEdge, mm::GwfModel, sat, h)
+    c = mm.conn
+    z = (c.top[e.g1], c.top[e.g2], c.bot[e.g1], c.bot[e.g2])
+    isnothing(sat) && return _thksatnm(1, 1, e.ict1, e.ict2, false, e.ihc, 0.0, 0.0, 1.0, 1.0, z...)
+    return _thksatnm(
+        mm.ibound_host[e.g1], mm.ibound_host[e.g2], e.ict1, e.ict2, e.newton, e.ihc, h[e.g1], h[e.g2], sat[e.g1], sat[e.g2], z...,
+    )
+end
+
 # The exchange connections of model `v` (exg-gwfgwf.f90 `gwf_gwf_set_flow_to_npf`), in
 # exchange order: for each connection the edge of the model-1 cell, then that of the
-# model-2 cell (a periodic exchange gives both to the same model). T6.15: the saturated
-# thickness of a horizontal connection from the cells' IBOUND, saturation and heads and the
-# exchange's NEWTON (`thksatnm`).
+# model-2 cell (a periodic exchange gives both to the same model).
 function _spdis_edges(v::ModelView)
-    mm = v.model
-    sol = mm.solution
+    sol = v.model.solution
     edges = _SpdisEdge[]
-    x = _exchange_flow_values(v)
-    cv = mm.npf.cv
-    sat = isnothing(cv) ? nothing : Float64.(Array(cv.sat))
-    hab = isnothing(cv) ? nothing : mm.setup.r .+ Float64.(Array(mm.h))
-    for (ie, ex) in enumerate(sol.exchanges)
+    for ex in sol.exchanges
         (ex.m1 == v.index || ex.m2 == v.index) || continue
         d = ex.spec.data
         ia = findfirst(==("ANGLDEGX"), uppercase.(d.auxnames))
         ic = findfirst(==("CDIST"), uppercase.(d.auxnames))
         p1, p2 = sol.models[ex.m1], sol.models[ex.m2]
         ictu1, ictu2 = _mf6_icelltype(p1.spec.npf), _mf6_icelltype(p2.spec.npf)
-        q = x[ie]
         for i in eachindex(ex.node1)
             n1, n2 = Int(ex.node1[i]), Int(ex.node2[i])
             ihc = Int(d.ihc[i])
-            rrate = q[i]
-            c1, c2 = p1.conn, p2.conn
+            sgn = 1
             if ihc == 0
                 nx = ny = 0.0
-                area = d.hwva[i]
-                c1.bot[n1] < c2.bot[n2] && (rrate = -rrate)
+                p1.conn.bot[n1] < p2.conn.bot[n2] && (sgn = -1)
             else
                 isnothing(ia) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))
                 a = d.auxvar[ia, i] * (pi / 180)
                 nx, ny = cos(a), sin(a)
-                ict1 = ictu1[c1.nodeuser[n1]]
-                ict2 = ictu2[c2.nodeuser[n2]]
-                g1, g2 = ex.g1[i], ex.g2[i]
-                thk = isnothing(cv) ? _thksatnm(1, 1, ict1, ict2, false, ihc, 0.0, 0.0, 1.0, 1.0, c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2]) :
-                    _thksatnm(
-                        mm.ibound_host[g1], mm.ibound_host[g2], ict1, ict2, ex.spec.newton, ihc, hab[g1], hab[g2], sat[g1], sat[g2],
-                        c1.top[n1], c2.top[n2], c1.bot[n1], c2.bot[n2],
-                    )
-                area = d.hwva[i] * thk
             end
             if ex.spec.xt3d
                 # T6.15: an exchange with an interface model (GwfGwfConnection.f90
                 # `setNpfEdgeProps`): the distance between the cell centres in global
                 # coordinates (`connection_vector` of the interface grid, `nozee` false), not
-                # CDIST.
-                dltot = _interface_distance(p1, n1, p2, n2, ihc, isnothing(cv) ? 1.0 : sat[ex.g1[i]], isnothing(cv) ? 1.0 : sat[ex.g2[i]])
+                # CDIST. Its cells are confined (`_check_solution_convertible`).
+                dltot = _interface_distance(p1, n1, p2, n2, ihc, 1.0, 1.0)
             else
                 isnothing(ic) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))
                 dltot = d.auxvar[ic, i]
             end
-            ex.m1 == v.index && push!(edges, _SpdisEdge(n1, ihc, rrate, area, nx, ny, dltot * d.cl1[i] / (d.cl1[i] + d.cl2[i])))
-            if ex.m2 == v.index
-                r2 = ihc != 0 ? -rrate : rrate
-                push!(edges, _SpdisEdge(n2, ihc, r2, area, -nx, -ny, dltot * d.cl2[i] / (d.cl1[i] + d.cl2[i])))
-            end
+            edge(n, s, nx, ny, cl) = _SpdisEdge(
+                n, ihc, s, ex.pos[i], ex.g1[i], ex.g2[i], ictu1[p1.conn.nodeuser[n1]], ictu2[p2.conn.nodeuser[n2]],
+                ex.spec.newton, d.hwva[i], nx, ny, dltot * cl / (d.cl1[i] + d.cl2[i]),
+            )
+            ex.m1 == v.index && push!(edges, edge(n1, sgn, nx, ny, d.cl1[i]))
+            ex.m2 == v.index && push!(edges, edge(n2, ihc != 0 ? -sgn : sgn, -nx, -ny, d.cl2[i]))
         end
     end
     return edges
@@ -343,29 +352,21 @@ function _interface_distance(p1, n1, p2, n2, ihc, satn, satm)
     return sqrt((x2 - x1)^2 + (y2 - y1)^2 + (z2 - z1)^2)
 end
 
-# The flows into the model-1 cells of every exchange (MF6's SIMVALS), from the merged
-# FLOW-JA-FACE on the host.
-function _exchange_flow_values(v::ModelView)
-    mm = v.model
-    f = Float64.(Array(mm.flowja))
-    return [f[ex.pos] for ex in mm.solution.exchanges]
-end
-
 """
     write_spdis(io, layout, m, flowja; kw...)
 
 The DATA-SPDIS record of the budget file (gwf-npf.f90 `sav_spdis`): a list with one entry
 per reduced node (`id1 = id2` its user node, `q = 0`, auxiliary `qx`, `qy`, `qz`), source and
 destination the model and its NPF package. T6.10: with `cache` (a `Ref`, `ModelOutput.spdis`)
-and a model of one solution without convertible cells (`_spdis_on_device`), computed on the
-device (`SpdisDevice`, `specific_discharge!`); otherwise on the host (`specific_discharge`).
+and `_spdis_on_device`, computed on the device (`SpdisDevice`, `specific_discharge!`);
+otherwise on the host (`specific_discharge`).
 """
 function write_spdis(io::IO, layout::OutputLayout, m::Union{GwfModel, ModelView}, flowja::AbstractVector{Float64}; cache = nothing, kw...)
     spec = _vspec(m)
     conn = _vconn(m)
     sp = if !isnothing(cache) && _spdis_on_device(m)
         isnothing(cache[]) && (cache[] = SpdisDevice(m))
-        specific_discharge!(cache[], m)
+        Float64.(Array(specific_discharge!(cache[], m)))
     else
         specific_discharge(m, flowja)
     end
@@ -422,36 +423,90 @@ end
 # Device path (T6.10)
 # ---------------------------------------------------------------------------------------
 
-# The device path: a model alone in its solution (no exchange edges) whose face areas do
-# not depend on the heads (no convertible cells: `thksatnm` of two confined cells).
-_spdis_on_device(m) = m isa GwfModel && isnothing(m.npf.cv)
+# Whether DATA-SPDIS is written from the device values: always in Float64. In `:single` only
+# for a model alone in its solution without convertible cells (T6.10); the others keep the
+# Float64 arithmetic of the host version in the budget file (T9.2: the file is unchanged),
+# while a `FlowField` has the Float32 values of the device.
+_spdis_on_device(m) = eltype(m) === Float64 || (m isa GwfModel && isnothing(m.npf.cv))
+
+# The face of a connection (`thksatnm`), chosen once on the host (`_spdis_face`).
+const _FACE_VERTICAL = Int8(0)   # the area is HWVA
+const _FACE_CONSTANT = Int8(1)   # both cells confined: the area is constant
+const _FACE_MEAN = Int8(2)       # mean of the two saturated thicknesses
+const _FACE_STAGGERED = Int8(3)  # the same within the overlap of the cells (`ihc` 2)
+const _FACE_UPSTREAM = Int8(4)   # NEWTON: the saturated thickness of the upstream cell
+
+function _spdis_face(ihc, ictn, ictm, newton::Bool, cv)
+    ihc == 0 && return _FACE_VERTICAL
+    (isnothing(cv) || (ictn == 0 && ictm == 0)) && return _FACE_CONSTANT
+    newton && return _FACE_UPSTREAM
+    return ihc == 2 ? _FACE_STAGGERED : _FACE_MEAN
+end
+
+# HWVA, times the constant height of `_FACE_CONSTANT`.
+_spdis_area(face, hwva, ihc, topn, topm, botn, botm) =
+    face == _FACE_CONSTANT ? hwva * _thksatnm(1, 1, 0, 0, false, ihc, 0.0, 0.0, 1.0, 1.0, topn, topm, botn, botm) : hwva
 
 """
-    SpdisDevice(m::GwfModel)
+    SpdisDevice(m::Union{GwfModel, ModelView})
 
-The geometry of `calc_spdis` for model `m` on its device, in the state precision `T`
-(built once on the host in Float64, `_spdis_coefficients!` as in `specific_discharge`):
-per CSR position `ihc` (`Int8`), the weight `cx` (vertical: `cz`) and `cy` of the
-connection and its `area` (vertical: HWVA; horizontal: HWVA times `thksatnm` of the two
-confined cells); per node `den`; the result buffer `out` `(3, nodes)`. Only for
-`_spdis_on_device` models.
+The data of `calc_spdis` for model `m` on its device, in the state precision `T`, built once
+on the host in Float64 (`_spdis_coefficients!`; the weights depend only on the geometry):
+
+- per CSR position of the rows of the model (`ii - base` for entry `ii` of the solution's
+  CSR): `face` (`_FACE_*`), the weight `cx` (vertical: `cz`) and `cy` of the connection and
+  `area` (HWVA; times the face height when that is constant);
+- per node `den`, and the result `out` `(3, nodes)`;
+- `edges` (T9.2; `nothing` without exchanges): the exchange connections by node
+  (`ptr`), with `face`, `cx`, `cy`, `area` as above, `sgn`, `pos`, `g1`, `g2` of `_SpdisEdge`
+  and `dr`;
+- `z` (T9.2; `nothing` without convertible cells), the elevations and references that
+  compare two cells, `dr[ii - base]` being added to those of the neighbour. In Float64 they
+  are absolute, as in MF6 (`r`; `top` and `bot` for staggered connections; `dr` empty). In
+  Float32 they are offsets from the reference of the cell (`dr` the difference of the two
+  references, `r` empty). An empty array stands for zeros.
+
+`off` is the first node of the model in the solution minus one.
 """
-struct SpdisDevice{VI, V, M}
-    ihc::VI
+struct SpdisDevice{F, V, M, E, Z}
+    face::F
     cx::V
     cy::V
     area::V
     den::V
     out::M
+    edges::E
+    z::Z
+    off::Int32
+    base::Int32
 end
 
-function SpdisDevice(m::GwfModel)
-    conn = m.conn
-    T = eltype(m)
-    nja = Int(conn.nja)
+function SpdisDevice(m::Union{GwfModel, ModelView})
+    conn = _vconn(m)
+    spec = _vspec(m)
+    mm = _vmodel(m)
+    cv = mm.npf.cv
+    T = eltype(mm)
+    absolute = T === Float64
+    off = _voffset(m)
+    base = Int(mm.conn.ia[off + 1]) - 1
     nodes = Int(conn.nodes)
-    ihc = zeros(Int8, nja)
+    # The merged CSR has the exchange connections in the rows of the model.
+    nja = Int(mm.conn.ia[off + nodes + 1]) - 1 - base
+    position(ii) = m isa ModelView ? Int(m.part.jamap[ii]) - base : ii
+    ictu = _mf6_icelltype(spec.npf)
+    r = _vsetup(m).r
+    face = zeros(Int8, nja)
     cx, cy, area, den = zeros(nja), zeros(nja), zeros(nja), zeros(nodes)
+    dr = zeros(isnothing(cv) || absolute ? 0 : nja)
+    edges = m isa ModelView ? _spdis_edges(m) : _SpdisEdge[]
+    eptr = _edge_lookup(edges, nodes)
+    ne = length(edges)
+    # The weights of the edges after those of the rows (`nja + k` for edge `k`).
+    resize!(cx, nja + ne)
+    resize!(cy, nja + ne)
+    fill!(view(cx, (nja + 1):(nja + ne)), 0.0)
+    fill!(view(cy, (nja + 1):(nja + ne)), 0.0)
     nix, niy, di, diz = Float64[], Float64[], Float64[], Float64[]
     hor, ver = Int[], Int[]
     wix, wiy, bix, biy = Float64[], Float64[], Float64[], Float64[]
@@ -461,72 +516,176 @@ function SpdisDevice(m::GwfModel)
             mn = Int(conn.ja[ii])
             jj = Int(conn.jas[ii])
             ih = Int(conn.ihc[jj])
+            p = position(ii)
             _, dltot = _xt3d_connection_vector(conn, n, mn, true, ih, jj)
             cl1, cl2 = mn < n ? (conn.cl2[jj], conn.cl1[jj]) : (conn.cl1[jj], conn.cl2[jj])
             d = dltot * cl1 * (1.0 / (cl1 + cl2))
-            ihc[ii] = ih
-            area[ii] = conn.hwva[jj]
+            face[p] = _spdis_face(ih, ictu[conn.nodeuser[n]], ictu[conn.nodeuser[mn]], spec.newton, cv)
+            area[p] = _spdis_area(face[p], conn.hwva[jj], ih, conn.top[n], conn.top[mn], conn.bot[n], conn.bot[mn])
+            isempty(dr) || (dr[p] = r[mn] - r[n])
             if ih == 0
                 push!(diz, d)
-                push!(ver, ii)
+                push!(ver, p)
             else
-                # `thksatnm` of two confined cells (IBOUND is checked in the kernel).
-                area[ii] *= _thksatnm(1, 1, 0, 0, false, ih, 0.0, 0.0, 1.0, 1.0, conn.top[n], conn.top[mn], conn.bot[n], conn.bot[mn])
                 xn, yn, _ = _connection_normal(conn, n, mn, ih, jj)
                 push!(nix, -xn)
                 push!(niy, -yn)
                 push!(di, d)
-                push!(hor, ii)
+                push!(hor, p)
+            end
+        end
+        for k in eptr[n]:(eptr[n + 1] - 1)
+            e = edges[k]
+            if e.ihc == 0
+                push!(diz, e.dist)
+                push!(ver, nja + k)
+            else
+                push!(nix, -e.nx)
+                push!(niy, -e.ny)
+                push!(di, e.dist)
+                push!(hor, nja + k)
             end
         end
         den[n] = _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix, biy)
     end
-    backend = get_backend(m.h)
+    backend = mm.backend
     dev(a) = _device_copy(backend, a)
-    return SpdisDevice(dev(ihc), dev(T.(cx)), dev(T.(cy)), dev(T.(area)), dev(T.(den)), KernelAbstractions.zeros(backend, T, 3, nodes))
+    c = mm.conn
+    de = nothing
+    if ne > 0
+        ef = [_spdis_face(e.ihc, e.ict1, e.ict2, e.newton, cv) for e in edges]
+        ea = [_spdis_area(f, e.hwva, e.ihc, c.top[e.g1], c.top[e.g2], c.bot[e.g1], c.bot[e.g2]) for (f, e) in zip(ef, edges)]
+        rx = mm.setup.r
+        de = (;
+            ptr = dev(Int32.(eptr)), face = dev(ef), cx = dev(T.(cx[(nja + 1):end])), cy = dev(T.(cy[(nja + 1):end])), area = dev(T.(ea)),
+            sgn = dev(T[e.sgn for e in edges]), pos = dev(Int32[e.pos for e in edges]), g1 = dev(Int32[e.g1 for e in edges]),
+            g2 = dev(Int32[e.g2 for e in edges]), dr = dev(T[absolute ? 0.0 : rx[e.g2] - rx[e.g1] for e in edges]),
+        )
+    end
+    z = nothing
+    if !isnothing(cv)
+        staggered = any(==(_FACE_STAGGERED), face) || (ne > 0 && any(==(_FACE_STAGGERED), ef))
+        none = dev(T[])
+        z = (;
+            r = absolute ? dev(T.(mm.setup.r)) : none, dr = dev(T.(dr)),
+            top = !staggered ? none : absolute ? dev(T.(c.top)) : cv.topoff,
+            bot = !staggered ? none : absolute ? dev(T.(c.bot)) : cv.botoff,
+        )
+    end
+    resize!(cx, nja)
+    resize!(cy, nja)
+    return SpdisDevice(
+        dev(face), dev(T.(cx)), dev(T.(cy)), dev(T.(area)), dev(T.(den)), KernelAbstractions.zeros(backend, T, 3, nodes), de, z,
+        Int32(off), Int32(base),
+    )
 end
 
-# `calc_spdis` for node `n` with the weights of `SpdisDevice`: the velocities of the
-# connections (horizontal: flow over the saturated face area, 0 next to an inactive cell;
-# vertical: flow, positive upward, over the cell area) weighted, in the precision of `out`.
-@kernel function spdis_kernel!(out, @Const(ia), @Const(ja), @Const(ihc), @Const(cx), @Const(cy), @Const(area), @Const(den), @Const(flowja), @Const(ibound))
-    n = @index(Global)
+@inline _or_zero(a, i) = length(a) == 0 ? zero(eltype(a)) : @inbounds a[i]
+
+# The area of face `f` between the cells `n` and `m` (`thksatnm` with convertible cells),
+# `a` its HWVA or constant area; `dr` moves `m` to the frame of `n` (`SpdisDevice.z`).
+@inline _face_area(f, a, ::Nothing, z, h, n, m, dr) = a
+@inline function _face_area(f, a::T, cv, z, h, n, m, dr) where {T}
+    f <= _FACE_CONSTANT && return a
+    return @inbounds begin
+        sn, sm = cv.sat[n], cv.sat[m]
+        if f == _FACE_UPSTREAM
+            up = h[n] + _or_zero(z.r, n) > h[m] + _or_zero(z.r, m) + dr
+            a * (up ? sn * cv.thk[n] : sm * cv.thk[m])
+        elseif f == _FACE_STAGGERED
+            tn, bn, tm, bm = z.top[n], z.bot[n], z.top[m] + dr, z.bot[m] + dr
+            a * (T(0.5) * (staggered_thkfrac(tn, bn, sn, tm, bm) + staggered_thkfrac(tm, bm, sm, tn, bn)))
+        else
+            a * (T(0.5) * (sn * cv.thk[n] + sm * cv.thk[m]))
+        end
+    end
+end
+
+@inline _face_dr(::Nothing, p, T) = zero(T)
+@inline _face_dr(z, p, T) = _or_zero(z.dr, p)
+
+# The velocities of the edges of node `n` added to `(vx, vy, vz)`; `nz` counts the
+# vertical connections.
+@inline _spdis_edge_sum(::Nothing, n, v, flowja, ibound, cv, z, h) = v
+@inline function _spdis_edge_sum(e, n, (vx, vy, vz, nz), flowja, ibound, cv, z, h)
+    T = typeof(vx)
+    @inbounds for k in e.ptr[n]:(e.ptr[n + 1] - Int32(1))
+        q = e.sgn[k] * flowja[e.pos[k]]
+        g1, g2 = e.g1[k], e.g2[k]
+        if e.face[k] == _FACE_VERTICAL
+            v = e.cx[k] * (q / e.area[k])
+            vz = nz == Int32(0) ? v : vz + v
+            nz += Int32(1)
+        else
+            a = (ibound[g1] == Int32(0) || ibound[g2] == Int32(0)) ? zero(T) : _face_area(e.face[k], e.area[k], cv, z, h, g1, g2, e.dr[k])
+            vi = a > zero(T) ? q / a : zero(T)
+            vx += e.cx[k] * vi
+            vy += e.cy[k] * vi
+        end
+    end
+    return vx, vy, vz, nz
+end
+
+# `calc_spdis` for node `n` of the model with the weights of `SpdisDevice`: the velocities of
+# the connections (horizontal: flow over the saturated face area, 0 next to an inactive
+# cell; vertical: flow, positive upward, over the cell area) weighted, in the precision of
+# `out`: the connections of the model, then the exchanges (MF6's order).
+@kernel function spdis_kernel!(
+        out, @Const(ia), @Const(ja), exgentry, @Const(face), @Const(cx), @Const(cy), @Const(area), @Const(den), edges,
+        off::Int32, base::Int32, @Const(flowja), @Const(ibound), @Const(h), cv, z,
+    )
+    i = @index(Global)
     T = eltype(out)
     @inbounds begin
+        n = Int32(i) + off
         vx = zero(T)
         vy = zero(T)
         vz = zero(T)
+        nz = Int32(0)
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+            _is_exchange(exgentry, ii) && continue
             m = ja[ii]
-            if ihc[ii] == Int8(0)
+            p = ii - base
+            f = face[p]
+            if f == _FACE_VERTICAL
                 q = n > m ? -flowja[ii] : flowja[ii]
-                vz += cx[ii] * (q / area[ii])
+                v = cx[p] * (q / area[p])
+                vz = nz == Int32(0) ? v : vz + v
+                nz += Int32(1)
             else
-                a = (ibound[n] == Int32(0) || ibound[m] == Int32(0)) ? zero(T) : area[ii]
+                a = (ibound[n] == Int32(0) || ibound[m] == Int32(0)) ? zero(T) : _face_area(f, area[p], cv, z, h, n, m, _face_dr(z, p, T))
                 vi = a > zero(T) ? flowja[ii] / a : zero(T)
-                vx += cx[ii] * vi
-                vy += cy[ii] * vi
+                vx += cx[p] * vi
+                vy += cy[p] * vi
             end
         end
-        dn = den[n]
+        vx, vy, vz, nz = _spdis_edge_sum(edges, i, (vx, vy, vz, nz), flowja, ibound, cv, z, h)
+        # The sign of a zero as in MF6: one connection gives its value (maybe -0.0), several
+        # a sum that starts at 0.0.
+        nz > Int32(1) && (vz += zero(T))
+        dn = den[i]
         if dn != zero(T)
             vx /= dn
             vy /= dn
         end
-        out[1, n] = vx
-        out[2, n] = vy
-        out[3, n] = vz
+        out[1, i] = vx
+        out[2, i] = vy
+        out[3, i] = vz
     end
 end
 
 """
-    specific_discharge!(sd::SpdisDevice, m::GwfModel) -> Matrix{Float64}
+    specific_discharge!(sd::SpdisDevice, m::Union{GwfModel, ModelView}) -> sd.out
 
-`specific_discharge` on the device (T6.10): `spdis_kernel!`, one work item per node, from
-the device FLOW-JA-FACE `m.flowja` and IBOUND; returns `(3, nodes)` on the host in Float64.
+`specific_discharge` on the device (T6.10; T9.2: any model): `spdis_kernel!`, one work item
+per node of the model `sd` was built for, from the flows, IBOUND, heads and saturations of
+the last `calc_flows!`. Returns the device array `(3, nodes)`.
 """
-function specific_discharge!(sd::SpdisDevice, m::GwfModel)
-    backend = get_backend(m.flowja)
-    spdis_kernel!(backend, _WG)(sd.out, m.csr.ia, m.csr.ja, sd.ihc, sd.cx, sd.cy, sd.area, sd.den, m.flowja, m.ibound; ndrange = Int(m.conn.nodes))
-    return Float64.(Array(sd.out))
+function specific_discharge!(sd::SpdisDevice, m::Union{GwfModel, ModelView})
+    mm = _vmodel(m)
+    spdis_kernel!(get_backend(mm.flowja), _WG)(
+        sd.out, mm.csr.ia, mm.csr.ja, mm.exgentry, sd.face, sd.cx, sd.cy, sd.area, sd.den, sd.edges, sd.off, sd.base,
+        mm.flowja, mm.ibound, mm.h, mm.npf.cv, sd.z; ndrange = Int(_vconn(m).nodes),
+    )
+    return sd.out
 end
