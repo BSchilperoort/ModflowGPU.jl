@@ -44,7 +44,7 @@ end
 A transport model on a device in precision `T`; `initialize` makes one per GWT6 model.
 
 - host: `spec`, `conn` (the grid, reduced as in the flow model), `kper`, `delt`, `messages`
-  (the listing lines of dried and rewetted cells since the last output), `offdiag` (whether the
+  (the listing lines since the last output: the origin of the flows, dried and rewetted cells), `offdiag` (whether the
   off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
@@ -116,9 +116,13 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
         advection_scheme(backend, T, spec.adv, conn), _device_copy(backend, T.(volume)),
         _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
         BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries], sources,
-        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, String[],
+        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, [_flow_message(spec, flow, producer)],
     )
 end
+
+# FlowModelInterface.f90 `fmi_df`.
+_flow_message(spec, flow, producer) = !isnothing(flow) ? "  FLOWS PROVIDED BY A GWF MODEL IN THIS SIMULATION" :
+    isnothing(producer) ? "  FLOWS ARE ASSUMED TO BE ZERO." : "  FLOWS READ FROM " * join((last(f) for f in spec.fmi.files), ", ")
 
 function _ssm_package(ssm::SsmSpec, pf::PackageFlows, rate)
     k = findfirst(s -> s.package == pf.name, ssm.sources)
@@ -251,7 +255,11 @@ function _status_messages!(m::TransportModel)
     c = Array(m.c)
     grid = grid_dims(m.spec.dis)
     cell(n) = _shape_string(cellid(grid, m.conn.nodeuser[n]))
-    g(x) = lpad(obs_format(Float64(x), 5; lead0 = true), 13)
+    # G13.5: a number without exponent has four blanks in the place of it.
+    function g(x)
+        s = obs_format(Float64(x), 5; lead0 = true)
+        return occursin('E', s) ? lpad(s, 13) : lpad(s, 9) * "    "
+    end
     var = dependent_name(m.spec)
     for n in findall(==(CELL_DRIED), event)
         push!(m.messages, " WARNING: DRY CELL ENCOUNTERED AT $(cell(n)); RESET AS INACTIVE WITH DRY $var=$(g(HDRY))")

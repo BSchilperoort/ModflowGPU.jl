@@ -12,6 +12,8 @@ using ModflowGPU: FlowField, GwfFlows, FmiFlows, FmiSpec, PackageFlows, CellStat
     build_connectivity, write_head_record
 using Serialization: deserialize
 
+include("../transport_models.jl")
+
 const _FF_AUTOTESTS = joinpath(REFERENCE_DIR, "autotests")
 
 # --- Fields on the host --------------------------------------------------------------------
@@ -54,24 +56,6 @@ _ff_worst(ds) = NamedTuple(k => maximum(getfield(d, k) for d in ds) for k in _FF
 _ff_show(d) = join(("$k $(round(getfield(d, k); sigdigits = 2))" for k in _FF_QUANTITIES), ", ")
 
 # --- Running -------------------------------------------------------------------------------
-
-# Save everything a flow field needs in the input files of `dir`.
-function _ff_save_all(dir)
-    for f in readdir(dir; join = true)
-        t = read(f, String)
-        if endswith(f, ".npf")
-            t = replace(t, r"(?mi)^\s*SAVE_\w+\s*\n" => "")
-            occursin(r"BEGIN options"i, t) || (t = "BEGIN options\nEND options\n" * t)
-            write(f, replace(t, r"BEGIN options"i => "BEGIN options\n  SAVE_FLOWS\n  SAVE_SPECIFIC_DISCHARGE\n  SAVE_SATURATION"))
-        elseif endswith(f, ".oc")
-            b = splitext(basename(f))[1]
-            write(f, "BEGIN options\n  HEAD FILEOUT $b.hds\n  BUDGET FILEOUT $b.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
-        elseif endswith(f, ".nam") && basename(f) != "mfsim.nam" && !occursin(r"^\s*SAVE_FLOWS"mi, t)
-            write(f, occursin(r"BEGIN options"i, t) ? replace(t, r"BEGIN options"i => "BEGIN options\n  SAVE_FLOWS") : "BEGIN options\n  SAVE_FLOWS\nEND options\n" * t)
-        end
-    end
-    return dir
-end
 
 # Run mf6 in `dir` when it is available.
 function _ff_mf6(dir)
@@ -167,7 +151,7 @@ end
             dir = joinpath(tmp, "m")
             cp(joinpath(models, name), dir)
             name == "disu_staggered" && _ff_disu_vertices(dir)
-            _ff_compare(name, _ff_mf6(_ff_save_all(dir)))
+            _ff_compare(name, _ff_mf6(save_all_flows(dir)))
         end
     end
     # The Newton model on DISV.
@@ -182,7 +166,7 @@ end
         end
         nam = joinpath(dir, "nwt.nam")
         write(nam, replace(read(nam, String), "DIS6" => "DISV6"))
-        _ff_compare("newton as DISV", _ff_mf6(_ff_save_all(dir)))
+        _ff_compare("newton as DISV", _ff_mf6(save_all_flows(dir)))
     end
 end
 
@@ -415,47 +399,10 @@ _ff_dev(a) = ModflowGPU._device_copy(TEST_BACKEND, a)
     end
 end
 
-# test/models/wetdry with a GWT model: IC by cell, MST with linear sorption, ADV, SSM without sources, the flow
-# correction, everything saved.
-function _ff_wetdry_transport(dir)
-    cp(joinpath(@__DIR__, "..", "models", "wetdry"), dir)
-    _ff_save_all(dir)
-    for (f, t) in (
-            "mfsim.nam" => """
-                BEGIN timing
-                  TDIS6  wd.tdis
-                END timing
-                BEGIN models
-                  GWF6  wd.nam  wd
-                  GWT6  t.nam  t
-                END models
-                BEGIN exchanges
-                  GWF6-GWT6  t.gwfgwt  wd  t
-                END exchanges
-                BEGIN solutiongroup  1
-                  IMS6  wd.ims  wd
-                  IMS6  t.ims  t
-                END solutiongroup  1
-                """,
-            "t.gwfgwt" => "BEGIN options\nEND options\n",
-            "t.ims" => read(joinpath(dir, "wd.ims"), String),
-            "t.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN packages\n  DIS6 wd.dis\n  IC6 t.ic\n  FMI6 t.fmi\n  MST6 t.mst\n  ADV6 t.adv\n  SSM6 t.ssm\n  OC6 t.oc\nEND packages\n",
-            "t.ic" => "BEGIN griddata\n  strt LAYERED\n    INTERNAL\n      $(join(1.0:12.0, " "))\n    INTERNAL\n      $(join(24.0:-1.0:13.0, " "))\nEND griddata\n",
-            "t.fmi" => "BEGIN options\n  SAVE_FLOWS\n  FLOW_IMBALANCE_CORRECTION\nEND options\n",
-            "t.mst" => "BEGIN options\n  SAVE_FLOWS\n  SORPTION LINEAR\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\n  bulk_density\n    CONSTANT 2.0\n  distcoef\n    CONSTANT 0.1\nEND griddata\n",
-            "t.adv" => "BEGIN options\nEND options\n",
-            "t.ssm" => "BEGIN options\nEND options\nBEGIN sources\nEND sources\n",
-            "t.oc" => "BEGIN options\n  CONCENTRATION FILEOUT t.ucn\n  BUDGET FILEOUT t.cbc\nEND options\nBEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\nEND period\n",
-        )
-        write(joinpath(dir, f), t)
-    end
-    return dir
-end
-
 @testset "Cell status, storage and flow correction against mf6" begin
     if isfile(RUN_MF6) && libmf6_available()
         mktempdir() do tmp
-            dir = _ff_mf6(_ff_wetdry_transport(joinpath(tmp, "m")))
+            dir = _ff_mf6(wetdry_transport(joinpath(tmp, "m")))
             cp(dir, joinpath(tmp, "lib"))
             run_libmf6_script("libmf6_cell_status.jl", joinpath(tmp, "lib") * ",T,2", joinpath(tmp, "out"))
             status = deserialize(joinpath(tmp, "out", "status.jls"))
