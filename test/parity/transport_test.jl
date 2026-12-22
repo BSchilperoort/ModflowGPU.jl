@@ -28,7 +28,7 @@ const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0"
                     @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), listing $(r.listing); " *
                         "outer, inner iterations $(r.iterations), mf6 $(r.mf6)"
                     @test r.converged
-                    limit = transport_limit(p.preset, flow)
+                    limit = transport_limit(case, p.preset, flow)
                     @test r.conc < limit
                     @test r.budget < limit
                     @test r.listing < max(limit, 1.0e-5)
@@ -84,22 +84,38 @@ function _flow_from_files!(dir, flow, fmi)
     return dir
 end
 
+# The unstable case with every step saved (its flows are files already).
+function _voronoi_central(dir)
+    case = "ex-gwt-adv-schemes__voronoi_sin2-wave_central"
+    src = transport_reference(case)
+    isdir(src) || return nothing
+    cp(src, dir)
+    foreach(((d, _, fs),) -> (chmod(d, 0o755); foreach(f -> chmod(joinpath(d, f), 0o644), fs)), walkdir(dir))
+    sub = joinpath(dir, only(filter(startswith("gwt_"), readdir(dir))))
+    _edit(s -> replace(s, r"SAVE +CONCENTRATION +LAST" => "SAVE CONCENTRATION ALL"), joinpath(sub, "gwt_v_sin2_cen.oc"))
+    return sub
+end
+
 @testset "Universal residual test: transport" begin
     # `:single`: the rounding of the concentrations and flows, a few eps of the terms.
     limit(preset) = preset === :single ? 8 * eps(Float32) : 1.0e-8
     models = [
         ("core", dir -> write_files(mkpath(dir), core_transport_files()), "flow", "trans"),
         ("wetdry upstream", dir -> wetdry_transport(dir; sorption = false), "wd", "t"),
+        # CENTRAL on the Voronoi grid over all 300 s: the equations hold where the runs diverge.
+        ("voronoi central", _voronoi_central, "", "gwt_v_sin2_cen"),
         ("wetdry central", dir -> wetdry_transport(dir; sorption = false, scheme = "CENTRAL"), "wd", "t"),
     ]
     if isfile(RUN_MF6)
         for (name, make, flow, t) in models
             mktempdir() do tmp
                 dir = make(joinpath(tmp, "m"))
+                isnothing(dir) && return
                 chmod(dir, 0o755; recursive = true)
                 _run_mf6(dir)
-                _flow_from_files!(dir, flow, "$t.fmi")
-                for_each_precision() do p
+                isempty(flow) || _flow_from_files!(dir, flow, "$t.fmi")
+                # The ATS_PERCEL steps of the Voronoi case differ in :single (3e-6 relative).
+                for_each_precision(; presets = isempty(flow) ? (:double,) : TEST_PRESETS) do p
                     r = _transport_residual(dir, joinpath(dir, "$t.ucn"), p.preset)
                     @info "transport residual of mf6's concentrations, $name, :$(p.preset): $r"
                     @test r < limit(p.preset)

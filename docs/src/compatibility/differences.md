@@ -91,6 +91,10 @@ libmf6's), but:
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
 
+A transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. Their flows
+are only the rounding of the flow solution (about 1e-13), so their concentration is not determined
+and can differ from MODFLOW 6's in every precision. No mass is involved.
+
 ## XT3D
 
 The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15), but:
@@ -209,8 +213,8 @@ ModflowGPU writes a short model listing file with:
 - the budget tables, in MODFLOW 6's format, when OC prints the budget, at the end of every
   stress period and after a step that did not converge (as MODFLOW 6 does), so they can be
   read with [`read_listing_budgets`](@ref) like MODFLOW 6's;
-- the heads, when OC prints them, 10 values per line in `%12.4E`; `HEAD PRINT_FORMAT` is
-  not applied;
+- the heads or concentrations, when OC prints them, 10 values per line in `%12.4E`;
+  `HEAD PRINT_FORMAT` and `CONCENTRATION PRINT_FORMAT` are not applied;
 - the cell conversions of a model with convertible cells (`CELL CONVERSIONS FOR ITER.=...`,
   the cells that became dry or wet), as MODFLOW 6 writes them, before the iteration count
   of the step (those of the starting heads after the header; with ATS6 also those of a

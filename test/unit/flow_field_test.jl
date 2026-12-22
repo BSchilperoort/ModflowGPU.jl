@@ -397,7 +397,7 @@ _ff_dev(a) = ModflowGPU._device_copy(TEST_BACKEND, a)
     end
 end
 
-@testset "Cell status, storage and flow correction against mf6" begin
+@testset "Cell status, old saturation and flow correction against mf6" begin
     if isfile(RUN_MF6) && libmf6_available()
         mktempdir() do tmp
             dir = _ff_mf6(wetdry_transport(joinpath(tmp, "m")))
@@ -410,17 +410,16 @@ end
             n = Int(conn.nodes)
             steps = ModflowGPU.time_steps(sim.tdis)
             bf, hf = open_budget_file(joinpath(dir, "t.cbc")), open_head_file(joinpath(dir, "t.ucn"))
-            storage, correction = read_budget(bf; text = "STORAGE-SORBED"), read_budget(bf; text = "FLOW-CORRECTION")
+            storage = read_budget(bf; text = "STORAGE-SORBED")
             vcell = conn.area .* (conn.top .- conn.bot)
-            @test length(status) == length(steps) == length(storage) == length(correction) == length(hf)
+            @test length(status) == length(steps) == length(storage) == length(hf)
             for_each_precision() do p
                 T = p.T
                 p1 = FmiFlows(TEST_BACKEND, T, FmiSpec(; files = ["GWFBUDGET" => "wd.cbc", "GWFHEAD" => "wd.hds"]), gwt.dis, conn; simdir = dir)
                 st = CellStatus(TEST_BACKEND, T, n)
                 ia, ja = _ff_dev(conn.ia), _ff_dev(conn.ja)
-                satold, rate = _ff_dev(zeros(T, n)), _ff_dev(zeros(T, n))
                 events = Int32[]
-                worst = zeros(3)
+                worst = zeros(2)
                 for (k, s) in enumerate(status)
                     ff = update_flow!(p1, steps[k], k == length(steps))
                     # MF6's own arrays after `fmi_ad`.
@@ -436,18 +435,16 @@ end
                     worst[1] = max(worst[1], maximum(abs.(ours[keep] .- s["c1"][keep]); init = 0.0) / 24)
                     # `mst_cq_srb`, linear: vcell·rhob·Kd/delt·(satold·cold - sat·cnew); `cold` is 0 in a cell that was dry.
                     delt = steps[k].delt
-                    ModflowGPU.saturation_old!(satold, ff, _ff_dev(T.(vcell)), delt)
+                    satold = Float64.(ModflowGPU.saturation_old.(T.(host.sat), T.(vcell), Array(ff.strgss), Array(ff.strgsy), T(delt)))
                     cnew = vec(read_head(hf, k))
                     cold = ifelse.(s["ibound0"] .== 0, 0.0, s["c0"])
-                    r = [s["ibound1"][i] > 0 ? vcell[i] * 0.2 / delt * (Float64(Array(satold)[i]) * cold[i] - host.sat[i] * cnew[i]) : 0.0 for i in 1:n]
+                    r = [s["ibound1"][i] > 0 ? vcell[i] * 0.2 / delt * (satold[i] * cold[i] - host.sat[i] * cnew[i]) : 0.0 for i in 1:n]
                     big = maximum(vcell .* 0.2 ./ delt .* 24)
                     worst[2] = max(worst[2], maximum(abs.(r .- storage[k])) / big)
-                    ModflowGPU.flow_correction!(rate, ff, _ff_dev(T.(cnew)), st.ibound, ia)
-                    worst[3] = max(worst[3], maximum(abs.(Float64.(Array(rate)) .- correction[k])) / (24 * maximum(abs, host.flowja)))
                 end
                 @test count(==(1), events) > 0 && count(==(2), events) > 0
                 @test all(worst .<= (T === Float64 ? 1.0e-12 : 1.0e-6))
-                @info "GWT cell status vs mf6, :$(p.preset): $(count(==(1), events)) dried, $(count(==(2), events)) rewetted; concentration $(worst[1]), sorbed storage $(worst[2]), flow correction $(worst[3]) (relative)"
+                @info "GWT cell status vs mf6, :$(p.preset): $(count(==(1), events)) dried, $(count(==(2), events)) rewetted; concentration $(worst[1]), sorbed storage $(worst[2]) (relative)"
             end
         end
     else
@@ -460,9 +457,9 @@ end
         c = vec(read_head(open_head_file(joinpath(dir, "gwt_fmi01a_fc.ucn")), 1))
         for_each_precision() do p
             f, _, _ = _ff_fmi(dir, p.T)
-            ia = _ff_dev(f.conn.ia)
-            rate = ModflowGPU.flow_correction!(_ff_dev(zeros(p.T, 3)), f.field, _ff_dev(p.T.(c)), CellStatus(TEST_BACKEND, p.T, 3).ibound, ia)
-            @test maximum(abs, ref) > 0.09 && isapprox(Float64.(Array(rate)), ref; rtol = p.T === Float64 ? 1.0e-14 : 1.0e-6)
+            term = ModflowGPU.CorrectionTerm(Array(f.field.flowja), f.conn.ia, one(p.T))
+            rate = [Float64(ModflowGPU.node_term(term, i, p.T(c[i]), zero(p.T))[2]) for i in 1:3]
+            @test maximum(abs, ref) > 0.09 && isapprox(rate, ref; rtol = p.T === Float64 ? 1.0e-14 : 1.0e-6)
         end
     end
 end

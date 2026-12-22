@@ -119,9 +119,10 @@ transport model is compared, and, where the flow model is part of the test, also
 flow model in the same simulation. Differences are relative: the largest concentration
 difference over all cells and saved steps to the largest concentration, and the
 largest difference of a budget rate to the total inflow of its time step. The limits are 1e-6 in `:double` and
-`:mixed`; in `:single` 1e-4 with the flows of MODFLOW 6, and 1e-3 with our own `:single` flow model
-(its flows are then rounded too: with heads of about 100 m they are out of balance by
-up to 2e-5 of the flow through a cell, and advection carries that along).
+`:mixed`, and 1e-4 in `:single`. One case has the limit 1e-3: `adv02__adv02b` in `:single` with our own
+flow model. Its heads of about 100 m give rounded flows that are out of balance by up to 2e-5
+of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CORRECTION` of
+FMI6 removes it).
 
 ```@eval
 Main.CompatTables.transport_parity_table()

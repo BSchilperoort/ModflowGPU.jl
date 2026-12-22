@@ -102,11 +102,46 @@ end
     end
 end
 
+# Two flow models in one solution (GWF6-GWF6 exchange), each with its transport model: the flows of a
+# `ModelView`. The second transport model is compared (its cells are not the first of the flow solution).
+function _tm_two_flows(dir)
+    files = core_transport_files()
+    for (file, text) in core_transport_files()
+        base, rest = split(file, '.'; limit = 2)
+        base in ("flow", "trans") && (files["$(base)2.$rest"] = replace(text, "flow." => "flow2.", "trans." => "trans2."))
+    end
+    files["mfsim.nam"] = replace(
+        gwtgwt_files()["mfsim.nam"], r"  GWT6-GWT6 [^\n]*\n" => "", "  IMS6  trans.ims  trans  trans2\n" => "  IMS6  trans.ims  trans\n  IMS6  trans2.ims  trans2\n",
+    )
+    files["sim.gwfgwf"] = gwtgwt_files()["sim.gwfgwf"]
+    return write_files(mkpath(dir), files)
+end
+
+@testset "Flows of a model with others in its solution against mf6" begin
+    _tm_against_mf6((_...) -> nothing, _tm_two_flows, "trans2"; limits = (:double => (1.0e-6, 1.0e-6),))
+end
+
+# The wetting model with a constant concentration from the time step on in which its cell rewets:
+# MF6 solves that cell for the rest of the period and holds it from the next period on (`cnc_rp`).
+function _tm_wetdry(dir, scheme)
+    wetdry_transport(dir; sorption = false, scheme)
+    scheme == "CENTRAL" || return dir
+    chmod(dir, 0o755; recursive = true)
+    _edit(joinpath(dir, "wd.tdis")) do s
+        s = replace(s, r"NPER +3" => "NPER 5")
+        s[1:(first(findfirst("BEGIN perioddata", s)) - 1)] *
+            "BEGIN perioddata\n  1.0 1 1.0\n  100.0 5 1.2\n  29.5635 2 1.2\n  70.4365 3 1.2\n  50.0 2 1.0\nEND perioddata\n"
+    end
+    _edit(s -> replace(s, "  OC6" => "  CNC6 t.cnc\n  OC6"), joinpath(dir, "t.nam"))
+    write(joinpath(dir, "t.cnc"), "BEGIN dimensions\n  MAXBOUND 2\nEND dimensions\nBEGIN period 4\n  1 1 2 5.0\n  1 1 5 9.0\nEND period\n")
+    return dir
+end
+
 @testset "Cells that dry and rewet against mf6" begin
     # The flows of the wetting model in Float32 are off by 1e-4 of the total (docs/dev/precision.md).
     limits = (:double => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
     for scheme in ("UPSTREAM", "CENTRAL")
-        _tm_against_mf6(dir -> wetdry_transport(dir; sorption = false, scheme), "t"; limits) do p, r, dir, out
+        _tm_against_mf6(dir -> _tm_wetdry(dir, scheme), "t"; limits) do p, r, dir, out
             theirs, ours = (_wetting_lines(joinpath(d, "t.lst")) for d in (dir, out))
             @test length(theirs) == length(ours) > 0
             p.preset === :double && @test theirs == ours

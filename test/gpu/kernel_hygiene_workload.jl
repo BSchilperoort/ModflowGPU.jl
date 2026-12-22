@@ -227,8 +227,6 @@ function workload(dir)
             st = M.CellStatus(BACKEND, T, n)
             fill!(c, M.DHDRY(T))
             M.set_active_status!(st, c, ff, ia, ja)
-            M.saturation_old!(similar(c), ff, c, 1.0)
-            M.flow_correction!(similar(c), ff, c, st.ibound, ia)
         end
         M.finalize_simulation(s)
     end

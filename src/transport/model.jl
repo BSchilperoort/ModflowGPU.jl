@@ -44,13 +44,13 @@ end
 A transport model on a device in precision `T`; `initialize` makes one per GWT6 model.
 
 - host: `spec`, `conn` (the grid, reduced as in the flow model), `kper`, `delt`, `messages`
-  (the listing lines since the last output: the origin of the flows, dried and rewetted cells), `offdiag` (whether the
-  off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`);
+  (the listing lines since the last output: the origin of the flows, dried and rewetted cells),
+  `offdiag` (whether the off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
 - device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
-  `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `volume` (cell
-  volumes) and `pore` (mobile pore volumes at full saturation), the concentrations `c` and
+  `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `pore` (mobile
+  pore volumes at full saturation), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
   FLOW_IMBALANCE_CORRECTION);
@@ -67,7 +67,6 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const field::FlowField
     const status::CellStatus
     const scheme::Any
-    const volume::V
     const pore::V
     const packages::Vector{BoundaryPackage}
     const sources::Vector{SsmPackage}
@@ -113,8 +112,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec.ssm, pf, z(0)) for pf in field.packages]
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
-        advection_scheme(backend, T, spec.adv, conn), _device_copy(backend, T.(volume)),
-        _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
+        advection_scheme(backend, T, spec.adv, conn), _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
         BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, [_flow_message(spec, flow, producer)],
     )
@@ -198,14 +196,18 @@ Start stress period `kper` (`gwt_rp`): the period data of the CNC packages and t
 their cells (`cnc_rp`).
 """
 function apply_period!(m::TransportModel, kper::Integer; window::Union{Nothing, NTuple{2, Float64}} = nothing)
-    new = false
     for pkg in m.packages
         # Concentrations have no reference value: the third argument is not used.
-        new |= _apply_period!(pkg, kper, m.conn.bot, nothing, window) === :structure
+        _apply_period!(pkg, kper, m.conn.bot, nothing, window)
     end
-    if new
-        copyto!(m.status.ibound, boundary_ibound(m.conn, m.packages, Array(m.status.ibound)))
-        m.offdiag = false
+    if !isempty(m.packages)
+        # In every period, as `cnc_rp`: `set_active_status!` may have made such a cell active.
+        old = Array(m.status.ibound)
+        ibound = boundary_ibound(m.conn, m.packages, old)
+        if ibound != old
+            copyto!(m.status.ibound, ibound)
+            m.offdiag = false
+        end
     end
     m.kper = kper
     return m
@@ -334,10 +336,10 @@ Adapt.@adapt_structure CorrectionTerm
 end
 
 "The records of one flow package in SSM6 (`ssm_term`)."
-struct SourceTerm{V, M, VI, T}
+struct SourceTerm{V, M, VP, VI, T}
     q::V
     aux::M
-    nodeptr::VI
+    nodeptr::VP  # a view for a flow model with others in its solution
     noderec::VI
     iaux::Int32
     mixed::Bool

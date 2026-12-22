@@ -1112,20 +1112,26 @@ equal results). Largest relative difference, concentration / budgets:
 | wetdry (cells dry and rewet), both schemes | memory | 9.7e-11 / 8.3e-12 | 2.6e-5 / 2.6e-4 |
 | ats02 with retries | memory | 2.3e-10 / 5.2e-9 | 6.1e-8 / 1.4e-6 |
 
-**Changed criterion: `:single` with the flow in memory, 1e-3 instead of 1e-4** for
-concentrations and budgets. adv02b (CENTRAL, pure advection, heads falling over 98 m) gives 8.1e-4
-with our Float32 flow model and 3.0e-7 with mf6's flows in Float32. The heads are offsets of up
-to 98 m, so each flow is rounded separately by up to `eps32·C·|h'|`, and a cell ends up with an imbalance of
-2.3e-5 of the flow through it. The equation keeps the term `c·Σq` (MF6's equation has it too, with
-Float64 flows), and pure advection sums it over the 100 cells of the path. It is a property of
-the flows, not of the transport model; `:mixed` does not have it. A remedy without Float64
-heads would be to take the row sum `Σq` from the balance of the cell (−Σ sources − storage) for
-`:single` flows.
+**Exception: adv02b in `:single` with the flow in memory, 1e-3 instead of 1e-4** for
+concentrations and budgets; the 12 other cases with the flow in memory stay below 2.2e-5. adv02b
+(CENTRAL, pure advection, heads falling over 98 m) gives 8.1e-4 with our Float32 flow model and
+3.0e-7 with mf6's flows in Float32. The heads are offsets of up to 98 m, so each flow is rounded
+separately by up to `eps32·C·|h'|`, and a cell ends up with an imbalance of 2.3e-5 of the flow through
+it. The equation keeps the term `c·Σq`, as MF6's does, and pure advection sums it over the 100 cells of
+the path. `:mixed` does not have it.
+Taking `Σq` from the sources and storage of the cell instead is what FLOW_IMBALANCE_CORRECTION does.
+Measured on adv02b: concentrations 5.7e-6, but a FLOW-CORRECTION term of 5.1e-4 of the total inflow,
+which without the option would be missing from the mass balance. It is also not MF6's equation where
+the flow model leaves a real imbalance (loose closures), which Float32 flows do not tell from rounding.
+So it is not done by default; a user can set the option.
 
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
-in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The end of the run says nothing about
+in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water
+(cell 2594 of sin2). mf6's solver leaves about 1e-20 there and ours the closure, 1e-10, so the same growth
+shows in mf6 about 100 steps later (3e2 at 255 s, 6e6 at 300 s). The end of the run says nothing about
 the equations, so these three run for 40 of the 300 s (38 steps), against mf6 run at test time;
-that also covers the square wave, which has no reference run.
+that also covers the square wave, which has no reference run. Over all 300 s mf6's concentrations
+satisfy our equations (the residual test).
 
 **Time steps.** ATS_PERCEL follows the flows: in `:single` the step lengths differ from mf6's by up
 to 3e-6 relative, so the times in the files are compared to 1e-5 there.

@@ -30,10 +30,10 @@ transport_cases() = [
 ]
 
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
-# model in memory the Float32 flows set the limit, not the transport model: heads of about
+# model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
 # 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
 # concentrations of a purely advective model (docs/dev/precision.md).
-transport_limit(preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory ? 1.0e-3 : 1.0e-4
+transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && endswith(case, "adv02b") ? 1.0e-3 : 1.0e-4
 
 transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
 

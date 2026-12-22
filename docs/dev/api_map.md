@@ -867,8 +867,8 @@ it. Underscore-prefixed helpers are omitted.
   (memory, own files and mf6's files; fmi01-fmi04; mf6's errors).
 - **transport/cell_status.jl** (T9.2): what a transport model adds to a `FlowField`
   (tsp-fmi.f90): `CellStatus` and `set_active_status!` (dried and rewetted cells, in passes that
-  give MF6's node order), `saturation_old`/`saturation_old!` (`gwfsatold`),
-  `flow_imbalance`/`flow_correction!` (FLOW_IMBALANCE_CORRECTION: `fmi_fc`, `fmi_cq`),
+  give MF6's node order), `saturation_old` (`gwfsatold`),
+  `flow_imbalance` (FLOW_IMBALANCE_CORRECTION: `fmi_fc`),
   `check_ssm_packages` (SSM6 names against an FMI6 budget file), `DHDRY(T)`. Tests: flow_field
   (vs libmf6 through validation/libmf6_cell_status.jl, vs the GWT budget file).
 - **transport/advection.jl** (T9.3; tsp-adv.f90, InterpolationScheme/): `UpstreamScheme`,
@@ -1044,7 +1044,7 @@ it. Underscore-prefixed helpers are omitted.
   `core_transport_files(edits...)` (only what runs), `transport_files` (edits that must match),
   `gwtgwt_files`, `add_transport!` (a GWT model for a flow model on disk), `wetdry_transport`,
   `save_all_flows`.
-- **transport_runs.jl** (T9.3): the cases of T9.3: `transport_cases()`, `transport_limit(preset, flow)`,
+- **transport_runs.jl** (T9.3): the cases of T9.3: `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

@@ -145,7 +145,7 @@ function transport_rows()
             res = Dict{String, Any}()
             for p in (:single, :mixed, :double)
                 r = mod.run_transport_case(case, flow, p)
-                limit = mod.transport_limit(p, flow)
+                limit = mod.transport_limit(case, p, flow)
                 row["passed"] &= r.converged && max(r.conc, r.budget, r.listing) < limit
                 row["time_steps"] = r.steps
                 res[string(p)] = Dict{String, Any}(
