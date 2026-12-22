@@ -18,11 +18,11 @@ through the same engine checks.
 
 | Item | Supported | Rejected (card that adds it) |
 | --- | --- | --- |
-| Models | GWF6 models in one solution (T6.6, `:multi_model`: several models must be confined, ICELLTYPE 0, STO ICONVERT 0, no NEWTON; checked by `solution_setup`, *engine*) | GWT6, GWE6, PRT6, CHF6, OLF6 (out of scope, always) |
-| Solutions | one IMS6 solution in one solution group, MXITER | more than one solution (`:multi_solution`); EMS6 (out of scope, always) |
+| Models | one or more GWF6 models (T6.6, `:multi_model`), also with convertible cells and NEWTON (T6.15, T6.19) | GWT6, GWE6, PRT6 (planned: phases 9, 10, 11); CHF6, OLF6 (out of scope, always) |
+| Solutions | one or more IMS6 solutions in one or more solution groups, MXITER (T6.15, `:multi_solution`) | an exchange between models of different solutions; EMS6 (planned with PRT6, T11.1) |
 | Exchanges | GWF6-GWF6 (T6.6, `:exchange`): AUXILIARY (ANGLDEGX, CDIST), BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS (no tables written), SAVE_FLOWS, CELL_AVERAGING, VARIABLECV/DEWATERED/NEWTON (no effect on confined cells), XT3D (the interface model's coefficients), OBS6 (FLOW-JA-FACE), DEV_INTERFACEMODEL_ON, GNC6 (T6.13: GNC6_FILENAME, one record per exchange connection); a model with itself (periodic) | MVR6 on an exchange; GNC6 with XT3D on the exchange or EXPLICIT GNC6 with the exchange's NEWTON (MF6's errors); GNC6 and XT3D in one solution, implicit and EXPLICIT GNC6 in one solution; XT3D on a periodic exchange (MF6's error); other exchange types (out of scope) |
 | mfsim.nam OPTIONS | CONTINUE, NOCHECK, MEMORY_PRINT_OPTION, PROFILE_OPTION, MAXERRORS, PRINT_INPUT | HPC6 (parallel input) |
-| TDIS6 | TIME_UNITS, START_DATE_TIME; PERIODDATA (PERLEN, NSTP, TSMULT) | ATS6 (adaptive time stepping; also *engine*, `time_steps`) |
+| TDIS6 | TIME_UNITS, START_DATE_TIME, ATS6 (T6.16); PERIODDATA (PERLEN, NSTP, TSMULT) | – |
 
 ## IMS6
 
@@ -48,7 +48,7 @@ Accepted with a different behaviour (logged warnings, not errors):
 | Package | Supported | Rejected (card) |
 | --- | --- | --- |
 | Name file | LIST, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, NEWTON [UNDER_RELAXATION] (T6.2, `:newton`; IMS CG is MF6's input error with NEWTON) | – |
-| DIS6 | LENGTH_UNITS, NOGRB, GRB6 FILEOUT (accepted; GRB files are not written), XORIGIN, YORIGIN, ANGROT, CRS; IDOMAIN 0, 1 and −1 (pass-through) | – |
+| DIS6 | LENGTH_UNITS, NOGRB, GRB6 FILEOUT (the GRB file is written unless NOGRB), XORIGIN, YORIGIN, ANGROT, CRS; IDOMAIN 0, 1 and −1 (pass-through) | – |
 | DISV6 (T6.4) | as DIS6; VERTICES, CELL2D (vertex lists closed as in MF6); IDOMAIN 0, 1 and −1 (pass-through) | – |
 | DISU6 (T6.4) | as DIS6, plus VERTICAL_OFFSET_TOLERANCE; CONNECTIONDATA IAC, JA, IHC (0, 1, 2), CL12, HWVA, ANGLDEGX (optional); VERTICES, CELL2D (optional); IDOMAIN 0 and 1 (MF6 rejects −1) | READASARRAYS stress input (MF6 rejects it too) |
 | NPF6 | ICELLTYPE 0 (confined) and ≠ 0 (convertible, standard formulation, T6.1), THICKSTRT, VARIABLECV [DEWATERED], PERCHED, REWET (WETFCT, IWETIT, IHDWET) with WETDRY (T6.1), K, K22, K33, ANGLE1–3, K22OVERK, K33OVERK (on DISV/DISU the K ellipse uses the connection angles, `anglex`, T6.4; DISU K22 or SAVE_SPECIFIC_DISCHARGE without ANGLDEGX, or with inconsistent ANGLDEGX, is MF6's error), ALTERNATIVE_CELL_AVERAGING (LOGARITHMIC, AMT-LMK, AMT-HMK; harmonic default), SAVE_FLOWS, PRINT_FLOWS, SAVE_SPECIFIC_DISCHARGE, XT3D [RHS] (T6.5 confined; T6.14: convertible cells with drying/REWET, NEWTON `xt3d_fn`, HFB6 `xt3d_fhfb`, TVK6) | XT3D with convertible cells and ANGLE2 (T6.14), TVK6 with HFB6 or in a multi-model solution (TVK6 itself since T6.12: K, K22, K33 per period and with TS6), other options; HIGHEST_CELL_SATURATION is supported with NEWTON (T6.2), PERCHED, VARIABLECV and REWET with NEWTON are MF6's input errors |
@@ -59,10 +59,10 @@ Accepted with a different behaviour (logged warnings, not errors):
 | CHD6, WEL6, GHB6, RIV6, DRN6 (lists) | AUXILIARY, AUXMULTNAME, BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, TS6 / OBS6 FILEIN (see below), MAXBOUND, PERIOD blocks (incl. empty blocks); DRN AUXDEPTHNAME; values given as time-series names in any column MF6 allows, auxiliary variables (also the AUXMULTNAME multiplier) included (T6.3) | MOVER (MVR6 out of scope), NETCDF arrays and EXPORT_ARRAY_NETCDF of READARRAYGRID input (READARRAYGRID itself is supported since T6.18: `read_arraygrid_periods`); WEL AUTO_FLOW_REDUCE, FLOW_REDUCTION_LENGTH, AUTO_FLOW_REDUCE_AUXNAME are supported (T6.1), AUTO_FLOW_REDUCE_CSV (T6.17) |
 | RCH6 (list and READASARRAYS) | as the lists, plus FIXED_CELL, IRCH; READASARRAYS: TAS6 FILEIN and `RECHARGE` / auxiliary `TIMEARRAYSERIES` (T6.3) | – |
 | EVT6 (list and READASARRAYS) | as the lists, plus FIXED_CELL, SURF_RATE_SPECIFIED, NSEG ≥ 1 (PXDP, PETM, PETM0), IEVT; READASARRAYS: TAS6 FILEIN and `RATE` / auxiliary `TIMEARRAYSERIES` (T6.3) | – |
-| OBS6 | the file must exist; it is read by no one | observations are not evaluated or written until T6.7 (accepted, no output) |
+| OBS6 (T6.7) | observations of heads, flows and stress packages, evaluated and written | – |
 | TS6 (T6.3) | ATTRIBUTES NAME(S), METHOD(S) STEPWISE / LINEAR / LINEAREND, SFAC(S), AUTODEALLOCATE (no effect); several series per file and several files per package; DNODATA values; evaluated per time step on the host in Float64 (time-weighted average over the step, LINEAREND the value at its end) | a series that ends before a step ends (MF6's error; no extension to the end of the simulation) |
 | TAS6 (T6.3) | ATTRIBUTES NAME, METHOD STEPWISE / LINEAR, SFAC, AUTODEALLOCATE; one `TIME` block per array (CONSTANT, INTERNAL, OPEN/CLOSE, FACTOR); evaluated per time step on the host in Float64 (time-weighted average) | DISU grids (MF6 does not support them either) |
-| Always rejected | – | SFR6, LAK6, MAW6, UZF6, MVR6, CSUB6, BUY6, VSC6, API6 (out of scope); HFB6 is supported since T6.11, GNC6 since T6.13 |
+| Always rejected | – | CSUB6, API6 (out of scope); BUY6, VSC6 (planned: T9.14, T10.6); SFR6, LAK6, MAW6, UZF6, MVR6 (planned: phase 12); HFB6 is supported since T6.11, GNC6 since T6.13 |
 
 ## Engine features
 
@@ -71,9 +71,9 @@ Accepted with a different behaviour (logged warnings, not errors):
 | Formulation | confined (ICELLTYPE 0) and convertible cells with wetting/drying (standard formulation, T6.1), the Newton–Raphson formulation (T6.2: NPF, STO, WEL AUTO_FLOW_REDUCE and DRN AUXDEPTHNAME Jacobian terms, pseudo-transient continuation, NEWTON UNDER_RELAXATION, backtracking on the system without the Newton terms; BiCGSTAB only), Picard outer iterations, flux-form residual, heads as offsets (PLAN.md 3.7) |
 | Precision presets | `:double`, `:mixed` (T4.4), `:single`, `:auto` (`:mixed` with Float64, else `:single`) |
 | Backends | CPU (KernelAbstractions), ROCm (tested on the RX 7800 XT); CUDA, Metal, oneAPI, OpenCL registered but untested |
-| Output | HDS, CBC (FLOW-JA-FACE, STO-SS, package lists), listing budget tables and PRINT HEAD, in the DIS, DISV (one head record per layer) and DISU (one record) layouts; GRB files are read, not written |
+| Output | HDS, CBC (FLOW-JA-FACE, STO-SS, package lists), listing budget tables and PRINT HEAD, in the DIS, DISV (one head record per layer) and DISU (one record) layouts; GRB files (read and written); CSV budgets, DATA-SPDIS and DATA-SAT |
 | Stepping | libmf6/XMI-like stepping API and BMI (`get_value_ptr`, `set_value` of X and BOUND), T3.3 |
-| Grid | DIS, DISV and DISU (T6.4; host connectivity in MF6's CSR layout; the multicolour preconditioners colour DISV/DISU greedily, DIS red–black); no longitude wrap (not planned: T7.1 was dropped), no spherical geometry (T7.2) |
+| Grid | DIS, DISV and DISU (T6.4; host connectivity in MF6's CSR layout; the multicolour preconditioners colour DISV/DISU greedily, DIS red–black); no longitude wrap (not planned: T7.1 was dropped), spherical geometry of DIS built in memory (T7.2) |
 
 ## Validated models (Milestone A gate)
 

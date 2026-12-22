@@ -65,18 +65,18 @@ const FEATURE_NAMES = Dict(
 
 "Why each package or model of `UNSUPPORTED_PACKAGES` and `UNSUPPORTED_MODELS` is rejected."
 const REJECTED = Dict(
-    "SFR6" => ("Streamflow routing", "out of scope"),
-    "LAK6" => ("Lakes", "out of scope"),
-    "MAW6" => ("Multi-aquifer wells", "out of scope"),
-    "UZF6" => ("Unsaturated zone flow", "out of scope"),
-    "MVR6" => ("Water mover", "out of scope"),
+    "SFR6" => ("Streamflow routing", "planned"),
+    "LAK6" => ("Lakes", "planned"),
+    "MAW6" => ("Multi-aquifer wells", "planned"),
+    "UZF6" => ("Unsaturated zone flow", "planned"),
+    "MVR6" => ("Water mover", "planned"),
     "CSUB6" => ("Skeletal storage, compaction and subsidence", "out of scope"),
-    "BUY6" => ("Buoyancy (variable density)", "out of scope"),
-    "VSC6" => ("Viscosity", "out of scope"),
+    "BUY6" => ("Buoyancy (variable density)", "planned"),
+    "VSC6" => ("Viscosity", "planned"),
     "API6" => ("Application programming interface package", "out of scope"),
-    "GWT6" => ("Groundwater transport model", "out of scope"),
-    "GWE6" => ("Groundwater energy transport model", "out of scope"),
-    "PRT6" => ("Particle tracking model", "out of scope"),
+    "GWT6" => ("Groundwater transport model", "planned"),
+    "GWE6" => ("Groundwater energy transport model", "planned"),
+    "PRT6" => ("Particle tracking model", "planned"),
     "CHF6" => ("Channel flow model", "out of scope"),
     "OLF6" => ("Overland flow model", "out of scope"),
 )

@@ -1,41 +1,63 @@
-# ModflowGPU: plan for a GPU port of MODFLOW 6 groundwater flow
+# ModflowGPU: plan for a GPU port of MODFLOW 6
 
 This plan is written to be executed by coding agents, one task card at a time.
 The cards are in `docs/dev/plan/phase<N>.md` (section 5). Each card lists its
-dependencies, what to read, what to deliver, and how to prove it is done. Do not start a card before its dependencies are merged.
+dependencies, what to read, what to deliver, and how to prove it is done. Do not start a card
+before its dependencies are merged.
 
-Working package name: **ModflowGPU.jl** (module `ModflowGPU`). It lives in the
-root of this repository (`mf-gpu`). Renaming it later is a search-and-replace.
+**State (2026-12-22).** Groundwater flow (phases 0–8) is finished. Its results, conclusions
+and open questions are in [docs/dev/history.md](docs/dev/history.md). Next are transport
+(phase 9), energy (phase 10), particle tracking (phase 11), and streams, lakes, wells and the
+unsaturated zone (phase 12). The multi-GPU card (T7.5) is parked, because this machine has one
+GPU.
+
+Section and decision numbers are fixed: source files, tests and patches cite them.
 
 ---
 
 ## 1. Goal and scope
 
-**Goal.** Run the groundwater-flow (GWF) part of MODFLOW 6 on GPUs from Julia,
-with KernelAbstractions.jl (KA) kernels and GPU backends loaded through package
-extensions, as in [mGV](https://github.com/SWIFT-WUR/mGV). The first production
-user is [ModflowCoupling.jl](https://github.com/SWIFT-WUR/Modflow-coupling),
-which couples MODFLOW 6 to mGV through BMI for basin to global models at 5 arcmin.
+**Goal.** Run MODFLOW 6 models on GPUs from Julia, with KernelAbstractions.jl (KA)
+kernels and GPU backends loaded through package extensions, as in
+[mGV](https://github.com/SWIFT-WUR/mGV). Groundwater flow (GWF) works. The next models are
+Groundwater Transport (GWT), Groundwater Energy (GWE) and Particle Tracking (PRT), in that
+order. After them come the stream, lake, well and unsaturated-zone packages. The first production user is
+[ModflowCoupling.jl](https://github.com/SWIFT-WUR/Modflow-coupling), which couples
+MODFLOW 6 to mGV for basin to global models at 5 arcmin.
 
-**Correctness standard.** MODFLOW 6 itself is the reference. Every feature is
-accepted only when it reproduces MF6 heads and budgets on MF6 input files
-(section 4).
+**Correctness standard.** MODFLOW 6 itself is the reference (version 6.8.2). Every feature
+is accepted only when it reproduces MF6 results on MF6 input files (section 4).
 
 **Milestones**
 
-| Milestone | Content | Why |
+| Milestone | Content | State |
 | --- | --- | --- |
-| **A: coupling feature set** | DIS, NPF (confined), STO, IC, CHD, WEL, RCH, GHB, RIV, DRN, EVT, OC, Picard outer loop, CG/BiCGSTAB, budgets | Everything ModflowCoupling uses (see 1.1) |
-| **B: coupled production runs** | ModflowCoupling with `engine = "gpu"`, mGV and MODFLOW on one GPU, global 5′ steady state + daily transient | The scientific use case |
-| **C: generic MF6 GWF** | Convertible cells, rewetting, Newton, time series, DISV/DISU, XT3D, GWF–GWF exchanges, OBS | Wider use and the MF6 example suite |
-| **D: beyond MF6 parity (stretch)** | Spherical geometry and multi-GPU domain decomposition at 5′ | True cell geometry on the global grid; more than one GPU (Phase 7). The 30″ goals and the longitude wrap were dropped on 2026-11-16 (section 8, decision 11) |
+| **A: coupling feature set** | Confined GWF with the packages of section 1.1, on the GPU | Reached 2026-11-07 |
+| **B: coupled production runs** | ModflowCoupling with `engine = "gpu"`, mGV and MODFLOW on one GPU, global 5′ | Cards merged; the owner has not declared it reached (history.md section 6) |
+| **C: generic MF6 GWF** | Convertible cells, Newton, time series, DISV/DISU, XT3D, exchanges, OBS and more | Complete 2026-12-17 |
+| **D: beyond MF6 parity** | Spherical geometry; multi-GPU domain decomposition at 5′ | Spherical geometry done; multi-GPU parked (T7.5) |
+| **E: transport** | GWT on DIS, DISV and DISU, coupled to GWF in memory or from its output files | Phase 9 |
+| **F: energy** | GWE, on the transport core of phase 9 | Phase 10 |
+| **G: particle tracking** | PRT on DIS and DISV, forward and backward | Phase 11 |
+| **H: streams, lakes, wells, unsaturated zone** | SFR, LAK, MAW, UZF and MVR, with their solute and heat packages | Phase 12 |
 
-**Out of scope** (document it; do not build): SFR, LAK, MAW, UZF, MVR, CSUB,
-BUY, VSC, API package, GWT, GWE, PRT, and PETSc parallel runs. These are
-sequential or very branchy, and the coupling does not need them. A few GWF
-features are not yet placed in or out of scope (HFB, GNC, TVK/TVS, ATS and some
-output options); they are listed under "Still open" in section 8 and are
-rejected at load time until decided (`docs/dev/support_matrix.md`).
+**In scope for E, F and G**
+
+| Model | Packages |
+| --- | --- |
+| GWT | DIS, DISV, DISU, IC, ADV, DSP, MST, IST, CNC, SRC, SSM (with SPC6), FMI, OC, OBS; GWF6-GWT6 and GWT6-GWT6 exchanges |
+| GWE | DIS, DISV, DISU, IC, ADV, CND, EST, CTP, ESL, SSM (with SPC6), FMI, OC, OBS; GWF6-GWE6 and GWE6-GWE6 exchanges |
+| PRT | DIS, DISV, MIP, PRP, FMI, OC; GWF6-PRT6 exchange |
+| GWF | BUY (T9.14) and VSC (T10.6), which need a concentration or temperature |
+
+**In scope for H:** SFR, LAK, MAW, UZF and MVR, and the packages that carry solute and heat
+through them: SFT, LKT, MWT, UZT, MVT and SFE, LKE, MWE, UZE, MVE. Until phase 12 they are
+rejected at load time. A transport or particle model can already use the flows of such a GWF
+model: run the flow with mf6 and read its files with FMI6.
+
+**Out of scope** (document it; do not build): CSUB, the API package, channel and overland flow
+models (CHF, OLF), and PETSc parallel runs. They are rejected at load time
+(`docs/dev/support_matrix.md`).
 
 ### 1.1 What the coupling model needs (from `ModflowCoupling/src/mf6_writer.jl`)
 
@@ -61,7 +83,7 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
 - Development GPU: **AMD Radeon RX 7800 XT**, gfx1101, 16 GB, wavefront 32;
   ROCm 7.2.2 in `/opt/rocm`; Julia 1.12.6 (juliaup); AMDGPU.jl 2.11.0 with
   KernelAbstractions 0.10.5 (the versions of the Phase 4 benchmarks). KA 0.10
-  is the minimum from T5.0 on (section 8, decision 7; `docs/dev/compat.md`).
+  is the minimum (section 8, decision 7; `docs/dev/compat.md`).
 - **Float32 and Float64 are both supported from the start** (section 3.7).
   Float32 is required on backends without Float64 (Metal, Intel Arc via
   oneAPI, some OpenCL devices). On every backend it halves memory and cuts
@@ -75,8 +97,9 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
   Measured on the synthetic `global5m` (6.6 M nodes): the model arrays take
   1.9 GiB in `:single` and 3.0 GiB in `:double` (`docs/dev/scaling.md`), and the
   peak with the default preconditioner is about 2.5 GiB (`:single`) to 4 GiB
-  (`:double`) (`benchmark/results/`). That fits in 16 GB next to mGV, whose own
-  global footprint is still unknown (T5.5a).
+  (`:double`) (`benchmark/results/`). The coupled global run with mGV peaks at
+  5.1 GiB in `:mixed` (T5.5b). A transport model on the same grid adds its own matrix,
+  preconditioner and state, so expect about the size of the flow model again (T9.12 measures it).
 - Global 30″ (43200 × 21600 × 2 ≈ 1.9 G cells, ~0.65 G active nodes) needs
   about 190 GiB in `:single` and 300 GiB in `:double` for the model arrays
   alone (`docs/dev/scaling.md`, scaled from `global5m`). That is 12 to 19 cards of
@@ -89,6 +112,7 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
 
 ## 2. Conventions for every agent
 
+- **Find your way first:** `docs/dev/api_map.md` maps `src/` and the test group of each file.
 - **Read before you write:** the MF6 Fortran source for the feature (cloned at
   `reference/modflow6`, see T0.2). Port behaviour, not structure. Cite the
   Fortran routine in a comment where the formula comes from, as
@@ -109,7 +133,7 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
   it, keeping the same names (`select_backend`, `register_backend!`,
   `backend_options`). mGV is now a package with the same layout: GPU packages
   as weak dependencies, one `ext/*Ext.jl` per backend, BMI in `src/bmi/`, on
-  KA 0.10 (mGV `main` of 2026-11-13).
+  KA 0.10.
 - **Precision:** Float32 and Float64 are both first-class from the first
   kernel on (section 3.7). Engine structs are parametric in `T` (state and
   assembly), `Ts` (Krylov), `Tp` (preconditioner) and `Ti` (indices, default
@@ -139,10 +163,15 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
   MODFLOW global 5′ inputs (`*_oc.nc`, same fields as the Indus files) are in
   `/home/bart/data/modflow/global_data`. mGV global inputs: parameters
   `/home/bart/data/mGV/vic_global_5min_params_lossless.nc`, forcing
-  `/media/bart/Data/Work/SWIFT/WFDE5_v3.1_5arcmin.zarr`; T5.5a generates the
-  global mGV routing parameters with
-  [mGV-input-data](https://github.com/SWIFT-WUR/mGV-input-data). Only T5.5a/T5.5b use
-  them; tests keep using the synthetic models of T3.4.
+  `/media/bart/Data/Work/SWIFT/WFDE5_v3.1_5arcmin.zarr`; the global
+  mGV routing parameters come from
+  [mGV-input-data](https://github.com/SWIFT-WUR/mGV-input-data)
+  (`docs/dev/global_inputs.md`). Only runs at global size use them; tests keep using the
+  synthetic models of T3.4.
+- **Reference data for phases 9–11:** T9.0 extends the reference tooling. MF6 autotest inputs
+  are generated once into `reference/` with a throwaway FloPy environment; the test suite
+  itself never needs Python. Small models a test needs without `reference/` are written by
+  hand or by the builder under `test/models/`.
 - **User docs:** a card that changes user-visible behaviour (a new package or option, a changed
   keyword, a new address) updates the matching page under `docs/src/` in the same branch; the
   reviewer checks it. `docs/make.jl` must still build without warnings.
@@ -192,10 +221,12 @@ mf-gpu/
 │   ├── precision.jl        # presets, resolve_precision, supports_float64
 │   ├── input/              # MF6 file reader (host only): tokenizer, blocks, arrays, lists, options, dfn/, simulation, supported
 │   ├── spec/               # host-side model description: plain structs, no device arrays
-│   ├── discretization/     # dis.jl, connectivity.jl (disv.jl, disu.jl: T6.4)
-│   ├── gwf/                # model.jl, npf.jl, sto.jl, ic.jl, offsets.jl
+│   ├── discretization/     # dis.jl, connectivity.jl disv.jl, disu.jl
+│   ├── gwf/                # model.jl, npf.jl, sto.jl, convertible.jl, xt3d*.jl, exchange.jl, hfb.jl, gnc.jl, tv.jl, …
 │   ├── boundaries/         # framework.jl, chd, wel, rch, ghb, riv, drn, evt
-│   ├── solver/             # csr.jl, krylov.jl, picard.jl, underrelax.jl, precond/ (chebyshev, multicolor, amg)
+│   ├── transport/          # planned (phases 9, 10): core shared by GWT and GWE, then gwt/ and gwe/ packages
+│   ├── particles/          # planned (phase 11): PRT model, tracking methods, track output
+│   ├── solver/             # csr.jl, krylov.jl, picard.jl, newton.jl, underrelax.jl, precond/ (chebyshev, multicolor, amg)
 │   ├── budget.jl
 │   ├── output/             # hds.jl, cbc.jl, grb.jl, listing.jl, oc.jl (writers and readers)
 │   ├── builder.jl          # in-memory model construction (no files)
@@ -209,7 +240,7 @@ mf-gpu/
 ├── test/                   # Project.toml (workspace), unit/, parity/, gpu/, models/
 ├── validation/             # fetch_reference.sh, run_reference.jl, examples.toml, libmf6 probes
 ├── benchmark/              # hardware.jl, synthetic.jl, run.jl, results/*.md
-├── docs/                   # Documenter manual (phase 8); dev/: plan/ (task cards), api_map, precision, scaling, compat, MF6 notes, support matrix
+├── docs/                   # Documenter manual; dev/: plan/ (task cards), history (phases 0–8), api_map, precision, scaling, compat, MF6 notes, support matrix
 ├── patches/modflow-coupling/  # git format-patch series for ModflowCoupling + README
 ├── scripts/                # apply_coupling_patches.sh and other helpers
 └── reference/              # gitignored: mf6 binaries, example inputs, MF6 source,
@@ -273,8 +304,8 @@ offsets from the cell's reference (section 3.7), not absolute elevations.
 1. **Outer loop (Picard)** as in IMS `NumericalSolution`: formulate,
    assemble, compute the flux-form residual, linear solve for the **head
    correction** (section 3.7; MF6 solves for heads), under-relaxation (`NONE`,
-   `SIMPLE`, `COOLEY`, `DBD`), and the `outer_dvclose` check on the correction.
-   Add backtracking and Newton in Phase 6.
+   `SIMPLE`, `COOLEY`, `DBD`), backtracking, optional Newton terms, and the
+   `outer_dvclose` check on the correction.
 2. **Krylov:** hand-written PCG and BiCGSTAB in `Ts` with IMS convergence semantics
    (`inner_dvclose`, and `inner_rclose` with its `STRICT` / `L2NORM_RCLOSE` /
    `RELATIVE_RCLOSE` variants). Read `ImsLinearBase.f90` for the exact tests.
@@ -289,8 +320,7 @@ offsets from the cell's reference (section 3.7), not absolute elevations.
    confined models the off-diagonals are constant, so the hierarchy is reused
    across outer iterations and time steps.
 4. **Precision:** all of the above in `:single` and `:double` from the start
-   (section 3.7). T4.4 added the `:mixed` preset and made it the production
-   default on backends with Float64.
+   (section 3.7). `:mixed` is the production default on backends with Float64.
 
 ### 3.6 Public APIs
 
@@ -338,10 +368,9 @@ and make Float32 accurate.
 1. **Reference offsets.** On the host, compute per cell
    `r_n` in Float64: `r_n = STRT_n` for confined cells (ICELLTYPE 0), falling
    back to `clamp(STRT_n, bot_n, top_n)` when STRT is implausibly far from the cell
-   (threshold chosen in T2.8); `clamp(STRT_n, bot_n, top_n)` for convertible cells
-   (revisit in T6.1). Decided 2026-11-07 after T2.6: the clamp gave offsets up to
-   10600 m on toth. `r` is not re-referenced between stress periods (revisit only if
-   long transient runs drift; T4.4). The device stores heads as
+   (threshold chosen in T2.8); `clamp(STRT_n, bot_n, top_n)` for convertible cells.
+   Clamping confined cells too gave offsets up to 10600 m on toth. `r` is not
+   re-referenced between stress periods. The device stores heads as
    offsets `h'_n = h_n − r_n`. Every head-like value (CHD/GHB head, RIV stage
    and RBOT, DRN elevation, EVT surface, cell top and bottom, IC, old heads) is
    converted to its cell's offset on the host in Float64 before it is cast to
@@ -382,6 +411,77 @@ floors that `:single` applies to any tighter closure (`FLOAT32_CLOSURES`,
   of the step (× √n for the L2 options), the rounding level of the flux-form
   residual.
 
+
+### 3.8 Transport and energy (phases 9 and 10)
+
+**One core, two models.** GWT and GWE solve the same equation, as MF6's `tsp.f90` does.
+The core is written once, with the factor `eqnsclfac` (1 for GWT, ρw·cpw for GWE), and holds
+the flow interface, ADV, SSM, IC, OC, OBS, budgets and time stepping. MST, IST, DSP, CNC and
+SRC are GWT packages; EST, CND, CTP and ESL are their GWE counterparts.
+
+```
+GWF step converged ──► FlowField (device): flowja, package flows, saturation, SPDIS,
+   or FMI6 files ────►                     storage rates, cell status
+                              │  (once per step, or not at all if the flow is unchanged)
+                              ▼
+        coefficients: ADV weights, dispersion tensor, storage
+                              ▼
+        outer loop: assemble CSR → flux-form residual → BiCGSTAB correction → convergence
+                              ▼
+        budgets, observations, .ucn / .cbc / .lst output
+```
+
+- **Order of solutions.** MF6 requires GWF in an earlier IMS than GWT/GWE. The solution-group
+  loop of T6.15 (several IMS solutions, MXITER) already runs in that order.
+- **`FlowField` is the only link** between flow and the new models. It has two producers: a
+  GWF model in memory (GWF6-GWT6, GWF6-GWE6, GWF6-PRT6) and the FMI6 file reader. Phase 11
+  uses it too, so it must not contain transport-specific data.
+- **SPDIS on the device for every grid.** Today only a single model with confined cells
+  computes it there. Dispersion needs it each step for all grids and convertible cells (T9.2).
+- **Matrix.** The CSR of section 3.3, not symmetric (BiCGSTAB with multicolour ILU0). XT3D
+  dispersion adds neighbours of neighbours, as XT3D does in GWF, but its coefficients change
+  with the flow, so they are computed on the device (T9.6).
+- **Precision.** The rules of section 3.7 apply, with these forms:
+  - advection as `Σ q·(c_face − c_n) + c_n·Σ q`, with the row's flow sum computed once in
+    Float64 (or compensated);
+  - storage as `V_new·(c − c_old) + (V_new − V_old)·c_old`;
+  - concentrations are stored as they are (they start near zero). Temperatures use a
+    reference per cell, like heads. T9.3 and T10.1 confirm both choices with measurements.
+
+### 3.9 Particle tracking (phase 11)
+
+- PRT has no matrix. MF6 solves it explicitly (EMS6), once per time step after the flow.
+- **One work item per particle.** A kernel moves each particle through cells until it stops,
+  reaches the end of the step, or fills its event buffer. The host drains the buffers,
+  compacts the active particles and starts the kernel again. Long tracks then do not hold up
+  the rest, and the output size need not be known beforehand.
+- **State:** cell, local coordinates in the cell, and time. Local coordinates keep `:single`
+  usable on large grids. Time is Float64, or compensated where Float64 is missing.
+- **Tracking methods** as MF6: Pollock on rectangular cells, Pollock on quad-refined cells,
+  the ternary method on other polygons, and pass-to-bottom for dry cells.
+- **Deterministic budgets.** Each particle carries unit mass, so cell and face counts are
+  integers. Count them by sorting or with `Int32` atomics (exact in any order); T11.4 chooses.
+- **Backward tracking** is forward tracking on reversed flow files, as with MF6 and FloPy. A
+  helper that writes the reversed files belongs to T9.0 (tests) and T11.9 (users).
+
+### 3.10 Streams, lakes, wells and the unsaturated zone (phase 12)
+
+These packages have their own equations next to the aquifer's. MF6 couples them in two ways,
+and the port keeps both:
+
+- **Extra unknowns in the matrix:** well heads (MAW), lake stages with IMPLICIT, and all
+  concentrations and temperatures of SFT, LKT, MWT and UZT (and their energy versions). The
+  matrix gets rows after the cells of the model. Structure, colouring and residual must handle
+  rows that are not cells (T12.1).
+- **Solved by the package in each outer iteration:** SFR (reach by reach, upstream first), LAK by
+  default (lake by lake) and UZF (cell by cell down a column). The result enters the aquifer
+  equations as `hcof` and `rhs`, like any boundary package (section 3.4).
+
+Parallel work comes from the structure of each package: reaches of the same level in the stream
+network, connections of a lake, and whole columns for UZF. Networks and lakes are usually small,
+so a kernel launch (about 5 µs) can cost more than the work. T12.2 and T12.4 measure whether such
+a package should run on the host. Stages and well heads are offsets from a reference (section 3.7).
+
 ---
 
 ## 4. Validation strategy
@@ -398,11 +498,12 @@ floors that `:single` applies to any tighter closure (`FLOAT32_CLOSURES`,
 | Backends | rocm vs CPU backend, same model | `:double` < 1e-10 rel; `:single` heads < 1e-4 m |
 | Coupling | ModflowCoupling Indus tests with `engine = "gpu"` vs `"mf6"` (tight closures) | `:double`: heads < 1e-4 m; baseflow, capillary rise < 1e-6 rel. `:single`: heads < 1e-3 m; baseflow, capillary rise < 1e-4 × domain maximum |
 
-`:mixed` (the production default, T4.4) has Float64 state and Krylov vectors
+These rows are for GWF; section 4.2 has those for transport, energy and particles.
+`:mixed` (the production default) has Float64 state and Krylov vectors
 and must meet the `:double` criteria in every row.
 
 T2.8 confirmed the `:single` thresholds on Tier 0–2 and the synthetic models
-(`docs/dev/precision.md`); T5.3 checks them on the Indus. A card may tighten them,
+(`docs/dev/precision.md`), and T5.3 on the Indus. A card may tighten them,
 or loosen them with a written reason in `docs/dev/precision.md`.
 
 **Tight-closure reference runs.** Production IMS settings (`outer_dvclose =
@@ -418,7 +519,7 @@ T5.1 measured that gap on the Indus (monthly periods): at `outer_dvclose = 5`
 MF6 stops up to 1.9 m from its own tight-closure heads, while the GPU engine
 ends within 1e-5 m of them. The engines therefore differ visibly at production
 settings, and the difference is MF6's early stop, not a difference in the
-equations. T5.3 turns this into a closure recommendation for the owner.
+equations (section 8, decision 9, sets the production closures).
 
 **MF6 versions.** Use mf6 **6.8.2** (`mf6.8.2_linux.zip`, which includes
 `libmf6.so`) for the examples, which flopy 3.10 generated for MF6 ≥ 6.7. Use
@@ -428,7 +529,7 @@ ModflowGPU engine stores rates per unit area and multiplies by the area during
 formulation, like MF6 ≥ 6.4. Check the version difference against the RCH
 source code.
 
-### 4.1 Example ladder (MF6 examples, `mf6examples.zip` release asset)
+### 4.1 GWF example ladder (MF6 examples, `mf6examples.zip` release asset)
 
 Package lists come from a scan of the 2026-10-29 build of the examples,
 checked against the inputs in T0.3 (`validation/examples.toml`, whose
@@ -439,143 +540,206 @@ than on the tier alone).
 | --- | --- | --- |
 | 0 | Confined, steady, CHD/WEL, anisotropy | `ex-gwf-toth` (DIS 200×1×100, CHD), `ex-gwf-hanic`, `ex-gwf-hanir` (K22/ANGLE1, CHD, WEL) |
 | 1 | Coupling package set | **synthetic coupling models** (T3.4) at several sizes; Indus via ModflowCoupling's writer (needs data) |
-| 2 | Time series, transient | `ex-gwf-fhb` (TS on CHD/WEL, STO; needs T6.3, until then the test copy `fhb_const` with constants stands in) |
-| 3 | Convertible / standard formulation / rewetting | `ex-gwf-twri01` (VARIABLECV DEWATERED PERCHED, DRN, RCHA), `ex-gwf-advtidal` (convertible layer 1, VARIABLECV DEWATERED PERCHED; GHB, WEL, RIV, 3× RCH, EVT NSEG 3, TS, steady→transient; also needs T6.3), `ex-gwf-bcf2ss-p01a` (REWET, RIV, CG), `ex-gwf-bump-p01b`, `ex-gwf-nwt-p02b` (14 lay, REWET); size tests that are confined (ICELLTYPE 0) despite their tier and run on the Milestone A engine: `ex-gwf-lgrv-gc`, `ex-gwf-lgrv-gr` (25×183×147, RIV, RCH); their parity test is T6.0 |
+| 2 | Time series, transient | `ex-gwf-fhb` (TS on CHD/WEL, STO) |
+| 3 | Convertible / standard formulation / rewetting | `ex-gwf-twri01` (VARIABLECV DEWATERED PERCHED, DRN, RCHA), `ex-gwf-advtidal` (convertible layer 1, VARIABLECV DEWATERED PERCHED; GHB, WEL, RIV, 3× RCH, EVT NSEG 3, TS, steady→transient), `ex-gwf-bcf2ss-p01a` (REWET, RIV, CG), `ex-gwf-bump-p01b`, `ex-gwf-nwt-p02b` (14 lay, REWET); size tests that are confined (ICELLTYPE 0) despite their tier: `ex-gwf-lgrv-gc`, `ex-gwf-lgrv-gr` (25×183×147, RIV, RCH) |
 | 4 | Newton | `ex-gwf-bcf2ss-p02a`, `ex-gwf-bump-p01a/c`, `ex-gwf-nwt-p02a`, `ex-gwf-nwt-p03a/b`, `ex-gwf-zaidel`, `ex-gwf-capture` |
 | 5 | DISV / DISU | `ex-gwf-u1disv`, `ex-gwf-curve-90`, `ex-gwf-curvilin`, `ex-gwf-rad-disu` (DISU, STO, WEL, OBS) |
 | 6 | XT3D | `ex-gwf-hanix`, `ex-gwf-u1disv-x`, `ex-gwf-whirl`, `ex-gwf-disvmesh` (DISV + XT3D, GHB, RCH) |
-| 7 | Multi-model / exchanges | `ex-gwf-u1gwfgwf-s1` (no XT3D), `-s2` (XT3D in NPF), `-s3` (NPF and exchange), `-s4` (XT3D on the exchange only), `ex-gwf-lgrv-lgr`, **`ex-gwf-spbc`** (GWF–GWF exchange of a model with itself = periodic boundary; the template for global longitude wrap) |
-| — | Out of scope | anything with SFR, LAK, MAW, UZF, MVR, CSUB (`sfr-*`, `lak-*`, `maw-*`, `drn-p01*`, `sagehen`, `csub-*`, `lgr`, `hwell-b`), all GWT/GWE/PRT |
+| 7 | Multi-model / exchanges | `ex-gwf-u1gwfgwf-s1` (no XT3D), `-s2` (XT3D in NPF), `-s3` (NPF and exchange), `-s4` (XT3D on the exchange only), `ex-gwf-lgrv-lgr`, **`ex-gwf-spbc`** (GWF–GWF exchange of a model with itself = periodic boundary) |
+| — | Phase 12 (section 4.3) | anything with SFR, LAK, MAW, UZF or MVR (`sfr-*`, `lak-*`, `maw-*`, `drn-p01*`, `sagehen`, `lgr`, `hwell-b`) |
+| — | Out of scope | CSUB (`csub-*`) |
 
 `ex-gwf-hwell/ex-gwf-hwell-a` (11×118×118, STO, WEL) is an extra Tier 2 size
-test once STO is done. `ex-gwf-maw-p03a/c` (no MAW package in those variants;
+test. `ex-gwf-maw-p03a/c` (no MAW package in those variants;
 steady state without STO, convertible layer 1) are extra Tier 3 size tests.
+
+### 4.2 Criteria for transport, energy and particles
+
+Provisional. T9.3 (transport), T10.1 (energy) and T11.2 (particles) confirm or adjust them
+from measurements and record the reasons in `docs/dev/precision.md`, as T2.8 did for heads.
+`:mixed` must meet the `:double` column.
+
+| Quantity | Test | `:double` | `:single` |
+| --- | --- | --- | --- |
+| Assembly | MF6's converged field in our assembly, relative residual as in section 4 | < 1e-8 | bound from rounding the field to Float32 |
+| Concentration | Max abs diff from the tight MF6 run, relative to the largest concentration | < 1e-6 | < 1e-4 |
+| Temperature | Same, relative to the temperature range | < 1e-6 | < 1e-4 |
+| Mass and energy budgets | Per package and period, relative to total in | < 1e-6 | < 1e-4 |
+| Particle path | Sequence of cells, events and termination codes per particle | identical | identical, except at ties (listed per model) |
+| Particle position | Coordinates at each event, relative to the cell size | < 1e-6 | < 1e-3 |
+| Particle time | Event times, relative to the travel time | < 1e-6 | < 1e-3 |
+| Backends | rocm vs CPU backend | < 1e-10 rel | < 1e-5 rel |
+
+- Flow for coupled runs: compare once with MF6's own flow files through FMI6 and once with
+  the flow in memory. The first separates transport errors from flow errors.
+- Analytical solutions (Ogata–Banks, Barends, Stallman, …) are a second check on the physics.
+  They do not replace the comparison with MF6.
+- Compare particle tracks after sorting by release point, release time and time: the
+  order of rows in the file depends on the execution order.
+
+### 4.3 Use cases for transport, energy and particles
+
+Found on 2026-12-22 in the MF6 examples (`reference/mf6examples`), the MF6 autotests, the
+MODFLOW-ORG test-model repositories and the literature. All 128 simulations in the
+`ex-gwt-*`, `ex-gwe-*` and `ex-prt-*` folders were run with mf6 6.8.2: 126 finish normally.
+The other two (`mp7-p02`, `mp7-p04`) need reversed flow files that are not in the zip. Times
+are for serial mf6 with 10 runs in parallel, so only indicative.
+
+**Transport**
+
+| Tier | Focus | Cases |
+| --- | --- | --- |
+| GT1 | 1-D, one process at a time | `mt3dms-p01a` (advection), `p01b` (+ dispersion), `p01c` (+ linear sorption), `p01d` (+ decay); `moc3d-p01a`–`d`; autotests `adv01`, `dsp01`, `mst01`–`08`, `fmi01`–`04` |
+| GT2 | 2-D and 3-D fields with sources and sinks | `mt3dms-p03`, `p04a`–`c` (100×100, XT3D), `p05`, `p06`, `p07` (8×15×21), `p08`, `p09`, `p10` (4×61×40, 28 s); `moc3d-p02` (40×12×30) |
+| GT3 | Advection schemes on several meshes | `adv-schemes`: 36 runs = structured, triangle and Voronoi meshes × 3 wave shapes × upstream, central, TVD, UTVD |
+| GT4 | Nonlinear sorption, immobile domain | `mt3dms-p02a` (Freundlich), `p02b` (Langmuir), `p02c`–`f`; `mt3dsupp631`, `632a`–`c`; autotests `ist01`–`03` |
+| GT5 | DISV, partly saturated cells, flow from files | `moc3d-p02tg` (DISV 40×695), `keating` (80×1×400, Newton flow, flow imbalance correction, 29 s), `synthetic-valley` (DISV 6×6302; the flow has SFR and LAK, so it comes from mf6) |
+| GT6 | Several models | `gwtgwt-p10` (41 s); autotests `*_gwtgwt` |
+| GT7 | Density (needs BUY) | `henry-a`/`b`, `saltlake` (57×1×135), `rotate` (80×1×300, 156 s); test models `gwtbuy-henry*`, `goswami`, `elderRa60`/`400` |
+| Size | Speed | `hecht-mendez-b`/`c` (13×83×247 = 266,000 cells, about 50 s); **global groundwater age** on the synthetic `global5m` (6.6 M nodes), then on the real global model |
+
+**Energy**
+
+| Tier | Focus | Cases |
+| --- | --- | --- |
+| GE1 | Conduction, storage, comparison with GWT | autotests `vs_gwt`, `cnd`, `decay01`/`02`, `ssm01`–`03`; `ex-gwt-stallman` (heat as solute) and autotest `stallman` |
+| GE2 | Heat sources and boundaries | `barends` (200×1×250, analytical solution), `bhe` (borehole heat exchangers, 80×80); autotests `esl01`/`02`, `esl_analyt_sln` |
+| GE3 | DISV and long transients | `ates` (aquifer thermal energy storage, 4874 cells, 127 periods, flow in memory), `radial-slow` (19,981 cells), `geotherm` (18,815 cells), the energy part of `ex-gwe-prt` |
+| GE4 | Dry cells, several models | autotests `drycell_cnd0`–`2`, `split_analyt`, `gwegwe_exchng_with_comp2gwt` |
+| GE5 | Viscosity (needs VSC) | `ex-gwe-vsc` (two GWF, two GWT and one GWE model) |
+| Size | Speed | ATES field on a refined grid; groundwater temperature on `global5m` |
+
+**Particles**
+
+| Tier | Focus | Cases |
+| --- | --- | --- |
+| PT1 | Pollock on DIS | `mp7-p01` (3×21×20, 3801 particles, 77,724 track rows); autotests `fmi`, `budget`, `release_timing`, `stop_zones`, `weak_sinks`, `track_events` |
+| PT2 | Transient flow | `mp7-p03` (12 steps, 1000 particles) |
+| PT3 | DISV, quad-refined, backward | `mp7-p02` (3×651 cells), `mp7-p04` (1974 cells); autotests `disv_vert`, `quad_refinement`, `vertex_order` |
+| PT4 | General polygons | the particle part of `ex-gwe-prt`; autotests `triangle`, `voronoi1`/`2`, `ternary_methods` |
+| PT5 | Water table and dry cells | `keating` (particle part, Newton flow); autotests `dry`, `watertable`, `drape`, `newton_disv1` |
+| Size | Speed | 1e6–1e7 particles on `global5m`: travel times from recharge to discharge; capture zones as in the USGS MODPATH studies |
+
+**Streams, lakes, wells and the unsaturated zone** (phase 12; all run with mf6 6.8.2)
+
+| Tier | Focus | Cases |
+| --- | --- | --- |
+| AP1 | Wells (MAW) | `maw-p01a`/`b`, `maw-p02`, `maw-p03b`, `maw-collector-a`–`c`, `hwell-b` (11×118×118) |
+| AP2 | Streams (SFR) | `sfr-p01` (36 reaches), `sfr-pindersauera`/`b` (kinematic wave) |
+| AP3 | Lakes (LAK) | `lak-p01`, flow part of `synthetic-valley` (with SFR) |
+| AP4 | Unsaturated zone and mover | `drn-p01a`/`b`, `lak-p02`, `sfr-p01b`, `lgr` (two models), `sagehen` (3375 UZF cells, 213 reaches, 129 s) |
+| AP5 | Solute and heat in them | `prudic2004t2`, `mt3dsupp82`, `uzt-2d-a`/`b`, `ex-gwe-danckwerts` |
+| Size | Speed | UZF on every land cell of `global5m` |
+
+**Scientific applications** that justify the size tests:
+- Groundwater age as a transported quantity: zero-order production at rate 1. It needs no new
+  input besides porosity. Compare the pattern with the global estimate of young groundwater of
+  [Gleeson et al. (2016)](https://doi.org/10.1038/ngeo2590). A published global 5′ MODFLOW 6
+  model is [He et al. (2025)](https://gmd.copernicus.org/articles/18/9653/2025/).
+- Capture zones: USGS published complete MODFLOW 6 + MODPATH 7 inputs for a
+  [New Jersey study](https://data.usgs.gov/datacatalog/data/USGS:62a259d3d34ec53d277072cc).
+  T11.9 checks its packages before using it.
+- No published GWT benchmark with millions of cells was found, so the size tests use our own
+  models, timed against serial mf6 on the same input.
 
 ---
 
 ## 5. Task cards
 
-The cards live in one file per phase under `docs/dev/plan/`. An agent working on a
-card reads this file (sections 1–4 and 6) and its own phase file. Done cards are
-marked; their merge commits on `main` hold the card reports.
+The open cards live in one file per phase under `docs/dev/plan/`. An agent working on a
+card reads this file (sections 1–4 and 6) and its own phase file. When a card is merged, mark
+it "done" with the date here; its merge commit holds the card report. When a phase is
+finished, move its conclusions to `docs/dev/history.md` and delete its phase file.
 
-- **Phase 0: setup and reference environment**: [docs/dev/plan/phase0.md](docs/dev/plan/phase0.md)
-  - T0.1 Package scaffold (done)
-  - T0.2 Reference toolchain (done)
-  - T0.3 Example inventory and reference runs (done)
-  - T0.4 GPU baseline numbers (done)
-- **Phase 1: MF6 input and output (host only)**: [docs/dev/plan/phase1.md](docs/dev/plan/phase1.md)
-  - T1.1 Tokenizer and block parser (done)
-  - T1.2 Array input (done)
-  - T1.3 List and period input (done)
-  - T1.4 Simulation loader → `SimulationSpec` (done)
-  - T1.5 Binary output readers/writers (done)
-- **Phase 2: CPU engine for confined models (KA kernels on the CPU backend)**: [docs/dev/plan/phase2.md](docs/dev/plan/phase2.md)
-  - T2.1 Discretization and connectivity (done)
-  - T2.2 NPF, confined (done)
-  - T2.3 Boundary framework + CHD, WEL, RCH, GHB (done)
-  - T2.4 RIV, DRN, EVT (done)
-  - T2.5 STO and IC (done)
-  - T2.6 Assembly and matrix oracle (done)
-  - T2.7 Linear solvers (done)
-  - T2.8 Picard loop, time stepping, budgets, output (done)
-- **Phase 3: GPU execution and Milestone A**: [docs/dev/plan/phase3.md](docs/dev/plan/phase3.md) (Milestone A reached 2026-11-07)
-  - T3.1 Device execution (done)
-  - T3.2 Builder API (done)
-  - T3.3 Stepping API (done)
-  - T3.4 Synthetic coupling-model generator (done)
-- **Phase 4: solver performance**: [docs/dev/plan/phase4.md](docs/dev/plan/phase4.md) (T4.1–T4.6 complete 2026-11-08; the four missed targets are card T4.7)
-  - T4.1 Benchmark harness (done)
-  - T4.2 Chebyshev and multicolour smoothers (done)
-  - T4.3 Algebraic multigrid preconditioner (done)
-  - T4.4 `:mixed` preset and production default (done)
-  - T4.5 Kernel fusion and matrix formats (done)
-  - T4.6 Period-data path (done)
-  - T4.7 Carried-over Phase 4 targets (merged 2026-11-16: 2 of 5 targets met; the real global model is not re-timed yet, see the status block)
-- **Phase 5: ModflowCoupling integration and Milestone B**: [docs/dev/plan/phase5.md](docs/dev/plan/phase5.md)
-  - T5.0 KernelAbstractions 0.10 as the minimum (done)
-  - T5.1 Engine switch in ModflowCoupling (done)
-  - T5.2 Device-resident coupling (done)
-  - T5.3 Coupling parity on the Indus (done)
-  - T5.4 mGV + ModflowGPU on one GPU (merged 2026-11-14; the closed-loop parity criterion is an open owner decision, see the card)
-  - T5.5a Global-size dress rehearsal (done 2026-11-15)
-  - T5.5b Global 5′ run with real data (merged 2026-11-15: the run completed on the GPU; the 200-year spin-up has not converged in heads and used 1979 forcing only, see the card)
-  - T5.6 Global parity and timing against MODFLOW 6 (done 2026-11-15)
-- **Phase 6: generic MF6 GWF (Milestone C); dependencies between the cards are in the phase file and section 6**: [docs/dev/plan/phase6.md](docs/dev/plan/phase6.md)
-  - T6.0 Parity on the confined lgrv examples (done)
-  - T6.1 Convertible cells and rewetting (done 2026-11-16)
-  - T6.2 Newton–Raphson (done 2026-11-19; T6.2a backtracking 2026-11-18)
-  - T6.3 Time series and time-array series (done 2026-11-16)
-  - T6.4 DISV and DISU (done 2026-11-16)
-  - T6.5 XT3D (done 2026-11-20)
-  - T6.6 Multi-model solutions and GWF–GWF exchanges (done 2026-11-20)
-  - T6.7 OBS for GWF heads and flows (done 2026-11-20)
-  - T6.8 Parallel test runner (done 2026-11-19)
-  - T6.9 Phase 6 open issues (done 2026-11-21)
-  - T6.10 Small leftovers from T6.9 (NOCHECK, DATA-SAT, write_simulation with time series) (done 2026-11-22)
-  - T6.11 Horizontal flow barriers (HFB6) (done 2026-11-22)
-  - T6.12 Time-varying K and storage (TVK6, TVS6) (done 2026-11-22)
-  - T6.13 Ghost-node correction (GNC6) (done 2026-11-23)
-  - T6.14 XT3D with convertible cells, Newton, HFB and TVK (done 2026-11-23)
-  - T6.15 Multi-model with convertible cells and Newton; several solutions (done 2026-12-14)
-  - T6.16 Adaptive time stepping (ATS6) (done 2026-12-15)
-  - T6.17 CSV output (budget, IMS outer/inner, WEL flow reduction) (done 2026-11-22)
-  - T6.18 Grid-array input (READARRAYGRID) and IMS solver options (done 2026-11-22)
-  - T6.19 Per-model NPF options and NEWTON in a multi-model solution; GNC6 dry cells as MF6 (done 2026-12-16)
-  - T6.20 Remaining MF6 mismatches from T6.16 and T6.19 (GNC with ATS keephead, PTC per model, integer truncation) (done 2026-12-16)
-  - T6.21 Exchange Newton term next to a kept-head cell; missing trailing values as MF6 (done 2026-12-17)
-  - T6.22 File-open errors with MF6's openfile message (missing files, FILEIN/FILEOUT without a name) (done 2026-12-17)
-  - T6.23 Array read errors, record keywords alone, CSV given twice as MF6 (done 2026-12-17)
-  - T6.24 Input edge cases left from T6.23 (package file spelling in messages, IDM binary arrays, null r* in list words) (done 2026-12-17)
-- **Phase 7: beyond MF6 parity (build after Milestone B)**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
-  - T7.1 Longitude wrap-around for global grids (dropped 2026-11-16)
-  - T7.2 Spherical geometry (done 2026-12-17)
-  - T7.3 Regional 30″ on one GPU (dropped 2026-11-16)
-  - T7.4 30″ design note (dropped 2026-11-16)
-  - T7.5 Multi-GPU domain decomposition (at 5′; includes its own design section)
-- **Phase 8: user documentation (Documenter.jl manual on GitHub Pages)**: [docs/dev/plan/phase8.md](docs/dev/plan/phase8.md) (owner decisions 2026-11-17 at the top of the phase file)
-  - T8.0 Move the developer notes to `docs/dev/` (done)
-  - T8.1 Documenter scaffold and CI deployment (done)
-  - T8.2 Public API and API reference (done)
-  - T8.3 Installation, getting started and GPU guide (done)
-  - T8.4 MF6 compatibility: packages and results (done)
-  - T8.5 Stepping API and BMI guide (done)
-  - T8.6 Example gallery: infrastructure and first examples (done)
-  - T8.7 Remaining gallery examples (done)
-  - T8.8 Performance page (done)
-  - T8.9 BMI conformance with the specification (done)
-  - T8.10 BMI as in MODFLOW 6 (libmf6 and ModflowInterface.jl) (done)
+- **Phases 0–6 and 8** (GWF engine, coupling, user manual): finished,
+  [docs/dev/history.md](docs/dev/history.md)
+- **Phase 7: beyond MF6 parity**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
+  - T7.5 Multi-GPU domain decomposition (**parked**: needs a machine with more than one GPU)
+- **Phase 9: Groundwater Transport, GWT (Milestone E)**: [docs/dev/plan/phase9.md](docs/dev/plan/phase9.md)
+  - T9.0 Reference runs and test models for phases 9–11
+  - T9.1 Input: GWT6, exchanges, FMI6
+  - T9.2 Flow field on the device
+  - T9.3 Transport core: storage, advection, CNC, SSM, output
+  - T9.4 SRC, SPC6 and observations
+  - T9.5 Dispersion without XT3D
+  - T9.6 Dispersion with XT3D
+  - T9.7 TVD and UTVD
+  - T9.8 Decay and sorption
+  - T9.9 Immobile domain (IST6)
+  - T9.10 GWT–GWT exchanges
+  - T9.11 Stepping API, BMI, builder and writer
+  - T9.12 Performance and global groundwater age
+  - T9.13 User manual and gallery for GWT
+  - T9.14 Variable density (BUY6)
+- **Phase 10: Groundwater Energy, GWE (Milestone F)**: [docs/dev/plan/phase10.md](docs/dev/plan/phase10.md)
+  - T10.1 Input, energy storage and first runs (EST6, CTP6)
+  - T10.2 Conduction and dispersion (CND6)
+  - T10.3 Energy sources (ESL6)
+  - T10.4 GWE–GWE exchanges
+  - T10.5 Interfaces, performance, user manual and gallery for GWE
+  - T10.6 Viscosity (VSC6)
+- **Phase 11: Particle Tracking, PRT (Milestone G)**: [docs/dev/plan/phase11.md](docs/dev/plan/phase11.md)
+  - T11.1 Input and flow for PRT
+  - T11.2 Pollock tracking on DIS
+  - T11.3 Release, termination and time stepping
+  - T11.4 Track output, events and budgets
+  - T11.5 DISV: rectangular and quad-refined cells
+  - T11.6 Ternary method for general polygons
+  - T11.7 Dry cells and the water table
+  - T11.8 Tracking in the same simulation as GWF
+  - T11.9 Performance, backward tracking, user manual and gallery for PRT
+- **Phase 12: Streams, lakes, wells and the unsaturated zone (Milestone H)**: [docs/dev/plan/phase12.md](docs/dev/plan/phase12.md)
+  - T12.0 Input and reference runs
+  - T12.1 Extra unknowns in the matrix, and MAW6
+  - T12.2 Streamflow routing (SFR6)
+  - T12.3 Kinematic-wave storage in SFR
+  - T12.4 Lakes (LAK6)
+  - T12.5 Implicit lakes
+  - T12.6 Unsaturated zone flow (UZF6)
+  - T12.7 Water mover (MVR6)
+  - T12.8 Density and viscosity in SFR, LAK and MAW
+  - T12.9 Solute in streams, lakes, wells and the unsaturated zone
+  - T12.10 Heat in the same packages
+  - T12.11 Interfaces, performance, user manual and gallery
 
 ---
 
 ## 6. Dependency graph and parallelism
 
+`‖` marks cards that can run side by side.
+
 ```
-T0.1 ─┬─ T0.4
-      ├─ T1.5 ───────────────────────────────┐
-T0.2 ─┼─ T0.3 ───────────────────────────────┤ (parity data)
-      └─ T1.1 → T1.2 → T1.3 → T1.4 → T2.1 ─┬─ T2.2 ─────────┐
-                                            └─ T2.3 ─┬ T2.4 ─┤
-                                                     └ T2.5 ─┴→ T2.6 → T2.7 → T2.8 → T3.1
-T3.1 ─┬─ T3.2 → T3.4 → T4.1 ─┬─ T4.2 ─┬→ T4.4 → T4.5 → T4.7 (scheduled after T5.4)
-      │                      ├─ T4.3 ─┘
-      │                      └─ T4.6
-      ├─ T3.2 + T3.3 → T5.1 ─┬─ T5.2 → T5.4 → T5.5a → T5.5b
-      │                      └─ T5.3
-      │   T5.0 (done) → T5.4 (mGV on KA 0.10: done)
-      └─ Phase 6, no dependency inside the phase: T6.0, T6.1, T6.2a (backtracking),
-         T6.3, T6.4, and the DIS parts of T6.5 (hanix, whirl) and T6.6 (s1, lgrv-lgr, spbc)
-           T6.1 → T6.2 (Newton)
-           T6.4 → T6.5 (DISV examples) ; T6.5 → T6.6 (s2–s4)
-           T6.1 + T6.3 → advtidal (owned by whichever of the two merges last)
-           T6.1 + T6.3 + T6.4 → T6.7
-           backlog: T6.10, T6.11, T6.12, T6.13 ‖ ; T6.11 + T6.12 → T6.14 → T6.15 (XT3D items) ; T6.16, T6.17, T6.18 ‖ ; T6.15 → T6.19 (after T6.16) → T6.20 → T6.21 → T6.22 → T6.23 → T6.24
-T4.3 + T4.4 → T7.5 ; T6.4 (done) → T7.2 (validation against DISU)
+T9.0 ─┐
+T9.1 ─┴→ T9.2 → T9.3 ─┬─ T9.4 ‖ T9.5 ‖ T9.7 ‖ T9.8
+                      │         T9.5 → T9.6
+                      │         T9.8 → T9.9
+                      ├─ T9.6 + T9.7 + T9.8 → T9.10
+                      ├─ T9.4 → T9.11
+                      ├─ T9.6 + T9.7 + T9.8 + T9.11 → T9.12 → T9.13        (Milestone E, with T9.9, T9.10, T9.14)
+                      └─ T9.4 + T9.6 + T9.7 → T9.14
+
+T9.4 + T9.6 + T9.7 + T9.8 + T9.11 → T10.1 → T10.2 → T10.3 → T10.5         (Milestone F, with T10.6)
+                              T10.2 + T9.10 → T10.4 → T10.5
+                              T10.2 + T9.14 → T10.6
+
+T9.0 + T9.2 → T11.1 → T11.2 → T11.3 → T11.4 ─┬─ T11.5 → T11.6 ─┐
+                                             ├─ T11.7 ─────────┼→ T11.9    (Milestone G)
+                                             └─ T11.8 ─────────┘
+
+T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.10 → T12.11                (Milestone H)
+       ├─ T12.2 → T12.3  │   T12.9 also needs T9.6, T9.7, T9.11; T12.10 also needs T10.3
+       ├─ T12.2 → T12.4 ─┤   T12.1 + T12.4 → T12.5 → T12.11
+       └─ T12.6 ─────────┘   T12.1 + T12.2 + T12.4 + T9.14 + T10.6 → T12.8 → T12.11
+
+T7.5: parked
 ```
 
-Critical path to Milestone B: T0.1 → T1.1–T1.4 → T2.1 → T2.3 → T2.4/5 → T2.6 →
-T2.7 → T2.8 → T3.1 → T3.2/T3.3 → T5.1 → T5.2 → T5.4 (with T5.0) → T5.5a →
-T5.5b. Done up to T5.1; mGV is on KA 0.10 and the global inputs are available.
+- T9.0 and T9.1 can start now, side by side.
+- Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
+- Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
+  owner's; PRT could start earlier if that changes.
+- The flow part of phase 12 (T12.0–T12.7) needs nothing from phases 9–11, apart from the
+  autotest script of T9.0.
 
 ---
 
@@ -583,75 +747,64 @@ T5.5b. Done up to T5.1; mGV is on KA 0.10 and the global inputs are available.
 
 | Risk | Mitigation |
 | --- | --- |
-| The preconditioner takes too many iterations on the real global steady state (strong K contrasts, ~6 M nodes) | Solved on synthetic data: MC-ILU0 (T4.2, default) converges the `global5m` steady state in 2.9 s. The synthetic steady state is better conditioned than real data will be (T3.4), so T5.5b re-checks it, with AMG (T4.3) as the fallback |
-| KA/AMDGPU versions differ between mGV and ModflowGPU | KA 0.10 is the minimum for both (decision 7). mGV requires KA 0.10.7 and AMDGPU 2.11 (2026-11-13); T5.0 does the same here. T5.4 tests the shared environment and re-runs the benchmark in it |
-| Matrix layout in newer libmf6 hides `AMAT` from BMI | Universal residual test (section 4) needs only MF6 heads |
-| MF6 6.3 (JLL) vs 6.8.2 behaviour differences | Parity examples use 6.8.2; ModflowCoupling parity uses tight settings and reports per-version differences |
-| Loose production closures make engines disagree | Pass/fail only with tight closures; report production differences separately. Measured in T5.1: up to 1.9 m on the Indus, from MF6 stopping early (section 4). T5.3 proposes production closures for the GPU engine |
-| Float64 atomics slow/unsupported on RDNA3 | Gather-based assembly (section 3.4); no atomics in hot paths |
-| `:single` is not accurate enough for badly conditioned steady states | Offsets, flux-form residual and correction solves (section 3.7); `:mixed` preset (T4.4); measured per model in `docs/dev/precision.md` |
-| Float64 sneaks into kernels and breaks Metal/oneAPI, unnoticed because those backends cannot be tested here | IR hygiene test on rocm (T3.1); `T(…)` literals by convention |
-| A new package uses absolute elevations, which breaks the offset form | Rule 1 of section 3.7 requires each package card to check this; parity tests in `:single` catch it |
-| GPU and mGV together exceed 16 GB at global scale | ModflowGPU alone peaks at 2.5–4 GiB on `global5m` (section 1.2); mGV's share is measured in T5.5a. Device memory of a finalized simulation is freed only by the GC until T5.4 fixes it. `:single` / `:mixed` presets (section 3.7, T4.4); multi-GPU (T7.5) |
-| Global inputs differ from what the coupling expects (field names, `_nogl`/`_v2` variants, mGV forcing variables) | The data is available since 2026-11-14 (decision 1). T5.5a checks the inputs early (read and grid checks only), so T5.5b does not discover mismatches at the end |
-| GPU regressions go unnoticed because CI has no GPU | GPU test summary required in the card report of every kernel/solver card (section 2); run the full GPU suite before each milestone gate |
+| `:single` loses accuracy in transport: sharp fronts, small concentrations, flow imbalance times concentration | The forms of section 3.8; T9.3 measures on the 1-D problems before other packages build on it |
+| The flow of a coupled run differs slightly from MF6's, and the difference shows up as a transport error | Test each case with MF6's flow through FMI6 first, then with the flow in memory (section 4.2) |
+| TVD and UTVD limiters stall the outer loop at tight closures | Known for limiters. T9.7 measures how MF6 itself converges and sets the closures of the reference runs per example |
+| XT3D dispersion recomputed every step is too slow or too large for the global model | Coefficients on the device (T9.6), reused while the flow is unchanged; XT3D_OFF stays available, as in MF6 |
+| Non-symmetric, advection-dominated systems need many iterations with multicolour ILU0 | T9.3 reports iterations against MF6; the time step (ATS_PERCEL) limits the Courant number |
+| A flow and a transport model together do not fit in 16 GB at global size | T9.12 measures it. Both models share the grid and the flow field; `:mixed` and `:single` reduce the rest |
+| The ages of the real global run are wrong, because its porosity is a stand-in | The run tests size and speed. Label the ages as not meaningful in absolute terms; replace the porosity later (section 8, decision 14) |
+| Particles diverge from MF6 at ties (a corner, a face between two cells, a stagnation point) | Port the tie rules of `MethodSubcellPollock.f90` and `CellDefn.f90` exactly; the autotests cover corner releases; list remaining ties per model |
+| Tracks of very different length leave most of the GPU idle | Resumable kernels with compaction (section 3.9); T11.9 measures |
+| Track output becomes huge (1e7 particles) | Event selection as in MF6's OC options; binary output by default; endpoints only as an option |
+| Small stream networks and lakes slow the GPU down: many launches for little work | Measure host against device per package and choose by size (section 3.10; T12.2, T12.4) |
+| Unsaturated-zone waves merge differently in `:single`, so results follow another path | T12.6 compares totals where paths differ and records it; `:mixed` keeps this state in Float64 |
+| MF6 edge cases take as much work as the features (seen in Phase 6) | Each package card ports the input checks and messages together with the package |
+| Float64 sneaks into kernels and breaks Metal/oneAPI, unnoticed because those backends cannot be tested here | IR hygiene test on rocm covers every new kernel; `T(…)` literals by convention |
+| GPU regressions go unnoticed because CI has no GPU | GPU test summary in the card report of every engine card (section 2) |
+| A change for transport slows down or alters the flow model | The GWF suite must stay bitwise equal; each engine card reports the `global5m` timing |
 | ModflowCoupling patches stop applying after upstream changes | Patches are pinned to base `8dd8c01`; rebasing is its own card (section 2) |
-| An open issue from a card report is forgotten because it lives only in a merge commit message | Open issues are copied into the card that must pick them up when the branch is merged (section 2, Report) |
+| An open issue from a card report is forgotten | Open issues are copied into the card that must pick them up when the branch is merged (section 2, Report) |
 
 ---
 
-## 8. Decisions (project owner, 2026-11-06 unless dated otherwise)
+## 8. Decisions (project owner)
 
-1. **Data:** Indus inputs are in `/home/bart/data/modflow/data`
-   (`INDUS_DATA`). Global inputs are not available yet: synthetic models stand
-   in (T5.5a), and T5.5b waits for the data. *Update 2026-11-14:* the global
-   inputs are available: MODFLOW in `/home/bart/data/modflow/global_data`, mGV
-   parameters in `/home/bart/data/mGV/vic_global_5min_params_lossless.nc` and
-   forcing in `/media/bart/Data/Work/SWIFT/WFDE5_v3.1_5arcmin.zarr` (section 2,
-   Data).
-2. **ModflowCoupling changes:** stored as a patch series in
-   `patches/modflow-coupling/` in this repository (section 2). No fork, no
-   upstream PRs, and no edits to the owner's checkout.
-3. **Name:** `ModflowGPU.jl`.
-4. **30″:** in scope as a stretch goal (Milestone D): regional 30″ on one GPU
-   first (T7.3), then a design note (T7.4) before any multi-GPU work (T7.5).
-   *Superseded 2026-11-16 by decision 11.*
-5. **GPU tests:** only on this machine. CI runs CPU tests and formatting only.
-6. **Git workflow (2026-11-07):** local card branches, an independent review,
-   then a local `git merge --no-ff` into `main` with the card report as the
-   merge message, and a push of `main` to `origin`. No GitHub PRs (section 2).
-7. **KernelAbstractions 0.10 is the minimum (2026-11-11).** ModflowGPU drops
-   KA 0.9 in T5.0. The owner updates mGV to KA 0.10; T5.4 waits for that.
-   *Update 2026-11-14:* done. mGV `main` (2026-11-13) is a package with GPU
-   weak dependencies and `ext/*Ext.jl` (like ModflowGPU), BMI in `src/bmi/`,
-   and compat `KernelAbstractions = "0.10.7"`, `AMDGPU = "2.11"`.
-8. **Milestone B includes the real global run (2026-11-11).** T5.5b stays
-   blocked on the global inputs. The owner arranges them when the work reaches
-   that card; nothing before it needs them. *Update 2026-11-14:* the inputs
-   are available (decision 1), so T5.5b is no longer blocked.
+Short form; the reasons and measurements are in
+[docs/dev/history.md](docs/dev/history.md) section 5.
+
+1. **Data (2026-11-06, updated 2026-11-14):** Indus and global inputs are at the paths of
+   section 2 (Data) and are never copied into the repository.
+2. **ModflowCoupling changes (2026-11-06)** are patches in `patches/modflow-coupling/`: no
+   fork, no upstream PRs, no edits to the owner's checkout.
+3. **Name (2026-11-06):** `ModflowGPU.jl`.
+4. **30″ (2026-11-06):** superseded by decision 11.
+5. **GPU tests (2026-11-06)** run only on this machine; CI runs CPU tests and formatting.
+6. **Git workflow (2026-11-07):** local card branches, independent review, local
+   `git merge --no-ff` with the card report as message, push of `main`. No GitHub PRs.
+7. **KernelAbstractions 0.10 is the minimum (2026-11-11).** mGV requires 0.10.7 and AMDGPU 2.11.
+8. **Milestone B includes the real global run (2026-11-11).** Done in T5.5b.
 9. **Production closures of the GPU engine (2026-11-14):**
-   `outer_dvclose = inner_dvclose = 0.01` m for the GPU engine (T5.3 proposal,
-   `docs/dev/precision.md`: on the Indus within 1.5e-4 m of the tight heads on
-   daily steps, against 0.15 m at 5, for 20–40 % more time per period on
-   rocm). The mf6 engine keeps 5, with a note in `indus.toml`. T5.4 makes it
-   the per-engine default in the patched `config.jl`; T5.4 and T5.5a report
-   the cost on the 1-year run and at global size, and the value is revisited
-   if that cost is far from the Indus one.
-10. **Domain of the global run (2026-11-15):** Greenland and the Arctic are not
-    modelled. For now everything north of 60°N is masked out in both models
-    (T5.5b card).
-11. **Phase 7 scope (2026-11-16):** the longitude wrap-around (T7.1) is not
-    needed: very little land crosses the date line. The 30″ goals (T7.3, T7.4)
-    are skipped: not relevant for now. Spherical geometry (T7.2) and multi-GPU
-    domain decomposition (T7.5) stay; T7.5 now targets the global 5′ model and
-    carries its own design section (`docs/dev/plan/phase7.md`).
+   `outer_dvclose = inner_dvclose = 0.01` m; the mf6 engine keeps 5 m
+   (`docs/dev/precision.md`).
+10. **Domain of the global run (2026-11-15):** everything north of 60°N is masked out in both
+    models; Greenland and the Arctic are not modelled.
+11. **Phase 7 scope (2026-11-16):** no longitude wrap-around and no 30″ work. Spherical
+    geometry (done) and multi-GPU at global 5′ (T7.5) stay.
+12. **New models (2026-12-22):** support GWT first, then GWE, then PRT. Multi-GPU is parked,
+    because it cannot be worked on with one GPU.
+13. **BUY and VSC are in scope (2026-12-22)**, as T9.14 and T10.6 for the list packages, and
+    T12.8 for SFR, LAK and MAW.
+14. **Porosity of the global age run (2026-12-22):** use a stand-in value for now. Real data
+    is available but not important for the current work. T9.12 uses a uniform 0.2, as a
+    setting that a map can replace. The specific yield in `global_data` is not used: it has a
+    median of 0.055 and values up to 11.
+15. **SFR, LAK, MAW, UZF and MVR are in scope (2026-12-22)**, with their solute and heat
+    packages, as phase 12. They were left out at first because their calculations are
+    sequential or very branchy, and the coupling with mGV does not need them.
 
 Still open:
 
-- **Multi-GPU hardware:** which machine T7.5's scaling runs could use; this
-  machine has one GPU, so development uses several MPI ranks on it.
-- **Scope of Milestone C:** HFB, GNC, TVK/TVS, ATS, and the output options
-  `BUDGETCSV`, `CSV_OUTER_OUTPUT`/`CSV_INNER_OUTPUT` (with the IMS convergence
-  tables, open since T3.1) and `SAVE_SPECIFIC_DISCHARGE` (accepted, but
-  DATA-SPDIS is not written; open since T2.8) have no card and are not listed
-  as out of scope. None of the in-scope examples needs HFB.
+- **Multi-GPU hardware:** which machine T7.5 could use.
+- The open questions about the global flow run and ModflowCoupling: `docs/dev/history.md`
+  section 6.

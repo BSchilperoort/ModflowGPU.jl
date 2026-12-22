@@ -20,9 +20,11 @@ models. MODFLOW 6 is the reference: every feature is accepted only when it repro
 budgets.
 
 **Status:** under development, not yet registered. Supported now: DIS, DISV, DISU, NPF
-(confined and convertible), STO, IC, CHD, WEL, RCH, GHB, RIV, DRN, EVT, OC, time series, the Picard
-outer loop with CG/BiCGSTAB, and budgets. See
-[docs/dev/support_matrix.md](docs/dev/support_matrix.md) for details and [PLAN.md](PLAN.md) for the roadmap.
+(confined and convertible, XT3D, Newton), STO, IC, CHD, WEL, RCH, GHB, RIV, DRN, EVT, HFB, GNC, OC,
+OBS, time series, adaptive time stepping, and several models with GWF–GWF exchanges. See
+[docs/dev/support_matrix.md](docs/dev/support_matrix.md) for details. Next are the transport (GWT), energy
+(GWE) and particle tracking (PRT) models, then the stream, lake, well and unsaturated-zone packages; [PLAN.md](PLAN.md) has the roadmap and
+[docs/dev/history.md](docs/dev/history.md) the results so far.
 
 ## Installation
 

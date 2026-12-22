@@ -11,7 +11,8 @@ the manual; it lives in the repository.
   [support_matrix.md](https://github.com/BSchilperoort/ModflowGPU.jl/blob/main/docs/dev/support_matrix.md) (what is supported, card by card),
   [mf6_notes.md](https://github.com/BSchilperoort/ModflowGPU.jl/blob/main/docs/dev/mf6_notes.md) (how MODFLOW 6 behaviour is mapped),
   [precision.md](https://github.com/BSchilperoort/ModflowGPU.jl/blob/main/docs/dev/precision.md) and [scaling.md](https://github.com/BSchilperoort/ModflowGPU.jl/blob/main/docs/dev/scaling.md).
-- [docs/dev/plan/](https://github.com/BSchilperoort/ModflowGPU.jl/tree/main/docs/dev/plan): the task cards, one file per phase.
+- [docs/dev/plan/](https://github.com/BSchilperoort/ModflowGPU.jl/tree/main/docs/dev/plan): the open task cards, one file per phase.
+- [history.md](https://github.com/BSchilperoort/ModflowGPU.jl/blob/main/docs/dev/history.md): results, conclusions and decisions of the finished phases.
 - [benchmark/results/](https://github.com/BSchilperoort/ModflowGPU.jl/tree/main/benchmark/results): committed benchmark results.
 
 ## Running the tests

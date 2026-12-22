@@ -31,7 +31,7 @@ ModflowGPU's output, and compares the results with MODFLOW 6 on the same input.
 The table lists every MODFLOW 6 groundwater-flow example that is in the scope of
 ModflowGPU (made from `validation/examples.toml` in the repository when the manual is
 built), smallest tier first. Every example that ModflowGPU supports has a page.
-Examples with the packages that are out of scope (SFR, LAK, MAW, UZF, CSUB, transport, ...) are not listed. ModflowGPU writes the observation files
+Examples that need unsupported packages or models (SFR, LAK, MAW, UZF, CSUB, transport, ...) are not listed. ModflowGPU writes the observation files
 (OBS) of the examples that have them; the pages of `ex-gwf-fhb`, `ex-gwf-advtidal` and
 `ex-gwf-rad-disu` show them against those of MODFLOW 6 (the `ex-gwf-maw-p03` page shows the
 head and budget files only).

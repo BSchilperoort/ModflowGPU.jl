@@ -33,8 +33,9 @@ The package is under development and not yet registered; install it from its Git
 Several models in one solution can have convertible cells and `NEWTON`, and a simulation
 can have several IMS solutions (see
 [Supported packages](@ref "Several models and GWF–GWF exchanges")). Input that uses
-something unsupported is rejected with an error that names it, never silently ignored. Packages for other processes (SFR, LAK, MAW, UZF, MVR, CSUB and the
-transport models) are out of scope. See [Supported packages](compatibility/packages.md).
+something unsupported is rejected with an error that names it, never silently ignored. The
+transport, energy and particle tracking models and the stream, lake, multi-aquifer well and
+unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [Supported packages](compatibility/packages.md).
 
 ## When to use it
 
@@ -53,7 +54,8 @@ transport models) are out of scope. See [Supported packages](compatibility/packa
 - You need identical iteration counts or listing files. ModflowGPU uses a different
   preconditioner, so iteration counts differ; heads and budgets agree within the closure
   criteria of the model.
-- You need MODFLOW 6's transport models or its full set of output files.
+- You need MODFLOW 6's transport, energy or particle tracking models (planned, not available
+  yet) or its full set of output files.
 
 ## How to cite
 

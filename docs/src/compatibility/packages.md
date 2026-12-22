@@ -363,17 +363,31 @@ scope. These parts of MODFLOW 6 will not be supported:
 
 | Feature | Why it is out of scope |
 | :-- | :-- |
-| SFR, LAK, MAW, UZF (streams, lakes, multi-aquifer wells, unsaturated zone) | Their own nonlinear equations and sequential routing (streams downstream, lake stages, well heads) do not map well onto a GPU. In the coupled models ModflowGPU is made for, the hydrology model handles rivers, lakes and the unsaturated zone, and exchanges water with ModflowGPU through RIV, DRN, RCH and EVT. |
-| MVR (water mover) | Moves water between the packages above. |
+| CHF, OLF (channel and overland flow models) | Surface water, which the hydrology model handles. |
 | CSUB (compaction and subsidence) | A separate physics package, not needed for regional and global flow. |
-| BUY, VSC (density and viscosity) | Only meaningful together with a transport model. |
-| GWT, GWE, PRT (transport, energy, particle tracking) | ModflowGPU solves groundwater flow only. |
 | API package | The stepping API and BMI of ModflowGPU give access to the model from Julia instead. |
 | PETSc and parallel input (`HPC6`) | ModflowGPU runs on one GPU with its own linear solver. |
 
+## Planned models and packages
+
+These parts of MODFLOW 6 are not available yet. A simulation that contains one is
+rejected with an [`MF6UnsupportedError`](@ref).
+
+| Model or package | Status |
+| :-- | :-- |
+| Groundwater transport (GWT) | planned, first |
+| Groundwater energy transport (GWE) | planned, after GWT |
+| Particle tracking (PRT) | planned, after GWE |
+| BUY, VSC (density and viscosity) | planned, with GWT and GWE |
+| SFR, LAK, MAW, UZF (streams, lakes, multi-aquifer wells, unsaturated zone) and MVR (water mover) | planned, after PRT |
+| The packages that carry solute and heat through them (SFT, LKT, MWT, UZT, MVT and SFE, LKE, MWE, UZE, MVE) | planned, after their flow packages |
+
+In the coupled models ModflowGPU is made for, the hydrology model handles rivers, lakes and the
+unsaturated zone, and exchanges water with ModflowGPU through RIV, DRN, RCH and EVT.
+
 ## Not supported yet
 
-These MODFLOW 6 features are in scope but not supported yet. A model that uses them is
+These MODFLOW 6 flow features are in scope but not supported yet. A model that uses them is
 rejected with an [`MF6UnsupportedError`](@ref), except where the status says that the
 input is accepted.
 
