@@ -5,8 +5,10 @@
 #
 # Scans every simulation (directory with mfsim.nam) under
 # $REFERENCE_DIR/mf6examples, reads the inputs with the small stdlib-only reader
-# in mf6_input.jl, and writes one entry per in-scope GWF simulation plus a list of
-# out-of-scope simulations with the reason. Tiers follow PLAN.md section 4.1
+# in mf6_input.jl, and writes one entry per in-scope GWF simulation (`examples`),
+# one per transport, energy or particle case (`cases`, T9.0; a case may consist of
+# several simulation folders) and a list of out-of-scope simulations with the
+# reason. Tiers follow PLAN.md section 4.1
 # (table TIERS below); simulations not named there get a tier from their
 # features and `in_plan = false`. Everything else (grid, sizes, packages,
 # convertible flags, ...) is read from the input files, including the actual
@@ -23,6 +25,55 @@ const EXAMPLES = joinpath(REFERENCE_DIR, "mf6examples")
 # Packages, models and exchanges outside the project scope (PLAN.md section 1).
 const OOS_PACKAGES = Set(["SFR6", "LAK6", "MAW6", "UZF6", "MVR6", "CSUB6", "BUY6", "VSC6", "API6"])
 const OOS_MODELS = Set(["GWT6", "GWE6", "PRT6", "CHF6", "OLF6", "SWF6"])
+
+# Cases of phases 9-11 (ex-gwt-*, ex-gwe-*, ex-prt-*): models, exchanges and packages
+# that are not in scope before phase 12 (or at all).
+const CASE_MODELS = Set(["GWF6", "GWT6", "GWE6", "PRT6"])
+const CASE_EXCHANGES = Set(["GWF6-GWF6", "GWF6-GWT6", "GWF6-GWE6", "GWF6-PRT6", "GWT6-GWT6", "GWE6-GWE6"])
+# packages of a transport model that need phase 12
+const CASE_OOS_PACKAGES = Set(["SFT6", "LKT6", "MWT6", "UZT6", "MVT6", "SFE6", "LKE6", "MWE6", "UZE6", "MVE6", "API6"])
+# advanced flow packages: out of scope unless the flow runs on its own in mf6 and the
+# transport model reads it from files (PLAN.md section 4.3, synthetic-valley)
+const FLOW_OOS_PACKAGES = Set(["SFR6", "LAK6", "MAW6", "UZF6", "MVR6", "CSUB6", "API6"])
+
+# PLAN.md section 4.3, by case name.
+const CASE_TIERS = Dict{String, Vector{String}}(
+    ("ex-gwt-mt3dms-p01$x" => ["GT1"] for x in "abcd")...,
+    ("ex-gwt-moc3d-p01$x" => ["GT1"] for x in "abcd")...,
+    ("ex-gwt-mt3dms-p$x" => ["GT2"] for x in ("03", "04a", "04b", "04c", "05", "06", "07", "08", "09", "10"))...,
+    "ex-gwt-moc3d-p02" => ["GT2"],
+    ("ex-gwt-mt3dms-p02$x" => ["GT4"] for x in "abcdef")...,
+    "ex-gwt-mt3dsupp631" => ["GT4"],
+    ("ex-gwt-mt3dsupp632$x" => ["GT4"] for x in "abc")...,
+    "ex-gwt-moc3d-p02tg" => ["GT5"], "ex-gwt-synthetic-valley" => ["GT5"],
+    "ex-gwt-keating" => ["GT5", "PT5"],
+    "ex-gwt-gwtgwt-p10" => ["GT6"],
+    "ex-gwt-henry-a" => ["GT7"], "ex-gwt-henry-b" => ["GT7"], "ex-gwt-saltlake" => ["GT7"],
+    "ex-gwt-rotate" => ["GT7"],
+    "ex-gwt-hecht-mendez-b" => ["Size"], "ex-gwt-hecht-mendez-c" => ["Size"],
+    "ex-gwt-stallman" => ["GE1"],
+    "ex-gwe-barends" => ["GE2"], "ex-gwe-bhe" => ["GE2"],
+    "ex-gwe-ates" => ["GE3"], "ex-gwe-radial-slow" => ["GE3"], "ex-gwe-geotherm" => ["GE3"],
+    "ex-gwe-prt" => ["GE3", "PT4"],
+    "ex-gwe-vsc" => ["GE5"],
+    "ex-prt-mp7-p01" => ["PT1"], "ex-prt-mp7-p03" => ["PT2"],
+    "ex-prt-mp7-p02" => ["PT3"], "ex-prt-mp7-p04" => ["PT3"],
+)
+# The density models of the MODFLOW-ORG test-model repositories (fetch_reference.sh,
+# pinned commits), relative to REFERENCE_DIR; all GT7.
+const TEST_MODELS = [
+    ("modflow6-testmodels/mf6/test20$(i)_gwtbuy-henry$(x)") for (i, x) in zip(1:5, ("CHD", "CHDm", "GHB", "GHBm", "tidal"))
+]
+append!(
+    TEST_MODELS, "modflow6-largetestmodels/" .*
+        ["test1200_gwtbuy-goswami", "test1201_gwtbuy-elderRa60", "test2001_gwtbuy-elderRa400"],
+)
+# adv-schemes: 36 cases, all GT3
+const ADV_SCHEMES = "ex-gwt-adv-schemes"
+
+# Cases whose PRT model reads head and budget files with the time steps reversed
+# (validation/reverse_flow_files.jl writes them; the zip does not have them).
+const REVERSED_FLOW = Set(["ex-prt-mp7-p02", "ex-prt-mp7-p04"])
 
 # PLAN.md section 4.1, by simulation name.
 const TIERS = Dict{String, Int}(
@@ -506,6 +557,188 @@ function scan_sim(dir, rel)
     return name, true, t
 end
 
+# ---------------------------------------------------------------------------
+# Transport, energy and particle cases (T9.0)
+
+"Model name file of one model of a simulation: (file type, file, package name)."
+model_packages(dir, m) = [
+    (upper(l[1]), l[2], length(l) >= 3 ? l[3] : lowercase(replace(upper(l[1]), "6" => "")))
+        for l in option_lines(read_blocks(joinpath(dir, m.namfile)), "PACKAGES")
+]
+
+"Features of a GWT, GWE or PRT model, and its output files."
+function scan_transport(dir, m)
+    req = Set{String}()
+    out = Tbl("type" => m.mtype)
+    pk = model_packages(dir, m)
+    ftypes = String[]
+    for (ft, f, _) in pk
+        name = ft[1:(end - 1)]
+        push!(ftypes, name)
+        bs = read_blocks(joinpath(dir, f))
+        o = option_lines(bs)
+        has_option(o, "OBS6") && push!(req, "obs")
+        if ft == "OBS6"
+            push!(req, "obs")
+        elseif ft == "ADV6"
+            v = option_value(o, "SCHEME")
+            scheme = v === nothing ? "upstream" : lowercase(v[1])
+            scheme == "upstream" || push!(req, "adv_" * scheme)
+            (option_value(o, "ATS_PERCEL") !== nothing) && push!(req, "ats")
+        elseif ft in ("DSP6", "CND6")
+            push!(req, lowercase(name))
+            has_option(o, "XT3D_OFF") || push!(req, "dsp_xt3d")
+        elseif ft == "MST6"
+            (v = option_value(o, "SORPTION")) === nothing || push!(req, "sorption_" * (isempty(v) ? "linear" : lowercase(v[1])))
+            (has_option(o, "FIRST_ORDER_DECAY")) && push!(req, "decay_first_order")
+            (has_option(o, "ZERO_ORDER_DECAY")) && push!(req, "decay_zero_order")
+        elseif ft == "IST6"
+            push!(req, "ist")
+        elseif ft in ("CNC6", "SRC6", "CTP6", "ESL6", "SSM6")
+            push!(req, lowercase(name))
+            ft == "SSM6" && find_block(bs, "FILEINPUT") !== nothing && push!(req, "spc")
+        elseif ft == "FMI6"
+            has_option(o, "FLOW_IMBALANCE_CORRECTION") && push!(req, "imbalance_correction")
+        elseif ft == "OC6"
+            for (k, key) in (
+                    ("CONCENTRATION", "concentration_file"), ("TEMPERATURE", "temperature_file"),
+                    ("BUDGET", "budget_file"), ("TRACK", "track_file"), ("TRACKCSV", "trackcsv_file"),
+                )
+                v = option_value(o, k)
+                v !== nothing && length(v) >= 2 && upper(v[1]) == "FILEOUT" && push!(out, key => v[2])
+            end
+        elseif ft in ("DISV6", "DISU6")
+            push!(req, lowercase(name))
+        end
+    end
+    push!(out, "packages" => ftypes)
+    return out, req, pk
+end
+
+"Number of cells of the discretization of a model (DIS, DISV or DISU)."
+function model_cells(dir, pk)
+    i = findfirst(p -> p[1] in ("DIS6", "DISV6", "DISU6"), pk)
+    dims = option_lines(read_blocks(joinpath(dir, pk[i][2])), "DIMENSIONS")
+    dv(k) = (v = option_value(dims, k); v === nothing ? 1 : parse(Int, v[1]))
+    return pk[i][1] == "DIS6" ? dv("NLAY") * dv("NROW") * dv("NCOL") :
+        pk[i][1] == "DISV6" ? dv("NLAY") * dv("NCPL") : dv("NODES")
+end
+
+"""
+Scan a case: the simulations `rels` (relative to `mf6examples/<example>`), in run
+order. Returns `(ok, table)`; for an out-of-scope case the table has the reason.
+"""
+function scan_case(
+        name, example, rels; base = joinpath(EXAMPLES, example),
+        tiers = startswith(name, ADV_SCHEMES) ? ["GT3"] : get(CASE_TIERS, name, nothing),
+    )
+    sims = [(rel, read_sim(joinpath(base, rel))) for rel in rels]
+    rank(sim) = minimum(m.mtype == "GWF6" ? 1 : m.mtype == "PRT6" ? 3 : 2 for m in sim.models)
+    sort!(sims; by = s -> (rank(s[2]), s[1]))
+    oos = String[]
+    req = Set{String}()
+    mt = Tbl()
+    packages = Set{String}()
+    types = Set{String}()
+    ncells = 0
+    nper = nstp = 0
+    flow_files = false
+    for (rel, sim) in sims
+        dir = normpath(joinpath(base, rel))
+        tdis = read_tdis(joinpath(dir, sim.tdis))
+        nper = max(nper, tdis.nper)
+        nstp = max(nstp, sum(tdis.nstp))
+        tdis.ats && push!(req, "ats")
+        transport_only = all(m -> m.mtype != "GWF6", sim.models)
+        flow_files |= transport_only
+        for m in sim.models
+            push!(types, m.mtype)
+            m.mtype in CASE_MODELS || push!(oos, "model $(m.mtype[1:(end - 1)])")
+            pk = model_packages(dir, m)
+            names = [p[1] for p in pk]
+            ncells = max(ncells, model_cells(dir, pk))
+            if m.mtype == "GWF6"
+                # flow that runs on its own may use advanced packages (mf6 writes it)
+                alone = all(x -> x.mtype == "GWF6", sim.models)
+                advanced = intersect(FLOW_OOS_PACKAGES, names)
+                for ft in sort!(collect(advanced))
+                    (alone && length(sims) > 1) ? push!(req, "flow_" * lowercase(ft[1:(end - 1)])) :
+                        push!(oos, "package $(ft[1:(end - 1)])")
+                end
+                "BUY6" in names && push!(req, "buy")
+                "VSC6" in names && push!(req, "vsc")
+                s = scan_gwf(dir, m.namfile, m.name, tdis)
+                union!(req, s.requires)
+                union!(packages, s.table[findfirst(p -> p[1] == "packages", s.table)][2])
+                out = Tbl("type" => m.mtype, "folder" => rel)
+                for (k, v) in s.table
+                    k in ("head_file", "budget_file", "grb_file", "packages") && push!(out, k => v)
+                end
+                push!(mt, m.name => out)
+            else
+                out, r, _ = scan_transport(dir, m)
+                union!(req, r)
+                for ft in sort!(collect(intersect(CASE_OOS_PACKAGES, names)))
+                    push!(oos, "package $(ft[1:(end - 1)])")
+                end
+                union!(packages, out[findfirst(p -> p[1] == "packages", out)][2])
+                insert!(out, 2, "folder" => rel)
+                push!(mt, m.name => out)
+            end
+        end
+        for e in sim.exchanges
+            e.etype in CASE_EXCHANGES || push!(oos, "exchange $(e.etype)")
+            e.etype in ("GWF6-GWF6", "GWT6-GWT6", "GWE6-GWE6") &&
+                push!(req, "exchange_" * lowercase(replace(e.etype, "6" => "", "-" => "")))
+        end
+    end
+    unique!(oos)
+    if !isempty(oos)
+        return false, Tbl("path" => example, "reason" => join(oos, "; "))
+    end
+    for t in ("GWT6", "GWE6", "PRT6")
+        t in types && push!(req, lowercase(t[1:(end - 1)]))
+    end
+    flow_files && push!(req, "fmi")
+    name in REVERSED_FLOW && push!(req, "reversed_flow")
+    tiers === nothing && error("case $name has no tier in CASE_TIERS (PLAN.md section 4.3)")
+    t = Tbl(
+        "path" => example, "tiers" => tiers, "folders" => [s[1] for s in sims],
+        "flow" => flow_files ? "files" : "memory", "requires" => sort!(collect(req)),
+        "packages" => sort!(collect(packages)), "ncells" => ncells, "nper" => nper,
+        "nstp_total" => nstp, "models" => mt,
+    )
+    return true, t
+end
+
+"Cases of one example: `(name, simulation folders)` pairs."
+function case_folders(example, rels)
+    example == ADV_SCHEMES || return [(example, rels)]
+    cases = Tuple{String, Vector{String}}[]
+    for rel in filter(startswith("gwt_"), rels)
+        mesh = split(rel, '_')[2]
+        push!(cases, (example * "__" * chopprefix(rel, "gwt_"), ["gwf_" * mesh, rel]))
+    end
+    return cases
+end
+
+function scan_cases(sims)
+    examples = Dict{String, Vector{String}}()
+    for rel in sims
+        parts = splitpath(rel)
+        push!(get!(() -> String[], examples, parts[1]), length(parts) == 1 ? "." : joinpath(parts[2:end]...))
+    end
+    cases = Pair{String, Tbl}[]
+    oos = Pair{String, Tbl}[]
+    for example in sort!(collect(keys(examples)))
+        for (name, rels) in case_folders(example, sort!(examples[example]))
+            ok, t = scan_case(name, example, rels)
+            push!(ok ? cases : oos, name => t)
+        end
+    end
+    return cases, oos
+end
+
 function main(out = joinpath(@__DIR__, "examples.toml"))
     isdir(EXAMPLES) || error("no examples at $EXAMPLES; run validation/fetch_reference.sh or set REFERENCE_DIR")
     sims = String[]
@@ -516,7 +749,11 @@ function main(out = joinpath(@__DIR__, "examples.toml"))
     inscope = Pair{String, Tbl}[]
     oos = Pair{String, Tbl}[]
     failed = String[]
-    for rel in sims
+    # transport, energy and particle examples are read as cases
+    iscase(rel) = split(splitpath(rel)[1], '-')[2] in ("gwt", "gwe", "prt")
+    cases, case_oos = scan_cases(filter(iscase, sims))
+    append!(oos, case_oos)
+    for rel in filter(!iscase, sims)
         name, ok, t = try
             scan_sim(joinpath(EXAMPLES, rel), rel)
         catch err
@@ -528,12 +765,22 @@ function main(out = joinpath(@__DIR__, "examples.toml"))
     end
     isempty(failed) || error("$(length(failed)) simulation(s) could not be scanned: $(join(failed, ", ")); examples.toml not written")
     sort!(inscope; by = p -> (p[2][findfirst(x -> x[1] == "tier", p[2])][2], p[1]))
+    sort!(oos; by = first)
     checksum = ""
     ck = joinpath(REFERENCE_DIR, "checksums.txt")
     if isfile(ck)
         for l in eachline(ck)
             occursin("mf6examples", l) && (checksum = split(l)[1])
         end
+    end
+    test_models = Pair{String, Tbl}[]
+    for path in TEST_MODELS
+        name = basename(path)
+        base = joinpath(REFERENCE_DIR, path)
+        isdir(base) || error("no test model at $base; run validation/fetch_reference.sh")
+        ok, t = scan_case(name, path, ["."]; base, tiers = ["GT7"])
+        ok || error("test model $name is out of scope: $(t)")
+        push!(test_models, name => t)
     end
     open(out, "w") do io
         println(io, "# MF6 example inventory for ModflowGPU (T0.3). GENERATED by")
@@ -545,13 +792,17 @@ function main(out = joinpath(@__DIR__, "examples.toml"))
             "mf6examples_sha256" => checksum,
             "n_simulations" => length(sims),
             "n_in_scope" => length(inscope),
+            "n_cases" => length(cases),
             "n_out_of_scope" => length(oos),
+            "n_test_models" => length(test_models),
         )
         emit(io, top, String[])
         emit(io, Tbl("examples" => Tbl(inscope)), String[])
+        emit(io, Tbl("cases" => Tbl(cases)), String[])
+        emit(io, Tbl("test_models" => Tbl(test_models)), String[])
         emit(io, Tbl("out_of_scope" => Tbl(oos)), String[])
     end
-    println("wrote $out: $(length(inscope)) in scope, $(length(oos)) out of scope, of $(length(sims)) simulations")
+    println("wrote $out: $(length(inscope)) GWF in scope, $(length(cases)) cases, $(length(oos)) out of scope, of $(length(sims)) simulations")
     return
 end
 

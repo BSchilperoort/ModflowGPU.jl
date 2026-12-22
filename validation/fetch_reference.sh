@@ -11,6 +11,7 @@
 #   mf6examples/                                    extracted example directories (ex-gwf-toth, ...)
 #   modflow6/                                       shallow clone of MODFLOW-ORG/modflow6 at tag 6.8.2
 #   Modflow-coupling/                               clone of SWIFT-WUR/Modflow-coupling at the patch base commit
+#   modflow6-testmodels/, modflow6-largetestmodels/ the density models only (sparse, pinned commit, T9.0)
 #   checksums.txt                                   sha256 of every downloaded archive
 #   .gitignore                                      `*`, so git never tracks any of this
 #
@@ -49,6 +50,14 @@ COUPLING_GIT_URL="https://github.com/SWIFT-WUR/Modflow-coupling.git"
 # Patch base commit (2026-10-19); keep in sync with scripts/apply_coupling_patches.sh
 # and patches/modflow-coupling/README.md.
 COUPLING_BASE="8dd8c010796fd3648b855bed51195c0f2e61dd60"
+# Density models for T9.14 (PLAN.md section 4.3), at pinned commits (2026-12-22).
+TESTMODELS_COMMIT="96a6d4fe015967972b051d311d34679224bc6d75"
+TESTMODELS_DIRS=(
+    mf6/test201_gwtbuy-henryCHD mf6/test202_gwtbuy-henryCHDm mf6/test203_gwtbuy-henryGHB
+    mf6/test204_gwtbuy-henryGHBm mf6/test205_gwtbuy-henrytidal
+)
+LARGETESTMODELS_COMMIT="9984fd5a7f1a6f45b5a07eb6e7efc139e41ebb2e"
+LARGETESTMODELS_DIRS=(test1200_gwtbuy-goswami test1201_gwtbuy-elderRa60 test2001_gwtbuy-elderRa400)
 
 log() { printf '[fetch_reference] %s\n' "$*" >&2; }
 die() {
@@ -248,6 +257,45 @@ else
     rm -rf "$tmp"
     CURRENT_TMP=""
 fi
+
+# --- Test models (density) -------------------------------------------------------------
+
+# fetch_models <repository name> <commit> <directory>...
+# Shallow, blob-less fetch of one commit with a sparse checkout of the given directories,
+# into the new directory $REFERENCE_DIR/<repository name>.
+fetch_models() {
+    local name="$1" commit="$2" dest tmp d
+    shift 2
+    dest="$REFERENCE_DIR/$name"
+    if [[ -e "$dest" ]]; then
+        [[ "$(git -C "$dest" rev-parse HEAD)" == "$commit" ]] ||
+            die "$name/ is not at $commit; remove it and rerun"
+        for d in "$@"; do
+            [[ -f "$dest/$d/mfsim.nam" ]] || die "$name/ exists but lacks $d; remove it and rerun"
+        done
+        log "skip clone: $name/ is at $commit"
+        return
+    fi
+    log "fetch ${#} models of MODFLOW-ORG/$name at $commit"
+    tmp="$(mktemp -d "$REFERENCE_DIR/.tmp.$name.XXXXXX")"
+    CURRENT_TMP="$tmp"
+    {
+        git init --quiet "$tmp/x" &&
+            git -C "$tmp/x" remote add origin "https://github.com/MODFLOW-ORG/$name.git" &&
+            git -C "$tmp/x" sparse-checkout set --cone "$@" &&
+            git -C "$tmp/x" fetch --quiet --depth 1 --filter=blob:none origin "$commit" &&
+            git -C "$tmp/x" -c advice.detachedHead=false -c core.symlinks=false checkout --quiet FETCH_HEAD
+    } || die "fetch of MODFLOW-ORG/$name at $commit failed"
+    for d in "$@"; do
+        [[ -f "$tmp/x/$d/mfsim.nam" ]] || die "$d/mfsim.nam missing in MODFLOW-ORG/$name"
+    done
+    mv "$tmp/x" "$dest"
+    rm -rf "$tmp"
+    CURRENT_TMP=""
+}
+
+fetch_models modflow6-testmodels "$TESTMODELS_COMMIT" "${TESTMODELS_DIRS[@]}"
+fetch_models modflow6-largetestmodels "$LARGETESTMODELS_COMMIT" "${LARGETESTMODELS_DIRS[@]}"
 
 log "done. Contents of $REFERENCE_DIR:"
 (cd "$REFERENCE_DIR" && du -sh -- * | sed 's/^/    /' >&2)

@@ -12,6 +12,7 @@ const TEST_GROUPS = [
     "input_lists" => ["unit/input_lists_test.jl"],
     "timeseries" => ["unit/timeseries_test.jl"],
     "output" => ["unit/output_test.jl"],
+    "compare" => ["unit/compare_test.jl"],  # T9.0
     "simulation_loader" => ["unit/simulation_loader_test.jl"],
     "connectivity" => ["unit/connectivity_test.jl", "parity/connectivity_test.jl"],
     "disv_disu" => ["unit/disv_disu_test.jl"],

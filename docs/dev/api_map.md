@@ -1002,6 +1002,10 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   T7.2: `_run_parity(...; engine)` (ModflowGPU runs the `SimulationSpec` `engine`, MF6's
   output of `rundir` is the reference: the spherical DIS model vs MF6's DISU description),
   `_budget_difference(...; dims = false)` (record dimensions not compared).
+- **compare.jl** (T9.0): comparisons of phases 9-11: `dependent_difference`,
+  `dependent_file_difference`, `budget_totals`, `budget_file_difference`,
+  `listing_budget_difference`, `read_tracks`, `track_difference`. Tests: compare
+  (unit/compare_test.jl, also validation/reverse_flow_files.jl and closures.toml).
 - **residual.jl**: `to_test_device`, `flux_residual` (device `flux_residual!` → (rel, rounding
   bound)), `residual_stats`, `host_flux_residual` (the T2.3 host loop, validates the kernel).
 - **models/coupling_rde/**: synthetic coupling-like model (2 × 12 × 15, confined, steady +
