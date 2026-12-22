@@ -802,7 +802,8 @@ function main(args)
     all_targets = Dict(
         "examples" => example_targets(inv), "cases" => case_targets(inv), "autotests" => autotest_targets(),
     )
-    targets = reduce(vcat, (all_targets[s] for s in o["sets"]))
+    # the empty init makes a new array: `filter!` below must not change `all_targets`
+    targets = reduce(vcat, (all_targets[s] for s in o["sets"]); init = RunTarget[])
     if !isempty(o["names"])
         filter!(targets) do t
             t.name in o["names"] || any(n -> startswith(t.name, "autotest-$(n)__"), o["names"])

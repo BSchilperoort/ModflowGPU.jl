@@ -2158,11 +2158,11 @@ path = "runs/ex-gwt-moc3d-p01d/tight"
 reference_mode = "tight"
 
 [cases.ex-gwt-moc3d-p02]
-inner_dvclose = 1.0e-7
-inner_rclose = 1.0e-6
-outer_dvclose = 1.0e-6
-path = "runs/ex-gwt-moc3d-p02/relaxed-6"
-reference_mode = "relaxed-6"
+inner_dvclose = 1.0e-10
+inner_rclose = 1.0e-10
+outer_dvclose = 1.0e-9
+path = "runs/ex-gwt-moc3d-p02/tight"
+reference_mode = "tight"
 
 [cases.ex-gwt-moc3d-p02tg]
 inner_dvclose = 1.0e-10
