@@ -61,6 +61,8 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   measurements. Both give the same integers in any order.
 - Use cases: all 77,724 rows of `mp7-p01` and 22,767 rows of `mp7-p03`; autotests
   `track_events`, `budget`, `libmf6_budget`.
+- From T9.0: the upstream assertion of `libmf6_budget` fails with the release mf6 (cause not
+  known). Compare with our mf6 run.
 - Done when: the sorted track files meet section 4.2 row by row, and budgets are equal.
 
 **T11.5 DISV: rectangular and quad-refined cells (M).** Depends: T11.4.
@@ -71,6 +73,9 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
 - Use cases: `mp7-p02` (3×651 cells, forward and backward) and `mp7-p04` (1974 cells,
   backward), both with the reversed flow files of T9.0; autotests `disv_vert`,
   `quad_refinement`, `vertex_order`.
+- From T9.0: the upstream snapshots of `disv_vert` and `quad_refinement` fail with the release
+  mf6; compare with our mf6 runs. Their "ternary" cases run Pollock, because the release mf6
+  rejects DEV_FORCETERNARY, so they prove nothing about the ternary method.
 - Done when: they meet section 4.2.
 
 **T11.6 Ternary method for general polygons (L).** Depends: T11.5.
@@ -82,6 +87,8 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   elsewhere.
 - Use cases: the particle part of `ex-gwe-prt`; autotests `triangle`, `voronoi1`, `voronoi2`,
   `ternary_methods`, `exit_solve_tolerance`.
+- From T9.0: the release mf6 rejects `DEV_` options. There is no reference for the ternary
+  method on rectangular cells, and `ternary_methods` runs without its choice of root finder.
 - Done when: they meet section 4.2 in `:double` and `:mixed`; `:single` limits are measured.
 
 **T11.7 Dry cells and the water table (M).** Depends: T11.4.
@@ -91,6 +98,8 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   time steps; Newton flow models, where dry cells stay active.
 - Use cases: the particle part of `keating` (24 particles, 8,918 rows, Newton flow); autotests
   `dry`, `watertable`, `drape`, `newton_disv1`, `localz_celltype`.
+- From T9.0: the upstream check of `watertable` fails with the release mf6; compare with our
+  mf6 run. The "ternary" case of `newton_disv1` runs Pollock.
 - Done when: they meet section 4.2. The DISV cases may wait for T11.5.
 
 **T11.8 Tracking in the same simulation as GWF (M).** Depends: T11.4.
@@ -115,5 +124,7 @@ T11.8.
      model. Do not add its data to the repository.
   5. User manual: supported packages, differences, results, performance; gallery pages for
      `mp7-p01` and the applied case.
+- From T9.0: `voronoi_perf` has inputs only (its track files are about 1 GB); run mf6 when
+  needed.
 - Done when: the numbers are in `benchmark/results/` and the docs build has no warnings. The
   owner then declares Milestone G.

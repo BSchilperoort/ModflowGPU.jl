@@ -656,7 +656,7 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
 - **Phase 7: beyond MF6 parity**: [docs/dev/plan/phase7.md](docs/dev/plan/phase7.md)
   - T7.5 Multi-GPU domain decomposition (**parked**: needs a machine with more than one GPU)
 - **Phase 9: Groundwater Transport, GWT (Milestone E)**: [docs/dev/plan/phase9.md](docs/dev/plan/phase9.md)
-  - T9.0 Reference runs and test models for phases 9–11
+  - T9.0 Reference runs and test models for phases 9–11 (**done** 2026-12-22)
   - T9.1 Input: GWT6, exchanges, FMI6
   - T9.2 Flow field on the device
   - T9.3 Transport core: storage, advection, CNC, SSM, output
@@ -734,7 +734,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0 and T9.1 can start now, side by side.
+- T9.0 is done; T9.1 can start now.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.

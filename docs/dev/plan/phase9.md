@@ -43,7 +43,7 @@ its parity test and results row. All rows also need T9.3.
 
 ---
 
-**T9.0 Reference runs and test models for phases 9–11 (M).** Depends: nothing.
+**T9.0 Reference runs and test models for phases 9–11 (M).** Done 2026-12-22. Depends: nothing.
 - Read: `docs/dev/reference_tooling.md`, `docs/dev/examples_inventory.md`,
   `validation/make_examples_toml.jl`, `validation/run_reference.jl`.
 - Deliver:
@@ -123,6 +123,10 @@ its parity test and results row. All rows also need T9.3.
 - Use cases: `mt3dms-p01a` (flow in memory), 18 `adv-schemes` runs (flow from files);
   autotests `adv01`–`adv04` (upstream and central), `disu01`, `tsp_adv_ats`,
   `tsp_adv_ats_dtadj`.
+- From T9.0: `adv-schemes` voronoi square-wave central has no reference run, because mf6 itself
+  is unstable there (concentrations from -2e10 to 5e9). Use an assembly test or a shorter time.
+  Other voronoi central runs are unstable too (down to -6e6), so compare relative to the
+  largest value.
 - Done when: they meet section 4.2 on both backends, and `mt3dms-p01a` runs through
   `ModflowGPU.run` from its folder.
 
@@ -239,5 +243,7 @@ its parity test and results row. All rows also need T9.3.
   `henry_gwtgwt`; test models `gwtbuy-henry*`, `goswami`, `elderRa60`, `elderRa400`.
 - Note: Elder-type problems are unstable by nature, so small rounding differences can grow.
   Compare them over a short time or by integral measures, and say so on the results page.
+- From T9.0: the tight mf6 runs of the Elder, Goswami and rotate models take 12–24 minutes
+  each. Do not repeat them with `--force` on the whole set.
 - Docs: BUY in the supported packages, and a gallery page for the Henry problem.
 - Done when: the Henry and salt lake cases meet section 4.2 for heads and concentrations.
