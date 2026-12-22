@@ -1,0 +1,22 @@
+# Packages of the throwaway Python environment of validation/make_autotests.py (T9.0).
+# autotest_requirements.txt is the locked form:
+#   uv pip compile validation/autotest_requirements.in --python-version 3.13 \
+#       --generate-hashes -o validation/autotest_requirements.txt
+# flopy 3.12.0 (2026-11-01) is the first FloPy release after mf6 6.8.2 (the autotests at
+# tag 6.8.2 use FloPy's develop branch); modflow-devtools is the version of pixi.toml.
+flopy==3.12.0
+modflow-devtools[test]==1.8.0
+numpy>=2.2.6,<3
+pandas
+matplotlib
+shapely
+scipy
+syrupy<5
+pytest
+pytest-xdist
+pytest-benchmark
+modflowapi
+# pyshp 3 breaks FloPy's gridgen export (test_prt_vertex_order)
+pyshp<3
+networkx
+geopandas
