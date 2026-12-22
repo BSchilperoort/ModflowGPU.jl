@@ -83,6 +83,10 @@ const REJECTED = Dict(
 
 _md(s) = Markdown.parse(s)
 
+# Transport input (T9.1) is read but cannot be run yet, so its options are not in the table
+# and GWT6 is in the table of rejected models. Remove this when a GWT model runs.
+_read_only((dfn, _)) = startswith(dfn, "gwt-") || startswith(dfn, "utl-spc") || dfn == "exg-gwtgwt"
+
 function _order(dfn)
     i = findfirst(p -> first(p) == dfn, FILE_NAMES)
     isnothing(i) && error("docs/compat_tables.jl: add \"$dfn\" (a key of SUPPORTED_OPTIONS) to FILE_NAMES")
@@ -109,7 +113,7 @@ function options_table()
     io = IOBuffer()
     println(io, "| Input | File type | Block | Accepted options |")
     println(io, "| :-- | :-- | :-- | :-- |")
-    for (dfn, block) in sort!(collect(keys(M.SUPPORTED_OPTIONS)); by = k -> (_order(k[1]), k[2] != "OPTIONS", k[2]))
+    for (dfn, block) in sort!(filter(!_read_only, collect(keys(M.SUPPORTED_OPTIONS))); by = k -> (_order(k[1]), k[2] != "OPTIONS", k[2]))
         name, ftype = last(FILE_NAMES[_order(dfn)])
         tags = M.SUPPORTED_OPTIONS[(dfn, block)]
         opts = isempty(tags) ? "(none)" : join((_option(dfn, t) for t in tags), ", ")
@@ -144,7 +148,7 @@ function rejected_table()
     io = IOBuffer()
     println(io, "| File type | What it is | Status |")
     println(io, "| :-- | :-- | :-- |")
-    for t in [collect(M.UNSUPPORTED_MODELS); collect(M.UNSUPPORTED_PACKAGES)]
+    for t in ["GWT6"; collect(M.UNSUPPORTED_MODELS); collect(M.UNSUPPORTED_PACKAGES)]
         haskey(REJECTED, t) || error("docs/compat_tables.jl: add $t (UNSUPPORTED_PACKAGES or UNSUPPORTED_MODELS) to REJECTED")
         what, status = REJECTED[t]
         println(io, "| $t | $what | $status |")
