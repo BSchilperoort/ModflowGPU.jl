@@ -11,7 +11,7 @@
 # `pass` is `float64acc` (the normal `:single` preset: state, Krylov and preconditioner in
 # Float32, reductions accumulated in Float64, rule 4) or `float32acc` (the backend reports
 # no Float64, as Metal does, so the reductions also accumulate in Float32).
-using ModflowGPU, AMDGPU
+using ModflowGPU, AMDGPU, Test
 using KernelAbstractions: KernelAbstractions
 
 const PASS = ARGS[1]
@@ -28,6 +28,7 @@ const BACKEND = M.select_backend("rocm")
 const T = Float32
 const MODELS = joinpath(@__DIR__, "..", "models")
 include(joinpath(MODELS, "xt3d_var", "variants.jl"))  # T6.14 test cases
+include(joinpath(@__DIR__, "..", "transport_models.jl"))  # T9.3
 
 # coupling_rde (CHD, WEL, RCHA, RIV, DRN, EVT, EVTA, STO) plus a GHB package, so every
 # boundary kind is formulated.
@@ -230,6 +231,15 @@ function workload(dir)
             M.flow_correction!(similar(c), ff, c, st.ibound, ia)
         end
         M.finalize_simulation(s)
+    end
+    # T9.3: transport models, both schemes, ATS_PERCEL (a term of the time step), CNC and SSM.
+    for scheme in ("UPSTREAM", "CENTRAL")
+        d = joinpath(dir, "transport_$scheme")
+        files = core_transport_files("trans.adv" => "BEGIN options\n  SCHEME $scheme\n  ATS_PERCEL 0.5\nEND options\n")
+        files["sim.tdis"] = replace(files["sim.tdis"], "TIME_UNITS  days" => "TIME_UNITS  days\n  ATS6 FILEIN sim.ats")
+        files["sim.ats"] = "BEGIN dimensions\n  MAXATS 1\nEND dimensions\nBEGIN perioddata\n  2 1.0 1.0e-3 5.0 2.0 2.0\nEND perioddata\n"
+        write_files(mkpath(d), files)
+        M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_$scheme"))
     end
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)

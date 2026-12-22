@@ -18,7 +18,7 @@ through the same engine checks.
 
 | Item | Supported | Rejected (card that adds it) |
 | --- | --- | --- |
-| Models | one or more GWF6 models (T6.6, `:multi_model`), also with convertible cells and NEWTON (T6.15, T6.19) | GWT6 (T9.1: read into the spec, see "Transport input"; *engine*: rejected until T9.2 and later), GWE6, PRT6 (planned: phases 10, 11); CHF6, OLF6 (out of scope, always) |
+| Models | one or more GWF6 models (T6.6, `:multi_model`), also with convertible cells and NEWTON (T6.15, T6.19); GWT6 models, one per IMS solution (T9.3, see "Transport") | two GWT6 models in one solution (T9.10); GWE6, PRT6 (planned: phases 10, 11); CHF6, OLF6 (out of scope, always) |
 | Solutions | one or more IMS6 solutions in one or more solution groups, MXITER (T6.15, `:multi_solution`) | an exchange between models of different solutions; EMS6 (planned with PRT6, T11.1) |
 | Exchanges | GWF6-GWF6 (T6.6, `:exchange`): AUXILIARY (ANGLDEGX, CDIST), BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS (no tables written), SAVE_FLOWS, CELL_AVERAGING, VARIABLECV/DEWATERED/NEWTON (no effect on confined cells), XT3D (the interface model's coefficients), OBS6 (FLOW-JA-FACE), DEV_INTERFACEMODEL_ON, GNC6 (T6.13: GNC6_FILENAME, one record per exchange connection); a model with itself (periodic) | MVR6 on an exchange; GNC6 with XT3D on the exchange or EXPLICIT GNC6 with the exchange's NEWTON (MF6's errors); GNC6 and XT3D in one solution, implicit and EXPLICIT GNC6 in one solution; XT3D on a periodic exchange (MF6's error); other exchange types (out of scope) |
 | mfsim.nam OPTIONS | CONTINUE, NOCHECK, MEMORY_PRINT_OPTION, PROFILE_OPTION, MAXERRORS, PRINT_INPUT | HPC6 (parallel input) |
@@ -64,25 +64,27 @@ Accepted with a different behaviour (logged warnings, not errors):
 | TAS6 (T6.3) | ATTRIBUTES NAME, METHOD STEPWISE / LINEAR, SFAC, AUTODEALLOCATE; one `TIME` block per array (CONSTANT, INTERNAL, OPEN/CLOSE, FACTOR); evaluated per time step on the host in Float64 (time-weighted average) | DISU grids (MF6 does not support them either) |
 | Always rejected | – | CSUB6, API6 (out of scope); BUY6, VSC6 (planned: T9.14, T10.6); SFR6, LAK6, MAW6, UZF6, MVR6 (planned: phase 12); HFB6 is supported since T6.11, GNC6 since T6.13 |
 
-## Transport input (T9.1)
+## Transport (T9.1 input, T9.3 engine)
 
-Read into `SimulationSpec.transport` (`GwtSpec`), `.flow_transport` and `.transport_exchanges`;
-`run_simulation`, `initialize` and `write_simulation` reject every simulation with a GWT6 model
-(*engine*, `check_no_transport`). The option tables are the `gwt-*`, `utl-spc*` and
+Read into `SimulationSpec.transport` (`GwtSpec`), `.flow_transport` and `.transport_exchanges`.
+The engine runs storage, advection (UPSTREAM, CENTRAL), CNC, SSM and the flow correction, with the
+flows of a GWF6 model in the simulation, of FMI6 files, or zero; what it does not run yet it rejects
+when the run starts (*engine*: `check_transport_spec`, `simulation_solutions`), and
+`write_simulation` rejects every GWT6 model (`check_no_transport`). The option tables are the `gwt-*`, `utl-spc*` and
 `exg-gwtgwt` entries of `SUPPORTED_OPTIONS`.
 
-| Package | Read | Rejected (card) |
+| Package | Read | Rejected (card); *engine*: read, but not run |
 | --- | --- | --- |
-| GWT6 name file | LIST, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, DEPENDENT_VARIABLE_SCALING; DIS6, DISV6, DISU6, IC6, OC6, OBS6, ADV6, DSP6, SSM6, MST6, IST6, FMI6, CNC6, SRC6 | SFT6, LKT6, MWT6, UZT6, MVT6 (T12.9); API6 (out of scope) |
+| GWT6 name file | LIST, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, DEPENDENT_VARIABLE_SCALING; DIS6, DISV6, DISU6, IC6, OC6, OBS6, ADV6, DSP6, SSM6, MST6, IST6, FMI6, CNC6, SRC6 | SFT6, LKT6, MWT6, UZT6, MVT6 (T12.9); API6 (out of scope); *engine*: DEPENDENT_VARIABLE_SCALING, OBS6 (T9.4) |
 | OC6 | CONCENTRATION, BUDGET, BUDGETCSV FILEOUT, PRINT_FORMAT; SAVE / PRINT as in GWF | – |
-| ADV6 | SCHEME UPSTREAM, CENTRAL, TVD, UTVD; ATS_PERCEL | – |
-| DSP6 | XT3D_OFF, XT3D_RHS; DIFFC, ALH, ALV, ATH1, ATH2, ATV | EXPORT_ARRAY_ASCII, EXPORT_ARRAY_NETCDF |
-| MST6, IST6 | every option and array (sorption, decay, SORBATE; IST: BUDGET, BUDGETCSV, CIM) | EXPORT_ARRAY_* |
-| SSM6, SPC6 | PRINT_FLOWS, SAVE_FLOWS; SOURCES (AUX, AUXMIXED), FILEINPUT (SPC6 [MIXED]); SPC6 lists with TS6, arrays with TAS6 | – |
-| FMI6 | SAVE_FLOWS, FLOW_IMBALANCE_CORRECTION; PACKAGEDATA as file names, the files are not opened (T9.2) | – |
-| CNC6, SRC6 | the list options of the GWF packages, with TS6 and OBS6; SRC HIGHEST_SATURATED | – |
+| ADV6 | SCHEME UPSTREAM, CENTRAL, TVD, UTVD; ATS_PERCEL | *engine*: TVD, UTVD (T9.7) |
+| DSP6 | XT3D_OFF, XT3D_RHS, EXPORT_ARRAY_ASCII; DIFFC, ALH, ALV, ATH1, ATH2, ATV | EXPORT_ARRAY_NETCDF; *engine*: the package (T9.5, T9.6) |
+| MST6, IST6 | every option and array (sorption, decay, SORBATE; IST: BUDGET, BUDGETCSV, CIM), EXPORT_ARRAY_ASCII | EXPORT_ARRAY_NETCDF; *engine*: sorption, decay, SORBATE (T9.8), IST6 (T9.9) |
+| SSM6, SPC6 | PRINT_FLOWS, SAVE_FLOWS; SOURCES (AUX, AUXMIXED), FILEINPUT (SPC6 [MIXED]); SPC6 lists with TS6, arrays with TAS6 | *engine*: FILEINPUT / SPC6 (T9.4) |
+| FMI6 | SAVE_FLOWS, FLOW_IMBALANCE_CORRECTION; PACKAGEDATA: GWFBUDGET, GWFHEAD, GWFGRID, read step by step (T9.2) | GWFMOVER (T12.9) |
+| CNC6, SRC6 | the list options of the GWF packages, with TS6 and OBS6; SRC HIGHEST_SATURATED | *engine*: SRC6, OBS6 of CNC6 (T9.4) |
 | GWF6-GWT6 | the models; the file must exist, its content is ignored, as in MF6 | – |
-| GWT6-GWT6 | ADV_SCHEME, DSP_XT3D_OFF, DSP_XT3D_RHS, AUXILIARY, BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, OBS6; EXCHANGEDATA equal to that of the GWF6-GWF6 exchange | MVT6 (T12.9); DEV_INTERFACEMODEL_ON (MF6 release builds reject it) |
+| GWT6-GWT6 | ADV_SCHEME, DSP_XT3D_OFF, DSP_XT3D_RHS, AUXILIARY, BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, OBS6; EXCHANGEDATA equal to that of the GWF6-GWF6 exchange | MVT6 (T12.9); DEV_INTERFACEMODEL_ON (MF6 release builds reject it); *engine*: the exchange (T9.10) |
 
 ## Engine features
 

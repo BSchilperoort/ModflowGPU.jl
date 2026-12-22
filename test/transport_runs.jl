@@ -23,6 +23,18 @@ const ADV_SCHEMES = [
 _is_unstable(case) = occursin(r"voronoi.*central", case)
 const STABLE_TIME = 40.0
 
+"The cases of T9.3 and the flows each runs with: `(name, (:fmi, :memory))` or `(name, (:fmi,))`."
+transport_cases() = [
+    [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
+    [(c, (:fmi,)) for c in ADV_SCHEMES]
+]
+
+# Largest relative differences allowed: concentration and budget. In `:single` with the flow
+# model in memory the Float32 flows set the limit, not the transport model: heads of about
+# 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
+# concentrations of a purely advective model (docs/dev/precision.md).
+transport_limit(preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory ? 1.0e-3 : 1.0e-4
+
 transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
 
 _edit(f, path) = write(path, f(read(path, String)))

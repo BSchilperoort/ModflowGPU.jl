@@ -1,6 +1,7 @@
 # Supported packages
 
-ModflowGPU runs MODFLOW 6 groundwater flow (GWF) models: IMS solutions with one GWF
+ModflowGPU runs MODFLOW 6 groundwater flow (GWF) models, and groundwater transport (GWT)
+models with a part of their packages (see [Transport models](@ref)). For flow: IMS solutions with one GWF
 model, or with several GWF models connected by GWF–GWF exchanges (see
 [Several models and GWF–GWF exchanges](@ref)), and several IMS solutions in a simulation
 (see [Several solutions](@ref)). This page lists what it reads and runs.
@@ -103,6 +104,39 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
   solution, are rejected as unsupported.
 - Exchange observations (`OBS6 FILEIN` in the exchange file) are written as MODFLOW 6 does
   (see [Observations (OBS6)](@ref)).
+
+## Transport models
+
+A GWT model runs with storage (MST6), advection (ADV6 with the `UPSTREAM` and `CENTRAL`
+schemes), sources and sinks (SSM6), constant concentrations (CNC6) and output control (OC6).
+Its flows come from
+
+- a GWF model of the same simulation (a `GWF6-GWT6` exchange; the flow model has an IMS
+  solution of its own, listed first, as MODFLOW 6 requires),
+- the head and budget files of an earlier run of MODFLOW 6 or ModflowGPU (`GWFHEAD`,
+  `GWFBUDGET` and `GWFGRID` of FMI6), or
+- nowhere: without either, the flows are zero.
+
+As in MODFLOW 6:
+
+- `ATS_PERCEL` of ADV6 limits the time step when ATS6 is active;
+- `FLOW_IMBALANCE_CORRECTION` of FMI6 is applied, and cells that dry and rewet in the flow model
+  leave and enter the transport model;
+- a source of a flow package has the concentration of its auxiliary variable (`AUX`, `AUXMIXED`
+  in the `SOURCES` block of SSM6), and zero without one;
+- the concentration file, the budget file, `BUDGETCSV` and the mass budget tables of the
+  listing file are written;
+- a transport model with ADV6 needs `LINEAR_ACCELERATION BICGSTAB`.
+
+`run_simulation` returns the results of all models in `models`, in the order of the solutions.
+In the stepping API and BMI a transport model has the addresses `"<model>/X"` (concentrations),
+`XOLD`, `IBOUND`, and those of its CNC packages.
+
+These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
+they are added: DSP6 (dispersion), the `TVD` and `UTVD` schemes, sorption, decay and
+`SORBATE` of MST6, IST6, SRC6, SPC6 files (`FILEINPUT` of SSM6), OBS6 of transport models and
+their packages, `DEPENDENT_VARIABLE_SCALING`, `GWT6-GWT6` exchanges and several GWT models in
+one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -371,13 +405,12 @@ scope. These parts of MODFLOW 6 will not be supported:
 ## Planned models and packages
 
 These parts of MODFLOW 6 are not available yet. A simulation that contains one is
-rejected with an [`MF6UnsupportedError`](@ref). For transport, the input is already read and
-checked: [`load_simulation`](@ref) returns the description of a simulation with GWT6 models,
-and running it gives the error.
+rejected with an [`MF6UnsupportedError`](@ref). Of transport (GWT) a part
+runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| Groundwater transport (GWT) | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): dispersion, TVD, sorption, decay, immobile domains, SPC6, SRC6, observations, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

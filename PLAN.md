@@ -555,20 +555,25 @@ steady state without STO, convertible layer 1) are extra Tier 3 size tests.
 
 ### 4.2 Criteria for transport, energy and particles
 
-Provisional. T9.3 (transport), T10.1 (energy) and T11.2 (particles) confirm or adjust them
-from measurements and record the reasons in `docs/dev/precision.md`, as T2.8 did for heads.
+T9.3 confirmed the rows for transport, except `:single` with the flow in memory (note 1).
+T10.1 (energy) and T11.2 (particles) confirm or adjust theirs from measurements and record the reasons in `docs/dev/precision.md`, as T2.8 did for heads.
 `:mixed` must meet the `:double` column.
 
 | Quantity | Test | `:double` | `:single` |
 | --- | --- | --- | --- |
 | Assembly | MF6's converged field in our assembly, relative residual as in section 4 | < 1e-8 | bound from rounding the field to Float32 |
-| Concentration | Max abs diff from the tight MF6 run, relative to the largest concentration | < 1e-6 | < 1e-4 |
+| Concentration | Max abs diff from the tight MF6 run, relative to the largest concentration | < 1e-6 | < 1e-4 (1) |
 | Temperature | Same, relative to the temperature range | < 1e-6 | < 1e-4 |
-| Mass and energy budgets | Per package and period, relative to total in | < 1e-6 | < 1e-4 |
+| Mass and energy budgets | Per package and period, relative to total in | < 1e-6 | < 1e-4 (1) |
 | Particle path | Sequence of cells, events and termination codes per particle | identical | identical, except at ties (listed per model) |
 | Particle position | Coordinates at each event, relative to the cell size | < 1e-6 | < 1e-3 |
 | Particle time | Event times, relative to the travel time | < 1e-6 | < 1e-3 |
 | Backends | rocm vs CPU backend | < 1e-10 rel | < 1e-5 rel |
+
+(1) < 1e-3 when the flow is our own `:single` model in memory: its Float32 heads give flows
+out of balance by up to 2e-5 of the flow through a cell, which advection carries along
+(`docs/dev/precision.md`, "Transport"). Unstable cases (CENTRAL on the Voronoi grid of `adv-schemes`)
+are compared over the steps before the growth of differences dominates.
 
 - Flow for coupled runs: compare once with MF6's own flow files through FMI6 and once with
   the flow in memory. The first separates transport errors from flow errors.

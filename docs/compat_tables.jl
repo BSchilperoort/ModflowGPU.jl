@@ -48,7 +48,27 @@ const FILE_NAMES = [
     "gwf-evt" => ("Evapotranspiration (list input)", "EVT6"),
     "gwf-evta" => ("Evapotranspiration (`READASARRAYS`)", "EVT6"),
     "exg-gwfgwf" => ("GWF–GWF exchange", "GWF6-GWF6"),
+    "gwt-nam" => ("GWT model name file", "GWT6"),
+    "gwt-dis" => ("Structured grid (GWT)", "DIS6"),
+    "gwt-disv" => ("Vertex grid (GWT)", "DISV6"),
+    "gwt-disu" => ("Unstructured grid (GWT)", "DISU6"),
+    "gwt-ic" => ("Initial concentrations", "IC6"),
+    "gwt-fmi" => ("Flow model interface", "FMI6"),
+    "gwt-mst" => ("Mobile storage and transfer", "MST6"),
+    "gwt-adv" => ("Advection", "ADV6"),
+    "gwt-ssm" => ("Source and sink mixing", "SSM6"),
+    "gwt-cnc" => ("Constant concentration", "CNC6"),
+    "gwt-oc" => ("Output control (GWT)", "OC6"),
 ]
+
+# Transport packages and options that are read but do not run yet (`check_transport_spec`,
+# `simulation_solutions`): not in the table. Remove an entry with the card that adds it.
+const NOT_RUN = Set(["gwt-dsp", "gwt-ist", "gwt-src", "utl-spc", "utl-spca", "exg-gwtgwt"])
+const NOT_RUN_OPTIONS = Dict(
+    "gwt-nam" => ["DEPENDENT_VARIABLE_SCALING"], "gwt-mst" => ["FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
+    "gwt-cnc" => ["OBS6"],
+)
+const RUN_VALUES = Dict(("gwt-adv", "SCHEME") => ["UPSTREAM", "CENTRAL"])
 
 "What the features of `SUPPORTED_FEATURES` mean for a user."
 const FEATURE_NAMES = Dict(
@@ -74,7 +94,6 @@ const REJECTED = Dict(
     "BUY6" => ("Buoyancy (variable density)", "planned"),
     "VSC6" => ("Viscosity", "planned"),
     "API6" => ("Application programming interface package", "out of scope"),
-    "GWT6" => ("Groundwater transport model", "planned"),
     "GWE6" => ("Groundwater energy transport model", "planned"),
     "PRT6" => ("Particle tracking model", "planned"),
     "CHF6" => ("Channel flow model", "out of scope"),
@@ -82,10 +101,6 @@ const REJECTED = Dict(
 )
 
 _md(s) = Markdown.parse(s)
-
-# Transport input (T9.1) is read but cannot be run yet, so its options are not in the table
-# and GWT6 is in the table of rejected models. Remove this when a GWT model runs.
-_read_only((dfn, _)) = startswith(dfn, "gwt-") || startswith(dfn, "utl-spc") || dfn == "exg-gwtgwt"
 
 function _order(dfn)
     i = findfirst(p -> first(p) == dfn, FILE_NAMES)
@@ -95,7 +110,7 @@ end
 
 "The option with its accepted values, if `SUPPORTED_VALUES` restricts them."
 function _option(dfn, tag)
-    vals = get(M.SUPPORTED_VALUES, (dfn, tag), nothing)
+    vals = get(RUN_VALUES, (dfn, tag), get(M.SUPPORTED_VALUES, (dfn, tag), nothing))
     return isnothing(vals) ? "`$tag`" : "`$tag` (" * join(("`$v`" for v in vals), ", ") * ")"
 end
 
@@ -113,9 +128,9 @@ function options_table()
     io = IOBuffer()
     println(io, "| Input | File type | Block | Accepted options |")
     println(io, "| :-- | :-- | :-- | :-- |")
-    for (dfn, block) in sort!(filter(!_read_only, collect(keys(M.SUPPORTED_OPTIONS))); by = k -> (_order(k[1]), k[2] != "OPTIONS", k[2]))
+    for (dfn, block) in sort!(filter(k -> !(first(k) in NOT_RUN), collect(keys(M.SUPPORTED_OPTIONS))); by = k -> (_order(k[1]), k[2] != "OPTIONS", k[2]))
         name, ftype = last(FILE_NAMES[_order(dfn)])
-        tags = M.SUPPORTED_OPTIONS[(dfn, block)]
+        tags = setdiff(M.SUPPORTED_OPTIONS[(dfn, block)], get(NOT_RUN_OPTIONS, dfn, String[]))
         opts = isempty(tags) ? "(none)" : join((_option(dfn, t) for t in tags), ", ")
         println(io, "| $name | $ftype | $block | $opts |")
     end
@@ -148,7 +163,7 @@ function rejected_table()
     io = IOBuffer()
     println(io, "| File type | What it is | Status |")
     println(io, "| :-- | :-- | :-- |")
-    for t in ["GWT6"; collect(M.UNSUPPORTED_MODELS); collect(M.UNSUPPORTED_PACKAGES)]
+    for t in [collect(M.UNSUPPORTED_MODELS); collect(M.UNSUPPORTED_PACKAGES)]
         haskey(REJECTED, t) || error("docs/compat_tables.jl: add $t (UNSUPPORTED_PACKAGES or UNSUPPORTED_MODELS) to REJECTED")
         what, status = REJECTED[t]
         println(io, "| $t | $what | $status |")
@@ -249,6 +264,28 @@ function parity_backend_table()
             haskey(r, p) && haskey(r[p], "max_dh_vs_cpu") && (v = max(v, r[p]["max_dh_vs_cpu"]))
         end
         println(io, "| `:$p` | ", _e(v), " | $crit |")
+    end
+    return _md(String(take!(io)))
+end
+
+"""
+    transport_parity_table()
+
+One row per transport case of docs/src/assets/parity.toml: the largest relative
+concentration and budget differences over the backends.
+"""
+function transport_parity_table()
+    io = IOBuffer()
+    println(io, "| Model | Steps | Flows | Concentration, `:double`/`:mixed` | Concentration, `:single` | Budget, `:double`/`:mixed` | Budget, `:single` | Backends |")
+    println(io, "| :-- | --: | :-- | --: | --: | --: | --: | :-- |")
+    dm = ("double", "mixed")
+    c, b = r -> r["max_dc"], r -> r["max_budget"]
+    for row in parity_data()["transport"]
+        label = row["passed"] ? "`$(row["name"])`" : "`$(row["name"])` (failed)"
+        println(
+            io, "| $label | $(row["time_steps"]) | $(row["flow"] == "fmi" ? "MODFLOW 6 files" : "same simulation") | ", _e(_max(row, dm, c)), " | ",
+            _ep(row, ("single",), c), " | ", _e(_max(row, dm, b)), " | ", _ep(row, ("single",), b), " | ", join(_backend.(sort(collect(keys(row["results"])))), ", "), " |",
+        )
     end
     return _md(String(take!(io)))
 end

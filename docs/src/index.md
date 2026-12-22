@@ -28,13 +28,15 @@ The package is under development and not yet registered; install it from its Git
   under-relaxation, and CG or BiCGSTAB inner solvers, in double, mixed or single
   precision, with volumetric budgets;
 - observations (OBS6) of heads, flows and stress packages;
+- groundwater transport (GWT) by advection, with sources, sinks and constant concentrations
+  (see [Transport models](@ref));
 - the stepping API and BMI for coupling.
 
 Several models in one solution can have convertible cells and `NEWTON`, and a simulation
 can have several IMS solutions (see
 [Supported packages](@ref "Several models and GWF–GWF exchanges")). Input that uses
 something unsupported is rejected with an error that names it, never silently ignored. The
-transport, energy and particle tracking models and the stream, lake, multi-aquifer well and
+other transport processes (dispersion, sorption, decay), the energy and particle tracking models and the stream, lake, multi-aquifer well and
 unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [Supported packages](compatibility/packages.md).
 
 ## When to use it
@@ -54,8 +56,8 @@ unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [S
 - You need identical iteration counts or listing files. ModflowGPU uses a different
   preconditioner, so iteration counts differ; heads and budgets agree within the closure
   criteria of the model.
-- You need MODFLOW 6's transport, energy or particle tracking models (planned, not available
-  yet) or its full set of output files.
+- You need dispersion, sorption or decay in a transport model, or MODFLOW 6's energy or
+  particle tracking models (planned, not available yet) or its full set of output files.
 
 ## How to cite
 
