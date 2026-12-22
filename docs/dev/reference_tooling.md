@@ -203,3 +203,64 @@ dependencies and every simulation gets a fresh libmf6 instance:
 
 Run by hand: `julia --project=reference/julia-env/mf6.8.2 validation/libmf6_connectivity.jl
 reference/mf6examples/ex-gwf-toth /tmp/toth-con`.
+
+## 5. Phases 9-11: autotests, test models and comparisons (T9.0)
+
+```sh
+validation/fetch_reference.sh                              # now also the density test models
+python3 -I validation/make_autotests.py [names...]         # autotest inputs, needs uv
+julia validation/make_examples_toml.jl                     # validation/examples.toml
+julia --project validation/run_reference.jl --set cases,autotests --jobs 10
+```
+
+**Test models.** `fetch_reference.sh` fetches only the density models of
+MODFLOW-ORG `modflow6-testmodels` (`mf6/test201`-`test205`, `gwtbuy-henry*`, commit
+`96a6d4fe`) and `modflow6-largetestmodels` (`gwtbuy-goswami`, `-elderRa60`,
+`-elderRa400`, commit `9984fd5a`), as shallow sparse checkouts (6 MB).
+
+**Autotest inputs.** `make_autotests.py` (standard library only) creates a `uv`
+environment in `reference/autotests/venv` from the hashed
+`validation/autotest_requirements.txt` (FloPy 3.12.0, the first release after mf6 6.8.2;
+`pyshp < 3`, which FloPy's gridgen export needs), downloads `triangle`, `gridgen` and
+`mp7` from MODFLOW-ORG/executables release 30.0 (checked sha256), copies the autotests
+of the 6.8.2 clone to `reference/autotests/harness` and runs each module with pytest, so
+the autotests build their own models. Each test instance's workspace is kept as
+`reference/autotests/<name>/<case>/`, and `validation/autotests.toml` (committed) lists
+the simulation folders in run order. `<name>` is the module without `test_` and, for GWT,
+without `gwt_` (`adv01`, `gwe_ssm02`, `prt_fmi`). The harness changes three things:
+
+- `DEV_` options are removed before a run (release mf6 rejects them; listed per case in
+  `stripped`). `DEV_INTERFACEMODEL_ON` only forces the GWF-GWF interface model.
+  `DEV_FORCETERNARY` selects the ternary method on rectangular cells: without it these
+  cases track with Pollock's method, so **mf6 6.8.2 gives no reference for the ternary
+  method on rectangles**. `DEV_EXIT_SOLVE_METHOD` picks a root finder.
+- The upstream skip markers of `prt_voronoi_perf` and `prt_libmf6_budget` are removed.
+- Outputs of the comparison runs, and output files over 50 MB (`pruned`), are deleted
+  to save disk; the runs of `run_reference.jl` write them again.
+
+Checks of the autotests themselves are not part of the reference: a few fail with the
+release binary (snapshot comparisons of `prt_disv_vert`, `prt_quad_refinement`,
+`prt_watertable`, and the storage term of `prt_libmf6_budget`, which upstream skips).
+
+**Cases and autotests in `run_reference.jl`.** `--set` takes `examples`, `cases`,
+`autotests` (default all). Cases and autotests get only the `tight` run unless `--modes`
+asks for `raw`. A case with several folders (`mf6gwf`, `mf6gwt`, `mf6prt`)
+runs them in order in one copy; `tight` patches the IMS files of every folder, flow and
+transport. When `tight` fails, `tight-relative`, `relaxed`, `relaxed-7` (1e-7) and
+`relaxed-6` (1e-6) are tried until one works. For `ex-prt-mp7-p02` and `-p04`,
+`validation/reverse_flow_files.jl` (package readers and writers) writes the reversed head
+and budget files before the particle model runs; `p04` asks for `*_bkwd.bud` while its
+flow model writes `*.cbb`, so the source names come from the OC file. **`validation/closures.toml`**
+(committed) records per case and autotest case the `reference_mode`, the closures and the
+run directory, or the `reason` why there is none; parity tests read it. A change of the
+autotest or case list needs a rerun so that both stay consistent
+(`test/unit/compare_test.jl` checks it). `runs/summary-cases.md` has wall times.
+
+Successful case and autotest runs delete listing files over 50 MB after the checks
+(`pruned_listings` in `run.toml`).
+
+**Comparison helpers** (`test/compare.jl`, loaded by `runtests.jl`; group `compare`):
+`dependent_difference` / `dependent_file_difference` (concentration, temperature;
+`scale = :max` or `:range`), `budget_file_difference` / `listing_budget_difference`
+(mass and energy terms relative to total in), `read_tracks` / `track_difference`
+(sorted by release point, release time and time).

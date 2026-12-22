@@ -22,13 +22,37 @@ The scan visits every simulation (every directory with an `mfsim.nam`, 202 in th
 `ex-gwf-csub-p02c/es-001`. The simulation name is the sub-directory name when it
 starts with the example name, else `<example>__<subdir>`.
 
-A simulation is **out of scope** if it has a GWT/GWE/PRT (or CHF/OLF/SWF) model, a
+Transport, energy and particle examples (`ex-gwt-*`, `ex-gwe-*`, `ex-prt-*`) are
+listed as **cases** (below). A simulation is **out of scope** if it has a GWT/GWE/PRT (or CHF/OLF/SWF) model, a
 package SFR, LAK, MAW, UZF, MVR, CSUB, BUY, VSC or API, an exchange other than
 GWF6-GWF6, or an exchange with MVR6, or if it belongs to an `ex-gwt-*`, `ex-gwe-*`
 or `ex-prt-*` example. Those are listed under `[out_of_scope.<name>]` with `path`,
 `reason`, and, for GWF-only flow sub-simulations of transport/particle examples,
 `gwf_only = true` and their package list (candidates for extra tests later).
 A simulation that cannot be scanned is an error: the script stops and writes nothing.
+
+### Cases of phases 9-11 (T9.0)
+
+`[cases.<name>]` is one example with all its simulation folders (flow, transport,
+particles), except `ex-gwt-adv-schemes`, which gives 36 cases
+`ex-gwt-adv-schemes__<mesh>_<wave>_<scheme>`, each the flow of its mesh plus one
+transport simulation. `[test_models.<name>]` has the density models of the MODFLOW-ORG
+test-model repositories, with the same fields. There are 87 cases and 8 test models.
+
+| Field | Meaning |
+| --- | --- |
+| `path` | directory relative to `mf6examples/` (test models: to `REFERENCE_DIR`) |
+| `tiers` | PLAN.md section 4.3 (`GT1`-`GT7`, `GE1`-`GE5`, `PT1`-`PT5`, `Size`), from `CASE_TIERS` in the script |
+| `folders` | simulation folders in run order (`"."`: one simulation) |
+| `flow` | `files` if some simulation has no GWF model (flow through FMI6), else `memory` |
+| `requires` | `gwt`, `gwe`, `prt`, `fmi`, `adv_central`/`adv_tvd`/`adv_utvd`, `dsp`, `cnd`, `dsp_xt3d` (dispersion or conduction with XT3D, the default), `sorption_*`, `decay_first_order`, `decay_zero_order`, `ist`, `cnc`, `ctp`, `src`, `esl`, `ssm`, `spc`, `obs`, `ats`, `buy`, `vsc`, `imbalance_correction`, `exchange_gwfgwf`/`exchange_gwtgwt`, `reversed_flow`, `flow_sfr`/`flow_lak` (the flow run of mf6 uses these), and the GWF values of the flow models (below) |
+| `packages`, `ncells`, `nper`, `nstp_total` | union over the models; the largest model; the longest simulation |
+| `[cases.<name>.models.<model>]` | `type`, `folder`, `packages` (transport and particle models), `head_file`, `budget_file`, `grb_file`, `concentration_file`, `temperature_file`, `track_file`, `trackcsv_file` |
+
+Out of scope remain cases whose transport model needs SFT, LKT, MWT, UZT, MVT or their
+energy forms, or whose flow with advanced packages is solved in the same simulation
+(phase 12): `uzt-2d-a`/`b`, `prudic2004t2`, `mt3dsupp82`, `ex-gwe-danckwerts`.
+`synthetic-valley` is in scope because its flow runs on its own and is read from files.
 
 `[examples.<name>]` (one per in-scope simulation, sorted by tier):
 
@@ -168,3 +192,7 @@ where MF6 ignores it; the `ex-gwf-toth` tight run (the only affected example) ra
 `OUTER_DVCLOSE 1e-3` and `OUTER_MAXIMUM 25`. Rerun with the block in front of LINEAR:
 1e-9 applied, converged in 2 outer / 254 inner iterations as before (the second outer
 change is 1.3e-10), heads bit-identical to the old run and 1.55 cm from `raw`.
+
+## Reference runs of the cases and autotests (2026-12-22)
+
+See `reference_tooling.md` section 5 and `validation/closures.toml`.
