@@ -1,0 +1,159 @@
+# Test suite: why it is slow, and a plan to trim it
+
+Analysis of 2026-12-22 on `main` at 91b9229 (after T9.2). Nothing has been carried out; the owner
+decides first (choices at the end). (m) = measured, (e) = estimated.
+
+## Conclusion
+The suite is slow because it **compiles the same code again and again**, not because it checks
+too much. In 12 feature groups 72 % of the time is compilation; in four parts of `run` 27–70 % (m).
+Each of the 51 work units is a fresh Julia process. The first small model run in a process takes
+51 s, of which 45 s is compilation; the second takes 0.6 s (m). Deleting tests would save little:
+once a kind of model is compiled, one more test of that kind costs about a second or less.
+
+| Full suite | Now (m) | After card A (e) | After cards A and B (e) |
+| --- | --- | --- | --- |
+| CPU, 8 workers | 13.8 min | 6–7 min | 5.5–6.5 min |
+| rocm, 3 workers | 37 min | 19–21 min | 14–17 min |
+| rocm, 6 workers | – | 12–13 min | 9–11 min |
+
+Card A changes only how the tests are run: no test is removed. Without a change, 35 more cards
+at the present cost per new group bring the CPU suite to about 22 min (e).
+
+## Where the time goes
+Share of wall time by stack sampling, one group per process, CPU backend (m):
+
+| Group | s | Host compile | Kernel compile | mf6, libmf6 | Rest (runs, comparisons, start) |
+| --- | --- | --- | --- | --- | --- |
+| stepping, builder, picard | 103–122 | 65–72 % | 6–12 % | 0–2 % | 20–23 % |
+| hfb, riv_drn_evt, newton | 39–110 | 73–79 % | 7–9 % | 0–1 % | 15–19 % |
+| multimodel, krylov, flow_field, input_lists | 136–233 | 59–64 % | 9–14 % | 0–3 % | 22–27 % |
+| xt3d_var | 355 | 26 % | **47 %** | 3 % | 24 % |
+| assembly | 206 | 30 % | 16 % | **28 %** | 26 % |
+| `run`: nwt-p02a/b | 291 | 26 % | 3 % | 0 % | **71 %** |
+| `run`: lgrv-gr | 253 | 25 % | 2 % | 0 % | **73 %** |
+| rocm: hfb, stepping | 111–163 | 70–74 % | 5–10 % | 0 % | 18–22 % |
+
+- **Processes.** 15 groups in one process: 508 and 495 s (m, two runs). The same groups in
+  separate processes: 1743 s in the full run, about 1450 s without its load (e). Each process
+  avoided saves 60–70 s.
+- **Type combinations.** A kernel is compiled again for every precision, every set of boundary
+  packages and every NPF variant. `xvar_formulate_kernel!` costs 5–6 s each time and is compiled
+  6 times per precision for `xt3d_conv`: 3 package sets (packages without records in a period are
+  left out) × 2 kernel variants. Of the 21 `xt3d_var` run cases, 14 add under 0.3 s of run time.
+- **Two variants of each kernel.** On the CPU, KernelAbstractions compiles a second variant from
+  the second launch on, when the size is not a multiple of 256. Small tests gain nothing from it.
+- **Presets.** `:double` after `:mixed` costs 0–5 s, as they share most code. Dropping `:mixed`
+  only moves the compilation to `:double`. The exceptions are four large models (below).
+- **rocm.** The GPU is mostly idle. The repeat of each run on the CPU backend is 28 % of `hfb`
+  (162 s, 116 s without; m), because it compiles the CPU version too. `kernel_hygiene`
+  (340–360 s) is two fresh processes, one after the other.
+- **Not a cost:** the number of checks (300,000 `@test`s take 0.3 s, m) and mf6 runs (0–3 %).
+  Only the libmf6 oracle in `assembly` matters (58 s).
+- **Order of the units.** The weights are out of date. With the right order the same work takes
+  12.3 instead of 13.8 min (CPU) and 35.3 instead of 37.2 min (rocm) (simulated from the logs).
+
+## Growth
+
+| | T6.8 (Nov) | T6.11 | T6.14 | T6.19 | T7.2 | T9.2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| CPU, 8 workers (min) | 5.4 | 7.7 | 9.3 | 10.4 | 12.7 | 13.8 |
+| rocm, 3 workers (min) | 16.7 | 22.6 | 28.9 | 36.1 | 35.3 | 37.2 |
+
+- New groups since T6.8 are about 2,240 of the 5,800 s: xt3d_var 451, flow_field 262, multimodel
+  219, arraygrid 139, tv 135, hfb 129, gnc 128, spherical 125, xt3d 121, exchange 119, obs 112,
+  csv 111, ats 111, transport_input 77 (m, CPU, 8 workers).
+- The first run in a process went from 35 to 51 s (m), because the engine has more code.
+  Reading the input alone went from 7 to 13 s.
+- `run` went from 547 s in one process to 1,501 s in seven: more models, seven starts, more load.
+
+## Card A: run the same tests faster (M)
+Files: `test/parallel.jl`, `test/runtests.jl`, `test/test_groups.jl`; no test file changes.
+
+1. **Workers that stay alive.** Each worker loads the package once and takes unit after unit, with
+   its own test set, log and counts per unit. A serial run already loads all groups in one process,
+   so the tests allow this. A crashed worker is replaced and its unit fails. Watch host memory:
+   the full serial suite needed 4.3–5.4 GB in T6.8.
+   Saves 4.5–6 min on CPU and 11–15 min on rocm (e, including steps 2 and 3).
+2. **Order from measured times.** The driver stores the seconds per unit in a file that is not
+   committed and uses them in the next run. Kinds of model that share code go to the same worker.
+3. **Split the longest units** by model or part: xt3d_var, multimodel, flow_field, and
+   `kernel_hygiene` into its two passes.
+4. **`-O1` for the workers.** 21 % faster (467 → 370 s, side by side, m). Heads were bitwise equal to
+   `-O2` for 8 models on CPU, and budgets for the 5 of them where compared (m). Not tried on rocm.
+5. **One kernel variant on the CPU** (`KernelAbstractions.split_launch` returns `false` in the
+   tests). Bitwise equal for 3 models (m). It overrides an internal function, so it needs a guard
+   and a check at each KernelAbstractions update. Steps 4 and 5 together: 495 → 352 s (m), so 2–2.5
+   min on CPU and 4–5 min on rocm (e).
+6. **More workers on rocm.** Try 4, 5 and 6 and record GPU memory. About 6 min less with 6 (e).
+   The number of CPU workers stays 8 (8 cores).
+
+Risk: low. A test that depends on a fresh process would show up as a failure. A switch turns off
+steps 4 and 5, for milestones.
+Done when: counts and results per group equal the old driver's on CPU and rocm; heads of the `run`
+models are bitwise equal with and without steps 4 and 5 on both backends; times are recorded here.
+
+## Card B: remove work that adds nothing (S)
+
+| Step | Touches | Saves (e) | What still covers it |
+| --- | --- | --- | --- |
+| 1. No host-only groups on rocm | the input_* groups, transport_input, output, simulation_loader, api, compare, connectivity, precision, kernel | rocm 1.5 min | The CPU suite; they never use the device, apart from a few runs in input_lists |
+| 2. Input parity in `:double` only | input_lists (8 cases with 3 presets) | CPU < 0.2 min | The parsed input is the same in every preset; presets are tested by `run` |
+| 3. Store the libmf6 oracle results | assembly, xt3d, xt3d_var, multimodel | < 0.3 min | Same comparison; stored in `reference/` under a hash of the input and the mf6 version |
+| 4. CPU repeat on rocm in `:double` only | `_run_parity` in the feature groups, not in `run` | rocm 1–1.5 min | `run` keeps all presets; every run is still compared with mf6 (**choice 2**) |
+| 5. Four large models without `:double` | nwt-p02a, nwt-p02b, hwell-a, lgrv-gr | CPU 0.2–0.5, rocm 0.5–1 min | `:mixed` meets the `:double` criteria; about 40 other models keep `:double` (**choice 3**) |
+
+Step 5 also shortens the longest units (lgrv-gr: 253 s, of which `:double` 84 s, m).
+Done when: the card report lists the removed runs and what covers each.
+
+## Card C: tiers and CI (S)
+
+| When | What | Target |
+| --- | --- | --- |
+| While working | The card's own groups | < 2 min |
+| Before review, every card | **Fast tier**, `MFGPU_TEST_TIER=fast`: input and output groups, npf, boundaries, sto, newton, stepping, picard, riv_drn_evt and the exchange models of `run`; plus the card's groups on rocm | 2–3 min CPU (e) |
+| Engine cards, once before merging | Full CPU and full rocm | 7 + 11 min |
+| Other cards | No full run; CI runs after the push (existing rule) | – |
+| Milestones | Full suites with card A steps 4 and 5 off | 10 + 15 min |
+
+**CI** has no `reference/`, mf6 or Indus data, so it checks units but almost no MF6 parity. Parity
+rests on the local full runs. The last three CI runs took 28, 35 and 39 min (GitHub).
+`julia-runtest` turns on coverage and bounds checks by default (from memory: check its
+documentation). Nothing in the workflow uses the coverage. Locally, krylov and stepping took 175 s
+plain, 248 s with bounds checks and 389 s with both (m). Set `coverage: false`: about a third less
+(e). Keep the bounds checks, which find real errors. Card A helps CI as well.
+
+## Rules for new cards
+1. **Budget:** full CPU suite 8 min, rocm 12 min. A card adds at most 60 s of test time in a warm
+   worker. The driver prints the time per unit and marks units over budget. A card that goes over
+   shortens something in the same card.
+2. **Reuse type combinations.** New cases are variants of an existing model with the same packages.
+   At most two new package sets per feature, and every package has records in every period.
+3. **Presets:** one model per feature in all three presets, other runs in `:single` and `:double`,
+   input and message tests without a run or in `:double`.
+4. **Size:** feature models have at most 500 cells and 20 steps. Larger examples go to the results
+   page (`docs/parity/collect.jl`), with one per feature in `run`. For example, 3 or 4 of the 36
+   `adv-schemes` runs in the suite and all of them on the results page.
+5. **Extend a group** before adding one. Host-only groups do not run on rocm.
+6. The number of `@test`s does not matter. Keep detailed checks.
+
+## Considered and not proposed
+- **A precompiled workload for the tests only.** A single `stepping` run goes from 103 to 58 s
+  (m), but each source change costs 130 s (m). With card A it gains only about
+  85 s per worker.
+- **Deleting feature cases, fewer checks, storing mf6 runs:** hardly any gain (see above).
+
+## Choices for the owner
+1. **Cards A and C:** carry them out now, before T9.4? They pay back within a few cards.
+2. **Card B step 4:** feature groups then no longer compare `:single` and `:mixed` on the GPU with
+   the CPU directly. That is a real, small loss of coverage.
+3. **Card B step 5:** `:double` is then not tested at the size of the four large models. Also a
+   real loss; they can stay in the milestone run.
+4. **Startup for users:** a precompiled workload in the package itself could bring a first run from
+   51 to about 14 s (m, with a trial package). The cost is about 130 s of precompilation at
+   installation and after each source change, unless switched off for development. A separate card.
+
+## Reliability
+Another agent was using the machine, so single times can be off by 10–25 %. Side-by-side runs and
+compile shares are more reliable. Times after each card come from a simulation of the workers with
+the unit times of the last full runs and 50–70 s saved per avoided start; neither a persistent
+driver nor 6 GPU workers has been tried. The gain of `-O1` on rocm (20 %) is an assumption.
