@@ -11,42 +11,54 @@ Cells that hold `HNOFLO` or `HDRY` in either array must hold the same value in b
 are left out; if they do not, the result is `Inf`.
 """
 function dependent_difference(ref, ours; scale::Symbol = :max)
-    scale in (:max, :range) || throw(ArgumentError("scale must be :max or :range"))
-    size(ref) == size(ours) || return Inf
-    sentinel(x) = x == ModflowGPU.HNOFLO || x == ModflowGPU.HDRY
+    return _relative_difference(_difference_range(ref, ours), scale)
+end
+
+"Largest difference of two arrays, and the lowest, highest and largest absolute value of `ref`."
+function _difference_range(ref, ours)
     lo, hi, big, d = Inf, -Inf, 0.0, 0.0
+    size(ref) == size(ours) || return (Inf, lo, hi, big)
+    sentinel(x) = x == ModflowGPU.HNOFLO || x == ModflowGPU.HDRY
     for (a, b) in zip(ref, ours)
         if sentinel(a) || sentinel(b)
-            a == b || return Inf
+            a == b || return (Inf, lo, hi, big)
             continue
         end
         lo, hi, big = min(lo, a), max(hi, a), max(big, abs(a))
         diff = abs(a - b)
-        isnan(diff) && return Inf
+        isnan(diff) && return (Inf, lo, hi, big)
         d = max(d, diff)
     end
+    return (d, lo, hi, big)
+end
+
+function _relative_difference((d, lo, hi, big), scale)
+    scale in (:max, :range) || throw(ArgumentError("scale must be :max or :range"))
     s = scale === :max ? big : max(hi - lo, 0.0)
-    return s > 0 ? d / s : d
+    return isfinite(d) && s > 0 ? d / s : d
 end
 
 """
     dependent_file_difference(ref, ours; scale = :max) -> Float64
 
-`dependent_difference` of two concentration (`.ucn`) or temperature files, the largest
-over the saved arrays. `Inf` if the files do not save the same texts at the same times.
+As `dependent_difference`, for all arrays of two concentration (`.ucn`) or temperature
+files. The scale is that of the whole file, not of each array: a uniform initial
+temperature or a plume that has almost left the model would give a scale near zero.
+`Inf` if the files do not save the same texts at the same times.
 """
 function dependent_file_difference(ref::AbstractString, ours::AbstractString; scale::Symbol = :max)
     a, b = ModflowGPU.open_head_file(ref), ModflowGPU.open_head_file(ours)
     length(a) == length(b) || return Inf
-    d = 0.0
+    total = (0.0, Inf, -Inf, 0.0)
     for i in 1:length(a)
         x, y = a.steps[i], b.steps[i]
         same = x.kstp == y.kstp && x.kper == y.kper && strip(x.text) == strip(y.text) &&
             isapprox(x.totim, y.totim; rtol = 1.0e-12)
         same || return Inf
-        d = max(d, dependent_difference(ModflowGPU.read_head(a, i), ModflowGPU.read_head(b, i); scale))
+        r = _difference_range(ModflowGPU.read_head(a, i), ModflowGPU.read_head(b, i))
+        total = (max(total[1], r[1]), min(total[2], r[2]), max(total[3], r[3]), max(total[4], r[4]))
     end
-    return d
+    return _relative_difference(total, scale)
 end
 
 """

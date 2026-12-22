@@ -247,7 +247,9 @@ release binary (snapshot comparisons of `prt_disv_vert`, `prt_quad_refinement`,
 asks for `raw`. A case with several folders (`mf6gwf`, `mf6gwt`, `mf6prt`)
 runs them in order in one copy; `tight` patches the IMS files of every folder, flow and
 transport. When `tight` fails, `tight-relative`, `relaxed`, `relaxed-7` (1e-7) and
-`relaxed-6` (1e-6) are tried until one works. For `ex-prt-mp7-p02` and `-p04`,
+`relaxed-6` (1e-6) are tried until one works.
+`ex-gwt-moc3d-p02` gets Cooley under-relaxation (`UNDER_RELAXATION` in the script): the TVD
+limiter otherwise stalls its outer loop below 1e-6. For `ex-prt-mp7-p02` and `-p04`,
 `validation/reverse_flow_files.jl` (package readers and writers) writes the reversed head
 and budget files before the particle model runs; `p04` asks for `*_bkwd.bud` while its
 flow model writes `*.cbb`, so the source names come from the OC file. **`validation/closures.toml`**

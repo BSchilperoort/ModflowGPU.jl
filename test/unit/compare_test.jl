@@ -27,6 +27,19 @@ end
         @test dependent_file_difference(f("a.ucn"), f("a.ucn")) == 0
         @test dependent_file_difference(f("a.ucn"), f("b.ucn")) ≈ 0.001
         @test dependent_file_difference(f("a.ucn"), f("c.ucn")) == Inf
+        # the scale is that of the whole file: 20 to 30 degrees, after a uniform first array
+        function write2(name, first)
+            return open(joinpath(dir, name), "w") do io
+                for (k, v) in enumerate((first, [20.0, 25.0, 30.0, 20.0]))
+                    ModflowGPU.write_head_record(
+                        io, layout, v; kstp = k, kper = 1, pertim = Float64(k), totim = Float64(k), text = "TEMPERATURE",
+                    )
+                end
+            end
+        end
+        write2("d.ucn", fill(20.0, 4))
+        write2("e.ucn", [20.001, 20.0, 20.0, 20.0])
+        @test dependent_file_difference(f("d.ucn"), f("e.ucn"); scale = :range) ≈ 1.0e-4
     end
 end
 

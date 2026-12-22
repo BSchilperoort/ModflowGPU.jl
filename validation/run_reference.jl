@@ -87,6 +87,14 @@ const KNOWN_FAILURES = Dict(
         "time step retries and concentrations between -2e10 and 5e9; every tighter closure down " *
         "to 1e-6 with INNER_DVCLOSE 1e-7 stops at the minimum time step",
 )
+# Under-relaxation added to the IMS files in every patched mode, for runs whose outer loop
+# otherwise cycles. It changes the path of the iterations, not the converged solution.
+# moc3d-p02: the TVD limiter stalls the outer loop below 1e-6; with Cooley it converges at
+# 1e-9 (at most 42 outer iterations per step), 1.2e-8 of the largest concentration from
+# the solution at 1e-6.
+const UNDER_RELAXATION = Dict(
+    "ex-gwt-moc3d-p02" => ["UNDER_RELAXATION" => "COOLEY", "UNDER_RELAXATION_GAMMA" => "0.5"],
+)
 const OUTPUT_SUFFIXES = (".bud", ".cbb", ".cbc", ".csv", ".hds", ".lst", ".trk", ".ucn")
 # folders of an example that are not MF6 inputs
 const NOT_INPUT = ("mt3d", "mf2005", "mp7", "gridgen")
@@ -107,7 +115,7 @@ const DEPRECATED = Dict("OUTER_HCLOSE" => "OUTER_DVCLOSE", "INNER_HCLOSE" => "IN
 fmt(x) = @sprintf("%.1e", x)
 
 """
-    patch_ims(path, c) -> Dict
+    patch_ims(path, c; relaxation = []) -> Dict
 
 Rewrite the IMS file at `path` in place with closures `c`. Keeps every other
 line. OUTER_DVCLOSE (NONLINEAR block) and INNER_DVCLOSE / INNER_RCLOSE (LINEAR
@@ -117,9 +125,10 @@ OUTER_MAXIMUM / INNER_MAXIMUM become max(existing or complexity default, 500 / 1
 A missing OPTIONS, NONLINEAR or LINEAR block is inserted in MF6's reading
 order OPTIONS, NONLINEAR, LINEAR (NumericalSolution.f90 `sln_ar` reads OPTIONS
 and NONLINEAR, then ImsLinearSettings reads LINEAR; a NONLINEAR block after
-LINEAR is silently ignored). Returns what was set.
+LINEAR is silently ignored). `relaxation` (UNDER_RELAXATION above) is added to NONLINEAR.
+Returns what was set.
 """
-function patch_ims(path, c)
+function patch_ims(path, c; relaxation = Pair{String, String}[])
     lines = readlines(path)
     tok(l) = split(strip(replace(l, r"[#!].*$" => "")))
     complexity = "SIMPLE"
@@ -142,7 +151,7 @@ function patch_ims(path, c)
     end
     c.rclose_kw === nothing || (rclose_kw = c.rclose_kw)
     set = Dict(
-        "NONLINEAR" => ["OUTER_DVCLOSE" => fmt(c.outer_dvclose), "OUTER_MAXIMUM" => string(max(outer_max, MIN_OUTER))],
+        "NONLINEAR" => ["OUTER_DVCLOSE" => fmt(c.outer_dvclose), "OUTER_MAXIMUM" => string(max(outer_max, MIN_OUTER)), relaxation...],
         # PRINT_OPTION SUMMARY only adds the per-step iteration counts to mfsim.lst
         "OPTIONS" => has_print ? Pair{String, String}[] : ["PRINT_OPTION" => "SUMMARY"],
         "LINEAR" => [
@@ -483,8 +492,9 @@ function run_one(t::RunTarget, mode; timeout)
         dir = normpath(joinpath(dest, folder))
         if mode != "raw"
             patched = get!(() -> Dict{String, Any}(), info, "ims_patch")
+            relaxation = get(UNDER_RELAXATION, name, Pair{String, String}[])
             for f in ims_files(dir)
-                patched[single ? f : folder * "/" * f] = patch_ims(joinpath(dir, f), CLOSURES[mode])
+                patched[single ? f : folder * "/" * f] = patch_ims(joinpath(dir, f), CLOSURES[mode]; relaxation)
             end
         end
         t.reverse && any(endswith(".fmi"), readdir(dir)) && reverse_flow_files(dir)
