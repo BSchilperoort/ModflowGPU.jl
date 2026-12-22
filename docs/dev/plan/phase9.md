@@ -68,7 +68,7 @@ its parity test and results row. All rows also need T9.3.
 - Known: all `ex-gwt-*`, `ex-gwe-*` and `ex-prt-*` simulations run with mf6 6.8.2 apart from
   item 3. `ex-gwt-rotate` takes about 3 minutes, all others less than 1.
 
-**T9.1 Input: GWT6, exchanges, FMI6 (M).** Depends: nothing.
+**T9.1 Input: GWT6, exchanges, FMI6 (M).** Done 2026-12-22. Depends: nothing.
 - Read: DFN files `gwt-*.dfn`, `exg-gwfgwt.dfn`, `utl-spc.dfn`, `utl-spca.dfn`;
   `Exchange/exg-gwfgwt.f90`; `Model/GroundWaterTransport/gwt.f90` (`ftype_check`, package
   creation).
@@ -100,6 +100,10 @@ its parity test and results row. All rows also need T9.3.
 - Test: both producers give the same `FlowField` for the same model; compare with DATA-SPDIS,
   DATA-SAT and FLOW-JA-FACE of mf6 on DIS, DISV, DISU, convertible and Newton examples.
   Autotests `fmi01`–`fmi04` (time-step rules, GWFGRID).
+- From T9.1: the loader does not open the FMI6 files yet. Add MF6's messages for a missing file
+  (`Could not find file ...`) and an unknown flow type, and check the SSM package names against
+  the budget file. Replace `check_no_transport` step by step. The engine numbers GWF exchanges
+  by index; with transport exchanges present, use `gwf_exchange_ids`.
 - Done when: the comparisons pass in every preset, and SPDIS output of existing models has not
   changed.
 
@@ -127,6 +131,13 @@ its parity test and results row. All rows also need T9.3.
   is unstable there (concentrations from -2e10 to 5e9). Use an assembly test or a shorter time.
   Other voronoi central runs are unstable too (down to -6e6), so compare relative to the
   largest value.
+- From T9.1, also deliver:
+  - EXPORT_ARRAY_ASCII (NPF, IC and the other packages; `idm_export_*` in `IdmLogger.f90`),
+    written at the start of a run. The three flow folders of `adv-schemes` use it and need
+    `strict = false` until then. Estimate: 60–80 lines and a flag in the spec.
+  - MF6's checks of `cnc_rp` and `cnc_ck` (duplicate cells, negative values), and its handling
+    of CG with an asymmetric transport matrix (`_check_asymmetric`).
+  - Remove `_read_only` from `docs/compat_tables.jl` once a GWT model runs.
 - Done when: they meet section 4.2 on both backends, and `mt3dms-p01a` runs through
   `ModflowGPU.run` from its folder.
 
@@ -138,6 +149,10 @@ its parity test and results row. All rows also need T9.3.
   `DEPENDENT_VARIABLE_SCALING`.
 - Use cases: autotests `src01`, `src02_ha`, `ssm01fmi`, `ssm02`–`ssm05`, `spc_ts`, `obs01`,
   `obs02`, `dvscale`.
+- From T9.1: DEPENDENT_VARIABLE_SCALING must be set for all models of a solution (error in
+  `sln_ar`); FLOW-JA-FACE observations between cells that are not connected. For all packages,
+  GWF too: mf6 does not read a PERIOD block after the one for period NPER, so blocks 3, 2 with
+  NPER 3 are accepted; our block reader does not know NPER and rejects them.
 - Done when: the autotests pass and budgets match per package.
 
 **T9.5 Dispersion without XT3D (M).** Depends: T9.3.
@@ -157,6 +172,9 @@ its parity test and results row. All rows also need T9.3.
   Share the device version with GWF only if that keeps GWF results bitwise equal.
 - Use cases: `mt3dms-p04a`, `p04c`; with T9.7 also `p04b`, `p05`, `p07`–`p09`,
   `synthetic-valley` (DISV, flow from mf6); autotests: the XT3D cases of `dsp02`–`dsp06`.
+- From T9.1: mf6 6.8.2 crashes on every model with XT3D_RHS in DSP (`dsp_ad` → `xt3d_fcpc` →
+  `xt3d_get_iinmx`: arrays of size 0 when `ixt3d = 2`). There is no reference for it; compare
+  with the solution of XT3D on the left-hand side. DSP_XT3D_RHS on a GWT-GWT exchange runs.
 - Done when: these meet section 4.2, and the cost per step is reported for a grid the size of
   `hecht-mendez-b` (266,000 cells).
 
