@@ -1186,7 +1186,8 @@ small next to the offsets (6.8 m). In period 2, step 4, the iterations alternate
 **Fix.** Raising the floor to the rounding of the heads was rejected in T6.0: ex-gwf-lgrv-gr then stops 6e-3 m from the solution, as
 the noise hides a smooth error and the inner solves stop at their closures before finding it. Instead, after two
 outer iterations in a row that only STRICT (or L2NORM_RELATIVE_RCLOSE, option 4) kept from converging, one solve reduces the
-residual by 1e4 (L2 norm, no test on the head change). The step has converged if the whole correction is within
+residual by 1e4 and to INNER_RCLOSE (L2 norm, no test on the head change; the second limit is from the review: in random models with
+diagonals up to 1e7 m²/d the accepted heads were up to 60 times closer to the solution with it). The step has converged if the whole correction is within
 OUTER_DVCLOSE and the residual within its rounding (`rounding_residual`); else the correction is applied and the iterations go
 on. For fhb the full solve ends the cycle and the next iteration passes STRICT itself. ex-gwf-lgrv-gr with the tight closures and
 MC-ILU0 (500 outer iterations without convergence before):

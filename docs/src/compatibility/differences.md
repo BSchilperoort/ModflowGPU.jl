@@ -63,7 +63,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 - **`STRICT` and `L2NORM_RELATIVE_RCLOSE` in `:single`.** Rounding the heads to Float32 can leave a flow
   residual above `INNER_RCLOSE`, so that no outer iteration would ever pass these tests
   (`ex-gwf-fhb` with its own settings). After two such outer iterations in a row, with head changes
-  within `OUTER_DVCLOSE`, ModflowGPU reduces the residual by a factor 1e4. The step has converged if
+  within `OUTER_DVCLOSE`, ModflowGPU reduces the residual by a factor 1e4 and to `INNER_RCLOSE`. The step has converged if
   this changes no head by more than `OUTER_DVCLOSE` and the residual is no larger than that rounding;
   the listing file says so. Otherwise the iterations go on.
 - **Under-relaxation in `:single`.** A relaxed head change can be too small to change a Float32 head at all.
@@ -126,10 +126,10 @@ flows as they are. With `XT3D` or `GNC6` only the heads are rounded, not the equ
 likely there.
 
 Use `LINEAR_ACCELERATION BICGSTAB` with `PERCHED`. The perched flow depends on the head of the upper cell only, so
-the matrix is not symmetric when the cell below is active, and CG, in both programs, may not converge. In one of 150
-random variants with CG and a bottom at elevation 0, both CG solvers diverge: ModflowGPU stops
+the matrix is not symmetric when the cell below is active, and CG, in both programs, may not converge; which models fail differs, as the
+preconditioners differ. In some random variants with CG and a bottom at elevation 0 both CG solvers diverge: ModflowGPU stops
 with an error, while MODFLOW 6 reports convergence with every cell dry. Without `SCALING_METHOD`, MODFLOW 6
-stops with a floating-point overflow in 65 of these variants, for which ModflowGPU converges.
+stops with a floating-point overflow in 65 of 150 such variants, for which ModflowGPU converges.
 
 ## Newton–Raphson
 

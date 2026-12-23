@@ -236,20 +236,20 @@ const _STALLED_ITERATIONS = 2
 const _CONFIRM_REDUCTION = 1.0e-4
 
 @inline _rounding_residual_term(::Type{Ta}, i, x, res, diag, ibound) where {Ta} =
-    @inbounds ibound[i] > 0 ? (Ta(diag[i]) * Ta(x[i]), Ta(res[i]), zero(Ta), zero(Ta)) : _zeros4(Ta)
+    @inbounds ibound[i] > 0 ? (Ta(diag[i]) * Ta(x[i]), Ta(res[i]), Ta(res[i]) * Ta(res[i]), zero(Ta)) : _zeros4(Ta)
 
 """
-    rounding_residual(ps::PicardSolver, m::NumericalModel) -> (level, rmax)
+    rounding_residual(ps::PicardSolver, m::NumericalModel) -> (level, rmax, l2norm)
 
 The residual that rounding the heads to `T` can leave, `eps(T)·max|a_nn·h'_n|` (each head is rounded by at most
-half a spacing, and those of the neighbours add as much as the cell's own), and the largest
-residual `max|res|`, both after `formulate!` (T9.16).
+half a spacing, and those of the neighbours add as much as the cell's own), the largest
+residual `max|res|` and its L2 norm, after `formulate!` (T9.16).
 """
 function rounding_residual(ps::PicardSolver, m::NumericalModel)
-    level, rmax, _, _ = _mapreduce!(
+    level, rmax, l2sq, _ = _mapreduce!(
         ps.reducer, m.backend, _rounding_residual_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), _dependent(m), m.res, m.sys.diag, _ibound(m),
     )
-    return eps(eltype(m)) * abs(level), abs(rmax)
+    return eps(eltype(m)) * abs(level), abs(rmax), sqrt(l2sq)
 end
 
 # KrylovSettings with a different INNER_RCLOSE (the Float32 floor).
@@ -381,12 +381,14 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     # 1.3e-3 m³/d). Raising INNER_RCLOSE to that level would accept heads far from the solution
     # (ex-gwf-lgrv-gr: 6e-3 m, T6.0): a residual of rounding size hides a smooth error, and the
     # inner solves stop at their closures before they find it. So the remaining residual is solved to
-    # 1e-4 of its size, without a test on the change of the heads. If the whole correction is
+    # 1e-4 of its size, and to INNER_RCLOSE (a cell with a large conductance can have a rounding residual
+    # so large that 1e-4 of it still hides an error), without a test on the change of the heads. If the whole correction is
     # within OUTER_DVCLOSE and the residual within its rounding, the step has converged; if
     # not, the correction is applied and the iterations go on.
     confirm = state.stalled >= _STALLED_ITERATIONS
-    level, rmax = confirm ? (@timed_section :outer_reduction rounding_residual(ps, m)) : (0.0, 0.0)
-    krylov = confirm ? _with_settings(state.krylov, _with(state.krylov.settings; icnvgopt = 3, dvclose = 0.0, rclose = _CONFIRM_REDUCTION)) : state.krylov
+    level, rmax, l2norm = confirm ? (@timed_section :outer_reduction rounding_residual(ps, m)) : (0.0, 0.0, 0.0)
+    reduction = l2norm > 0 ? min(_CONFIRM_REDUCTION, state.rclose / l2norm) : _CONFIRM_REDUCTION
+    krylov = confirm ? _with_settings(state.krylov, _with(state.krylov.settings; icnvgopt = 3, dvclose = 0.0, rclose = reduction)) : state.krylov
     res = @timed_section :linear_solve solve!(m.δ, krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace)
     state.inner += res.iterations
     hncg0, lrch0 = state.hncg, state.lrch

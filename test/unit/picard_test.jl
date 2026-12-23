@@ -351,9 +351,11 @@ end
         while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
         end
         @test s.converged && s.stalled == 0
-        level, rmax = ModflowGPU.rounding_residual(ps, m)  # of the last formulation, with the heads after it
+        @test maximum(abs, Array(ps.krylov.r)) <= s.rclose  # the accepted solve met INNER_RCLOSE too
+        level, rmax, l2norm = ModflowGPU.rounding_residual(ps, m)  # of the last formulation, with the heads after it
         h, d, ib = Float64.(Array(m.h)), Float64.(Array(m.sys.diag)), Array(m.ibound)
         @test level ≈ eps(Float32) * maximum(abs.(h .* d) .* (ib .> 0)) rtol = 1.0e-6
+        @test l2norm ≈ sqrt(sum(abs2, Float64.(Array(m.res)) .* (ib .> 0))) rtol = 1.0e-5
         @test s.rclose < rmax <= s.rounding_residual
         @test s.rounding_residual ≈ level rtol = 1.0e-3
         @test ModflowGPU.OuterResult(s).rounding_residual == s.rounding_residual
