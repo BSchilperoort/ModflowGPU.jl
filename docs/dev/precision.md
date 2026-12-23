@@ -1258,17 +1258,18 @@ these steps, and 12 with as many as those, are not in the "wrong" columns). "Row
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 431 single models, before | 2964 | 139 | 39 | 546 | 243 | 38 | 196 | 269,485 |
 | rows only | 2964 | 50 | 53 | 44 | 1 | 0 | 4 | 401,784 |
-| now | 2964 | 50 | 9 | 41 | 1 | 0 | 0 | 397,982 |
-| 160 pairs of models with an exchange, before | 793 | 118 | PB0 | 359 | 226 | 53 | 205 | 419,565 |
-| rows only | 793 | 100 | PO0 | 55 | 15 | 3 | 23 | 644,766 |
-| now | PFIN |
+| now | 2964 | 50 | 9 | 41 | 1 | 0 | 0 | 427,682 |
+| 160 pairs of models with an exchange, before | 793 | 118 | 11 | 359 | 226 | 53 | 205 | 419,565 |
+| rows only | 793 | 100 | 47 | 55 | 15 | 3 | 23 | 644,766 |
+| now | 793 | 4 | 0 | 90 | 48 | 6 | 26 | 137,229 |
 | 160 models with Newton, DBD and backtracking, before | 991 | 68 | 0 | 236 | 109 | 21 | 90 | 148,228 |
 | rows only | 991 | 56 | 0 | 32 | 0 | 0 | 0 | 245,363 |
-| now | 991 | 40 | 0 | 43 | 10 | 0 | 10 | 169,320 |
+| now | 991 | 40 | 0 | 43 | 10 | 0 | 10 | 174,120 |
 
 - The 9 dry steps now follow a step of the same model that is reported as not converged; before, that step was accepted too.
-
-- In the pairs the large GHB is in one model and the test covers both. Of the wrong steps left, five models were traced
+- In the pairs the large GHB is in one model and the test covers both ("wrongly dry" there: with any other dry cell than tight mf6). No pair has more failing steps than before T9.17. More steps
+  are wrong by over 10 times than with the rows only: some failed there, four models went from below 10 to 12 to 22 times. The 6 steps above 100 are one model that failed before,
+  with INNER_RCLOSE 0.016. Five models were traced with the rows only
   (31, 46, 61, 76, 106): their errors do not change with the row factor (1e-3 to 0.1). They fit the INNER_RCLOSE that was asked for, which allows
   such an error in a chain of 250 cells.
 - No model of the 431 fails now in a step that was right (within 3 times) before, except the one with the dry cells. Models that fail in both have
@@ -1293,7 +1294,8 @@ So with Float32 vectors BiCGSTAB (`BCGS_GUARD` in krylov.jl)
 
 - restarts with the true residual and `dhat = r` when `rho` vanishes at `eps32·‖dhat‖·‖r‖` or after 50 iterations without a smaller residual, from
   the iterate, or from the best iterate if the residual is more than 100 times its;
-- returns the best iterate when it ends unconverged with a residual above the first one or above 100 times the best.
+- returns the best iterate when it ends unconverged with a residual above the first one or above 100 times the best;
+- solves once more without restarts when it found no better iterate than zero.
 
 Then no diverged correction reaches the heads, and the outer iterations need no test of their own. Sweep of 420 random strips (60 to 300 cells, 80 % BiCGSTAB for the models without
 Newton, log-normal K, GHB 1e3 to 1e8, all options; 1559 steps, those after a failed step of the same model are counted only as steps) and the strip above with
@@ -1303,15 +1305,15 @@ amplitudes 1.2, 1.6 and 2.0, all options, CG, BiCGSTAB and Newton (45):
 | --- | --- | --- | --- | --- | --- | --- |
 | Strips, before T9.17 | 225 | 95 | 120 | 608 | 380 | 761,795 |
 | rows only | 223 | 142 | 193 | 117 | 40 | 1,454,080 |
-| now | 86 | 0 | 0 | 104 | 69 | 2,098,794 |
+| now | 77 | 0 | 0 | 104 | 71 | 2,727,225 |
 | The strip above, before | 23 | 14 | 2 | 18 | 16 | 230,583 |
 | rows only | 22 | 19 | 7 | 0 | 0 | 357,062 |
-| now | 0 | 0 | 0 | 0 | 0 | 216,964 |
+| now | 0 | 0 | 0 | 0 | 0 | 223,545 |
 
-By kind, not converged before, rows only, now: confined BiCGSTAB 71, 77, 12; convertible BiCGSTAB 67, 61, 44; Newton 63, 81, 26; CG 24, 4, 4.
+By kind, not converged before, rows only, now: confined BiCGSTAB 71, 77, 12; convertible BiCGSTAB 67, 61, 37; Newton 63, 81, 24; CG 24, 4, 4.
 
 More steps are wrong by over 10 times than with the rows only, because steps that failed or dried are now solved, to the INNER_RCLOSE that was asked for (up to 0.01).
-37 of the 420 models have more failing steps than before T9.17. In 34 of them the step had wrong or dry heads, or an earlier step failed; in three (132, 324, 370) the heads were as good
+31 of the 420 models have more failing steps than before T9.17. In 29 of them the step had wrong or dry heads, or an earlier step failed; in two (132, 324) the heads were about as good
 as those of `:double` (which fails itself in the first): their INNER_MAXIMUM of 100 or 300 is probably too small for BiCGSTAB in Float32 (not traced).
 
 Other forms of the guard, failing steps / wrongly dry steps in the strips (the first five did not yet cover RELATIVE_RCLOSE, which keeps 13 dry steps in the models that had them before):
@@ -1323,11 +1325,16 @@ Other forms of the guard, failing steps / wrongly dry steps in the strips (the f
 | the same, also after 20 iterations without progress | 209 | 19 |
 | best iterate only after growth, restart when `rho` vanishes | 117 | 13 |
 | the same, also after 50 iterations without progress | 112 | 13 |
-| the same for RELATIVE_RCLOSE too | 101 | 0 |
-| as now, but no restart when `rho` vanishes | 135 | 6 |
-| now: also no second start from the same iterate, every best iterate saved | 86 | 0 |
+| A: the same for RELATIVE_RCLOSE too | 101 | 0 |
+| A, but no restart when `rho` vanishes | 135 | 6 |
+| B: A, and no second start from the same iterate, every best iterate saved | 86 | 0 |
+| B, but no restart after 50 iterations without progress | 100 | 0 |
+| B, but restarts only at `rho = 0` | 164 | 2 |
+| now: B, and a second solve without restarts when nothing was gained | 77 | 0 |
 
-A solve that repeats its start gives a correction of zero, and all outer iterations are then the same: that is why the last two points matter (rad_disu_confined, own settings: 7 failing steps without them, 5 with, as before).
+A solve that gains nothing gives a correction of zero, and all outer iterations are then the same: that is why the last points matter. Without them
+rad_disu_confined has 7 failing steps with its own settings (5 now, as before), and coupling_rde with CHEBYSHEV and BiCGSTAB 4 of 10. That model needs hundreds of iterations per
+solve, and a restart sets such a solve back.
 
 **Test models** (`:single`, default preconditioner, failing steps, outer / inner iterations, largest head difference from mf6):
 
@@ -1348,9 +1355,8 @@ A solve that repeats its start gives a correction of zero, and all outer iterati
 
 **Trade-off.** The last two rows: OUTER_DVCLOSE is about 6e-6 ft there, and on this radial grid the rounding of the heads moves the solution by
 1e-4 ft or more, so the steps that converged before were wrong by 100 times OUTER_DVCLOSE. Both run with `:amg` in the tests.
-CHEBYSHEV with BiCGSTAB on coupling_rde (INNER_RCLOSE 1e-10; 933 iterations per solve on average in `:mixed` too) no longer converges in
-`:single`; with INNER_RCLOSE 1e-4, about its former floor, it does.
-In steps 11 to 13 of rad_disu_confined the confirming solve stops at INNER_MAXIMUM: the heads are within OUTER_DVCLOSE, but not shown to be.
+CHEBYSHEV with BiCGSTAB on coupling_rde converges with INNER_RCLOSE 1e-10 and 1e-4, in 552,919 and 75,631 inner iterations (108,974 before with either, at the floor).
+Steps 10 and 13 of rad_disu_confined fail with heads 2.4e-6 and 3.2e-6 ft off, just above OUTER_DVCLOSE (1.9e-6 ft); steps 11 and 12, which failed with the rows only, converge.
 
 **Cost** (synthetic `global5m`, 6.6 million cells, rocm, `:single`, MC-ILU0; steady state and 10 daily steps, two runs each). The floor
 needed a reduction per time step (per outer iteration with convertible cells); the tolerances need one kernel per outer iteration without
@@ -1359,11 +1365,13 @@ synchronisation instead, and the confirming solve one reduction.
 | Closures | Steady state (s, outer / inner) | Daily step (s, outer / inner) |
 | --- | --- | --- |
 | `parity` (option 0), before | 1.02, 11 / 264 | 0.091, 5.3 / 13.1 |
-| now | 1.24, 11 / 333 | 0.092, 5.3 / 13.3 |
+| now | 1.24, 11 / 333 | 0.093, 5.3 / 13.3 |
 | `production` (STRICT, OUTER_DVCLOSE 5 m), before | 1.00, 7 / 107 | 0.071, 1.8 / 2.6 |
-| now | 0.97, 5 / 106 | 0.052, 2.0 / 3.9 |
+| now | 0.98, 5 / 106 | 0.052, 2.0 / 3.9 |
 
 An outer iteration of a daily step takes 17 ms (`parity`) before and now; the longer steady state is the 69 extra inner iterations.
+`parity` uses CG and `production` BiCGSTAB: saving the best iterate there is one vector copy, 1 % of an inner iteration
+(9.26 ms in the steady state, 9.17 without the guard), and one more vector of 25 MiB.
 
 **CG with SCALING_METHOD DIAGONAL, DEWATERED and PERCHED** (T9.16's open point). 80 random variants in `:double`; mf6 converges in 67, ours not in 4 of these
 (one is the 9th variant, that fails with all preconditioners; the other three converge with JACOBI or MC_SGS). mf6 itself fails on

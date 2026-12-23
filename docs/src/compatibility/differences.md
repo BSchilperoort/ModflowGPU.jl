@@ -56,7 +56,8 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   except in `:single`.
 - In `:single` BiCGSTAB restarts, for every model, from the best heads so far when `rho` vanishes at the rounding
   level, or after 50 iterations without a smaller residual. A solve that ends at `INNER_MAXIMUM`
-  with a larger residual than it started from (or 100 times its best one) returns the best heads. MODFLOW 6 uses the last ones;
+  with a larger residual than it started from (or 100 times its best one) returns the best heads, and one that gains nothing is done once more without restarts,
+  so it can take twice `INNER_MAXIMUM` iterations. MODFLOW 6 uses the last heads;
   in Float32 those could be off by thousands of metres and dry most of a model.
 
 ## Outer iterations
