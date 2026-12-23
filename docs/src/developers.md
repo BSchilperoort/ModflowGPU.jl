@@ -33,7 +33,7 @@ The summary names the groups in which no test ran, e.g. after a typing error in 
 a run without any test fails.
 Unset or 1 is the serial run (also for `Pkg.test()`; CI sets 3). On a machine with 8 cores (16
 threads), N=8 suits the CPU suite (about 6.5 min, 21 GB of memory) and N=6 the suite on
-`MFGPU_TEST_BACKEND=rocm` (about 11 min, 22 GB, and 2 GB on the GPU).
+`MFGPU_TEST_BACKEND=rocm` (about 10 min, 22 GB, and 2 GB on the GPU).
 
 ### Which tests to run
 

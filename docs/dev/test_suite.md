@@ -151,6 +151,47 @@ models are bitwise equal with and without steps 4 and 5 on both backends; times 
 Step 5 also shortens the longest units (lgrv-gr: 253 s, of which `:double` 84 s, m).
 Done when: the card report lists the removed runs and what covers each.
 
+**Done (T9.3c, 2026-12-23)**: steps 1, 2 and 5. Step 3 was not built (below); step 4 is not done
+(owner). `MFGPU_TEST_TIER=milestone` runs everything that is left out here and turns steps 4 and 5
+of card A off.
+
+| Removed from a normal run | Checks | What still covers it |
+| --- | --- | --- |
+| GPU backend: api, precision, input_tokenizer, input_blocks, input_examples, input_arrays, output, compare, simulation_loader, transport_input, connectivity (`HOST_GROUPS`) | rocm 43,288 | The CPU suite: they never use the device, so they run the same code on every backend |
+| GPU backend: the tests of input_lists that run no model on the device | rocm 1,095 | The CPU suite |
+| CPU: `:single` and `:mixed` of the 9 run parity cases of input_lists (int_reals, missing_values, dot_names, binary_arrays, null_values, null_petm0, repeat_counts, members_alone, newton_ur_lines) | CPU 5,511 | Their `:double` runs against mf6 (the input is read the same way in every preset); the GPU suite, which keeps all three; `run` tests the presets |
+| All backends: `:double` of ex-gwf-nwt-p02a, nwt-p02b, hwell-a and lgrv-gr, with their `:single` vs `:double` head comparison and, on a GPU, the comparison with the CPU | CPU 1,325, rocm 1,329 | `:mixed` (Float64 state and solver), which meets the `:double` criteria; `:double` of about 40 other models; milestone runs |
+
+- The `kernel` group was a candidate of step 1 but launches a kernel on the backend: it stays.
+- The CSV test of input_lists (IMS CSV output given twice) is not one of the parity cases and
+  keeps `:single` and `:double` everywhere.
+- On a GPU the parity cases of input_lists keep all presets: they are that group's runs on the
+  device. Step 2 therefore removes CPU runs only.
+- Naming a group in `MFGPU_TEST_GROUPS` runs its host tests on a GPU backend too. The summary of
+  a run names what it left out. The driver test checks that no file of `HOST_GROUPS` uses
+  `TEST_BACKEND`, and the selection (24 new checks, CPU).
+
+| Full suite (m, same machine, the old one at 789f06e) | Before | After | Milestone run |
+| --- | --- | --- | --- |
+| CPU, 8 workers: wall time | 387 s | 368 s | not run |
+| CPU: checks | 306,137 | 299,325 (−6,836 removed, +24 driver) | |
+| rocm, 6 workers: wall time | 630 s | 577 s | 801 s |
+| rocm: checks | 307,159 | 261,447 (−45,712 removed) | 307,159 (the old count) |
+
+Fast tier, CPU, 8 workers: 171 s, 75,514 checks (81,001 − 5,511 + 24).
+
+- **Step 3, storing the libmf6 oracle results: not built.** In the old suite all calls of the
+  first-solve oracle (also those of gnc and exchange, which the step does not name) took 79 s on
+  CPU (60 calls) and 76 s on rocm, summed over the workers: about 10 and 13 s of wall time with 8
+  and 6 workers, below the 20 s that would pay for a cache.
+
+Milestone runs:
+
+```sh
+MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
+MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl
+```
+
 ## Card C: tiers and CI (S)
 
 | When | What | Target |
@@ -159,7 +200,7 @@ Done when: the card report lists the removed runs and what covers each.
 | Before review, every card | **Fast tier**, `MFGPU_TEST_TIER=fast`: input and output groups, npf, boundaries, sto, newton, stepping, picard, riv_drn_evt and the exchange models of `run`; plus the card's groups on rocm | 2–3 min CPU (e) |
 | Engine cards, once before merging | Full CPU and full rocm | 7 + 11 min |
 | Other cards | No full run; CI runs after the push (existing rule) | – |
-| Milestones | Full suites with card A steps 4 and 5 off | 10 + 15 min |
+| Milestones | `MFGPU_TEST_TIER=milestone`: full suites, nothing left out, card A steps 4 and 5 off | 10 + 15 min |
 
 **Done (T9.3b, 2026-12-23).** `MFGPU_TEST_TIER=fast` (`TEST_TIERS` in `test/test_groups.jl`),
 the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m), same machine.
@@ -200,10 +241,7 @@ the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m),
 - **Milestone runs** (`MFGPU_TEST_FAST_COMPILE=0`): only they and serial runs use the CPU kernels
   without bounds checks that users get.
 
-  ```sh
-  MFGPU_TEST_FAST_COMPILE=0 MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
-  MFGPU_TEST_FAST_COMPILE=0 MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl
-  ```
+  Since T9.3c the commands are those of card B (`MFGPU_TEST_TIER=milestone`).
 - **CI:** `action.yml` of julia-runtest v1 has `coverage` (default `true`) and `check_bounds`
   (`yes`, `no` or `auto`; default `yes`). Coverage is now off; nothing read it. The effect on the
   time of CI is not measured yet.
