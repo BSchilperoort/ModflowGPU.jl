@@ -161,6 +161,51 @@ Done when: the card report lists the removed runs and what covers each.
 | Other cards | No full run; CI runs after the push (existing rule) | – |
 | Milestones | Full suites with card A steps 4 and 5 off | 10 + 15 min |
 
+**Done (T9.3b, 2026-12-23).** `MFGPU_TEST_TIER=fast` (`TEST_TIERS` in `test/test_groups.jl`),
+the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m), same machine.
+
+| Fast tier | Wall time | Checks |
+| --- | --- | --- |
+| CPU, 8 workers | **2.6 min** (156 s) | 78,857 |
+| CPU, serial | 9.6 min | 78,857 |
+| rocm, 6 workers | 4.1 min (247 s) | 79,191 |
+
+- **Rule:** with `MFGPU_TEST_GROUPS` it is the tier plus those groups, and a group named there
+  runs whole. `MFGPU_TEST_MODELS` replaces the model lists of the tier. An unknown tier is an error.
+- **Full suite** after the card, CPU, 8 workers: 306,135 checks (306,097 and 38 of the driver
+  test), 6.7 min (6.4 min before the card, the same day).
+- **In it** (seconds of the unit on CPU, 8 workers, where 20 or more):
+  - whole groups: backend, precision, api, kernel, the input groups (`input_lists` 125),
+    timeseries, output, compare, simulation_loader, transport_input (47), connectivity (27),
+    npf (60), boundaries, sto, newton, exchange (91), riv_drn_evt (32), krylov (110), picard (96),
+    stepping (89), driver (20);
+  - `run` in two units (147, 127): coupling_rde, ts_tas, wetdry, disu_staggered, newton,
+    rad_disu_confined (AMG); twri01, u1disv, u1disv-x (XT3D), nwt-p03a, lgrv-lgr, spbc,
+    u1gwfgwf-s1;
+  - `transport` (112): the unit tests, mt3dms-p01a, adv01a, disu01a; `hfb` (40) and `ats` (23):
+    the unit tests and hfb_conv_newton, hfb_disu, ats02_retry against mf6.
+- **Left out:** the groups disv_disu, spherical, convertible, xt3d, arraygrid, tv, gnc, xt3d_var,
+  multimodel, assembly (the libmf6 oracle), amg, obs, csv, bmi, builder, synthetic, flow_field and
+  kernel_hygiene; in `run`, all other examples (the large ones, FHB and TS6 of ex-gwf-fhb, the
+  other wetting, Newton, DISV/DISU, XT3D and exchange examples); in `transport`, the other cases
+  (all `adv-schemes` runs). A card that touches one of these adds its group.
+- The wall time of the tier depends on how much the engine compiles: seven or more of its units
+  compile most of it in their own worker.
+- **The driver test** fails when the driver ignores a lost worker, a failed test, a worker that
+  fails after its last unit or a run without any test, or always ends with exit code 0 (each
+  tried). In the last case a parallel run of the whole suite still ends with 0 and reports the
+  failure in its summary only, as the broken driver runs the test itself.
+- **Milestone runs** (`MFGPU_TEST_FAST_COMPILE=0`): only they and serial runs use the CPU kernels
+  without bounds checks that users get.
+
+  ```sh
+  MFGPU_TEST_FAST_COMPILE=0 MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
+  MFGPU_TEST_FAST_COMPILE=0 MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl
+  ```
+- **CI:** `action.yml` of julia-runtest v1 has `coverage` (default `true`) and `check_bounds`
+  (`yes`, `no` or `auto`; default `yes`). Coverage is now off; nothing read it. The effect on the
+  time of CI is not measured yet.
+
 **CI** has no `reference/`, mf6 or Indus data, so it checks units but almost no MF6 parity. Parity
 rests on the local full runs. The last three CI runs took 28, 35 and 39 min (GitHub).
 `julia-runtest` turns on coverage and bounds checks by default (from memory: check its
