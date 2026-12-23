@@ -89,7 +89,14 @@ What you will notice in `:single`:
   iterations. As in MODFLOW 6, a loose INNER_RCLOSE still allows heads that are further off than OUTER_DVCLOSE.
 - **Very small closures can be out of reach.** With OUTER_DVCLOSE near 1e-6 m, large conductances and heads
   many metres from their reference, the corrections can stay a few times above OUTER_DVCLOSE. The step is
-  then reported as not converged, although its heads may be good to 1e-5 m. Use a larger OUTER_DVCLOSE or `:mixed`.
+  then reported as not converged. The heads of a step that did not converge can be good or far off; do not
+  use them without a check. Use a larger OUTER_DVCLOSE or INNER_RCLOSE, or `:mixed`.
+- **BiCGSTAB can break down** in Float32 in a long solve. It then starts again from the best heads it has, and a
+  solve that ends further from the solution than it began is not used. A model on which this happens in
+  every solve ends with steps that do not converge. CG had no such steps in our tests: use it for a
+  model without Newton–Raphson or XT3D, or use `:mixed`.
+- **`preconditioner = :chebyshev` can need a looser INNER_RCLOSE** than the one of the model: on one test model it
+  converges in `:single` with 1e-4 and not with 1e-10.
 - **Steady states can stop short.** On a badly conditioned steady state (a regional
   spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
   the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and

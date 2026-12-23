@@ -620,7 +620,7 @@ it. Underscore-prefixed helpers are omitted.
   an `ImsSpec`: LINEAR_ACCELERATION, INNER_*, rclose options, NUMBER_ORTHOGONALIZATIONS,
   SCALING_METHOD, `preconditioner`; ILU0/MILU0/ILUT → `preconditioner`, `:auto` = `:mc_ilu0` by default since T4.4; the replacement is logged once per session, at info level when ILUT/MILU come from COMPLEXITY only, T5.2), `ims_preconditioner`
   (`resolve_ipc`; T5.4: once-per-session messages keyed by message, `_log_id`, not by call site), `ims_testcnvg`, `ims_epfact`, `KrylovSolver{Ts,Tp,Ta}` (device
-  workspace; `colscale`: rows and columns beyond Float32, BiCGSTAB and since T9.16 CG), `solve!(δ, solver, amat, res; kstp, tol)` (`tol`, T9.17: residual tolerances per row, `_beyond`) → `KrylovResult` (converged,
+  workspace; `colscale`: rows and columns beyond Float32, BiCGSTAB and since T9.16 CG), `solve!(δ, solver, amat, res; kstp, tol)` (`tol`, T9.17: residual tolerances per row, `_beyond`; Float32: BiCGSTAB restarts from its best iterate, `BCGS_GUARD`, `_bcgs_restart_true`, `KrylovSolver.saved`) → `KrylovResult` (converged,
   iterations, status, dvmax, rmax, l2norm0, l2norm). Device reductions: `Reducer`,
   `accumulation_type`, `device_dot`, `device_maxabs`, `device_argmaxabs` (T3.1; fused
   map-reduce kernels `mapreduce_kernel!` / `finalize_reduction_kernel!`, `map_kernel!`;

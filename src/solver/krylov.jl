@@ -763,6 +763,7 @@ struct KrylovSolver{Ts, Tp, Ta, VS <: AbstractVector{Ts}, VP <: AbstractVector{T
     reducer3::R
     sa::VA
     ss::VS
+    saved::VS  # BiCGSTAB in Float32: the best iterate (T9.17)
 end
 
 function KrylovSolver(
@@ -779,7 +780,7 @@ function KrylovSolver(
     return KrylovSolver(
         settings, csr, z(n), z(n), z(n), z(n), z(cg), z(settings.north > 0 ? n : 0),
         z(bc), z(n), z(bc), z(bc), z(bc), minv, z(n), z(n), red(), precond, red(), red(),
-        KernelAbstractions.zeros(backend, Ta, 4), z(4),
+        KernelAbstractions.zeros(backend, Ta, 4), z(4), z(Ts === Float32 ? bc : 0),
     )
 end
 
@@ -790,7 +791,7 @@ function Adapt.adapt_structure(to, s::KrylovSolver)
     precond = s.precond isa JacobiPreconditioner ? JacobiPreconditioner(minv) : a(s.precond)
     return KrylovSolver(
         s.settings, a(s.csr), a(s.x), a(s.r), a(s.p), a(s.q), a(s.z), a(s.b0), a(s.dhat), a(s.phat), a(s.qhat), a(s.t),
-        a(s.v), minv, a(s.rowfac), a(s.colfac), a(s.reducer), precond, a(s.reducer2), a(s.reducer3), a(s.sa), a(s.ss),
+        a(s.v), minv, a(s.rowfac), a(s.colfac), a(s.reducer), precond, a(s.reducer2), a(s.reducer3), a(s.sa), a(s.ss), a(s.saved),
     )
 end
 
@@ -1118,6 +1119,26 @@ end
     end
 end
 
+# BiCGSTAB in Float32 (T9.17): start again from the iterate `x`: r = b - A·x, `dhat = r`, no
+# direction; returns (r·r, the l2 norm² of the unscaled residual, 0, 0).
+@inline function _bcgs_restart_true(::Type{Ta}, n, x, r, dhat, p, v, res, amat, ia, ja, rf, cf, rowfac) where {Ta}
+    Ts = eltype(r)
+    @inbounds begin
+        rn = rowfac[n] * Ts(res[n]) - _op_row(n, amat, ia, ja, rf, cf, x)
+        r[n] = rn
+        dhat[n] = rn
+        p[n] = zero(Ts)
+        v[n] = zero(Ts)
+        ru = rn / rowfac[n]
+        return (Ta(rn) * Ta(rn), Ta(ru) * Ta(ru), zero(Ta), zero(Ta))
+    end
+end
+
+@inline function _copy_to(n, y, x)
+    @inbounds y[n] = x[n]
+    return nothing
+end
+
 @inline function _bcgs_true_residual(::Type{Ta}, n, r, dhat, x, b0, amat, ia, ja, rowfac, colfac) where {Ta}
     @inbounds begin
         rn = b0[n] - _op_row(n, amat, ia, ja, rowfac, colfac, x)
@@ -1326,6 +1347,20 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
     return KrylovResult(icnvg == 1, innerit, _status(icnvg, innerit, st.maxiter), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
 
+# BiCGSTAB in Float32 (T9.17). A long solve breaks down: `dhat·r` falls to the rounding of its terms, the step
+# lengths are noise, and the iterate stands still for hundreds of iterations or runs away (the recursive residual
+# is then still that of the iterate). MF6 stops at INNER_MAXIMUM and uses what it has; in Float32 such a correction
+# was up to 1e28 m and dried most of a model. So with Float32 vectors:
+# - BiCGSTAB restarts with the true residual when `dhat·r` vanishes at the rounding level, when the residual is not
+#   finite, or after `stall` iterations without a smaller one: from its iterate, or from the best iterate (`saved`) if
+#   the residual has grown by more than `growth`. It does not go back to the same iterate twice in a row: that would
+#   repeat the same iterations.
+# - A solve that ends unconverged returns the best iterate if the residual has grown by more than `growth`, or above
+#   the first residual. Returning the best iterate always is no better: the rows with large conductances dominate the
+#   residual, and the error may fall while it rises.
+# This costs no synchronisation, except in a restart. Sweeps of the alternatives: docs/dev/precision.md.
+const BCGS_GUARD = (; stall = 50, growth = 100.0)
+
 _solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing, tol = nothing) =
     _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace, tol)
 
@@ -1357,6 +1392,11 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
     dnorm = l2norm0  # |dhat|
     rclose = _attainable_rclose(st, l2norm0, Ts, tol)
     restart = true
+    guard = Ts === Float32 && isfinite(l2norm0)
+    saved = l2norm0  # the residual of the best iterate, `s.saved`
+    guard && _map!(backend, _copy_to, n, s.saved, s.x)
+    stalled = 0
+    start = l2norm0  # the residual where the iterations (re)started
     for iiter in 1:itmax
         innerit += 1
         beta = restart ? 0.0 : (rho / rho0) * (alpha0 / omega0)
@@ -1402,6 +1442,36 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
+        if guard
+            stalled += 1
+            if l2norm < saved
+                @timed_section :vector_update _map!(backend, _copy_to, n, s.saved, s.x)
+                saved = l2norm
+                stalled = 0
+            end
+            rho_new = north ? _reduced(red2)[1] : rho_next
+            breakdown = abs(rho_new) <= eps(Ts) * dnorm * l2norm
+            back = !(l2norm <= BCGS_GUARD.growth * saved)
+            # The iterate of the last start again would repeat the same iterations.
+            again = back && saved == start
+            again && !isfinite(l2norm) && break
+            if iiter < itmax && !again && (breakdown || !isfinite(l2norm) || stalled >= BCGS_GUARD.stall)
+                back && _map!(backend, _copy_to, n, s.x, s.saved)
+                start = back ? saved : l2norm
+                @timed_section :true_residual _reduce_async!(
+                    red, backend, _bcgs_restart_true, _SUM4, n, s.x, s.r, s.dhat, s.p, s.v, res, amat, csr.ia, csr.ja, rf, cf, s.rowfac;
+                    post = _SetRho{1}(), sa, ss,
+                )
+                _sync(backend)
+                rho, l2sq, _, _ = _reduced(red)
+                l2norm = sqrt(l2sq)
+                rho == 0 && (icnvg = 1; break)
+                dnorm = sqrt(rho)
+                restart = true
+                stalled = 0
+                continue
+            end
+        end
         (_is_close(rho, rho0) || _is_close(alpha, alpha0) || _is_close(omega, omega0)) && break
         north && (rho_next = _reduced(red2)[1])
         rho * omega == 0 && break
@@ -1409,26 +1479,25 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         alpha0 = alpha
         omega0 = omega
         rho = rho_next
-        if newton && abs(rho) <= eps(Ts) * dnorm * l2norm
+        if newton && !guard && abs(rho) <= eps(Ts) * dnorm * l2norm
             # Breakdown of a Newton–Raphson solve (T6.2): `dhat·r` vanished at the rounding
             # level of the vectors, e.g. after a first iteration from a residual that is
             # nonzero in a few cells only (the first outer iteration of a Newton steady state
             # with the red–black ILU0; ex-gwf-zaidel: 3.7e-31·|dhat|·|r|), and the next step
             # length would be noise. Restart from the current iterate with the shadow residual
             # `dhat = r` (MF6's ims_base_bcgs has no restart; its natural-order ILU0 does not
-            # break down there). In Float32, `dhat·r` of the Newton systems also falls to
-            # 1e-7 of |dhat|·|r| in long solves; without restarts there ex-gwf-nwt-p02a
-            # `:single` does not converge (period 4), with them it does. Other systems do not
-            # restart, as in MF6: with eps(Float32), coupling_rde with Chebyshev in `:single`
-            # restarted in every solve and did not converge, and even a restart at true
-            # breakdowns only (rho = 0) doubles the outer iterations of rad_disu_confined
-            # `:single` (docs/dev/precision.md).
+            # break down there). Other systems with Float64 vectors do not restart, as in MF6; with Float32
+            # vectors every system does, see `BCGS_GUARD`.
             @timed_section :update_reduce _reduce_async!(red, backend, _bcgs_restart, _SUM4, n, s.dhat, s.r; post = _SetRho{1}(), sa, ss)
             _sync(backend)
             rho = _reduced(red)[1]
             dnorm = sqrt(rho)
             restart = true
         end
+    end
+    if guard && icnvg == 0 && !(l2norm <= min(l2norm0, BCGS_GUARD.growth * saved))
+        _map!(backend, _copy_to, n, s.x, s.saved)
+        l2norm = saved
     end
     return KrylovResult(icnvg == 1, innerit, _status(icnvg, innerit, st.maxiter), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
