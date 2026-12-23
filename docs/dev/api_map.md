@@ -357,7 +357,8 @@ it. Underscore-prefixed helpers are omitted.
   them (`WetDry.spacing`, `bottom_spacing`, `_bottom_height`): in `npf_dry_kernel!` before the drying
   test, and by `round_near_bottom!` at the start of `calc_flows!`.
   `drained_rows!` (`npf_drained_row_kernel!`; Float64 state, DEWATERED and PERCHED; end of
-  `formulate!`): the residual of those cells and their neighbours with MF6's rounding. Tests: convertible, transport.
+  `formulate!`): the residual of those cells and their neighbours with MF6's rounding. Their diagonal can exceed
+  Float32: `colscale` of `solve!` (solver/krylov.jl). Tests: convertible, transport, krylov.
   T6.11: `ConvertibleNpf.hfb` (HYDCHR per connection of the standard-formulation barriers,
   `ihcx` bit 16; empty without HFB6), `_cv_conductance` → `_cv_npf_conductance` then
   `_hfb_conductance` (`hfb_fc`); `_convertible_npf(...; hfb)`, `NpfModel(...; hfb)`. Tests: hfb.

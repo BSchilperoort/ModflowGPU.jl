@@ -483,6 +483,7 @@ _matrix_colors(m::TransportModel) = grid_colors(m.conn, m.spec.dis)
 _dependent(m::TransportModel) = m.c
 _ibound(m::TransportModel) = m.status.ibound
 _newton(::TransportModel) = false
+_drains(::TransportModel) = false
 _newton_ur(::TransportModel) = false
 _wets(::TransportModel) = false
 _scale_changes(::TransportModel) = true

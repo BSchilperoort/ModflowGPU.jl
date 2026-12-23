@@ -129,11 +129,12 @@ end
     u = eps(10.0)
     ia, ja, jas = Int32[1, 3, 5], Int32[1, 2, 2, 1], Int32[0, 1, 0, 1]
     r = [10.0, 0.0]
-    # Residuals with recharge q on cell 1; cell 2 (bottom 0) at head h2, a constant head for ib2 = −1.
+    # Residuals with recharge q on cell 1 (a record for each value); cell 2 (bottom 0) at head h2, a constant head for ib2 = −1.
     function rows(d, q; h2 = 8.0, ib2 = -1)
         cv = _cv2(T; topoff = [10.0, 10.0], botoff = [0.0, 0.0], sat = [d / 10, h2 / 10], condsat = 1.0, hyl = 0.5, hyh = 0.5, hwva = 1.0e4, ihcx = 4, ivarcv = true, idewatcv = true, iperched = true)
         cond = connection_terms(cv, [-10.0], jas, Int32[1, ib2], [d, h2], 1, 2, 2)[5]
-        pkg = (dev([0.0]), dev([-q]), dev(Int32[1, 2, 2]), dev(Int32[1]))
+        k = length(q)
+        pkg = (dev(zeros(k)), dev([-x for x in q]), dev(Int32[1, k + 1, k + 1]), dev(Int32.(1:k)))
         res = dev([NaN, NaN])
         ModflowGPU.npf_drained_row_kernel!(TEST_BACKEND, 64)(
             res, dev(ia), dev(ja), dev(jas), ModflowGPU.Adapt.adapt(TEST_BACKEND, cv), dev([-10.0]), dev([d, h2]), dev(Int32[1, ib2]),
@@ -157,6 +158,11 @@ end
     res, c = rows(30u, 100.0; ib2 = 1)
     @test res[2] == c * 10.0 - c * (10.0 + 30u)
     @test res[2] != -c * 30u
+    # Records are added one by one (`bnd_fc`): next to C·bot, whose spacing is 256 here, two of 100 vanish.
+    c = rows(30u, 0.0)[2]
+    @test eps(c * 10.0) == 256
+    @test rows(30u, [100.0, 100.0])[1][1] == rows(30u, 0.0)[1][1]
+    @test rows(30u, 200.0)[1][1] == rows(30u, 0.0)[1][1] - 256
     # A cell well above its bottom keeps the residual of the offsets.
     @test all(isnan, rows(1.0e-3, 100.0; ib2 = 1)[1])
 end

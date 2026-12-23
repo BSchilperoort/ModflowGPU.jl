@@ -297,3 +297,20 @@ end
         end
     end
 end
+
+# T9.15: a draining cell of a DEWATERED and PERCHED model: a column (the diagonal and the
+# cell below) far beyond the range of Float32, with a Float32 preconditioner (`colscale`).
+@testset "column beyond Float32: $kind $scaling" for kind in (:jacobi, :mc_ilu0, :mc_sgs), scaling in (:none, :diagonal)
+    ModflowGPU.supports_float64(TEST_BACKEND) || continue
+    ia, ja, isym = _csr_from_neighbours([[2, 3], [1, 4], [1, 4], [2, 3]])
+    # C = 1e60 from cell 1 to cell 3 below it; the row of cell 1 has no term for cell 3.
+    A = [-1.0e60 1.0 0.0 0.0; 1.0 -3.0 0.0 1.0; 1.0e60 0.0 -2.0 1.0; 0.0 1.0 1.0 -3.0]
+    a = [A[i, ja[ii]] for i in 1:4 for ii in ia[i]:(ia[i + 1] - 1)]
+    b = [100.0, 1.0, -2.0, 3.0]
+    st = KrylovSettings(; method = :bicgstab, maxiter = 50, dvclose = 1.0e-10, rclose = 1.0e-10, preconditioner = kind, scaling)
+    solver = KrylovSolver(TEST_BACKEND, _device_csr(ia, ja, isym), st; Ts = Float64, Tp = Float32)
+    δ = to_test_device(zeros(4))
+    @test solve!(δ, solver, to_test_device(a), to_test_device(b); colscale = true).converged
+    @test Array(δ) ≈ Float64.(big.(A) \ big.(b)) rtol = 1.0e-9
+    @test Array(δ)[1] ≈ Float64((big.(A) \ big.(b))[1]) rtol = 1.0e-9
+end

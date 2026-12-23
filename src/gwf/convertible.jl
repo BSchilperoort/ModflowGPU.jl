@@ -815,12 +815,27 @@ end
 @inline _row_storage(n, sto::NTuple{2, Any}, h) = storage_terms(sto[1], sto[2], nothing, h, n, false)
 @inline _row_storage(n, sto::Tuple, h) = storage_terms(sto[1], sto[2], sto[3], h, n, false, Base.tail(Base.tail(Base.tail(sto)))...)
 
+# `bnd_fc` for row `n`: the records of the packages one by one, `rhs` for absolute heads
+# (`formulate_system!` has stored `hcof` and the `rhs` of the offsets).
+@inline _row_packages(n, a, rhs, rn, ::Tuple{}) = (a, rhs)
+@inline function _row_packages(n, a, rhs, rn, pkgs::Tuple)
+    pkg = pkgs[1]
+    l = length(pkg)  # `(..., hcof, rhs, nodeptr, noderec)`, see `_package_terms`
+    @inbounds hcof, s, nodeptr, noderec = pkg[l - 3], pkg[l - 2], pkg[l - 1], pkg[l]
+    @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
+        i = noderec[k]
+        a += hcof[i]
+        rhs += _rounded_product(hcof[i], rn) + s[i]
+    end
+    return _row_packages(n, a, rhs, rn, Base.tail(pkgs))
+end
+
 @inline _drained(n, h, ibound, icelltype, botoff, spacing) =
     @inbounds ibound[n] > Int32(0) && icelltype[n] != Int32(0) && _near_bottom(h[n] - botoff[n], spacing[n])
 
 # The residual of row `n` as MF6 computes it, with absolute heads `r + h'` and every product and
 # sum rounded: the right-hand side of PERCHED connections `∓C·bot` and the diagonal in the order of
-# the columns (`fc_default_flow`), SS, SY (`sto_fc`), the packages (`bnd_fc`), minus `A·h`
+# the columns (`fc_default_flow`), SS, SY (`sto_fc`), the package records (`bnd_fc`), minus `A·h`
 # (`amux`, `ims_base_residual`). A term `a·h' − s` of the offsets is `a·h − (a·r + s)`.
 @kernel function npf_drained_row_kernel!(
         res, @Const(ia), @Const(ja), @Const(jas), cv, @Const(Δr), @Const(h), @Const(ibound), pkgs, sto, @Const(icelltype),
@@ -847,11 +862,9 @@ end
                 end
             end
             a1, s1, a2, s2 = _row_storage(n, sto, h)
-            ap, sp, _ = _add_package_terms(n, zero(T), zero(T), zero(T), pkgs, h, ibound)
             rhs += _rounded_product(a1, r[n]) + s1
             rhs += _rounded_product(a2, r[n]) + s2
-            rhs += _rounded_product(ap, r[n]) + sp
-            a = a + a1 + a2 + ap
+            a, rhs = _row_packages(n, a + a1 + a2, rhs, r[n], pkgs)
             ah = _rounded_product(a, r[n] + h[n])
             for ii in i1:i2
                 m = ja[ii]
@@ -870,7 +883,8 @@ T9.15: the residual with the rounding of MF6's absolute heads of the cells just 
 and of their neighbours (DEWATERED and PERCHED, Float64 state; `packages` and `storage` as for
 `formulate_system!`). The terms `C·bot` and `C·h` of a nearly empty cell are far larger than its
 flows, so their rounding decides the last digits of its next head, and with them its outflow, and
-disturbs the head of the cell below. No-op when `wd.r` is empty.
+disturbs the head of the cell below. No-op when `wd.r` is empty. Not used with XT3D or GNC6 (`formulate!`):
+there such cells keep the exact residual, and can differ from MF6.
 """
 function drained_rows!(res, wd::WetDry, npf, csr, h, ibound, packages, storage)
     isempty(wd.r) && return nothing

@@ -99,8 +99,9 @@ rounding in MODFLOW 6's linear solver can be larger than a small `INNER_RCLOSE`:
 at `INNER_MAXIMUM` without convergence, and MODFLOW 6 does more outer iterations, in which the cell drains
 further. ModflowGPU solves for the correction of the heads, reaches the closure and stops earlier. With
 an `INNER_RCLOSE` that MODFLOW 6 can reach, most of these variants agree, as the table shows. The other
-differences remain; most are below 0.01 m³/d, but the largest is the full outflow of the cell. Their cause was not
-traced.
+differences remain: usually a cell dries in another step, and in 7 of the random variants only ModflowGPU does
+not converge (there the first difference is one or two of those spacings in the head of one cell). If only the flow
+differs, it is mostly by less than 0.01 m³/d, but the largest difference is the full outflow of the cell.
 
 Do not rely on the budget of such a cell in either program: MODFLOW 6's own flows change in 47 of
 the 80 variants with `SCALING_METHOD DIAGONAL`, and in 55 with `OUTER_DVCLOSE` 1e-10 instead of 1e-9
@@ -108,7 +109,8 @@ or with `PRECONDITIONER_LEVELS 1`, by up to 3333 m³/d (none change with `OUTER_
 and `INNER_RCLOSE` 1e-11). In `:single` such a cell dries earlier,
 when its head is within the Float32 resolution of the bottom (2e-7 m for a starting head 4 m above it); the
 recharge on it is then lost, as in MODFLOW 6 once the cell is dry. A transport model takes these
-flows as they are.
+flows as they are. With `XT3D` or `GNC6` only the heads are rounded, not the equations, so differences are more
+likely there.
 
 ## Newton–Raphson
 
