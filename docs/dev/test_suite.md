@@ -94,6 +94,45 @@ Files: `test/parallel.jl`, `test/runtests.jl`, `test/test_groups.jl`; no test fi
 6. **More workers on rocm.** Try 4, 5 and 6 and record GPU memory. About 6 min less with 6 (e).
    The number of CPU workers stays 8 (8 cores).
 
+**Done (T9.3a, 2026-12-23).** All (m), whole suite, same machine, nothing else running but the
+desktop; "before" is the old driver at 54057d3. Memory: the largest total over all processes of
+the run, and what the GPU had in use (1.5 GB of it by the desktop).
+
+| Run | Before | After | After, steps 4 and 5 off | Host memory | GPU memory |
+| --- | --- | --- | --- | --- | --- |
+| CPU, 8 workers | 13.3 min | **6.3 min** | 8.5 min | 16.6 → 21 GB | – |
+| rocm, 3 workers | 37.4 min | 15.7 min | – | 9.4 → 15.5 GB | 3.0 → 3.1 GB |
+| rocm, 4 workers | – | 12.9 min | – | 16.5 GB | 3.2 GB |
+| rocm, 5 workers | – | 12.1 min | – | 19.8 GB | 3.5 GB |
+| rocm, 6 workers | – | **10.6 min** | 13.1 min | 22 GB | 3.7 GB |
+
+- **Use 6 workers on rocm.** The GPU has 12 GB left; the 8 cores are the limit now. More than 6
+  was not tried.
+- **Counts** per group are those of the old driver: 306,097 on CPU, 307,138 on rocm.
+- **Steps 4 and 5 are bitwise the same** on both backends: heads in memory and every output file but
+  the listings (which hold the date), i.e. heads, budgets, concentrations and observations, for 376
+  runs: the `run` models in their presets, all of `test/models`, the `xt3d_var` cases, and the
+  transport cases with both kinds of flow. `MFGPU_TEST_FAST_COMPILE=0` turns both steps off. They
+  apply to the workers only: a serial run compiles as a user's run does. Repeat the check when
+  KernelAbstractions changes; if its `split_launch` is not the known one, step 5 is skipped and the
+  summary prints a warning.
+- **Different from the plan:**
+  - Giving units that share code to the same worker gained nothing (383 s with, 379 s without), as
+    every worker soon has most of the code. Left out.
+  - The driver uses a pipe to each worker and no Distributed. A worker above 5 GB after a unit is
+    replaced (less on a small machine); that did not happen in these runs, where workers ended with
+    2 to 4.4 GB.
+  - `transport` is split too. The tests of a split group that run no list of models now have a name
+    for `MFGPU_TEST_MODELS` (e.g. `xt3d_var_unit`), so with that variable set they run only when named.
+  - `kernel_hygiene`: the check that every kernel is compiled moved to the `float64acc` pass, which
+    compiles them all; before, it looked at both passes together.
+  - Workers include the test files in any order in one process, so two files must not use one global
+    name for two things. One case was found (`BMI`).
+- **What limits it now:** on CPU all workers are busy to the end, so only less work helps. On rocm
+  the longest units (`xt3d_var[rest]`, `xt3d_var[newton]`) take 5.5 min, half of the run.
+- The time of a unit depends on what its worker ran before (`xt3d_var[gnc]`: 11 or 64 s), so
+  judge the budget of a card by the wall time or by a unit's own group in a full run.
+
 Risk: low. A test that depends on a fresh process would show up as a failure. A switch turns off
 steps 4 and 5, for milestones.
 Done when: counts and results per group equal the old driver's on CPU and rocm; heads of the `run`

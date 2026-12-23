@@ -1026,9 +1026,10 @@ it. Underscore-prefixed helpers are omitted.
   test/unit/multimodel_test.jl; T6.14: group `xt3d_var`; T6.13: group `gnc`; T6.12: group `tv`; T6.11: group `hfb`; T6.6: group `exchange`,
   test/parity/exchange_test.jl: universal residual and libmf6 oracle of the Tier 7 merged
   models, exchange unit tests, a two-model simulation against mf6). **parallel.jl** (T6.8):
-  `run_parallel_tests`, the `MFGPU_TEST_JOBS=N` driver (work units, `GROUP_WEIGHTS`,
-  `GROUP_SPLITS` of run by model through `MFGPU_TEST_MODELS`, which accepts
-  `!a,b` = all but those).
+  `run_parallel_tests`, the `MFGPU_TEST_JOBS=N` driver (work units, `UNIT_SECONDS`,
+  `GROUP_SPLITS` by model or part through `MFGPU_TEST_MODELS`, which accepts
+  `!a,b` = all but those). **worker.jl** (T9.3a): the worker process, which runs unit after unit
+  (`serve_units`; `one_kernel_variant!`, `MFGPU_TEST_FAST_COMPILE`).
 - **testutils.jl**: `for_each_precision`, `write_input`, `input_error_of`.
 - **input_files.jl**: `REFERENCE_DIR`, `in_scope_examples`, `simulation_input_files`,
   `model_package_files`; `parity_examples` (T6.0: Tier 0–2 plus `EXTRA_PARITY_EXAMPLES`,
