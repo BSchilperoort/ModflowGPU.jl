@@ -82,26 +82,36 @@ with a head less than about 1e-9 m above it. MODFLOW 6's heads are Float64 eleva
 of 1.8e-15 m at 10 m, so its flow out of such a cell depends on the last digits of the head, and its own
 budget of the cell can be out of balance by as much as the recharge.
 
-ModflowGPU rounds these heads to the same spacing, so it usually gives the same flows and dries the
-cell in the same step. When the last digit of the head differs, that flow, and that of a constant head
-below it, differs, while the heads agree to 1e-11 m; or the cell dries in another step. MODFLOW 6
-changes as much with its own settings. In 80 variants of a small test model (the recharge on the cell
-above the constant head from 0.006 to 0.0218 m/d), a constant-head flow differs from MODFLOW 6's by more
-than 1e-5 m³/d in:
+ModflowGPU rounds these heads to the same spacing, so it often gives the same flows and dries the
+cell in the same step. It does not yet reproduce the last digit of the head in every case. When that
+digit differs, the flow out of the cell, and that of a constant head below it, differs while the heads
+agree to 1e-11 m, or the cell dries in another step. Two cases are known:
 
-| Run compared with MODFLOW 6 | Variants that differ |
+- **Bottoms near elevation 0.** MODFLOW 6's heads have a much finer spacing there. With a bottom at 0 the
+  cell never dries in MODFLOW 6 and passes its recharge on; in ModflowGPU it dries and its recharge is
+  lost (20 of 20 variants of the test model below). Adding a constant to all elevations and heads
+  avoids it in ModflowGPU, but then MODFLOW 6's results change too.
+- **Rounding of MODFLOW 6's equation of the cell**, whose terms are about `C·bottom`, far larger than the flows.
+
+In 80 variants of a small test model (the recharge on the cell above the constant head from 0.006 to
+0.0218 m/d, a bottom at 10 m), a constant-head flow differs from that of MODFLOW 6 with `OUTER_DVCLOSE` 1e-9 and
+`INNER_DVCLOSE` 1e-10 by more than 1e-5 m³/d in:
+
+| Run | Variants that differ |
 | :-- | --: |
 | ModflowGPU, `:double` | 30 |
+| MODFLOW 6, `OUTER_DVCLOSE` 1e-8 | 0 |
+| MODFLOW 6, `INNER_DVCLOSE` 1e-11 | 0 |
 | MODFLOW 6, `SCALING_METHOD DIAGONAL` | 47 |
-| MODFLOW 6, `OUTER_DVCLOSE` 1e-10 instead of 1e-9 | 55 |
+| MODFLOW 6, `OUTER_DVCLOSE` 1e-10 | 55 |
 | MODFLOW 6, `PRECONDITIONER_LEVELS 1` | 55 |
-| MODFLOW 6, all elevations and heads 90 m higher | 59 |
-| MODFLOW 6, all elevations and heads 10 m lower (a bottom at 0) | 80 |
 
-The largest difference is 3333 m³/d for both programs (12500 m³/d in the model moved up). In `:single`
-such a cell dries earlier, when its head is within the Float32 resolution of the bottom (2e-7 m
-for a starting head 4 m above it); the recharge on it is then lost, as in MODFLOW 6 once
-the cell is dry. A transport model takes these flows as they are.
+MODFLOW 6 itself thus gives the same flows with a somewhat different closure, but other flows when it does
+one outer iteration more or scales the equations. Do not rely on the budget of such a cell in either
+program: the largest difference is 3333 m³/d for both. In `:single` such a cell dries earlier,
+when its head is within the Float32 resolution of the bottom (2e-7 m for a starting head 4 m above it); the
+recharge on it is then lost, as in MODFLOW 6 once the cell is dry. A transport model takes these
+flows as they are.
 
 ## Newton–Raphson
 
