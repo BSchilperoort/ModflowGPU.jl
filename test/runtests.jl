@@ -6,6 +6,9 @@
 # Set MFGPU_TEST_GROUPS to a comma-separated list of test groups (see TEST_GROUPS below) to
 # run only those; unset runs everything:
 #   MFGPU_TEST_GROUPS=connectivity,npf julia --project=test test/runtests.jl
+# Set MFGPU_TEST_TIER=fast for the short suite (TEST_TIERS in test_groups.jl) that every card runs
+# before its review; MFGPU_TEST_GROUPS then adds whole groups to it (selection.jl):
+#   MFGPU_TEST_TIER=fast MFGPU_TEST_GROUPS=hfb MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
 # Set MFGPU_TEST_JOBS=N (N > 1) to run the groups in N parallel worker processes (test/parallel.jl);
 # unset or 1 is the serial run below. `Pkg.test()` is serial unless the variable is set. The
 # workers compile less than a serial run does; MFGPU_TEST_FAST_COMPILE=0 turns that off.
@@ -15,7 +18,11 @@
 # compare it with the CPU backend (PLAN.md section 4).
 using Test
 
-include("test_groups.jl")
+# MFGPU_TEST_GROUPS_FILE is for the test of the driver (unit/driver_test.jl): a file with its own
+# `TEST_GROUPS` and `TEST_TIERS` of small files, run without loading the package.
+const TEST_GROUPS_FILE = get(ENV, "MFGPU_TEST_GROUPS_FILE", joinpath(@__DIR__, "test_groups.jl"))
+include(TEST_GROUPS_FILE)
+include("selection.jl")
 const TEST_JOBS = something(tryparse(Int, strip(get(ENV, "MFGPU_TEST_JOBS", "1"))), 1)
 if TEST_JOBS > 1
     # The driver starts worker processes that run this file with MFGPU_TEST_WORKER=1
@@ -25,49 +32,26 @@ if TEST_JOBS > 1
     exit(0)
 end
 
-using ModflowGPU
-using KernelAbstractions: KernelAbstractions, CPU
-
 const TEST_BACKEND_NAME = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
 
-# Load the GPU package of the requested backend, which registers it with ModflowGPU.
-const TEST_GPU_PACKAGE = ModflowGPU.known_backend_package(TEST_BACKEND_NAME)
-if TEST_BACKEND_NAME != "cpu"
-    isnothing(TEST_GPU_PACKAGE) && error(
-        "Unknown MFGPU_TEST_BACKEND '$TEST_BACKEND_NAME'. Valid options are: " *
-            join(ModflowGPU.backend_options()[2:end], ", "),
-    )
-    @eval using $(Symbol(TEST_GPU_PACKAGE))
-end
+# The package, the backend and the helpers of the test files.
+haskey(ENV, "MFGPU_TEST_GROUPS_FILE") || include("setup.jl")
 
-const TEST_BACKEND = ModflowGPU.select_backend(TEST_BACKEND_NAME)
-
-# No scalar indexing of device arrays in GPU tests (PLAN.md section 2).
-if !isnothing(TEST_GPU_PACKAGE)
-    @eval $(Symbol(TEST_GPU_PACKAGE)).allowscalar(false)
-end
-
-@info "Running tests on backend $(ModflowGPU.backend_name(TEST_BACKEND))"
-
-include("testutils.jl")
-include("compare.jl")
-include("input_files.jl")
-include("libmf6_oracle.jl")
-include("grids.jl")
-include("residual.jl")
-include("run_parity.jl")
-include("transport_models.jl")
-include("transport_runs.jl")
-
-"Run the test files of `groups`; throws a `TestSetException` when a test fails."
-function run_groups(groups)
-    return @testset "ModflowGPU" begin
+"""
+Run the test files of `units` (`group => lists of models`, as `selected_units`) in a test set
+`name`; throws a `TestSetException` when a test fails.
+"""
+function run_groups(units, name = "ModflowGPU")
+    models = Dict(units)
+    return @testset "$name" begin
         for (group, files) in TEST_GROUPS
-            group in groups || continue
-            foreach(include, files)
+            haskey(models, group) || continue
+            withenv("MFGPU_TEST_MODELS" => join(models[group], ',')) do
+                foreach(include, files)
+            end
         end
         # The GPU backend tests belong to the "backend" group.
-        if !(TEST_BACKEND isa CPU) && "backend" in groups
+        if haskey(models, "backend") && !(TEST_BACKEND isa CPU)
             include("gpu/backend_gpu_test.jl")
         end
     end
@@ -82,6 +66,8 @@ end
 if get(ENV, "MFGPU_TEST_WORKER", "0") == "1"
     include("worker.jl")
 else
-    @info "Running test groups: $(join(selected_groups(), ", "))"
-    run_groups(selected_groups())
+    units = selected_units()
+    @info "Running test groups: $(join((m == [""] ? g : "$g ($(join(m, ',')))" for (g, m) in units), ", "))"
+    note = selection_note()
+    run_groups(units, isempty(note) ? "ModflowGPU" : "ModflowGPU, not the full suite: $note")
 end

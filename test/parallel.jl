@@ -13,7 +13,7 @@
 # code than Distributed (which is not in test/Project.toml and shares worker output, closures
 # and exceptions, none of which are needed here) and a crash is simply the end of the stream.
 #
-# Needs only Base, TOML and `TEST_GROUPS` (test_groups.jl).
+# Needs only Base, TOML, test_groups.jl and selection.jl.
 using TOML: TOML
 
 """
@@ -57,12 +57,13 @@ const UNIT_SECONDS = Dict(
     "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
     "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0,
     "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
-    "arraygrid" => 45.0, "bmi" => 40.0,
+    "arraygrid" => 45.0, "bmi" => 40.0, "npf" => 60.0, "transport_input" => 40.0, "picard" => 40.0, "stepping" => 40.0, "exchange" => 35.0,
+    "riv_drn_evt" => 30.0, "run[fast1]" => 150.0, "run[fast2]" => 130.0, "transport[fast]" => 110.0,
 )
 const DEFAULT_SECONDS = 20.0
 
 "Measured seconds per backend and unit of the full runs that passed (not committed)."
-const UNIT_TIMES_FILE = joinpath(@__DIR__, "unit_times.toml")
+const UNIT_TIMES_FILE = joinpath(dirname(TEST_GROUPS_FILE), "unit_times.toml")
 
 """
 Resident memory in GB above which a worker is replaced after a unit (`MFGPU_TEST_WORKER_MEMORY`):
@@ -85,19 +86,28 @@ struct WorkUnit
     seconds::Float64  # expected
 end
 
-"The work units for `groups`, longest first; `models` is the user's MFGPU_TEST_MODELS (empty: split as in `GROUP_SPLITS`)."
-function work_units(groups, models::AbstractString, times::AbstractDict)
+"""
+The work units for `selected` (`group => lists of models`, as `selected_units`), longest first. A
+group with lists of models (of a tier) has a unit per list, `group[tier]` or `group[tier1]`, ...;
+a whole group is split as in `GROUP_SPLITS`. When the user sets MFGPU_TEST_MODELS
+(`user_models`), every group is one unit.
+"""
+function work_units(selected, tier::AbstractString, user_models::AbstractString, times::AbstractDict)
     units = WorkUnit[]
     add(name, g, m) = push!(units, WorkUnit(name, g, m, get(times, name, get(UNIT_SECONDS, name, DEFAULT_SECONDS))))
-    for g in groups
-        if isempty(models) && haskey(GROUP_SPLITS, g)
+    for (g, lists) in selected
+        if !isempty(user_models)
+            add(g, g, String(user_models))
+        elseif lists != [""]
+            foreach((i, m) -> add("$g[$tier$(length(lists) > 1 ? i : "")]", g, m), eachindex(lists), lists)
+        elseif haskey(GROUP_SPLITS, g)
             parts = GROUP_SPLITS[g]
             listed = join(last.(parts), ',')
             allunique(split(listed, ',')) || error("GROUP_SPLITS[\"$g\"] lists a name twice")
             foreach(((part, names),) -> add("$g[$part]", g, names), parts)
             add("$g[rest]", g, "!$listed")
         else
-            add(g, g, String(models))
+            add(g, g, "")
         end
     end
     return sort!(units; by = u -> -u.seconds)
@@ -153,15 +163,16 @@ end
 """
     run_parallel_tests(jobs) -> Bool
 
-Run the selected test groups (`MFGPU_TEST_GROUPS`, default all) in `jobs` worker processes
+Run the selected test groups (`selected_units`, default all) in `jobs` worker processes
 and print a combined summary; `true` when every unit ran and passed. The logs are in
 `MFGPU_TEST_LOGDIR` (default a temporary directory, removed when everything passed).
 """
 function run_parallel_tests(jobs::Int)
-    groups = selected_groups()
+    selected = selected_units()
     models = strip(get(ENV, "MFGPU_TEST_MODELS", ""))
     backend = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
-    units = work_units(groups, models, get(read_unit_times(), backend, Dict{String, Any}()))
+    tier = selected_tier()
+    units = work_units(selected, tier, models, get(read_unit_times(), backend, Dict{String, Any}()))
     jobs = min(jobs, length(units))
     limit = worker_memory_limit(jobs)
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
@@ -228,6 +239,7 @@ function run_parallel_tests(jobs::Int)
     ran = sort!(collect(results); by = first)
     foreach(((name, r),) -> row(name, r.seconds, r.counts), ran)
     row("total", sum(r.seconds for (_, r) in ran), sum(r.counts for (_, r) in ran))
+    isempty(selection_note()) || printstyled(stderr, "Not the full suite: ", selection_note(), '\n'; color = :yellow, bold = true)
     foreach(w -> printstyled(stderr, "Warning: ", w, '\n'; color = :yellow, bold = true), warnings)
 
     failed = [name for (name, r) in ran if !r.ok]
@@ -249,7 +261,7 @@ function run_parallel_tests(jobs::Int)
     passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
     passed && !keep_logs && rm(logdir; recursive = true, force = true)
     # The times of a part of the suite are those of cold workers.
-    if passed && isempty(models) && length(groups) == length(TEST_GROUPS)
+    if passed && isempty(selection_note())
         write_unit_times(backend, Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
     end
     return passed

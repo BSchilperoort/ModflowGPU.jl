@@ -49,7 +49,7 @@ function serve_units(input, output)
             redirect_stdio(; stdout = io, stderr = io) do
                 @info "Test group $group" * (isempty(models) ? "" : ", models $models")
                 c = try
-                    test_counts(run_groups([group]))
+                    test_counts(run_groups([String(group) => [String(models)]]))
                 catch err
                     # Failures and errors in tests are printed and counted; anything else ends the worker.
                     err isa Test.TestSetException || rethrow()
