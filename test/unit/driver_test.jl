@@ -70,6 +70,8 @@ const _DRV_CASES = [
     # backend needs its package, which these groups do not load.
     :host_left_out => ("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_TIER" => "fast"),
     :host_named => ("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_GROUPS" => "pass,pass2"),
+    :milestone => ("MFGPU_TEST_TIER" => "milestone", "MFGPU_TEST_GROUPS" => "pass", "MFGPU_TEST_JOBS" => "2"),
+    :milestone_serial => ("MFGPU_TEST_TIER" => "milestone", "MFGPU_TEST_GROUPS" => "pass", "MFGPU_TEST_BACKEND" => "rocm"),
 ]
 
 # Every model name of the tiers must be one the tests of its group know: a misspelt name would leave
@@ -99,7 +101,7 @@ end
 
 # T9.3c: what a run leaves out on its own, and that `milestone` leaves out nothing.
 function _drv_selection(f, env...)
-    names = ("MFGPU_TEST_BACKEND", "MFGPU_TEST_TIER", "MFGPU_TEST_GROUPS", "MFGPU_TEST_MODELS")
+    names = ["MFGPU_TEST_" * n for n in ("BACKEND", "TIER", "GROUPS", "MODELS", "SYNTHETIC", "HWELL", "LGRV_GR")]
     # One pair per name: `withenv` does not restore a name that it gets twice.
     pairs = Dict{String, Union{String, Nothing}}(n => nothing for n in names)
     foreach(((k, v),) -> pairs[k] = v, env)
@@ -112,13 +114,17 @@ if TEST_BACKEND isa CPU
         @test issubset(HOST_GROUPS, all_groups) && issubset(PARTLY_HOST_GROUPS, all_groups)
         # A host-only group that began to use the device would never run on it.
         files = Dict(TEST_GROUPS)
-        for group in HOST_GROUPS, file in files[group]
-            @test !occursin(r"TEST_BACKEND|_run_parity", read(joinpath(@__DIR__, "..", file), String))
+        # `driver` (this file) names the backend only to run on the CPU backend alone.
+        device = r"TEST_BACKEND|select_backend|to_test_device|\bflux_residual|_run_parity|_single_budget_replay|run_transport_case|_kernel!|KernelAbstractions\.(zeros|ones|allocate)|\b(run_simulation|initialize|ModflowGPU\.run)\("
+        for group in setdiff(HOST_GROUPS, ["driver"]), file in files[group]
+            @test !occursin(device, read(joinpath(@__DIR__, "..", file), String))
         end
         units() = first.(selected_units())
         _drv_selection() do
             @test units() == all_groups
             @test !any(startswith("Left out on"), omission_notes())
+            @test any(startswith("Left out the :single and :mixed runs of input_lists"), omission_notes())
+            @test isempty(milestone_note()) && isempty(selection_note())
             @test any(startswith("Left out the :double runs of $(join(LARGE_RUN_MODELS, ", "))"), omission_notes())
         end
         _drv_selection("MFGPU_TEST_BACKEND" => "rocm") do
@@ -130,7 +136,10 @@ if TEST_BACKEND isa CPU
         end
         _drv_selection("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_TIER" => "milestone") do
             @test units() == all_groups && all(host_tests_selected, all_groups)
-            @test milestone_run() && isempty(omission_notes()) && isempty(selection_note())
+            @test milestone_run() && isempty(omission_notes()) && isempty(selection_note()) && !isempty(milestone_note())
+        end
+        _drv_selection("MFGPU_TEST_TIER" => "milestone", "MFGPU_TEST_HWELL" => "0") do
+            @test isempty(omission_notes()) && selection_note() == "MFGPU_TEST_HWELL=0"
         end
     end
 
@@ -170,6 +179,8 @@ if TEST_BACKEND isa CPU
         check(x -> x.code != 0 && isempty(x.ran) && occursin("Unknown MFGPU_TEST_TIER 'fats'", x.out), :tier_unknown)
         check(x -> x.code == 0 && collect(keys(x.ran)) == ["pass2"] && occursin("Left out on rocm, as they never use the device: pass (", x.out), :host_left_out)
         check(x -> x.code == 0 && issetequal(keys(x.ran), ("pass", "pass2")) && !occursin("Left out", x.out), :host_named)
+        foreach(n -> check(x -> x.code == 0 && occursin("Milestone run", x.out) && occursin("ot the full suite: MFGPU_TEST_GROUPS=pass", x.out), n), (:milestone, :milestone_serial))
+        check(x -> !occursin("Milestone run", x.out), :pass)
     end
 else
     @info "Skipping the runs of the test driver: CPU only"

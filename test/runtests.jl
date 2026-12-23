@@ -75,7 +75,7 @@ else
     @info "Running test groups: $(join((m == [""] ? g : "$g ($(join(m, ',')))" for (g, m) in units), ", "))"
     note = selection_note()
     try
-        run_groups(units, isempty(note) ? "ModflowGPU" : "ModflowGPU, not the full suite: $note")
+        run_groups(units, join(filter(!isempty, ["ModflowGPU", milestone_note(), isempty(note) ? "" : "not the full suite: $note"]), ", "))
     finally
         foreach(n -> @info(n), omission_notes())  # after the results of the test sets
     end

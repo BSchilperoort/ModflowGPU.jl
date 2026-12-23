@@ -65,14 +65,15 @@ MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --proj
 A milestone run is the full suite with what a normal run leaves out:
 
 - On a GPU backend, the groups that never use the device (`HOST_GROUPS` in `test/test_groups.jl`:
-  most input groups, output, compare, connectivity, precision, API and others) and the host tests of
+  most input groups, output, compare, connectivity, precision, API, the test driver and others) and the host tests of
   `input_lists`. The CPU suite has them; naming a group with `MFGPU_TEST_GROUPS` also runs it.
 - On the CPU backend, the run parity cases of `input_lists` in `:single` and `:mixed`.
 - The `:double` runs of ex-gwf-nwt-p02a, ex-gwf-nwt-p02b, ex-gwf-hwell-a and ex-gwf-lgrv-gr
   (`LARGE_RUN_MODELS`).
 
-The summary of a normal run says which groups and `:double` runs it left out. A new test file of a
-group in `HOST_GROUPS` must not use `TEST_BACKEND` (the driver test checks this).
+The summary of a normal run says which groups and runs it left out; that of a milestone run says
+that it is one. A new test file of a group in `HOST_GROUPS` must not use the device (the driver test
+looks for `TEST_BACKEND` and the helpers that use it).
 
 The workers of a parallel run otherwise compile only one variant of each CPU kernel, with bounds
 checks. Users get the second variant, without them, from the second launch of a kernel on; only
@@ -81,8 +82,10 @@ milestone runs and serial runs test it.
 CI has no `reference/`, MODFLOW 6 or input data, so it checks little parity with MODFLOW 6: that
 rests on the local runs.
 
-The summary of a run that is restricted by `MFGPU_TEST_TIER`, `MFGPU_TEST_GROUPS` or
-`MFGPU_TEST_MODELS` says that it is not the full suite, and by which of them.
+The summary of a run that is restricted by a variable (`MFGPU_TEST_TIER`, `MFGPU_TEST_GROUPS`,
+`MFGPU_TEST_MODELS`, or `MFGPU_TEST_SYNTHETIC`, `MFGPU_TEST_HWELL=0` and `MFGPU_TEST_LGRV_GR=0`, which
+leave out large models) says that it is not the full suite, and by which of them. Tests that need
+`REFERENCE_DIR` or `INDUS_DATA` say so only in the logs when they are skipped.
 
 ### Options of a parallel run
 

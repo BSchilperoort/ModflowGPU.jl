@@ -56,9 +56,9 @@ const TEST_GROUPS = [
 
 # T9.3c: groups that never use the device. A GPU backend leaves them out, as the CPU suite has
 # them, unless `MFGPU_TEST_GROUPS` names them or the run is a milestone run (selection.jl). Their
-# test files must not use `TEST_BACKEND` (checked by unit/driver_test.jl).
+# test files must not use `TEST_BACKEND` or a helper that does (checked by unit/driver_test.jl).
 const HOST_GROUPS = [
-    "api", "precision", "input_tokenizer", "input_blocks", "input_examples", "input_arrays",
+    "driver", "api", "precision", "input_tokenizer", "input_blocks", "input_examples", "input_arrays",
     "output", "compare", "simulation_loader", "transport_input", "connectivity",
 ]
 

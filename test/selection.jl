@@ -39,10 +39,15 @@ end
 
 "The variables that restrict this run, as `NAME=value, ...` for its summary; empty for the full suite."
 function selection_note()
-    names = ("MFGPU_TEST_TIER", "MFGPU_TEST_GROUPS", "MFGPU_TEST_MODELS")
-    set = (n for n in names if !isempty(strip(get(ENV, n, ""))) && !(n == "MFGPU_TEST_TIER" && milestone_run()))
+    names = ("MFGPU_TEST_TIER", "MFGPU_TEST_GROUPS", "MFGPU_TEST_MODELS", "MFGPU_TEST_SYNTHETIC")
+    set = [n for n in names if !isempty(strip(get(ENV, n, ""))) && !(n == "MFGPU_TEST_TIER" && milestone_run())]
+    # These leave out a large model of the `run` group when they are 0.
+    append!(set, n for n in ("MFGPU_TEST_HWELL", "MFGPU_TEST_LGRV_GR") if get(ENV, n, "1") == "0")
     return join(("$n=$(ENV[n])" for n in set), ", ")
 end
+
+"The first line of the summary of a milestone run; empty for any other run."
+milestone_note() = milestone_run() ? "Milestone run (MFGPU_TEST_TIER=milestone)" : ""
 
 """
     requested_units() -> Vector{Pair{String, Vector{String}}}
@@ -52,8 +57,9 @@ end
 runs each as a unit.
 
 - Without a tier: the groups of `MFGPU_TEST_GROUPS` (a comma-separated list; default all).
-- With `MFGPU_TEST_TIER` (`milestone` selects as no tier does): the tier, plus the groups of `MFGPU_TEST_GROUPS`. A group named there
-  runs whole, also when the tier has it with a list of models.
+- With `MFGPU_TEST_TIER` (`milestone` selects as no tier does): the tier, plus the groups of
+  `MFGPU_TEST_GROUPS`. A group named there runs whole, also when the tier has it with a list of
+  models.
 - `MFGPU_TEST_MODELS`, when set, replaces every list.
 """
 function requested_units()
@@ -94,6 +100,9 @@ function omission_notes()
         what = isempty(whole) ? String[] : [join(whole, ", ")]
         isempty(partly) || push!(what, "all but the device runs of $(join(partly, ", "))")
         push!(notes, "Left out on $(test_backend_name()), as they never use the device: $(join(what, "; ")) (MFGPU_TEST_GROUPS=<group> or MFGPU_TEST_TIER=milestone runs them)")
+    end
+    if haskey(requested, "input_lists") && test_backend_name() == "cpu" && !milestone_run()
+        push!(notes, "Left out the :single and :mixed runs of input_lists (MFGPU_TEST_TIER=milestone runs them)")
     end
     if haskey(requested, "run") && !milestone_run()
         large = filter(m -> any(list -> list_selects(list, m), requested["run"]), LARGE_RUN_MODELS)

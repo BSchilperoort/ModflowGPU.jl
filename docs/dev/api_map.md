@@ -1031,7 +1031,7 @@ it. Underscore-prefixed helpers are omitted.
   **selection.jl** (T9.3b): `selected_tier`, `selected_units` (groups and lists of models of a
   run), `selection_note` ("not the full suite" in the summary). T9.3c: `milestone_run`
   (`MFGPU_TEST_TIER=milestone`), `host_tests_selected`, `omission_notes` (what a run leaves out
-  on its own), `list_selects`; the lists `HOST_GROUPS`, `PARTLY_HOST_GROUPS` and
+  on its own), `milestone_note`, `list_selects`; the lists `HOST_GROUPS`, `PARTLY_HOST_GROUPS` and
   `LARGE_RUN_MODELS` are in test_groups.jl.
   **setup.jl** (T9.3b): the package, backend and helpers, loaded by runtests.jl.
   **parallel.jl** (T6.8):
