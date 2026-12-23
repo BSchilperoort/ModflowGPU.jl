@@ -368,7 +368,8 @@ and make Float32 accurate.
 1. **Reference offsets.** On the host, compute per cell
    `r_n` in Float64: `r_n = STRT_n` for confined cells (ICELLTYPE 0), falling
    back to `clamp(STRT_n, bot_n, top_n)` when STRT is implausibly far from the cell
-   (threshold chosen in T2.8); `clamp(STRT_n, bot_n, top_n)` for convertible cells.
+   (threshold chosen in T2.8); `clamp(STRT_n, bot_n, top_n)` for convertible cells
+   (T9.15: `bot_n` with DEWATERED and PERCHED in a Float64 state).
    Clamping confined cells too gave offsets up to 10600 m on toth. `r` is not
    re-referenced between stress periods. The device stores heads as
    offsets `h'_n = h_n − r_n`. Every head-like value (CHD/GHB head, RIV stage

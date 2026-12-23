@@ -120,6 +120,47 @@ end
     end
 end
 
+# T9.15: the next head of a draining cell has the last digits of MF6, for the heights of mf6's own
+# iterations (libmf6, test/models/wetdry with recharge 0.006 + 0.0002i on cell 1, bottom 10 m, in the steady-state
+# period): with exact arithmetic (`e`) they are one spacing off.
+@testset "Convertible: the row of a draining cell with MF6's rounding" begin
+    T = Float64
+    dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
+    u = eps(10.0)
+    ia, ja, jas = Int32[1, 3, 5], Int32[1, 2, 2, 1], Int32[0, 1, 0, 1]
+    r = [10.0, 0.0]
+    # Residuals with recharge q on cell 1; cell 2 (bottom 0) at head h2, a constant head for ib2 = −1.
+    function rows(d, q; h2 = 8.0, ib2 = -1)
+        cv = _cv2(T; topoff = [10.0, 10.0], botoff = [0.0, 0.0], sat = [d / 10, h2 / 10], condsat = 1.0, hyl = 0.5, hyh = 0.5, hwva = 1.0e4, ihcx = 4, ivarcv = true, idewatcv = true, iperched = true)
+        cond = connection_terms(cv, [-10.0], jas, Int32[1, ib2], [d, h2], 1, 2, 2)[5]
+        pkg = (dev([0.0]), dev([-q]), dev(Int32[1, 2, 2]), dev(Int32[1]))
+        res = dev([NaN, NaN])
+        ModflowGPU.npf_drained_row_kernel!(TEST_BACKEND, 64)(
+            res, dev(ia), dev(ja), dev(jas), ModflowGPU.Adapt.adapt(TEST_BACKEND, cv), dev([-10.0]), dev([d, h2]), dev(Int32[1, ib2]),
+            (pkg,), nothing, dev(Int32[1, 1]), dev([u, 4 * sqrt(floatmin(T)) * 10]), dev(r); ndrange = 2,
+        )
+        return Array(res), cond
+    end
+    mf6 = [
+        (4, 20792, 140), (11, 477, 3), (17, 1141, 10), (23, 2440, 25), (27, 44, 0), (31, 483357, 5898),
+        (39, 12714, 176), (45, 320, 6), (54, 722, 13), (60, 1184, 22), (69, 2340, 47), (78, 201576, 4355),
+    ]
+    for (i, k, next) in mf6
+        rate = 0.006 + 0.0002i  # as in the runs: the last digit decides ties
+        res, c = rows(k * u, rate * 1.0e4)
+        @test round((k * u - res[1] / c) / u) == next
+        @test isnan(res[2])  # a constant head
+        e = round(rate * 1.0e4 / c / u)
+        @test abs(e - next) == 1
+    end
+    # The row of an active cell below: `C·bot` and `C·h` of the upper cell with MF6's rounding.
+    res, c = rows(30u, 100.0; ib2 = 1)
+    @test res[2] == c * 10.0 - c * (10.0 + 30u)
+    @test res[2] != -c * 30u
+    # A cell well above its bottom keeps the residual of the offsets.
+    @test all(isnan, rows(1.0e-3, 100.0; ib2 = 1)[1])
+end
+
 @testset "Convertible: storage terms (SsTerms, SyTerms)" begin
     for_each_precision() do p
         T = p.T

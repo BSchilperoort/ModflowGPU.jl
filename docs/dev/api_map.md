@@ -330,7 +330,7 @@ it. Underscore-prefixed helpers are omitted.
 
 - **gwf/offsets.jl**: heads as offsets from per-cell references (PLAN.md 3.7 rule 1).
   `reference_heads` (STRT for ICELLTYPE 0 with a clamp fallback for implausible STRT,
-  `REFERENCE_FALLBACK_MIN_DISTANCE`; clamp for convertible cells), `reference_differences`, `reference_difference` (device-safe),
+  `REFERENCE_FALLBACK_MIN_DISTANCE`; clamp for convertible cells, or T9.15 their bottom, `bottom_reference` in gwf/npf.jl), `reference_differences`, `reference_difference` (device-safe),
   `to_offsets` (Float64 head-like values → offsets, per node or per record). Tests: npf,
   boundaries.
 - **gwf/npf.jl**: NPF, confined: saturated conductance per connection (NPF.f90). T6.12:
@@ -355,7 +355,9 @@ it. Underscore-prefixed helpers are omitted.
   `npf_dry_kernel!`, `wetdry_device!` (T6.9: also returns the rewet flags), `npf_ad!`. Tests: convertible, assembly, run.
   T9.15: heads less than 2^20 spacings of MF6's Float64 heads above a cell's bottom are rounded to
   them (`WetDry.spacing`, `bottom_spacing`, `_bottom_height`): in `npf_dry_kernel!` before the drying
-  test, and by `round_near_bottom!` at the start of `calc_flows!`. Tests: convertible, transport.
+  test, and by `round_near_bottom!` at the start of `calc_flows!`.
+  `drained_rows!` (`npf_drained_row_kernel!`; Float64 state, DEWATERED and PERCHED; end of
+  `formulate!`): the residual of those cells and their neighbours with MF6's rounding. Tests: convertible, transport.
   T6.11: `ConvertibleNpf.hfb` (HYDCHR per connection of the standard-formulation barriers,
   `ihcx` bit 16; empty without HFB6), `_cv_conductance` → `_cv_npf_conductance` then
   `_hfb_conductance` (`hfb_fc`); `_convertible_npf(...; hfb)`, `NpfModel(...; hfb)`. Tests: hfb.

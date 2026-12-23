@@ -520,9 +520,9 @@ function simulation_solutions(sim::SimulationSpec)
     return out
 end
 
-function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges))
+function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges), float64::Bool = false)
     conns = Connectivity[build_connectivity(m) for m in models]
-    setups = NpfSetup[npf_setup(m, c) for (m, c) in zip(models, conns)]
+    setups = NpfSetup[npf_setup(m, c; float64) for (m, c) in zip(models, conns)]
     _check_solution(models, setups, exchanges, ids)
     byname = Dict(m.name => i for (i, m) in enumerate(models))
     nm = length(models)

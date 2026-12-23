@@ -313,7 +313,7 @@ function initialize(
     multis = [length(sol.models) > 1 || !isempty(sol.exchanges) for sol in solspecs]
     for (k, sol) in enumerate(solspecs)
         istransport(sol) && continue
-        models[k] = multis[k] ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges]), nper(sim.tdis)) :
+        models[k] = multis[k] ? GwfModel(backend, T, solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges], float64 = T === Float64), nper(sim.tdis)) :
             GwfModel(backend, T, only(sol.models), nper(sim.tdis))
     end
     flowviews = Any[v for m in models if !isnothing(m) for v in model_views(m)]

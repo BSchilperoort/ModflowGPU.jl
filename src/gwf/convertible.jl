@@ -542,7 +542,8 @@ parameters (each cell rewets with those of its model, gwf-npf.f90 `rewet_check`)
 `nothing` (the scalar `wetfct`, `iwetit`, `ihdwet` hold for every cell; with `mx` they are
 those of the first model with REWET and unused).
 
-T9.15: `spacing` (per node), that of MF6's heads near the cell's bottom (`bottom_spacing`).
+T9.15: `spacing` (per node), that of MF6's heads near the cell's bottom (`bottom_spacing`), and
+`r`, the reference heads for `drained_rows!` (empty when it does not apply).
 """
 struct WetDry{V, VI, S, M}
     wetdry::V
@@ -563,6 +564,7 @@ struct WetDry{V, VI, S, M}
     skip::S
     mx::M
     spacing::V
+    r::V
 end
 
 Adapt.@adapt_structure WetDry
@@ -583,7 +585,8 @@ bottom_spacing(::Type{T}, top::Float64, bot::Float64) where {T} =
 # (`bottom_spacing`). Above 2^20 spacings (2e-9 m for a bottom at 10 m) it is kept: the
 # rounding is below 1e-6 of it. A head less than half a spacing below the bottom is the bottom too:
 # the last solve of a step may leave it there, and the large conductance makes a flow of it.
-@inline _bottom_height(d::T, spacing::T) where {T} = abs(d) < T(1048576) * spacing ? round(d / spacing) * spacing : d
+@inline _near_bottom(d::T, spacing::T) where {T} = abs(d) < T(1048576) * spacing
+@inline _bottom_height(d::T, spacing::T) where {T} = _near_bottom(d, spacing) ? round(d / spacing) * spacing : d
 
 """
     MixedWetDry
@@ -611,7 +614,7 @@ Adapt.adapt_structure(to, x::MixedWetDry) = MixedWetDry(adapt(to, x.wetfct), ada
 # `exchange` (T6.15): `(n1, n2, ihc, dr, skip)` of the exchange connections of a merged model
 # (host vectors), or `nothing`. `mixed` (T6.19): `(; wetdry, wetfct, ihdwet, iwetit,
 # iwetits)` per cell (host; WETDRY 0 for the cells of models without REWET), or `nothing`.
-function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, conn::Connectivity; exchange = nothing, mixed = nothing) where {T}
+function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, conn::Connectivity; exchange = nothing, mixed = nothing, r = Float64[]) where {T}
     rewet = isnothing(mixed) ? npf.rewet && !isnothing(p.wetdry) : !isempty(mixed.iwetits)
     nw = rewet ? Int(conn.nodes) : 0
     zi(k) = KernelAbstractions.zeros(backend, Int32, k)
@@ -626,7 +629,7 @@ function WetDry(backend::Backend, ::Type{T}, p::NpfProperties, npf::NpfSpec, con
     else
         x = (zi(0), zi(0), zi(0), zt(0), zi(0), nothing)
     end
-    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet), x..., mx, dev(bottom_spacing.(T, conn.top, conn.bot)))
+    return WetDry(wd, zi(nw), zi(nw), zt(nw), zt(nw), zi(3), rewet, Float64(npf.wetfct), Int(npf.iwetit), Int(npf.ihdwet), x..., mx, dev(bottom_spacing.(T, conn.top, conn.bot)), dev(T.(r)))
 end
 
 # One Jacobi pass of `rewet_check` over all dry wettable cells. MF6 loops over the nodes in
@@ -801,6 +804,80 @@ T9.15: round the heads just above the bottom of their cell as MF6's Float64 head
 """
 function round_near_bottom!(wd::WetDry, cv::ConvertibleNpf, h, ibound)
     npf_round_kernel!(get_backend(h), _WG)(h, ibound, _drying_celltype(cv), cv.botoff, wd.spacing; ndrange = length(h))
+    return nothing
+end
+
+# `a·b` rounded to `T`: a plain product before a sum may be contracted to one rounding (POCL).
+@inline _rounded_product(a::T, b::T) where {T} = fma(a, b, zero(T))
+
+# The storage terms `(a, rhs)` for SS and SY of node `n` (`_add_storage_terms`), zero in steady state.
+@inline _row_storage(n, ::Nothing, h::AbstractVector{T}) where {T} = (zero(T), zero(T), zero(T), zero(T))
+@inline _row_storage(n, sto::NTuple{2, Any}, h) = storage_terms(sto[1], sto[2], nothing, h, n, false)
+@inline _row_storage(n, sto::Tuple, h) = storage_terms(sto[1], sto[2], sto[3], h, n, false, Base.tail(Base.tail(Base.tail(sto)))...)
+
+@inline _drained(n, h, ibound, icelltype, botoff, spacing) =
+    @inbounds ibound[n] > Int32(0) && icelltype[n] != Int32(0) && _near_bottom(h[n] - botoff[n], spacing[n])
+
+# The residual of row `n` as MF6 computes it, with absolute heads `r + h'` and every product and
+# sum rounded: the right-hand side of PERCHED connections `∓C·bot` and the diagonal in the order of
+# the columns (`fc_default_flow`), SS, SY (`sto_fc`), the packages (`bnd_fc`), minus `A·h`
+# (`amux`, `ims_base_residual`). A term `a·h' − s` of the offsets is `a·h − (a·r + s)`.
+@kernel function npf_drained_row_kernel!(
+        res, @Const(ia), @Const(ja), @Const(jas), cv, @Const(Δr), @Const(h), @Const(ibound), pkgs, sto, @Const(icelltype),
+        @Const(spacing), @Const(r),
+    )
+    n = @index(Global)
+    @inbounds if ibound[n] > Int32(0)
+        T = eltype(res)
+        i1, i2 = ia[n] + Int32(1), ia[n + 1] - Int32(1)
+        near = _drained(n, h, ibound, icelltype, cv.botoff, spacing)
+        for ii in i1:i2
+            near |= _drained(ja[ii], h, ibound, icelltype, cv.botoff, spacing)
+        end
+        if near
+            a, rhs = zero(T), zero(T)
+            for ii in i1:i2
+                m = ja[ii]
+                am, dd, _, _, c, _ = connection_terms(cv, Δr, jas, ibound, h, n, m, ii, false)
+                a -= dd
+                if am != dd  # PERCHED: the flow from the upper cell `lo`
+                    lo = min(n, m)
+                    bc = _rounded_product(c, r[lo] + cv.botoff[lo])
+                    rhs += n == lo ? -bc : bc
+                end
+            end
+            a1, s1, a2, s2 = _row_storage(n, sto, h)
+            ap, sp, _ = _add_package_terms(n, zero(T), zero(T), zero(T), pkgs, h, ibound)
+            rhs += _rounded_product(a1, r[n]) + s1
+            rhs += _rounded_product(a2, r[n]) + s2
+            rhs += _rounded_product(ap, r[n]) + sp
+            a = a + a1 + a2 + ap
+            ah = _rounded_product(a, r[n] + h[n])
+            for ii in i1:i2
+                m = ja[ii]
+                am = connection_terms(cv, Δr, jas, ibound, h, n, m, ii, false)[1]
+                ah += _rounded_product(am, r[m] + h[m])
+            end
+            res[n] = rhs - ah
+        end
+    end
+end
+
+"""
+    drained_rows!(res, wd::WetDry, npf::NpfModel, csr::CsrStructure, h, ibound, packages, storage)
+
+T9.15: the residual with the rounding of MF6's absolute heads of the cells just above their bottom
+and of their neighbours (DEWATERED and PERCHED, Float64 state; `packages` and `storage` as for
+`formulate_system!`). The terms `C·bot` and `C·h` of a nearly empty cell are far larger than its
+flows, so their rounding decides the last digits of its next head, and with them its outflow, and
+disturbs the head of the cell below. No-op when `wd.r` is empty.
+"""
+function drained_rows!(res, wd::WetDry, npf, csr, h, ibound, packages, storage)
+    isempty(wd.r) && return nothing
+    npf_drained_row_kernel!(get_backend(h), _WG)(
+        res, csr.ia, csr.ja, csr.jas, npf.cv, npf.Δr, h, ibound, packages, storage, _drying_celltype(npf.cv), wd.spacing, wd.r;
+        ndrange = length(h),
+    )
     return nothing
 end
 

@@ -154,24 +154,47 @@ end
 # T9.15: the wetting model with recharge `rate` on the cell above the constant head (cell 1). It
 # drains until its head is a few spacings of MF6's Float64 heads (1.8e-15 m) above its bottom, and its
 # outflow is that of the rounded heads: MF6's own budget of the cell is out of balance.
-function _tm_draining(dir, rate)
+function _tm_draining(dir, rate; shift = 0.0)
     wetdry_transport(dir; sorption = false)
     chmod(dir, 0o755; recursive = true)
-    _edit(s -> replace(s, "  1 1 1  1.0e-4" => "  1 1 1  $rate"), joinpath(dir, "wd.rch"))
+    _wd_draining(dir; rate, shift)
+    return dir
+end
+
+# test/models/wetdry in `dir` with recharge `rate` on cell 1, all elevations and heads moved by `shift`.
+function _wd_draining(dir; rate, shift = 0.0, k33 = 0.5, strt = 14.0, wetfct = 0.5)
+    f(ext) = joinpath(dir, "wd.$ext")
+    _edit(s -> replace(s, "  1 1 1  1.0e-4" => "  1 1 1  $rate"), f("rch"))
+    _edit(s -> replace(s, "CONSTANT  0.5" => "CONSTANT  $k33", "WETFCT  0.5" => "WETFCT  $wetfct"), f("npf"))
+    _edit(s -> replace(s, "14.0" => "$(strt + shift)"), f("ic"))
+    shift == 0 && return dir
+    _edit(s -> replace(s, r"(?<=2 1 1  )\S+" => x -> "$(parse(Float64, x) + shift)"), f("chd"))
+    for d in filter(endswith(".dis"), readdir(dir; join = true))
+        _edit(d) do s
+            k = first(findfirst(r"^ *top"m, s))
+            s[1:(k - 1)] * replace(s[k:end], r"-?\d+\.\d+" => x -> "$(parse(Float64, x) + shift)")
+        end
+    end
     return dir
 end
 
 test_model_selected("transport_unit") && @testset "A cell that drains to its bottom against mf6" begin
     # Before T9.15: 0.01 dried in another step than in mf6, 0.0122 did not converge, 0.0127 had the
-    # heads of mf6 and a CHD flow off by 25 of 135, 0.0168 dried (:single: did not converge).
+    # heads of mf6 and a CHD flow off by 25 of 135. With a bottom at elevation 0 (`shift` −10) MF6's heads
+    # resolve any height: the cell never dries and passes its recharge on.
     limit = (1.0e-6, 1.0e-6)
-    for (rate, presets) in (0.01 => (:double,), 0.0122 => (:double, :mixed), 0.0127 => (:double,), 0.0168 => (:double,))
-        _tm_against_mf6(dir -> _tm_draining(dir, rate), "t"; limits = Tuple(p => limit for p in presets)) do p, r, dir, out
+    for (rate, shift, presets) in ((0.01, 0.0, (:double,)), (0.0122, 0.0, (:double, :mixed)), (0.0127, 0.0, (:double,)), (0.01, -10.0, (:double,)))
+        _tm_against_mf6(dir -> _tm_draining(dir, rate; shift), "t"; limits = Tuple(p => limit for p in presets)) do p, r, dir, out
             theirs, ours = joinpath(dir, "wd.cbc"), joinpath(out, "wd.cbc")
             @test dependent_file_difference(joinpath(dir, "wd.hds"), joinpath(out, "wd.hds")) < 1.0e-10
             @test budget_file_difference(theirs, ours) < 1.0e-8
             chd = [reduce(vcat, x.q for x in ModflowGPU.read_budget(ModflowGPU.open_budget_file(f); text = "CHD")) for f in (theirs, ours)]
             @test isapprox(chd[1], chd[2]; rtol = 1.0e-9)
+            if shift != 0
+                wet = [read_head(open_head_file(joinpath(d, "wd.hds")), 1)[1] for d in (dir, out)]
+                @test all(h -> 0 <= h < 1.0e-9, wet)
+                @test chd[2][1] < -rate * 1.0e4  # the recharge of cell 1 leaves through the constant head
+            end
         end
     end
     # Float32 heads near the bottom are 2.4e-7 m apart (offsets from STRT, 4 m above it): the cell dries
@@ -185,6 +208,26 @@ test_model_selected("transport_unit") && @testset "A cell that drains to its bot
             a, b = (open_head_file(joinpath(d, "wd.hds")) for d in (dir, joinpath(tmp, "o")))
             @test length(a) == length(b)
             @test maximum(maximum(abs, read_head(a, k) .- read_head(b, k)) for k in 3:length(a)) < 1.0e-4
+        end
+    end
+end
+
+# The flows of draining cells over a range of recharge rates: each depends on the last digits of
+# MF6's heads (before T9.15 these agreed for about 1 rate in 6). The last two drain cells above active
+# cells, whose heads MF6's rounding disturbs too (without the rounding of those rows: no convergence).
+test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "Draining cells, flows against mf6" begin
+    rates = [(; rate) for rate in 0.006:0.0022:0.0218]
+    above = [(; rate = 0.03359, k33 = 1.3, strt = 12.0, wetfct = 0.9), (; rate = 0.02882, k33 = 1.3, wetfct = 0.9)]
+    for kw in [rates; above], preset in (:double,)
+        mktempdir() do tmp
+            dir = cp(joinpath(@__DIR__, "..", "models", "wetdry"), joinpath(tmp, "m"))
+            chmod(dir, 0o755; recursive = true)
+            _wd_draining(dir; kw...)
+            _run_mf6(dir)
+            out = joinpath(tmp, "o")
+            @test run_simulation(dir; backend = TEST_BACKEND, precision = preset, outdir = out).converged
+            @test dependent_file_difference(joinpath(dir, "wd.hds"), joinpath(out, "wd.hds")) < 1.0e-8
+            @test budget_file_difference(joinpath(dir, "wd.cbc"), joinpath(out, "wd.cbc")) < 1.0e-7
         end
     end
 end
