@@ -38,12 +38,12 @@ const TEST_BACKEND_NAME = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
 haskey(ENV, "MFGPU_TEST_GROUPS_FILE") || include("setup.jl")
 
 """
-Run the test files of `units` (`group => lists of models`, as `selected_units`); throws a
-`TestSetException` when a test fails.
+Run the test files of `units` (`group => lists of models`, as `selected_units`) in a test set
+`name`; throws a `TestSetException` when a test fails.
 """
-function run_groups(units)
+function run_groups(units, name = "ModflowGPU")
     models = Dict(units)
-    return @testset "ModflowGPU" begin
+    return @testset "$name" begin
         for (group, files) in TEST_GROUPS
             haskey(models, group) || continue
             withenv("MFGPU_TEST_MODELS" => join(models[group], ',')) do
@@ -68,5 +68,6 @@ if get(ENV, "MFGPU_TEST_WORKER", "0") == "1"
 else
     units = selected_units()
     @info "Running test groups: $(join((m == [""] ? g : "$g ($(join(m, ',')))" for (g, m) in units), ", "))"
-    run_groups(units)
+    note = selection_note()
+    run_groups(units, isempty(note) ? "ModflowGPU" : "ModflowGPU, not the full suite: $note")
 end

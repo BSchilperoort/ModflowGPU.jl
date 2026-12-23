@@ -46,7 +46,8 @@ threads), N=8 suits the CPU suite (about 6.5 min, 21 GB of memory) and N=6 the s
 
 `MFGPU_TEST_TIER=fast` runs a selection of the suite (`TEST_TIERS` in `test/test_groups.jl`): about
 2.5 minutes with 8 workers on an 8-core machine. It has the input and output groups, the main
-features of the engine with one or two models compared with MODFLOW 6 each, and transport. With
+features of the engine with one or two models compared with MODFLOW 6 each, transport, observations
+and the BMI. With
 `MFGPU_TEST_GROUPS` it runs the tier *plus* those groups, and a group named there runs whole, also
 when the tier has only some of its models:
 
@@ -68,13 +69,16 @@ these runs and serial runs test it.
 CI has no `reference/`, MODFLOW 6 or input data, so it checks little parity with MODFLOW 6: that
 rests on the local runs.
 
+The summary of a run that is restricted by `MFGPU_TEST_TIER`, `MFGPU_TEST_GROUPS` or
+`MFGPU_TEST_MODELS` says that it is not the full suite, and by which of them.
+
 ### Options of a parallel run
 
 - `MFGPU_TEST_LOGDIR` keeps the logs, one per group.
 - The long groups are split by model or part (`GROUP_SPLITS` in `test/parallel.jl`). You can select
   models yourself with `MFGPU_TEST_MODELS=a,b`, or `!a,b` for all but those.
 - The groups start in the order of the times measured in earlier full runs, longest first
-  (`test/unit_times.toml`, not committed; the fast tier has times of its own).
+  (`test/unit_times.toml`, not committed).
 - The workers compile less than a normal run does (`-O1`, and one variant of each kernel on the CPU
   backend), which gives bitwise the same results. `MFGPU_TEST_FAST_COMPILE=0` turns this off, for a
   milestone run (above): 8.5 min on the CPU and 13 min on rocm.

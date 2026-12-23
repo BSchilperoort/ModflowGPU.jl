@@ -3,16 +3,17 @@
 # (MFGPU_TEST_GROUPS_FILE), which neither load the package nor compile anything of the engine. CPU
 # only: the driver is the same on every backend.
 
-# name => body of the test file of the artificial group.
+# name => body of the test file of the artificial group. The two that lose their worker run first.
 const _DRV_GROUPS = [
+    "exit" => "@test true\nexit(0)\n@test false",
+    "kill" => "ccall(:kill, Cint, (Cint, Cint), getpid(), 9)\nsleep(60)",
     "pass" => "@test true",
     "pass2" => "@test true",
     "fail" => "@test 1 == 2",
     "error" => "error(\"artificial\")",
-    "exit" => "@test true\nexit(0)\n@test false",
-    "kill" => "ccall(:kill, Cint, (Cint, Cint), getpid(), 9)\nsleep(60)",
     "late" => "@test true\natexit(() -> ccall(:_exit, Cvoid, (Cint,), 3))",
     "empty" => "nothing",
+    "kernel_hygiene" => "@test true",  # a group of GROUP_SPLITS (parallel.jl)
 ]
 
 # Run test/runtests.jl on the artificial groups with the environment `env`; returns the exit code,
@@ -48,11 +49,10 @@ end
 _drv_parallel(groups) = ("MFGPU_TEST_JOBS" => "2", "MFGPU_TEST_GROUPS" => groups)
 
 const _DRV_CASES = [
-    :pass => _drv_parallel("pass,pass2"),
+    :pass => _drv_parallel("pass,kernel_hygiene"),
     :fail => _drv_parallel("pass,fail"),
     :error => _drv_parallel("pass,error"),
-    :exit => _drv_parallel("pass,exit,pass2"),
-    :kill => _drv_parallel("pass,kill,pass2"),
+    :crash => _drv_parallel("exit,kill,pass,pass2"),
     :late => _drv_parallel("pass,late"),
     :empty_only => _drv_parallel("empty"),
     :some_empty => _drv_parallel("pass,empty"),
@@ -61,6 +61,7 @@ const _DRV_CASES = [
     :tier_serial => ("MFGPU_TEST_TIER" => "fast",),
     :tier_more => ("MFGPU_TEST_TIER" => "fast", "MFGPU_TEST_GROUPS" => "empty"),
     :tier_whole => ("MFGPU_TEST_TIER" => "fast", "MFGPU_TEST_GROUPS" => "pass2", "MFGPU_TEST_JOBS" => "2"),
+    :tier_models => ("MFGPU_TEST_TIER" => "fast", "MFGPU_TEST_MODELS" => "x", "MFGPU_TEST_JOBS" => "2"),
     :tier_unknown => ("MFGPU_TEST_TIER" => "fats", "MFGPU_TEST_JOBS" => "2"),
 ]
 
@@ -68,9 +69,11 @@ const _DRV_CASES = [
 # a test out of the tier without a word. `run` and `transport` build their lists; the other groups
 # write the names in their test files.
 @testset "Test driver: the model names of the tiers" begin
-    examples = keys(TOML.parsefile(joinpath(@__DIR__, "..", "..", "validation", "examples.toml"))["examples"])
+    # The examples the run test knows; without reference/ (CI) all names of examples.toml.
+    examples = first.(withenv(parity_examples, "MFGPU_TEST_MODELS" => nothing))
+    isempty(examples) && append!(examples, keys(TOML.parsefile(joinpath(@__DIR__, "..", "..", "validation", "examples.toml"))["examples"]))
     known = Dict(
-        "run" => [collect(examples); collect(RUN_PARITY_TEST_MODELS); "rad_disu_confined"; "capture_saved"],
+        "run" => [examples; collect(RUN_PARITY_TEST_MODELS); "rad_disu_confined"; "capture_saved"],
         "transport" => [first.(transport_cases()); "transport_unit"; "transport_residual"],
     )
     files = Dict(TEST_GROUPS)
@@ -99,13 +102,14 @@ if TEST_BACKEND isa CPU
         failed(x, units) = occursin(Regex("^Failed units: $units \\(logs in", "m"), x.out)
 
         check(x -> x.code == 0 && !occursin("Failed", x.out), :pass)
+        # A split group loses no part.
+        check(x -> occursin("kernel_hygiene[float32acc]", x.out) && occursin("kernel_hygiene[rest]", x.out), :pass)
         check(x -> x.code != 0 && failed(x, "fail"), :fail)
         check(x -> x.code != 0 && failed(x, "error"), :error)
-        # A lost worker fails its unit; the units after it run on a new one.
-        for (name, how) in (:exit => "exit code 0, signal 0", :kill => "exit code 0, signal 9")
-            check(x -> x.code != 0 && failed(x, name) && occursin("Crashed: $name (worker ended with $how)", x.out), name)
-            check(x -> sort!(collect(keys(x.ran))) == sort!(["pass", "pass2", string(name)]) && !occursin("Not run", x.out), name)
-        end
+        # A lost worker fails its unit; the units after it run on a new one (here both are lost).
+        crashed = "Crashed: exit (worker ended with exit code 0, signal 0), kill (worker ended with exit code 0, signal 9)"
+        check(x -> x.code != 0 && failed(x, "exit, kill") && occursin(crashed, x.out), :crash)
+        check(x -> issetequal(keys(x.ran), ("exit", "kill", "pass", "pass2")) && !occursin("Not run", x.out), :crash)
         check(x -> x.code != 0 && occursin("after its last unit", x.out), :late)
         check(x -> x.code != 0 && occursin("Failed: no test ran", x.out), :empty_only)
         check(x -> x.code == 0 && occursin("Without any test: empty\n", x.out), :some_empty)
@@ -117,6 +121,9 @@ if TEST_BACKEND isa CPU
         check(x -> x.code == 0 && x.ran == Dict("pass" => "", "pass2" => "a,b,c"), :tier_serial)
         check(x -> x.code == 0 && x.ran == Dict("pass" => "", "pass2" => "a,b,c", "empty" => ""), :tier_more)
         check(x -> x.code == 0 && x.ran == Dict("pass" => "", "pass2" => ""), :tier_whole)
+        check(x -> x.code == 0 && x.ran == Dict("pass" => "x", "pass2" => "x"), :tier_models)
+        # The summary says that it is not the full suite.
+        foreach(n -> check(x -> occursin("ot the full suite: MFGPU_TEST_TIER=fast", x.out), n), (:tier, :tier_serial))
         check(x -> x.code != 0 && isempty(x.ran) && occursin("Unknown MFGPU_TEST_TIER 'fats'", x.out), :tier_unknown)
     end
 else

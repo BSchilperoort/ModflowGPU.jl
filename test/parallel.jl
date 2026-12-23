@@ -57,23 +57,12 @@ const UNIT_SECONDS = Dict(
     "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
     "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0,
     "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
-    "arraygrid" => 45.0, "bmi" => 40.0,
+    "arraygrid" => 45.0, "bmi" => 40.0, "npf" => 60.0, "transport_input" => 40.0, "picard" => 40.0, "stepping" => 40.0, "exchange" => 35.0,
+    "riv_drn_evt" => 30.0, "run[fast1]" => 150.0, "run[fast2]" => 130.0, "transport[fast]" => 110.0,
 )
 const DEFAULT_SECONDS = 20.0
 
-"""
-The same for the long units of a tier, whose workers are cold for most of a run: tier => unit =>
-seconds. Measured times of earlier runs of the tier replace them.
-"""
-const TIER_UNIT_SECONDS = Dict(
-    "fast" => Dict(
-        "run[fast1]" => 130.0, "run[fast2]" => 120.0, "input_lists" => 120.0, "krylov" => 110.0, "picard" => 100.0, "transport[fast]" => 95.0,
-        "exchange" => 90.0, "riv_drn_evt" => 75.0, "stepping" => 70.0, "npf" => 70.0, "transport_input" => 55.0,
-        "connectivity" => 35.0, "driver" => 25.0,
-    ),
-)
-
-"Measured seconds per unit of the runs of the full suite or of a tier that passed (not committed)."
+"Measured seconds per backend and unit of the full runs that passed (not committed)."
 const UNIT_TIMES_FILE = joinpath(dirname(TEST_GROUPS_FILE), "unit_times.toml")
 
 """
@@ -126,23 +115,12 @@ end
 
 read_unit_times() = isfile(UNIT_TIMES_FILE) ? TOML.parsefile(UNIT_TIMES_FILE) : Dict{String, Any}()
 
-"""
-The expected seconds per unit, where known: on `backend`, those of the full suite; for a tier, its
-own (measured as `backend-tier`, else `TIER_UNIT_SECONDS`) before those of the full suite.
-"""
-function unit_times(backend, tier)
+function write_unit_times(backend, times)
     all = read_unit_times()
-    times = get(all, backend, Dict{String, Any}())
-    isempty(tier) && return times
-    return merge(times, get(TIER_UNIT_SECONDS, tier, Dict{String, Float64}()), get(all, "$backend-$tier", Dict{String, Any}()))
-end
-
-function write_unit_times(key, times)
-    all = read_unit_times()
-    old = get(all, key, times)
+    old = get(all, backend, times)
     # A unit is fast when its worker happened to run a similar one before (xt3d_var[gnc]: 11 or
     # 64 s), and starting a long unit last costs most: a time goes up at once and down slowly.
-    all[key] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
+    all[backend] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
     try
         open(io -> TOML.print(io, all; sorted = true), UNIT_TIMES_FILE, "w")
     catch err
@@ -194,7 +172,7 @@ function run_parallel_tests(jobs::Int)
     models = strip(get(ENV, "MFGPU_TEST_MODELS", ""))
     backend = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
     tier = selected_tier()
-    units = work_units(selected, tier, models, unit_times(backend, tier))
+    units = work_units(selected, tier, models, get(read_unit_times(), backend, Dict{String, Any}()))
     jobs = min(jobs, length(units))
     limit = worker_memory_limit(jobs)
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
@@ -261,6 +239,7 @@ function run_parallel_tests(jobs::Int)
     ran = sort!(collect(results); by = first)
     foreach(((name, r),) -> row(name, r.seconds, r.counts), ran)
     row("total", sum(r.seconds for (_, r) in ran), sum(r.counts for (_, r) in ran))
+    isempty(selection_note()) || printstyled(stderr, "Not the full suite: ", selection_note(), '\n'; color = :yellow, bold = true)
     foreach(w -> printstyled(stderr, "Warning: ", w, '\n'; color = :yellow, bold = true), warnings)
 
     failed = [name for (name, r) in ran if !r.ok]
@@ -281,11 +260,9 @@ function run_parallel_tests(jobs::Int)
     passed = isempty(failed) && isempty(missed) && isempty(bad_ends) && length(empty_units) < length(units)
     passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
     passed && !keep_logs && rm(logdir; recursive = true, force = true)
-    # Only the full suite and a tier as it is: the times of any other part are those of other work.
-    full = length(selected) == length(TEST_GROUPS) && all(==([""]), last.(selected))
-    as_is = !isempty(tier) && isempty(strip(get(ENV, "MFGPU_TEST_GROUPS", "")))
-    if passed && isempty(models) && (full || as_is)
-        write_unit_times(full ? backend : "$backend-$tier", Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
+    # The times of a part of the suite are those of cold workers.
+    if passed && isempty(selection_note())
+        write_unit_times(backend, Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
     end
     return passed
 end

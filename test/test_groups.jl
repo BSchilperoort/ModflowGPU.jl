@@ -66,8 +66,8 @@ const TEST_TIERS = Dict(
         "driver", "backend", "precision", "api", "kernel",
         "input_tokenizer", "input_blocks", "input_examples", "input_arrays", "input_lists", "timeseries",
         "output", "compare", "simulation_loader", "transport_input",
-        # Transport: the unit tests, and against mf6 one case on DIS and DISU and one autotest.
-        "transport" => "transport_unit,transport_residual,ex-gwt-mt3dms-p01a,autotest-adv01__adv01a,autotest-disu01__disu01a",
+        # Transport: the unit tests, and against mf6 three cases (DIS and DISU, UPSTREAM and CENTRAL).
+        "transport" => "transport_unit,transport_residual,ex-gwt-mt3dms-p01a,autotest-adv01__adv01b,autotest-disu01__disu01a",
         "connectivity", "npf", "boundaries", "sto", "newton",
         # Their unit tests, and against mf6 one or two models.
         "hfb" => "hfb_conv_newton,hfb_disu",
@@ -79,6 +79,6 @@ const TEST_TIERS = Dict(
             "coupling_rde,ts_tas,wetdry,disu_staggered,newton,rad_disu_confined",
             "ex-gwf-twri01,ex-gwf-u1disv,ex-gwf-u1disv-x,ex-gwf-nwt-p03a,ex-gwf-lgrv-lgr,ex-gwf-spbc,ex-gwf-u1gwfgwf-s1",
         ],
-        "stepping",
+        "obs", "stepping", "bmi",  # bmi: what couplings such as ModflowCoupling use
     ],
 )

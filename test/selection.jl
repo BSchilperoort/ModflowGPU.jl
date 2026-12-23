@@ -7,6 +7,12 @@ function selected_tier()
     return tier
 end
 
+"The variables that restrict this run, as `NAME=value, ...` for its summary; empty for the full suite."
+function selection_note()
+    names = ("MFGPU_TEST_TIER", "MFGPU_TEST_GROUPS", "MFGPU_TEST_MODELS")
+    return join(("$n=$(ENV[n])" for n in names if !isempty(strip(get(ENV, n, "")))), ", ")
+end
+
 """
     selected_units() -> Vector{Pair{String, Vector{String}}}
 
@@ -21,8 +27,7 @@ runs each as a unit.
 """
 function selected_units()
     valid = first.(TEST_GROUPS)
-    env = strip(get(ENV, "MFGPU_TEST_GROUPS", ""))
-    named = [lowercase(strip(g)) for g in split(env, ',') if !isempty(strip(g))]
+    named = [lowercase(strip(g)) for g in split(get(ENV, "MFGPU_TEST_GROUPS", ""), ',') if !isempty(strip(g))]
     unknown = setdiff(named, valid)
     isempty(unknown) || error("Unknown MFGPU_TEST_GROUPS name(s): $(join(unknown, ", ")). Valid groups are: $(join(valid, ", "))")
     tier = selected_tier()
@@ -36,7 +41,7 @@ function selected_units()
         end
         foreach(g -> models[g] = [""], named)
     else
-        foreach(g -> models[g] = [""], isempty(env) ? valid : named)
+        foreach(g -> models[g] = [""], isempty(named) ? valid : named)
     end
     user = String(strip(get(ENV, "MFGPU_TEST_MODELS", "")))
     return [g => isempty(user) ? models[g] : [user] for g in valid if haskey(models, g)]
