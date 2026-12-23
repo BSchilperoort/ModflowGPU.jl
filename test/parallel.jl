@@ -48,8 +48,8 @@ const GROUP_SPLITS = Dict(
 )
 
 """
-Seconds per unit in a warm worker, for the first run on a machine; later runs use the times of
-the last full run (`UNIT_TIMES_FILE`). Units that are not listed count as `DEFAULT_SECONDS`.
+Seconds per unit in a warm worker, for the first run on a machine; later runs use the times
+measured in full runs (`UNIT_TIMES_FILE`). Units that are not listed count as `DEFAULT_SECONDS`.
 """
 const UNIT_SECONDS = Dict(
     "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
@@ -61,11 +61,15 @@ const UNIT_SECONDS = Dict(
 )
 const DEFAULT_SECONDS = 20.0
 
-"Measured seconds per backend and unit of the last full run that passed (not committed)."
+"Measured seconds per backend and unit of the full runs that passed (not committed)."
 const UNIT_TIMES_FILE = joinpath(@__DIR__, "unit_times.toml")
 
-"A worker whose resident memory (GB) is above this after a unit is replaced (`MFGPU_TEST_WORKER_MEMORY`)."
-const WORKER_MEMORY_GB = 5.0
+"""
+Resident memory in GB above which a worker is replaced after a unit (`MFGPU_TEST_WORKER_MEMORY`):
+at most 5, since a worker of a full run ends with 2 to 3.2 GB on the CPU backend (8 workers) and
+3 to 4.4 GB on rocm, and less where the workers would together fill the machine (CI: 16 GB).
+"""
+worker_memory_limit(jobs) = parse(Float64, get(() -> string(min(5.0, 0.6 * Sys.total_memory() / 2^30 / jobs)), ENV, "MFGPU_TEST_WORKER_MEMORY"))
 
 """
 Whether the workers compile less (`MFGPU_TEST_FAST_COMPILE`, default 1): `-O1`, and one variant
@@ -103,7 +107,10 @@ read_unit_times() = isfile(UNIT_TIMES_FILE) ? TOML.parsefile(UNIT_TIMES_FILE) : 
 
 function write_unit_times(backend, times)
     all = read_unit_times()
-    all[backend] = times
+    old = get(all, backend, times)
+    # A unit is fast when its worker happened to run a similar one before (xt3d_var[gnc]: 11 or
+    # 64 s), and starting a long unit last costs most: a time goes up at once and down slowly.
+    all[backend] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
     try
         open(io -> TOML.print(io, all; sorted = true), UNIT_TIMES_FILE, "w")
     catch err
@@ -150,7 +157,7 @@ function run_parallel_tests(jobs::Int)
     backend = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
     units = work_units(groups, models, get(read_unit_times(), backend, Dict{String, Any}()))
     jobs = min(jobs, length(units))
-    limit = parse(Float64, get(ENV, "MFGPU_TEST_WORKER_MEMORY", string(WORKER_MEMORY_GB)))
+    limit = worker_memory_limit(jobs)
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
     keep_logs = !isempty(logdir)
     logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir(; cleanup = false)
@@ -192,7 +199,7 @@ function run_parallel_tests(jobs::Int)
                 printstyled(stderr, ok ? "[ok]   " : "[FAIL] "; color = ok ? :green : :red, bold = true)
                 println(stderr, rpad(u.name, 27), lpad(round(r.seconds; digits = 1), 7), " s  worker $k, $(round(r.memory; digits = 1)) GB  (", elapsed(), ")", isempty(crash) ? "" : "  CRASHED: $crash")
                 if !isnothing(worker) && r.memory > limit && !isempty(queue)
-                    println(stderr, "       worker $k is replaced: it uses more than $limit GB")
+                    println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
                     close(worker.in)
                     wait(worker)
                     worker = nothing
