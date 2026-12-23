@@ -160,6 +160,16 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the budgets agree within the GWF criteria, or the difference is explained in
   `docs/src/compatibility/differences.md` as unavoidable.
 
+**T9.16 ex-gwf-fhb in `:single` with its own solver settings (S).** Depends: T9.15.
+- Found in the review of T9.15: with the IMS settings of the example (INNER_RCLOSE STRICT),
+  `ex-gwf-fhb` in `:single` never converges in period 2, step 4, although the head change is 2.6e-7
+  against a closure of 1e-6. mf6 converges. The parity tests miss it, as they run the
+  `tight-relative` settings.
+- Deliver: the cause (a residual limit below what Float32 can reach, or a bug in the check), a fix
+  if ours is wrong, else a clear message and a line in `differences.md`. Run all `run` models once
+  in `:single` and `:mixed` with their original settings, and list those that do not converge.
+- Done when: the example converges, or the user is told why not and what to set.
+
 **T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
   `tsp-obs.f90`.
