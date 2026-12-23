@@ -168,6 +168,9 @@ its parity test and results row. All rows also need T9.3.
 - Deliver: the cause (a residual limit below what Float32 can reach, or a bug in the check), a fix
   if ours is wrong, else a clear message and a line in `differences.md`. Run all `run` models once
   in `:single` and `:mixed` with their original settings, and list those that do not converge.
+- From T9.15: CG with DEWATERED and PERCHED and a cell bottom at elevation 0 fails in `:double` and
+  `:mixed` where mf6 converges with SCALING_METHOD DIAGONAL (without scaling both fail). BiCGSTAB
+  scales such columns (`colscale` in `src/solver/krylov.jl`, only with a Float32 preconditioner).
 - Done when: the example converges, or the user is told why not and what to set.
 
 **T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
