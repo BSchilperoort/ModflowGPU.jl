@@ -4,7 +4,8 @@
 # is unsupported, EXPORT_ARRAY_ASCII and the API addresses. The cases of the card are in
 # test/parity/transport_test.jl.
 using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, MF6InputError, MF6UnsupportedError,
-    get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions
+    get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions,
+    open_head_file, read_head
 using LinearAlgebra: norm
 
 const BMI = ModflowGPU.BMI  # as in the other files: a worker includes them in any order
@@ -146,6 +147,44 @@ test_model_selected("transport_unit") && @testset "Cells that dry and rewet agai
             theirs, ours = (_wetting_lines(joinpath(d, "t.lst")) for d in (dir, out))
             @test length(theirs) == length(ours) > 0
             p.preset === :double && @test theirs == ours
+        end
+    end
+end
+
+# T9.15: the wetting model with recharge `rate` on the cell above the constant head (cell 1). It
+# drains until its head is a few spacings of MF6's Float64 heads (1.8e-15 m) above its bottom, and its
+# outflow is that of the rounded heads: MF6's own budget of the cell is out of balance.
+function _tm_draining(dir, rate)
+    wetdry_transport(dir; sorption = false)
+    chmod(dir, 0o755; recursive = true)
+    _edit(s -> replace(s, "  1 1 1  1.0e-4" => "  1 1 1  $rate"), joinpath(dir, "wd.rch"))
+    return dir
+end
+
+test_model_selected("transport_unit") && @testset "A cell that drains to its bottom against mf6" begin
+    # Before T9.15: 0.01 dried in another step than in mf6, 0.0122 did not converge, 0.0127 had the
+    # heads of mf6 and a CHD flow off by 25 of 135, 0.0168 dried (:single: did not converge).
+    limit = (1.0e-6, 1.0e-6)
+    for (rate, presets) in (0.01 => (:double,), 0.0122 => (:double, :mixed), 0.0127 => (:double,), 0.0168 => (:double,))
+        _tm_against_mf6(dir -> _tm_draining(dir, rate), "t"; limits = Tuple(p => limit for p in presets)) do p, r, dir, out
+            theirs, ours = joinpath(dir, "wd.cbc"), joinpath(out, "wd.cbc")
+            @test dependent_file_difference(joinpath(dir, "wd.hds"), joinpath(out, "wd.hds")) < 1.0e-10
+            @test budget_file_difference(theirs, ours) < 1.0e-8
+            chd = [reduce(vcat, x.q for x in ModflowGPU.read_budget(ModflowGPU.open_budget_file(f); text = "CHD")) for f in (theirs, ours)]
+            @test isapprox(chd[1], chd[2]; rtol = 1.0e-9)
+        end
+    end
+    # Float32 heads near the bottom are 2.4e-7 m apart (offsets from STRT, 4 m above it): the cell dries
+    # in the first step, in mf6 in the third. From there on the heads agree.
+    isfile(RUN_MF6) && for_each_precision(; presets = (:single,)) do p
+        mktempdir() do tmp
+            dir = _tm_draining(joinpath(tmp, "m"), 0.0168)
+            _run_mf6(dir)
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, "o"))
+            @test r.converged
+            a, b = (open_head_file(joinpath(d, "wd.hds")) for d in (dir, joinpath(tmp, "o")))
+            @test length(a) == length(b)
+            @test maximum(maximum(abs, read_head(a, k) .- read_head(b, k)) for k in 3:length(a)) < 1.0e-4
         end
     end
 end
