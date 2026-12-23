@@ -29,19 +29,22 @@ before starting.
 julia --project -e 'using Pkg; Pkg.test()'                    # CPU tests (this is what CI runs)
 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # GPU tests, local machine only
 MFGPU_TEST_GROUPS=connectivity,npf julia --project=test test/runtests.jl # only these test groups
-MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl       # CPU suite in 8 parallel processes (opt-in, T6.8)
-MFGPU_TEST_JOBS=3 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # GPU suite, 3 workers share the GPU
+MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl       # full CPU suite in 8 worker processes
+MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # full GPU suite, 6 workers share the GPU
+MFGPU_TEST_TIER=fast MFGPU_TEST_GROUPS=<groups> MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl # fast tier plus the card's groups, about 3 min
 julia --project=@runic -m Runic --inplace .                   # format (or `runic --inplace .`)
 julia --project=benchmark benchmark/hardware.jl rocm          # hardware baseline (T0.4), also `cpu`
 ```
 
-`MFGPU_TEST_JOBS=N` (N > 1) runs the groups in N worker processes (`test/parallel.jl`), the
-long `run` group split by model, and prints a combined summary with test counts; it exits with
-an error if any worker fails (logs: `MFGPU_TEST_LOGDIR`). Full suite on this machine (16 cores,
-61 GB) on 2026-12-22, after T9.2: CPU 14 min with N=8 (305,190 checks), rocm 37 min with N=3
-(306,195 checks). Serial runs were not timed again; in T6.8 they took about 3 times as long as N=8
-on CPU and 1.4 times as long as N=3 on rocm. Use N=8 on CPU and N=3 on rocm (a worker uses
-about 1 GB of the 16 GB GPU; a process peaks at 1.5 to 4 GB of host memory). `Pkg.test()` is serial unless the variable is set (CI sets 3).
+`MFGPU_TEST_JOBS=N` (N > 1) runs the groups in N worker processes that stay alive
+(`test/parallel.jl`, `test/worker.jl`), with the long groups split by model or part, and prints
+a combined summary with test counts. It exits with an error if any unit fails or crashes, or if
+no test ran (logs: `MFGPU_TEST_LOGDIR`); the summary says when a run was not the full suite. Use
+N=8 on CPU and N=6 on rocm. Full suite on this machine (8 cores, 61 GB) on 2026-12-23, after
+T9.3b: CPU 6.4 min (306,137 checks, 21 GB); rocm, after T9.3a, 10.6 min (307,138 checks, 22 GB, and 2 GB on
+the GPU). The workers compile less than a normal run, with bitwise the same results; milestone
+runs set `MFGPU_TEST_FAST_COMPILE=0` (8.5 and 13.1 min). Two test files must not use one global
+name for two things: a worker includes them in any order. `Pkg.test()` is serial unless the variable is set (CI sets 3).
 
 `test/` and `benchmark/` are workspace projects of the package (`[workspace]` in `Project.toml`), so there is
 one `Manifest.toml` at the root (not committed). It includes AMDGPU, so the GPU test command
@@ -51,10 +54,18 @@ above works without extra setup. CI (`.github/workflows/`) runs only the CPU tes
 
 - **Find your way first:** read `docs/dev/api_map.md` (map of `src/` and the test group of each
   file) before exploring `src/`. While iterating, run only your card's test groups
-  (`MFGPU_TEST_GROUPS`, names in `test/runtests.jl`); run the full suite once at the end.
-  Exception (owner, 2026-11-18): a card that does not touch the engine (kernels, solver,
-  assembly, boundaries, input parsing), e.g. a docs or BMI card, runs only the affected
-  test groups; CI runs the full CPU suite after the push.
+  (`MFGPU_TEST_GROUPS`, names in `test/test_groups.jl`).
+- **Which tests to run (owner, 2026-12-23):**
+  - Before review, every card: the fast tier plus the card's groups on CPU, and the card's groups
+    on rocm if it touches kernels, solver or assembly. A card that changes output, observations
+    or the BMI names those groups too.
+  - A card that touches the engine (kernels, solver, assembly, boundaries, input parsing) also runs
+    the full CPU and rocm suites once before merging. A change to shared test helpers or the test
+    driver needs the full CPU suite.
+  - Other cards need no full run; CI runs after the push. CI has no `reference/`, so it checks
+    almost nothing against MF6.
+  - Milestones: both full suites with `MFGPU_TEST_FAST_COMPILE=0`.
+  - Times, and rules for new tests: `docs/dev/test_suite.md`.
 - **Read before you write:** read the MF6 Fortran source for the feature
   (`reference/modflow6`, fetched by `validation/fetch_reference.sh`, T0.2). Port behaviour,
   not structure, and cite the Fortran routine in a comment where a formula comes from.
