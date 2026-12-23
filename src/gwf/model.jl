@@ -146,7 +146,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     h = initial_heads(backend, T, spec.ic, conn, setup.r)
     hold = _device_copy(backend, Array(h))
     # The Newton formulation does not dry or rewet cells (`npf_cf`, `preprocess_input`).
-    wd = (isnothing(npf.cv) || newton) ? nothing : WetDry(backend, T, setup.properties, spec.npf, conn.nodes)
+    wd = (isnothing(npf.cv) || newton) ? nothing : WetDry(backend, T, setup.properties, spec.npf, conn)
     nurbot = newton && spec.newton_under_relaxation ? _device_copy(backend, T.(newton_ur_bottoms(conn, setup))) : z(0)
     # gwf_ptc: `get_cell_volume(n, top(n))`, the volume at full saturation.
     vol = newton ? _device_copy(backend, T.(conn.area .* (conn.top .- conn.bot))) : z(0)
@@ -269,7 +269,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
             push!(xdr, setup.r[ex.g2[i]] - setup.r[ex.g1[i]])
         end
         wmixed = isnothing(mx) ? nothing : (; mx.wetdry, mx.wetfct, mx.ihdwet, mx.iwetit, mx.iwetits)
-        wd = WetDry(backend, T, setup.properties, options, conn.nodes; exchange = (xn1, xn2, xihc, xdr, sol.exgentry), mixed = wmixed)
+        wd = WetDry(backend, T, setup.properties, options, conn; exchange = (xn1, xn2, xihc, xdr, sol.exgentry), mixed = wmixed)
     end
     # NEWTON UNDER_RELAXATION (`npf_nur`): the bottoms of each model's own grid (T6.19: −Inf,
     # never applied, in the models without NEWTON UNDER_RELAXATION).
