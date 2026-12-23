@@ -67,10 +67,11 @@ function serve_units(input, output)
     return nothing
 end
 
-let output = stdout
+let input = stdin, output = stdout
+    redirect_stdin(devnull)  # a test cannot take a line of the driver
     redirect_stdout(stderr)  # only answers go to the driver
     warning = get(ENV, "MFGPU_TEST_FAST_COMPILE", "0") == "1" ? one_kernel_variant!() : ""
     println(output, "ready\t", warning)
     flush(output)
-    serve_units(stdin, output)
+    serve_units(input, output)
 end

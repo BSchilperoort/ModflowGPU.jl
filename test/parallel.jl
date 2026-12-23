@@ -130,6 +130,12 @@ function start_worker(log)
     return worker, line[1] == "ready" ? line[2] : ""
 end
 
+"Let `worker` end; returns how it ended when that was not normal, else an empty string."
+function stop_worker(worker)
+    close(worker.in)
+    return success(worker) ? "" : "exit code $(worker.exitcode), signal $(worker.termsignal)"
+end
+
 "Run unit `u` on `worker`; `nothing` when the worker died, else its counts, seconds and memory."
 function run_unit(worker, u::WorkUnit, log)
     try
@@ -166,49 +172,50 @@ function run_parallel_tests(jobs::Int)
     queue = copy(units)
     results = Dict{String, NamedTuple}()
     warnings = Set{String}()
+    bad_ends = String[]  # workers that failed after their last unit
     t0 = time()
     elapsed() = "$(round(time() - t0; digits = 1)) s elapsed"
 
     # The tasks run on one thread and switch only while they wait for a worker.
     function serve(k)
         worker, worker_log, nstarts = nothing, "", 0
-        try
-            while !isempty(queue)
-                u = popfirst!(queue)
-                if isnothing(worker)
-                    nstarts += 1
-                    worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
-                    worker, warning = start_worker(worker_log)
-                    isempty(warning) || push!(warnings, warning)
-                end
-                log = joinpath(logdir, replace(u.name, '[' => '_', ']' => "") * ".log")
-                rm(log; force = true)
-                t = time()
-                r = run_unit(worker, u, log)
-                crash = ""
-                if isnothing(r)
-                    # Normally it is ending already; kill one that runs on without its output.
-                    timedwait(() -> process_exited(worker), 30) === :ok || kill(worker, Base.SIGKILL)
-                    wait(worker)
-                    crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
-                    worker = nothing
-                    r = (; counts = zeros(Int, 4), seconds = time() - t, memory = NaN)
-                end
-                ok = isempty(crash) && r.counts[2] == r.counts[3] == 0
-                results[u.name] = (; r..., ok, crash, worker = k, logs = isempty(crash) ? [log] : [worker_log, log])
-                printstyled(stderr, ok ? "[ok]   " : "[FAIL] "; color = ok ? :green : :red, bold = true)
-                println(stderr, rpad(u.name, 27), lpad(round(r.seconds; digits = 1), 7), " s  worker $k, $(round(r.memory; digits = 1)) GB  (", elapsed(), ")", isempty(crash) ? "" : "  CRASHED: $crash")
-                if !isnothing(worker) && r.memory > limit && !isempty(queue)
-                    println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
-                    close(worker.in)
-                    wait(worker)
-                    worker = nothing
-                end
-            end
-        finally
-            isnothing(worker) || close(worker.in)  # the worker ends after its unit
+        function stop(w)
+            ended = stop_worker(w)
+            return isempty(ended) || push!(bad_ends, "worker $k ended with $ended after its last unit (log: $worker_log)")
         end
-        isnothing(worker) || wait(worker)
+        while !isempty(queue)
+            u = popfirst!(queue)
+            if isnothing(worker)
+                nstarts += 1
+                worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
+                worker, warning = start_worker(worker_log)
+                isempty(warning) || push!(warnings, warning)
+            end
+            log = joinpath(logdir, replace(u.name, '[' => '_', ']' => "") * ".log")
+            rm(log; force = true)
+            t = time()
+            r = run_unit(worker, u, log)
+            crash = ""
+            if isnothing(r)
+                # Normally it is ending already; kill one that runs on without its output.
+                timedwait(() -> process_exited(worker), 30) === :ok || kill(worker, Base.SIGKILL)
+                wait(worker)
+                crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
+                worker = nothing
+                r = (; counts = zeros(Int, 4), seconds = time() - t, memory = NaN)
+            end
+            ok = isempty(crash) && r.counts[2] == r.counts[3] == 0
+            results[u.name] = (; r..., ok, crash, worker = k, logs = isempty(crash) ? [log] : [worker_log, log])
+            mark = sprint((io, m) -> printstyled(io, m; color = ok ? :green : :red, bold = true), ok ? "[ok]   " : "[FAIL] "; context = stderr)
+            println(stderr, mark, rpad(u.name, 27), lpad(round(r.seconds; digits = 1), 7), " s  worker $k, $(round(r.memory; digits = 1)) GB  (", elapsed(), ")", isempty(crash) ? "" : "  CRASHED: $crash")
+            flush(stderr)  # a file is buffered
+            if !isnothing(worker) && r.memory > limit && !isempty(queue)
+                println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
+                stop(worker)
+                worker = nothing
+            end
+        end
+        isnothing(worker) || stop(worker)
         return nothing
     end
     @sync foreach(k -> @async(serve(k)), 1:jobs)
@@ -233,8 +240,13 @@ function run_parallel_tests(jobs::Int)
     isempty(crashed) || println(stderr, "\nCrashed: ", join(("$n ($(results[n].crash))" for n in crashed), ", "))
     missed = [u.name for u in units if !haskey(results, u.name)]
     isempty(missed) || println(stderr, "\nNot run: ", join(missed, ", "))
-    passed = isempty(failed) && isempty(missed)
-    passed || println(stderr, "\nFailed units: ", join(failed, ", "), " (logs in $logdir)")
+    foreach(e -> println(stderr, "\nFailed: ", e), bad_ends)
+    # E.g. a misspelt name in MFGPU_TEST_MODELS, or a group that only a GPU backend runs.
+    empty_units = [name for (name, r) in ran if r.ok && iszero(sum(r.counts))]
+    isempty(empty_units) || println(stderr, "\nWithout any test: ", join(empty_units, ", "))
+    length(empty_units) == length(units) && println(stderr, "\nFailed: no test ran")
+    passed = isempty(failed) && isempty(missed) && isempty(bad_ends) && length(empty_units) < length(units)
+    passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
     passed && !keep_logs && rm(logdir; recursive = true, force = true)
     # The times of a part of the suite are those of cold workers.
     if passed && isempty(models) && length(groups) == length(TEST_GROUPS)

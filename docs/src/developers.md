@@ -28,6 +28,8 @@ julia --project=@runic -m Runic --check .                     # formatting
 `MFGPU_TEST_JOBS=N` (N > 1) runs the test groups in N worker processes and prints a combined
 summary with the test counts. Each worker loads the package once and takes one test group after
 the other; one that crashes is replaced and its group fails, and the run fails if any group fails.
+The summary names the groups in which no test ran, e.g. after a typing error in `MFGPU_TEST_MODELS`;
+a run without any test fails.
 Unset or 1 is the serial run (also for `Pkg.test()`; CI sets 3). On a machine with 8 cores (16
 threads), N=8 suits the CPU suite (about 6.5 min, 21 GB of memory) and N=6 the suite on
 `MFGPU_TEST_BACKEND=rocm` (about 11 min, 22 GB, and 2 GB on the GPU).
