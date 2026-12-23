@@ -1263,8 +1263,10 @@ mf6 and `:double` with the same settings; steps with other dry cells left out):
 - In the pairs the large GHB is in one model and the test covers both. Of the wrong steps left, five models were traced
   (31, 46, 61, 76, 106): their errors do not change with the row factor (1e-3 to 0.1). They fit the INNER_RCLOSE that was asked for, which allows
   such an error in a chain of 250 cells.
-- No single model has a failing step now that was right (within 3 times) before; one that passed 3 m off now fails. Models that fail in both have
+- Of the 431 single models none has a failing step now that was right (within 3 times) before; one that passed 3 m off now fails. Models that fail in both have
   OUTER_DVCLOSE near 1e-6 m and corrections of 3 to 4 times `eps32·max|h'|`, with errors of about 1e-5 m; or BiCGSTAB does not reach the tolerances.
+- 160 models with Newton, DBD and backtracking (991 steps; T9.16 made such a model fail): 73 steps not converged before T9.16, 68 after it, 56 now;
+  109 steps wrong by more than 10 times before, 0 now. T9.16's failures with a good confirming solve (point 3) no longer occur. Two models fail now that converged before: 0.23 m off in one, 3.1e-3 m (OUTER_DVCLOSE 4.8e-5) in the other.
 - The example of the card (1×242 cells, GHB 6.5e7 m²/d, INNER_RCLOSE 1.1e-6 STRICT, OUTER_DVCLOSE 1e-3), rebuilt twice with other conductivities: 4.8e-3 and
   5.5e-2 m off before, 2.5e-6 and 4.6e-5 m now; L2NORM_RCLOSE failed before (21 and 370 m) and gives 3.0e-6 and 5.5e-5 m.
 
