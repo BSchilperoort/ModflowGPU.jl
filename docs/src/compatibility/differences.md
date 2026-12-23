@@ -60,9 +60,22 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   number of outer iterations can differ by a few, and the inner counts differ more. In
   `:single` the outer loop stops at the Float32 closures, often in fewer outer iterations
   than MODFLOW 6.
+- **`STRICT` and `L2NORM_RELATIVE_RCLOSE` in `:single`.** Rounding the heads to Float32 can leave a flow
+  residual above `INNER_RCLOSE`, so that no outer iteration would ever pass these tests
+  (`ex-gwf-fhb` with its own settings). After two such outer iterations in a row, with head changes
+  within `OUTER_DVCLOSE`, ModflowGPU reduces the residual by a factor 1e4. The step has converged if
+  this changes no head by more than `OUTER_DVCLOSE` and the residual is no larger than that rounding;
+  the listing file says so. Otherwise the iterations go on.
+- **Under-relaxation in `:single`.** A relaxed head change can be too small to change a Float32 head at all.
+  When the largest correction stays the same in the same cell, cells with such a change
+  take the whole correction (`ex-gwf-nwt-p02a` with its own settings).
+- **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`.** Of the MODFLOW 6
+  examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with
+  its own settings in any precision; with `preconditioner = :amg` it takes 41 inner
+  iterations in `:mixed` (MODFLOW 6: 1500).
 - **A time step that does not converge** stops the run with a
   [`ConvergenceError`](@ref) after that step's output is written (MODFLOW 6 writes the
-  output and stops with an error message). With the `CONTINUE` option in `mfsim.nam`
+  output and stops with an error message). The message names settings that may help. With the `CONTINUE` option in `mfsim.nam`
   ModflowGPU warns and continues, as MODFLOW 6 does.
 - **With adaptive time stepping (ATS6)** the length of the next step follows the number
   of outer iterations of the last one, and a retry follows a failed solve. Where the
@@ -111,6 +124,12 @@ when its head is within the Float32 resolution of the bottom (2e-7 m for a start
 recharge on it is then lost, as in MODFLOW 6 once the cell is dry. A transport model takes these
 flows as they are. With `XT3D` or `GNC6` only the heads are rounded, not the equations, so differences are more
 likely there.
+
+Use `LINEAR_ACCELERATION BICGSTAB` with `PERCHED`. The perched flow depends on the head of the upper cell only, so
+the matrix is not symmetric when the cell below is active, and CG, in both programs, may not converge. In one of 150
+random variants with CG and a bottom at elevation 0, both CG solvers diverge: ModflowGPU stops
+with an error, while MODFLOW 6 reports convergence with every cell dry. Without `SCALING_METHOD`, MODFLOW 6
+stops with a floating-point overflow in 65 of these variants, for which ModflowGPU converges.
 
 ## Newton–Raphson
 

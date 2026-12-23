@@ -546,7 +546,8 @@ the run did not converge in 500 outer iterations.
   before T6.0. Unit tests: test/unit/picard_test.jl (the T5.3 case with a loose outer
   closure, and STRICT on lgrv-gc).
 
-**ex-gwf-lgrv-gr in `:single` needs AMG.** With the default `:mc_ilu0` the Float32 run does
+**ex-gwf-lgrv-gr in `:single` needs AMG** (until T9.16, which makes the default converge with these
+closures: "Solver settings of the examples" below). With the default `:mc_ilu0` the Float32 run does
 not converge in 500 outer iterations: the residual of a converged Float32 state (6.7e-8, the
 exact heads rounded to Float32) is 4.4 times the STRICT rclose floor eps32·max Σ|terms| =
 1.5e-8 (Σ|terms| is small where the offsets are large: 48 m with small flows). An rclose
@@ -578,7 +579,7 @@ with mGV's real global model for 1979 on rocm (`benchmark/results/2026-11-14-T5.
 - **`:single` spin-up preconditioner.** Decision: `:auto` stays MC-ILU0, also for steady
   states in `:single`. On `global5m` the Float32 spin-up with MC-ILU0 takes 16.1 s
   (21 / 325) and ends 1.5e-5 m from `:double`; with AMG 41.5 s (16 / 87) and 9.4e-4 m.
-  The lgrv-gr failure (above) shows as non-convergence, not as a wrong answer: run such a
+  The lgrv-gr failure (above; converges since T9.16) shows as non-convergence, not as a wrong answer: run such a
   spin-up with `preconditioner = :amg`, or in `:mixed` (`:auto` where Float64 exists).
   On the Indus (real inputs, ModflowCoupling's spin-up settings, CPU backend) the Float32
   steady state stops about 0.03 m from the converged (`:double`, closure 1e-6) heads
@@ -1150,3 +1151,74 @@ in one step, each from its lower-numbered neighbour). 2 M cells (2×1000×1000) 
 20 / 17 ms when every cell rewets with flows in random directions; 197 / 150 ms for chains of 1000 cells and 413 / 315 ms for 2000
 links, the worst case of this grid. About 0.2 ms per pass, once per time step with rewetting: no other
 algorithm is needed.
+
+## Solver settings of the examples (T9.16)
+
+The parity tests run tight closures. A user first meets a model with its own settings: the `run` models
+(`reference/runs/<name>/raw`, `test/models`) and the transport cases (with the IMS files of the example or autotest),
+default preconditioner, CPU backend, mf6 6.8.2 on the same input. 87 cases, each in `:single` and `:mixed`; mf6
+converges in all of them. Outer / inner iterations over the run:
+
+| Case | mf6 | `:single` before | `:single` now | `:mixed` | `:double` | With `:amg`, `:single` / `:mixed` |
+| --- | --- | --- | --- | --- | --- | --- |
+| ex-gwf-fhb | 40/292 | **2 of 20 steps fail** | 47/249 | 40/243 | 40/240 | 48/126 (before), 40/131 |
+| ex-gwf-nwt-p02a | 316/2761 | **1 of 30 fails** | 308/10365 | 344/9964 | 492/13678 | – |
+| ex-gwf-lgrv-gr | 16/1500 | **fails** (50/5000) | **fails** | **fails** | **fails** | 6/151, 2/41 |
+| ex-gwf-nwt-p03b | 88/6187 | **fails** | **fails** | 149/14008 | 96/10440 | – |
+| rad_disu_confined | 48/189 | **5 of 24 fail** | **5 of 24 fail** | 143/24907 | 92/10488 | 69/1960, 48/100 |
+
+The other 82 converge in both presets. Those that need more than 3 times mf6's inner iterations or outer iterations
+(`:single`, `:mixed`; mf6): ex-gwf-hanic 11/682, 3/86 (2/21); hanir 3/67, 3/84 (2/21); toth 8/701, 8/701 (3/146);
+curvilin 4/71, 2/52 (2/15); lgrv-lgr 41/3905, 44/4292 (10/884); maw-p03a 47/4601, 83/8201 (10/890);
+maw-p03c 4/298, 5/327 (2/68); rad-disu 89/8655, 51/1623 (49/153); zaidel 25/982, 36/1133 (21/78). The cause is the
+multicolour ILU0, except for hanic in `:single`: there the first BiCGSTAB solve breaks down (a correction of
+3e29 m after 3 iterations), and the outer iterations recover. The transport cases take mf6's outer iterations within 3
+and at most 2.5 times its inner ones.
+
+**ex-gwf-fhb: rounding of the heads under STRICT.** MF6's STRICT (`ims_base_testcnvg` option 1) returns 1
+only in the first inner iteration, so the heads at the start of the solve must have a residual below about
+INNER_RCLOSE; `ims_base_cg` resets the −1 of later iterations to 0 and `solve` repeats the outer iteration. Our test
+is the same. The Float32 floor of INNER_RCLOSE is the rounding of the flows, eps32·max Σ|terms| = 1.3e-3 m³/d here, but rounding the
+heads themselves leaves up to eps32·max|a_nn·h'_n| = 1.5e-2 m³/d: conductances are large (diagonal 2e4 m²/d) and flows
+small next to the offsets (6.8 m). In period 2, step 4, the iterations alternate between two states with residuals of 2.9e-3 and
+4.4e-3 m³/d and corrections of 2.6e-7 m.
+
+**Fix.** Raising the floor to the rounding of the heads was rejected in T6.0: ex-gwf-lgrv-gr then stops 6e-3 m from the solution, as
+the noise hides a smooth error and the inner solves stop at their closures before finding it. Instead, after two
+outer iterations in a row that only STRICT (or L2NORM_RELATIVE_RCLOSE, option 4) kept from converging, one solve reduces the
+residual by 1e4 (L2 norm, no test on the head change). The step has converged if the whole correction is within
+OUTER_DVCLOSE and the residual within its rounding (`rounding_residual`); else the correction is applied and the iterations go
+on. For fhb the full solve ends the cycle and the next iteration passes STRICT itself. ex-gwf-lgrv-gr with the tight closures and
+MC-ILU0 (500 outer iterations without convergence before):
+
+| Reduction | First confirming solve | Second | Max difference from mf6 |
+| --- | --- | --- | --- |
+| 1e-3 | 355 iterations, corrects 1.07e-4 m | 14 iterations, accepted | 5.2e-5 m |
+| **1e-4** | 540, 1.10e-4 m | 37, accepted | 3.5e-6 m |
+| 1e-5 | 859, 1.11e-4 m | 420, accepted | 2.8e-6 m |
+| 1e-6 | 1000 (INNER_MAXIMUM), 1.11e-4 m | 614, accepted | 2.8e-6 m |
+
+So this model no longer needs `:amg` in `:single` with tight closures. With its own settings (INNER_MAXIMUM 100,
+OUTER_MAXIMUM 50) it does in every preset: MC-ILU0 converges too slowly.
+
+**ex-gwf-nwt-p02a: under-relaxation below the resolution.** Period 4: DBD has reduced the factor of one cell to 0.18; its
+correction of 6.2e-6 m (closure 4.8e-6 m) becomes 1.1e-6 m, less than half a spacing at 39 m, so the head never moves
+again. When the largest correction stays the same (within 0.1 %) in the same cell, cells whose relaxed change
+rounds to nothing now take the whole correction (`full` of `underrelax!`). SIMPLE with a factor of 0.1 on coupling_rde failed
+the same way.
+
+**Unchanged.** Both rules act in Float32 only. All models with the settings of the tests (99 runs per preset: the `run` models, `test/models`, the
+transport cases; 100 in Float64) give bitwise the same heads, budgets and observations as before in `:single`, `:mixed` and `:double`
+(CPU backend).
+
+**CG and a cell that drains to a bottom at elevation 0** (T9.15's open point). C reaches 1e150, beyond Float32. In `:mixed` CG
+without scaling handed that to the Float32 preconditioner and diverged; CG now scales those rows and columns by 1/√|a_nn| (`colscale`),
+and tests the unscaled change and residual. 150 random variants of test/models/wetdry with CG, both SCALING_METHODs:
+
+| `:mixed` | Fail before | Fail now | `:double` |
+| --- | --- | --- | --- |
+| SCALING_METHOD NONE | 72 (30 where mf6 converges) | 1 | 1 |
+| SCALING_METHOD DIAGONAL | 1 | 1 | 1 |
+
+The one left is the same variant each time: PERCHED puts the flow in the row of the lower cell and not in that of the upper one, so the
+matrix is not symmetric and CG diverges. mf6's CG does too (a change of −560 m); every cell then dries and mf6 reports convergence.

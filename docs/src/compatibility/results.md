@@ -60,7 +60,7 @@ Why `:single` has wider limits, in plain terms:
   that exceeds this rounding bound, computed per flow; the raw differences are larger (on
   the radial DISU grid, up to 0.4 × total inflow in single flows). Use `:mixed` or
   `:double` when budgets of such models matter.
-- **Iterations.** Not all models converge in `:single` with the default preconditioner.
+- **Iterations.** Some models converge slowly or not at all in `:single` with the default preconditioner.
   `ex-gwf-lgrv-gr` is run with `preconditioner = :amg` in `:single` (see the
   [GPU guide](@ref "Which preset to use")). The Newton–Raphson example `ex-gwf-nwt-p03b`
   does not converge in `:single` at all and is tested in `:mixed` and `:double` only.

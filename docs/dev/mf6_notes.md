@@ -160,6 +160,8 @@ src/timing.jl, src/budget.jl, src/output/oc.jl, src/run.jl.
   `x − xtemp` over active cells. With INNER_RCLOSE STRICT (hanic, hanir) an inner solve
   converges only when its first inner iteration does, so the outer loop runs until the
   residual is tiny. The port: `converged = result.converged && |max δ| <= dvclose`.
+  In Float32 the rounding of the heads can keep that residual above any INNER_RCLOSE: see "Solver settings
+  of the examples (T9.16)" in precision.md.
 - **Under-relaxation** is applied only to a non-converged outer iteration: SIMPLE
   `x = xtemp + gamma·δ`; COOLEY one factor from `bigch = hncg` and its weighted history
   (`relax < 1` only changes `x`); DBD a factor per cell (`wsave`, `hchold`, `deold`
