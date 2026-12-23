@@ -72,6 +72,37 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   ([Comparing results](@ref "Feature test models")); a model whose step growth or retry
   depends on an outer iteration count at its limit may not.
 
+## Cells that drain to their bottom
+
+With `VARIABLECV DEWATERED` and `PERCHED` (standard formulation) the flow from a cell to a partly
+dewatered cell below it is `C·(head − bottom)`, with `C` divided by the saturated height of the last
+iteration: the height cancels. A cell with less recharge than that flow then has no steady water
+table: its head falls towards its bottom in every outer iteration, and the step converges
+with a head less than about 1e-9 m above it. MODFLOW 6's heads are Float64 elevations, with a spacing
+of 1.8e-15 m at 10 m, so its flow out of such a cell depends on the last digits of the head, and its own
+budget of the cell can be out of balance by as much as the recharge.
+
+ModflowGPU rounds these heads to the same spacing, so it usually gives the same flows and dries the
+cell in the same step. When the last digit of the head differs, that flow, and that of a constant head
+below it, differs, while the heads agree to 1e-11 m; or the cell dries in another step. MODFLOW 6
+changes as much with its own settings. In 80 variants of a small test model (the recharge on the cell
+above the constant head from 0.006 to 0.0218 m/d), a constant-head flow differs from MODFLOW 6's by more
+than 1e-5 m³/d in:
+
+| Run compared with MODFLOW 6 | Variants that differ |
+| :-- | --: |
+| ModflowGPU, `:double` | 30 |
+| MODFLOW 6, `SCALING_METHOD DIAGONAL` | 47 |
+| MODFLOW 6, `OUTER_DVCLOSE` 1e-10 instead of 1e-9 | 55 |
+| MODFLOW 6, `PRECONDITIONER_LEVELS 1` | 55 |
+| MODFLOW 6, all elevations and heads 90 m higher | 59 |
+| MODFLOW 6, all elevations and heads 10 m lower (a bottom at 0) | 80 |
+
+The largest difference is 3333 m³/d for both programs (12500 m³/d in the model moved up). In `:single`
+such a cell dries earlier, when its head is within the Float32 resolution of the bottom (2e-7 m
+for a starting head 4 m above it); the recharge on it is then lost, as in MODFLOW 6 once
+the cell is dry. A transport model takes these flows as they are.
+
 ## Newton–Raphson
 
 The Newton–Raphson formulation, its pseudo-transient continuation, `NEWTON

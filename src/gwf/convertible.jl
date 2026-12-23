@@ -758,7 +758,7 @@ end
 # becomes inactive; its head is kept at the bottom (MF6 sets HDRY; the head of a dry cell is
 # never read, and the output writes HDRY for IBOUND 0). A constant-head cell going dry
 # flags an error. T9.15: a head just above the bottom is first rounded as MF6's
-# (`_bottom_height`), as DEWATERED divides by its height.
+# (`_bottom_height`): with DEWATERED and PERCHED the flow is the ratio of two such heights.
 @kernel function npf_dry_kernel!(h, ibound, count, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(spacing))
     n = @index(Global)
     @inbounds if ibound[n] != Int32(0) && icelltype[n] != Int32(0)
