@@ -31,6 +31,10 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          # T9.3b: nothing reads coverage, which slows the tests down (default true). The bounds
+          # checks (check_bounds, default yes) stay: they find real errors.
+          coverage: false
         env:
           # T6.8: three parallel test processes on the 4-core runner (test/parallel.jl).
           MFGPU_TEST_JOBS: '3'

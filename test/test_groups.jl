@@ -4,6 +4,7 @@
 # more than once, all in `Main`: two test files must not give one global name two meanings
 # (helpers have a prefix per file, e.g. `_xv_`).
 const TEST_GROUPS = [
+    "driver" => ["unit/driver_test.jl"],  # T9.3b: the test driver itself
     "backend" => ["unit/backend_test.jl"],
     "precision" => ["unit/precision_test.jl"],
     "api" => ["unit/api_test.jl", "unit/docs_test.jl"],
@@ -53,13 +54,31 @@ const TEST_GROUPS = [
     "kernel_hygiene" => ["gpu/kernel_hygiene_test.jl"],
 ]
 
-"The groups of `MFGPU_TEST_GROUPS` (a comma-separated list; default all), in run order."
-function selected_groups()
-    valid = first.(TEST_GROUPS)
-    env = strip(get(ENV, "MFGPU_TEST_GROUPS", ""))
-    isempty(env) && return valid
-    selected = [lowercase(strip(g)) for g in split(env, ',') if !isempty(strip(g))]
-    unknown = setdiff(selected, valid)
-    isempty(unknown) || error("Unknown MFGPU_TEST_GROUPS name(s): $(join(unknown, ", ")). Valid groups are: $(join(valid, ", "))")
-    return filter(in(selected), valid)
-end
+# The tiers of `MFGPU_TEST_TIER` (T9.3b): name => entries, each a group (all of it) or
+# `group => models` (of its tests that run a list of models, those of these models only, a list as
+# in `MFGPU_TEST_MODELS`). `group => [models, models]` makes each list a unit of its own in a
+# parallel run; only for a group whose tests all run a list of models, else some run twice. The
+# selection rules are in selection.jl; the measured times and what is left out are in
+# docs/dev/test_suite.md.
+const TEST_TIERS = Dict(
+    # For every card before its review: 2 to 3 minutes with 8 workers on the CPU backend.
+    "fast" => [
+        "driver", "backend", "precision", "api", "kernel",
+        "input_tokenizer", "input_blocks", "input_examples", "input_arrays", "input_lists", "timeseries",
+        "output", "compare", "simulation_loader", "transport_input",
+        # Transport: the unit tests, and against mf6 one case on DIS and DISU and one autotest.
+        "transport" => "transport_unit,transport_residual,ex-gwt-mt3dms-p01a,autotest-adv01__adv01a,autotest-disu01__disu01a",
+        "connectivity", "npf", "boundaries", "sto", "newton",
+        # Their unit tests, and against mf6 one or two models.
+        "hfb" => "hfb_conv_newton,hfb_disu",
+        "ats" => "ats02_retry",
+        "exchange", "riv_drn_evt", "krylov", "picard",
+        # Against mf6: DIS, DISV and DISU, wetting, Newton, XT3D, AMG (rad_disu_confined), several
+        # models and exchanges.
+        "run" => [
+            "coupling_rde,ts_tas,wetdry,disu_staggered,newton,rad_disu_confined",
+            "ex-gwf-twri01,ex-gwf-u1disv,ex-gwf-u1disv-x,ex-gwf-nwt-p03a,ex-gwf-lgrv-lgr,ex-gwf-spbc,ex-gwf-u1gwfgwf-s1",
+        ],
+        "stepping",
+    ],
+)

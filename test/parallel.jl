@@ -13,7 +13,7 @@
 # code than Distributed (which is not in test/Project.toml and shares worker output, closures
 # and exceptions, none of which are needed here) and a crash is simply the end of the stream.
 #
-# Needs only Base, TOML and `TEST_GROUPS` (test_groups.jl).
+# Needs only Base, TOML, test_groups.jl and selection.jl.
 using TOML: TOML
 
 """
@@ -61,8 +61,20 @@ const UNIT_SECONDS = Dict(
 )
 const DEFAULT_SECONDS = 20.0
 
-"Measured seconds per backend and unit of the full runs that passed (not committed)."
-const UNIT_TIMES_FILE = joinpath(@__DIR__, "unit_times.toml")
+"""
+The same for the long units of a tier, whose workers are cold for most of a run: tier => unit =>
+seconds. Measured times of earlier runs of the tier replace them.
+"""
+const TIER_UNIT_SECONDS = Dict(
+    "fast" => Dict(
+        "run[fast1]" => 130.0, "run[fast2]" => 120.0, "input_lists" => 120.0, "krylov" => 110.0, "picard" => 100.0, "transport[fast]" => 95.0,
+        "exchange" => 90.0, "riv_drn_evt" => 75.0, "stepping" => 70.0, "npf" => 70.0, "transport_input" => 55.0,
+        "connectivity" => 35.0, "driver" => 25.0,
+    ),
+)
+
+"Measured seconds per unit of the runs of the full suite or of a tier that passed (not committed)."
+const UNIT_TIMES_FILE = joinpath(dirname(TEST_GROUPS_FILE), "unit_times.toml")
 
 """
 Resident memory in GB above which a worker is replaced after a unit (`MFGPU_TEST_WORKER_MEMORY`):
@@ -85,19 +97,28 @@ struct WorkUnit
     seconds::Float64  # expected
 end
 
-"The work units for `groups`, longest first; `models` is the user's MFGPU_TEST_MODELS (empty: split as in `GROUP_SPLITS`)."
-function work_units(groups, models::AbstractString, times::AbstractDict)
+"""
+The work units for `selected` (`group => lists of models`, as `selected_units`), longest first. A
+group with lists of models (of a tier) has a unit per list, `group[tier]` or `group[tier1]`, ...;
+a whole group is split as in `GROUP_SPLITS`. When the user sets MFGPU_TEST_MODELS
+(`user_models`), every group is one unit.
+"""
+function work_units(selected, tier::AbstractString, user_models::AbstractString, times::AbstractDict)
     units = WorkUnit[]
     add(name, g, m) = push!(units, WorkUnit(name, g, m, get(times, name, get(UNIT_SECONDS, name, DEFAULT_SECONDS))))
-    for g in groups
-        if isempty(models) && haskey(GROUP_SPLITS, g)
+    for (g, lists) in selected
+        if !isempty(user_models)
+            add(g, g, String(user_models))
+        elseif lists != [""]
+            foreach((i, m) -> add("$g[$tier$(length(lists) > 1 ? i : "")]", g, m), eachindex(lists), lists)
+        elseif haskey(GROUP_SPLITS, g)
             parts = GROUP_SPLITS[g]
             listed = join(last.(parts), ',')
             allunique(split(listed, ',')) || error("GROUP_SPLITS[\"$g\"] lists a name twice")
             foreach(((part, names),) -> add("$g[$part]", g, names), parts)
             add("$g[rest]", g, "!$listed")
         else
-            add(g, g, String(models))
+            add(g, g, "")
         end
     end
     return sort!(units; by = u -> -u.seconds)
@@ -105,12 +126,23 @@ end
 
 read_unit_times() = isfile(UNIT_TIMES_FILE) ? TOML.parsefile(UNIT_TIMES_FILE) : Dict{String, Any}()
 
-function write_unit_times(backend, times)
+"""
+The expected seconds per unit, where known: on `backend`, those of the full suite; for a tier, its
+own (measured as `backend-tier`, else `TIER_UNIT_SECONDS`) before those of the full suite.
+"""
+function unit_times(backend, tier)
     all = read_unit_times()
-    old = get(all, backend, times)
+    times = get(all, backend, Dict{String, Any}())
+    isempty(tier) && return times
+    return merge(times, get(TIER_UNIT_SECONDS, tier, Dict{String, Float64}()), get(all, "$backend-$tier", Dict{String, Any}()))
+end
+
+function write_unit_times(key, times)
+    all = read_unit_times()
+    old = get(all, key, times)
     # A unit is fast when its worker happened to run a similar one before (xt3d_var[gnc]: 11 or
     # 64 s), and starting a long unit last costs most: a time goes up at once and down slowly.
-    all[backend] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
+    all[key] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
     try
         open(io -> TOML.print(io, all; sorted = true), UNIT_TIMES_FILE, "w")
     catch err
@@ -153,15 +185,16 @@ end
 """
     run_parallel_tests(jobs) -> Bool
 
-Run the selected test groups (`MFGPU_TEST_GROUPS`, default all) in `jobs` worker processes
+Run the selected test groups (`selected_units`, default all) in `jobs` worker processes
 and print a combined summary; `true` when every unit ran and passed. The logs are in
 `MFGPU_TEST_LOGDIR` (default a temporary directory, removed when everything passed).
 """
 function run_parallel_tests(jobs::Int)
-    groups = selected_groups()
+    selected = selected_units()
     models = strip(get(ENV, "MFGPU_TEST_MODELS", ""))
     backend = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
-    units = work_units(groups, models, get(read_unit_times(), backend, Dict{String, Any}()))
+    tier = selected_tier()
+    units = work_units(selected, tier, models, unit_times(backend, tier))
     jobs = min(jobs, length(units))
     limit = worker_memory_limit(jobs)
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
@@ -248,9 +281,11 @@ function run_parallel_tests(jobs::Int)
     passed = isempty(failed) && isempty(missed) && isempty(bad_ends) && length(empty_units) < length(units)
     passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
     passed && !keep_logs && rm(logdir; recursive = true, force = true)
-    # The times of a part of the suite are those of cold workers.
-    if passed && isempty(models) && length(groups) == length(TEST_GROUPS)
-        write_unit_times(backend, Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
+    # Only the full suite and a tier as it is: the times of any other part are those of other work.
+    full = length(selected) == length(TEST_GROUPS) && all(==([""]), last.(selected))
+    as_is = !isempty(tier) && isempty(strip(get(ENV, "MFGPU_TEST_GROUPS", "")))
+    if passed && isempty(models) && (full || as_is)
+        write_unit_times(full ? backend : "$backend-$tier", Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
     end
     return passed
 end
