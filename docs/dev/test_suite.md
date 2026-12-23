@@ -157,7 +157,7 @@ of card A off.
 
 | Removed from a normal run | Checks | What still covers it |
 | --- | --- | --- |
-| GPU backend: api, precision, input_tokenizer, input_blocks, input_examples, input_arrays, output, compare, simulation_loader, transport_input, connectivity (`HOST_GROUPS`) | rocm 43,288 | The CPU suite: they never use the device, so they run the same code on every backend |
+| GPU backend: driver, api, precision, input_tokenizer, input_blocks, input_examples, input_arrays, output, compare, simulation_loader, transport_input, connectivity (`HOST_GROUPS`) | rocm 43,309 | The CPU suite: they never use the device, so they run the same code on every backend |
 | GPU backend: the tests of input_lists that run no model on the device | rocm 1,095 | The CPU suite |
 | CPU: `:single` and `:mixed` of the 9 run parity cases of input_lists (int_reals, missing_values, dot_names, binary_arrays, null_values, null_petm0, repeat_counts, members_alone, newton_ur_lines) | CPU 5,511 | Their `:double` runs against mf6 (the input is read the same way in every preset); the GPU suite, which keeps all three; `run` tests the presets |
 | All backends: `:double` of ex-gwf-nwt-p02a, nwt-p02b, hwell-a and lgrv-gr, with their `:single` vs `:double` head comparison and, on a GPU, the comparison with the CPU | CPU 1,325, rocm 1,329 | `:mixed` (Float64 state and solver), which meets the `:double` criteria; `:double` of about 40 other models; milestone runs |
@@ -169,16 +169,17 @@ of card A off.
   device. Step 2 therefore removes CPU runs only.
 - Naming a group in `MFGPU_TEST_GROUPS` runs its host tests on a GPU backend too. The summary of
   a run names what it left out. The driver test checks that no file of `HOST_GROUPS` uses
-  `TEST_BACKEND`, and the selection (24 new checks, CPU).
+  `TEST_BACKEND` or a helper that does, and the selection (30 new checks, CPU). The summary of a
+  milestone run says that it is one.
 
 | Full suite (m, same machine, the old one at 789f06e) | Before | After | Milestone run |
 | --- | --- | --- | --- |
-| CPU, 8 workers: wall time | 387 s | 368 s | not run |
-| CPU: checks | 306,137 | 299,325 (−6,836 removed, +24 driver) | |
-| rocm, 6 workers: wall time | 630 s | 577 s | 801 s |
-| rocm: checks | 307,159 | 261,447 (−45,712 removed) | 307,159 (the old count) |
+| CPU, 8 workers: wall time | 387 s | 362 s | 516 s |
+| CPU: checks | 306,137 | 299,331 (−6,836 removed, +30 driver) | 306,167 (the old count, +30 driver) |
+| rocm, 6 workers: wall time | 630 s | 579 s | 801 s |
+| rocm: checks | 307,159 | 261,426 (−45,733 removed) | 307,159 (the old count) |
 
-Fast tier, CPU, 8 workers: 171 s, 75,514 checks (81,001 − 5,511 + 24).
+Fast tier, CPU, 8 workers: 165 s, 75,520 checks (81,001 − 5,511 + 30).
 
 - **Step 3, storing the libmf6 oracle results: not built.** In the old suite all calls of the
   first-solve oracle (also those of gnc and exchange, which the step does not name) took 79 s on
