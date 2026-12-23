@@ -1029,7 +1029,8 @@ it. Underscore-prefixed helpers are omitted.
   (`MFGPU_TEST_TIER=fast`), group `driver` (test/unit/driver_test.jl: runs runtests.jl on small
   artificial groups, `MFGPU_TEST_GROUPS_FILE`, and checks results, exit codes and tiers).
   **selection.jl** (T9.3b): `selected_tier`, `selected_units` (groups and lists of models of a
-  run), `selection_note` ("not the full suite" in the summary). **setup.jl** (T9.3b): the package, backend and helpers, loaded by runtests.jl.
+  run), `selection_note` ("not the full suite" in the summary).
+  **setup.jl** (T9.3b): the package, backend and helpers, loaded by runtests.jl.
   **parallel.jl** (T6.8):
   `run_parallel_tests`, the `MFGPU_TEST_JOBS=N` driver (work units, `UNIT_SECONDS`,
   `GROUP_SPLITS` by model or part through `MFGPU_TEST_MODELS`, which accepts

@@ -166,15 +166,15 @@ the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m),
 
 | Fast tier | Wall time | Checks |
 | --- | --- | --- |
-| CPU, 8 workers | **2.6 min** (156 s) | 78,857 |
-| CPU, serial | 9.6 min | 78,857 |
-| rocm, 6 workers | 4.1 min (247 s) | 79,191 |
+| CPU, 8 workers | **2.8 min** (165 to 177 s) | 81,001 |
+| CPU, serial | 10.1 min | 81,001 |
+| rocm, 6 workers | 4.1 min (248 s) | 81,333 |
 
 - **Rule:** with `MFGPU_TEST_GROUPS` it is the tier plus those groups, and a group named there
   runs whole. `MFGPU_TEST_MODELS` replaces the model lists of the tier. An unknown tier is an error.
   The summary of a restricted run says "Not the full suite" and why.
-- **Full suite** after the card, CPU, 8 workers: 306,135 checks (306,097 and 38 of the driver
-  test), 6.7 min (6.4 min before the card, the same day).
+- **Full suite** after the card, CPU, 8 workers: 306,137 checks (306,097 and 40 of the driver
+  test), 6.4 min (6.4 min before the card, the same day).
 - **In it** (seconds of the unit on CPU, 8 workers, where 20 or more):
   - whole groups: backend, precision, api, kernel, the input groups (`input_lists` 125),
     timeseries, output, compare, simulation_loader, transport_input (47), connectivity (27),
@@ -194,7 +194,8 @@ the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m),
   compile most of it in their own worker.
 - **The driver test** fails when the driver ignores a lost worker, a failed test, a worker that
   fails after its last unit or a run without any test, drops a part of a split group or the units
-  after a crash, or always ends with exit code 0 (each tried). In the last case a parallel run of the whole suite still ends with 0 and reports the
+  after a crash, or always ends with exit code 0 (each tried). In the last case a parallel run of
+  the whole suite still ends with 0 and reports the
   failure in its summary only, as the broken driver runs the test itself.
 - **Milestone runs** (`MFGPU_TEST_FAST_COMPILE=0`): only they and serial runs use the CPU kernels
   without bounds checks that users get.

@@ -45,7 +45,7 @@ threads), N=8 suits the CPU suite (about 6.5 min, 21 GB of memory) and N=6 the s
 | Milestones | The full suites with `MFGPU_TEST_FAST_COMPILE=0` |
 
 `MFGPU_TEST_TIER=fast` runs a selection of the suite (`TEST_TIERS` in `test/test_groups.jl`): about
-2.5 minutes with 8 workers on an 8-core machine. It has the input and output groups, the main
+3 minutes with 8 workers on an 8-core machine. It has the input and output groups, the main
 features of the engine with one or two models compared with MODFLOW 6 each, transport, observations
 and the BMI. With
 `MFGPU_TEST_GROUPS` it runs the tier *plus* those groups, and a group named there runs whole, also
