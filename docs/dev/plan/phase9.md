@@ -160,7 +160,7 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the budgets agree within the GWF criteria, or the difference is explained in
   `docs/src/compatibility/differences.md` as unavoidable.
 
-**T9.16 ex-gwf-fhb in `:single` with its own solver settings (S).** Depends: T9.15.
+**T9.16 ex-gwf-fhb in `:single` with its own solver settings (S; done 2026-12-23).** Depends: T9.15.
 - Found in the review of T9.15: with the IMS settings of the example (INNER_RCLOSE STRICT),
   `ex-gwf-fhb` in `:single` never converges in period 2, step 4, although the head change is 2.6e-7
   against a closure of 1e-6. mf6 converges. The parity tests miss it, as they run the
@@ -172,6 +172,27 @@ its parity test and results row. All rows also need T9.3.
   `:mixed` where mf6 converges with SCALING_METHOD DIAGONAL (without scaling both fail). BiCGSTAB
   scales such columns (`colscale` in `src/solver/krylov.jl`, only with a Float32 preconditioner).
 - Done when: the example converges, or the user is told why not and what to set.
+
+**T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (M).** Depends: T9.16.
+- Found in the review of T9.16, already on main before it: in Float32 INNER_RCLOSE is at least
+  `eps32·max_n Σ|terms|` (`inner_rclose_factor`, `src/solver/picard.jl`), one number for the whole solution. One large
+  conductance therefore loosens the test in every cell, and `:single` reports wrong heads as converged.
+- Example: 1x242 cells, a GHB of 6.5e7 m²/d, INNER_RCLOSE 1.1e-6 STRICT, OUTER_DVCLOSE 1e-3: the floor is
+  107 m³/d and heads are up to 1.07 m off (mf6: within 2e-11 m). In 240 random models 372 of 2120 steps
+  passed the ordinary test with an error above 1 cm, 20 times OUTER_DVCLOSE and 10 times mf6's error.
+- Goal: a step that `:single` reports as converged is as close to the solution as Float32 heads allow, or it is
+  reported as not converged. Candidates: a floor per row (residual against the rounding of that row), or
+  the confirming solve of T9.16 whenever the floor is active. Raising a floor is not an option (T6.0: ex-gwf-lgrv-gr
+  stops 6e-3 m off). `:mixed` and `:double` must not change.
+- Check several models in one solution (exchanges), where the maximum is taken over all models, and
+  transport models (`relative` floors, T9.3).
+- From T9.16: a confirmed step can be off by more than OUTER_DVCLOSE (worst 3.7e-3 m at 1.7e-5; the error fits the
+  INNER_RCLOSE in use); one random model (Newton, DBD, backtracking) now fails a step that converged
+  before, probably by the correction of a rejected confirming solve.
+- From T9.16, second priority: at least 3 random variants with CG, SCALING_METHOD DIAGONAL, DEWATERED and PERCHED
+  converge in mf6 but not here. Find out whether that is only the preconditioner.
+- Acceptance: the example and a random sweep against tight mf6 runs as above; cost per outer iteration on rocm
+  for the global 5' model; both full suites; `gpu.md` and `differences.md` say what `:single` guarantees.
 
 **T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
