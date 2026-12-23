@@ -76,10 +76,7 @@ models have a name too (T9.3a: `xt3d_var_unit`, `multimodel_unit`, `flow_field_u
 `transport_unit`, `transport_residual`, and the passes of the kernel hygiene test).
 """
 function test_model_selected(name::AbstractString)
-    env = strip(get(ENV, "MFGPU_TEST_MODELS", ""))
-    isempty(env) && return true
-    startswith(env, '!') && return !(name in strip.(split(env[2:end], ',')))
-    return name in strip.(split(env, ','))
+    return list_selects(get(ENV, "MFGPU_TEST_MODELS", ""), name)
 end
 
 """

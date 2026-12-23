@@ -7,6 +7,13 @@ using ModflowGPU: MF6InputError, read_input_file, find_blocks, dis_dims, disv_di
     OcRecord, read_oc_periods, read_records, read_tdis_perioddata, read_period_data,
     ExchangeData, read_exchange_data, find_block, keyword
 
+# T9.3c. A GPU backend runs only the test sets of this file that run a model on the device
+# (`_IL_HOST` is false there), unless `MFGPU_TEST_GROUPS` names the group or the run is a milestone
+# run. On the CPU backend the run parity cases run in `:double` only, unless it is a milestone run:
+# the input is read the same way in every preset, and the `run` group tests the presets.
+const _IL_HOST = host_tests_selected("input_lists")
+const _IL_PRESETS = TEST_BACKEND isa CPU && !milestone_run() ? (:double,) : SOLVER_TEST_PRESETS
+
 "Write package `name` (DFN `dfn`) with `text` into `dir` and read it."
 pkg(dir, name, dfn, text) = read_input_file(write_input(dir, name, text); dfn, simdir = dir)
 
@@ -17,7 +24,7 @@ header(maxbound; options = "", dims = "") =
 "Read the list periods of a package file."
 lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g; simdir = dir)
 
-@testset "List and period input" begin
+_IL_HOST && @testset "List and period input" begin
     G = dis_dims(3, 4, 5)  # nlay 3, nrow 4, ncol 5
 
     @testset "cellids and user nodes" begin
@@ -353,7 +360,7 @@ lists(dir, name, dfn, text, g) = read_list_periods(pkg(dir, name, dfn, text), g;
     end
 end
 
-@testset "GWF-GWF exchange data" begin
+_IL_HOST && @testset "GWF-GWF exchange data" begin
     mktempdir() do dir
         g1 = dis_dims(1, 3, 4)
         g2 = disv_dims(2, 5)
@@ -405,7 +412,7 @@ end
 # Done-when test of T1.3: hand-checked values of the period data of advtidal, twri01 and
 # fhb (read from the files in reference/mf6examples), and every PERIOD block of every
 # in-scope example's GWF packages reads without error.
-@testset "MF6 example period data" begin
+_IL_HOST && @testset "MF6 example period data" begin
     exdir = joinpath(REFERENCE_DIR, "mf6examples")
     if !isdir(exdir)
         @info "Skipping the MF6 example period-data tests: $exdir not found (validation/fetch_reference.sh)"
@@ -577,7 +584,7 @@ end
             cp(src, dir)
             chmod(dir, 0o755; recursive = true)
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("int_reals", dir)
+            _run_parity("int_reals", dir; presets = _IL_PRESETS)
         end
     end
 end
@@ -647,7 +654,7 @@ const _MV_CASES = [
     ("obs no ID", "missing_values", "mv.obs", "  h1  HEAD  1  2  3", "  h1  head", "Error converting \"D\" to an integer in following line:"),
 ]
 
-@testset "Values missing at the end of a line: MF6's messages" begin
+_IL_HOST && @testset "Values missing at the end of a line: MF6's messages" begin
     for (name, model, file, old, new, msg) in _MV_CASES
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
@@ -695,7 +702,7 @@ end
             cp(src, dir)
             chmod(dir, 0o755; recursive = true)
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("missing_values", dir)
+            _run_parity("missing_values", dir; presets = _IL_PRESETS)
         end
     end
 end
@@ -789,7 +796,7 @@ const _OF_CASES = [
 # mf6's first error without its unit numbers.
 _of_mf6_error(out) = (e = _mv_mf6_error(out); isnothing(e) ? e : replace(e, r" on unit \d+\." => ".", r"from unit: \d+" => "from unit:"))
 
-@testset "Files MF6 cannot open: MF6's openfile messages" begin
+_IL_HOST && @testset "Files MF6 cannot open: MF6's openfile messages" begin
     root = Sys.isunix() && ccall(:geteuid, Cuint, ()) == 0
     for c in _OF_CASES
         get(c, :perm, false) && root && continue  # root reads and writes everything
@@ -826,7 +833,7 @@ end
 # T6.22: `FILEIN` or `FILEOUT` alone on an options line is the keyword alone (LoadMf6File.f90
 # `parse_record_tag`; no effect) where the block has it; mf6 6.8.2 runs these. In OC
 # OPTIONS (no FILEIN variable) it is 'Input file tag not found'.
-@testset "FILEIN and FILEOUT alone on a line" begin
+_IL_HOST && @testset "FILEIN and FILEOUT alone on a line" begin
     for (model, file, old, new) in (
             ("missing_values", "mv.wel", "OBS6  FILEIN  mv.wel.obs", "OBS6  FILEIN  mv.wel.obs\n  FILEIN"),
             ("missing_values", "mv.npf", "SAVE_FLOWS", "SAVE_FLOWS\n  FILEIN"),
@@ -864,7 +871,7 @@ end
 # mf6 6.8.2 writes `a.hds`, `a.lst`, ... and never opens the second name; `NROW 1` of two
 # NROW lines gives its out-of-grid error. `file`: the file the port uses (nothing: an
 # error, `msg`), checked to be the one mf6 writes.
-@testset "A value given twice keeps the first" begin
+_IL_HOST && @testset "A value given twice keeps the first" begin
     for c in (
             (file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  a.hds\n  HEAD  FILEOUT  b.hds", get = s -> s.models[1].oc.head_file, out = "a.hds", other = "b.hds"),
             (file = "mv.oc", old = "HEAD  FILEOUT  mv.hds", new = "HEAD  FILEOUT  a.hds\n  HEAD  FILEOUT  nodir/b.hds", get = s -> s.models[1].oc.head_file, out = "a.hds", other = "nodir"),
@@ -952,7 +959,7 @@ const _AR_CASES = [
 # mf6's first error without unit numbers (also Intel's ", unit N,"), `{D}` for `dir`.
 _ar_mf6_error(out, dir) = (e = _of_mf6_error(out); isnothing(e) ? e : replace(replace(e, r", unit \d+," => ","), realpath(dir) => "{D}"))
 
-@testset "Array read errors: MF6's messages" begin
+_IL_HOST && @testset "Array read errors: MF6's messages" begin
     for c in _AR_CASES
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
@@ -1001,7 +1008,7 @@ const _PS_CASES = [
 ]
 
 @testset "Files named with ./ or ..: MF6's spelling in messages" begin
-    for c in _PS_CASES
+    _IL_HOST && for c in _PS_CASES
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
             cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
@@ -1025,7 +1032,7 @@ const _PS_CASES = [
         end
     end
     isfile(RUN_MF6) || @info "mf6 not found at $RUN_MF6: the messages are checked against the recorded ones only"
-    # Names with `./` and `..` that MF6 runs: run parity in :single and :double.
+    # Names with `./` and `..` that MF6 runs: run parity (`_IL_PRESETS`).
     mktempdir() do tmp
         dir = joinpath(tmp, "dot_names")
         cp(joinpath(_MV_MODELS, "missing_values"), dir)
@@ -1043,7 +1050,7 @@ const _PS_CASES = [
             @info "Skipping dot_names: mf6 not found at $RUN_MF6"
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("dot_names", dir)
+            _run_parity("dot_names", dir; presets = _IL_PRESETS)
         end
     end
 end
@@ -1086,7 +1093,7 @@ const _BIN_CASES = [
 ]
 
 @testset "IDM binary arrays: as MF6" begin
-    for c in _BIN_CASES
+    _IL_HOST && for c in _BIN_CASES
         mktempdir() do tmp
             dir = _bin_model(tmp, get(c, :model, "hfb_conv"), c.edits, c.bin)
             @testset "$(c.name)" begin
@@ -1116,11 +1123,11 @@ const _BIN_CASES = [
             @info "Skipping binary_arrays: mf6 not found at $RUN_MF6"
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("binary_arrays", dir)
+            _run_parity("binary_arrays", dir; presets = _IL_PRESETS)
         end
     end
     # READARRAYGRID (CHDG HEAD LAYERED): one file per layer, header M1*M2 1; as INTERNAL.
-    mktempdir() do tmp
+    _IL_HOST && mktempdir() do tmp
         rows = "      10.0  3.0e30  3.0e30  3.0e30  3.0e30\n"^4
         dir = _bin_model(tmp, "arraygrid", [("ag.chdg", "  head  LAYERED\n    INTERNAL\n" * rows, "  head  LAYERED\n    OPEN/CLOSE  h.bin  (BINARY)\n")], ["h.bin" => [(repeat([10.0, 3.0e30, 3.0e30, 3.0e30, 3.0e30], 4), 1, 1)]])
         chd(d) = only(b for b in load_simulation(d).models[1].boundaries if b isa ModflowGPU.BoundarySpec{:CHD}).periods
@@ -1170,7 +1177,7 @@ const _NV_ERRORS = [
 ]
 
 @testset "Null values: MF6's previous value, or an error where it is undefined" begin
-    for c in _NV_ERRORS
+    _IL_HOST && for c in _NV_ERRORS
         mktempdir() do tmp
             dir = joinpath(tmp, "m")
             cp(joinpath(_MV_MODELS, get(c, :model, "missing_values")), dir)
@@ -1232,13 +1239,13 @@ const _NV_ERRORS = [
                         @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir = d), String))
                     end
                     @test all(o -> read(joinpath(a, o)) == read(joinpath(b, o)), c.outs)
-                    _run_parity(name, a)
+                    _run_parity(name, a; presets = _IL_PRESETS)
                 end
             end
         end
     end
     # The first PETM0 read as a null is 0 (StructArray: DZERO at allocation).
-    mktempdir() do tmp
+    _IL_HOST && mktempdir() do tmp
         a = nv_model(tmp, "a", "coupling_rde", [("rde.evt", evt1, low * "2*")])
         b = nv_model(tmp, "b", "coupling_rde", [("rde.evt", evt1, low * "0.0")])
         @test isnothing(ModflowGPU.spec_difference(load_simulation(a), load_simulation(b); ignore = (:simdir, :file)))
@@ -1249,7 +1256,7 @@ const _NV_ERRORS = [
     end
     # T6.24 review: IPRN null in an IDM control record: MF6's `iprn` is undefined but not
     # used (ArrayReaderBase.f90), so mf6 6.8.2 runs with the output of no IPRN.
-    mktempdir() do tmp
+    _IL_HOST && mktempdir() do tmp
         for v in ("3*", "/", "2*3*")
             a = nv_model(tmp, "iprn$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0  IPRN  $v\n" * _AR_ROWS)])
             b = nv_model(tmp, "iprn_ref$(length(v))", "missing_values", [("mv.ic", _AR_STRT, "  strt\n    INTERNAL  FACTOR  1.0\n" * _AR_ROWS)])
@@ -1261,7 +1268,7 @@ const _NV_ERRORS = [
         end
     end
     # MXITER after an earlier MXITER: that value (here MF6's error for MXITER 5).
-    mktempdir() do tmp
+    _IL_HOST && mktempdir() do tmp
         a = nv_model(tmp, "a", "ts_tas", [("mfsim.nam", "  ims6  tsm.ims  tsm", "  MXITER  5\n  MXITER  3*\n  ims6  tsm.ims  tsm")])
         msg = "MXITER is set to 5 but there is only one solution in SOLUTION GROUP 1. Set MXITER to 1 in simulation control file."
         @test startswith(input_error_of(() -> load_simulation(a)).msg, msg)  # the port adds the block
@@ -1272,7 +1279,7 @@ end
 
 # T6.23: repeat counts as mf6 6.8.2's runtime reads them, which MF6 runs: a count of zero
 # or below fills the rest of the read, `r*m*c` is m-1 copies of c, `r*m*k*c` k-2 (STRT
-# of a transient period, run parity in :single and :double).
+# of a transient period, run parity).
 @testset "Array repeat counts: run parity against mf6" begin
     mktempdir() do tmp
         dir = joinpath(tmp, "repeat_counts")
@@ -1286,7 +1293,7 @@ end
             @info "Skipping repeat_counts: mf6 not found at $RUN_MF6"
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("repeat_counts", dir)
+            _run_parity("repeat_counts", dir; presets = _IL_PRESETS)
         end
     end
 end
@@ -1308,7 +1315,7 @@ const _TAS_CASES = [
     (name = "binary header M1*M2 smaller", t1000 = "  OPEN/CLOSE  r.bin  FACTOR  2.0  (BINARY)", ref1000 = "  CONSTANT  0.4", bin = (50, 4, 0)),
 ]
 
-@testset "TAS6 control records: as ArrayReaders.f90" begin
+_IL_HOST && @testset "TAS6 control records: as ArrayReaders.f90" begin
     function tas_model(tmp, name, t400, t1000, bin)
         dir = joinpath(tmp, name)
         cp(joinpath(_MV_MODELS, "ts_tas"), dir)
@@ -1349,7 +1356,7 @@ end
 # T6.23 review: a word of a list record with several repeat counts is read as mf6 6.8.2
 # (URWORD's list-directed read): the value after the last `*`, each count an integer of 32
 # bits (`3*4*-20.0` is -20.0, `-1*5` is 5; `3*4.5*-20.0`, `99999999999*5` are errors).
-@testset "Repeat counts in a word" begin
+_IL_HOST && @testset "Repeat counts in a word" begin
     for (w, v) in (("3*4*5", 5.0), ("-1*5", 5.0), ("+3*5", 5.0), ("1*2*3", 3.0), ("2*3*4*-20.0", -20.0), ("0*5", 5.0), ("2147483647*5", 5.0))
         @test ModflowGPU.parse_double(w) == v
         @test ModflowGPU.parse_int(w) == Int(v)
@@ -1430,7 +1437,7 @@ const _RK_CASES = [
             @info "Skipping members_alone: mf6 not found at $RUN_MF6"
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("members_alone", dir)
+            _run_parity("members_alone", dir; presets = _IL_PRESETS)
         end
     end
     # NEWTON and UNDER_RELAXATION on two lines: Newton under-relaxation, as NEWTON
@@ -1449,7 +1456,7 @@ const _RK_CASES = [
             @info "Skipping newton_ur_lines: mf6 not found at $RUN_MF6"
         else
             @test occursin("Normal termination", read(Cmd(`$RUN_MF6`; dir), String))
-            _run_parity("newton_ur_lines", dir; backtracking = true)  # as test/models/newton
+            _run_parity("newton_ur_lines", dir; backtracking = true, presets = _IL_PRESETS)  # as test/models/newton
         end
     end
 end

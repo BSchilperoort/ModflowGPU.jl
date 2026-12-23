@@ -48,7 +48,7 @@ function helper_module(name)
     if name != "cpu" && !isnothing(pkg)
         getfield(Main, Symbol(pkg)).allowscalar(false)
     end
-    for f in ("testutils.jl", "input_files.jl", "compare.jl", "run_parity.jl", "transport_runs.jl")
+    for f in ("testutils.jl", "selection.jl", "input_files.jl", "compare.jl", "run_parity.jl", "transport_runs.jl")
         Base.include(mod, joinpath(TESTDIR, f))
     end
     return mod

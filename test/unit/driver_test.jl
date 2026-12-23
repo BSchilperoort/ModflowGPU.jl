@@ -32,6 +32,9 @@ function _drv_run(env...)
             """
             const TEST_GROUPS = $(repr(files))
             const TEST_TIERS = Dict("fast" => ["pass", "pass2" => ["a,b", "c"]])
+            const HOST_GROUPS = ["pass"]
+            const PARTLY_HOST_GROUPS = String[]
+            const LARGE_RUN_MODELS = String[]
             """,
         )
         # Nothing of the settings of the run that runs this test.
@@ -63,6 +66,10 @@ const _DRV_CASES = [
     :tier_whole => ("MFGPU_TEST_TIER" => "fast", "MFGPU_TEST_GROUPS" => "pass2", "MFGPU_TEST_JOBS" => "2"),
     :tier_models => ("MFGPU_TEST_TIER" => "fast", "MFGPU_TEST_MODELS" => "x", "MFGPU_TEST_JOBS" => "2"),
     :tier_unknown => ("MFGPU_TEST_TIER" => "fats", "MFGPU_TEST_JOBS" => "2"),
+    # T9.3c: a host-only group on a GPU backend, not named and named. Serial: a worker of a GPU
+    # backend needs its package, which these groups do not load.
+    :host_left_out => ("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_TIER" => "fast"),
+    :host_named => ("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_GROUPS" => "pass,pass2"),
 ]
 
 # Every model name of the tiers must be one the tests of its group know: a misspelt name would leave
@@ -90,7 +97,43 @@ const _DRV_CASES = [
     end
 end
 
+# T9.3c: what a run leaves out on its own, and that `milestone` leaves out nothing.
+function _drv_selection(f, env...)
+    names = ("MFGPU_TEST_BACKEND", "MFGPU_TEST_TIER", "MFGPU_TEST_GROUPS", "MFGPU_TEST_MODELS")
+    # One pair per name: `withenv` does not restore a name that it gets twice.
+    pairs = Dict{String, Union{String, Nothing}}(n => nothing for n in names)
+    foreach(((k, v),) -> pairs[k] = v, env)
+    return withenv(f, pairs...)
+end
+
 if TEST_BACKEND isa CPU
+    @testset "Test driver: what GPU, normal and milestone runs select" begin
+        all_groups = first.(TEST_GROUPS)
+        @test issubset(HOST_GROUPS, all_groups) && issubset(PARTLY_HOST_GROUPS, all_groups)
+        # A host-only group that began to use the device would never run on it.
+        files = Dict(TEST_GROUPS)
+        for group in HOST_GROUPS, file in files[group]
+            @test !occursin(r"TEST_BACKEND|_run_parity", read(joinpath(@__DIR__, "..", file), String))
+        end
+        units() = first.(selected_units())
+        _drv_selection() do
+            @test units() == all_groups
+            @test !any(startswith("Left out on"), omission_notes())
+            @test any(startswith("Left out the :double runs of $(join(LARGE_RUN_MODELS, ", "))"), omission_notes())
+        end
+        _drv_selection("MFGPU_TEST_BACKEND" => "rocm") do
+            @test units() == setdiff(all_groups, HOST_GROUPS)
+            @test host_tests_selected("npf") == false && length(omission_notes()) == 2
+        end
+        _drv_selection("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_GROUPS" => "api,input_lists") do
+            @test units() == ["api", "input_lists"] && host_tests_selected("input_lists") && isempty(omission_notes())
+        end
+        _drv_selection("MFGPU_TEST_BACKEND" => "rocm", "MFGPU_TEST_TIER" => "milestone") do
+            @test units() == all_groups && all(host_tests_selected, all_groups)
+            @test milestone_run() && isempty(omission_notes()) && isempty(selection_note())
+        end
+    end
+
     @testset "Test driver: results, exit codes and tiers" begin
         r = Dict(asyncmap(((name, env),) -> name => _drv_run(env...), _DRV_CASES; ntasks = 4))
         # Shows the output of a run when a check of it fails.
@@ -125,6 +168,8 @@ if TEST_BACKEND isa CPU
         # The summary says that it is not the full suite.
         foreach(n -> check(x -> occursin("ot the full suite: MFGPU_TEST_TIER=fast", x.out), n), (:tier, :tier_serial))
         check(x -> x.code != 0 && isempty(x.ran) && occursin("Unknown MFGPU_TEST_TIER 'fats'", x.out), :tier_unknown)
+        check(x -> x.code == 0 && collect(keys(x.ran)) == ["pass2"] && occursin("Left out on rocm, as they never use the device: pass (", x.out), :host_left_out)
+        check(x -> x.code == 0 && issetequal(keys(x.ran), ("pass", "pass2")) && !occursin("Left out", x.out), :host_named)
     end
 else
     @info "Skipping the runs of the test driver: CPU only"

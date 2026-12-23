@@ -24,7 +24,9 @@
 #   preconditioner is the production default (`:auto` = red–black MC-ILU0 since T4.5;
 #   MF6: ILU0 in natural order), `MFGPU_TEST_PRECONDITIONER` chooses another;
 # - on a GPU backend, the run is repeated on the CPU backend: `:double` heads within 1e-10
-#   relative, `:single` within 1e-4 m.
+#   relative, `:single` within 1e-4 m;
+# - the large models (`LARGE_RUN_MODELS`, test_groups.jl) run in `:double` only in a milestone
+#   run (`MFGPU_TEST_TIER=milestone`, T9.3c).
 # - T6.9: the `:single` budgets of ex-gwf-advtidal, ex-gwf-maw-p03c and ex-gwf-rad-disu
 #   against a `:double` evaluation of the same `:single` heads (`_single_budget_replay`).
 # The comparison helpers (`_run_parity`, ...) are in test/run_parity.jl.
@@ -87,7 +89,13 @@ end
     _run_models() do name, rundir
         nmodels[] += 1
         @testset "$name" begin
-            _run_parity(name, rundir; run_parity_options(name)...)
+            options = run_parity_options(name)
+            # T9.3c: the large models run in `:double` only in a milestone run; `:mixed` meets the
+            # `:double` criteria.
+            if name in LARGE_RUN_MODELS && !milestone_run()
+                options = merge(options, (; presets = filter(!=(:double), options.presets)))
+            end
+            _run_parity(name, rundir; options...)
         end
     end
     @info "Run parity test: $(nmodels[]) model(s)"
