@@ -78,14 +78,19 @@ What you will notice in `:single`:
   `Float32 run: OUTER_DVCLOSE 1.0e-9 and INNER_DVCLOSE 1.0e-10 raised to at least 1.0e-6 and 1.0e-6 (FLOAT32_CLOSURES)`.
   INNER_RCLOSE gets a similar floor. The model then often converges in fewer outer
   iterations than in MODFLOW 6.
+- **`INNER_RCLOSE ... STRICT` can be out of reach.** STRICT accepts a time step only if the flow
+  residual of the heads is below INNER_RCLOSE at once, and rounding the heads to Float32 can leave
+  more. ModflowGPU then solves that residual fully. If this changes no head by more than
+  OUTER_DVCLOSE, the step has converged: an `Info` says so once, and the listing file has the
+  line `FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS` at each such step.
 - **Steady states can stop short.** On a badly conditioned steady state (a regional
   spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
   the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and
   other long steady states in `:mixed` (the `:auto` default where Float64 exists).
-- **Some models do not converge** with the default preconditioner in `:single`. On two
-  of the MODFLOW 6 examples (`ex-gwf-lgrv-gr`, `ex-gwf-hwell-a` with the Jacobi
-  preconditioner) the run fails with a [`ConvergenceError`](@ref); `preconditioner = :amg`
-  or `:mixed` fixes it.
+- **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
+  message names settings to try. With the solver settings of the MODFLOW 6 examples these are
+  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`) and `ex-gwf-nwt-p03b`
+  (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
 - **Budgets with very large coefficients are rounded coarsely.** A flow is computed from
   Float32 heads, so where a very large conductance or storage coefficient meets a small
   flow, the rounding of the heads shows in the flow. On a radial test grid with

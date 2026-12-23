@@ -113,6 +113,29 @@ end
         h0 = Array(h)
         underrelax!(ur, h, to_test_device(ones(T, n)), ibd, 9, 1.0; converged = true)
         @test Array(h) == h0 .+ T.(ib .> 0)
+        # `full` (T9.16): only a cell whose relaxed change rounds to nothing takes the whole correction.
+        ha = fill(T(40), n)
+        δ = [i % 2 == 0 ? eps(T(40)) : T(1) for i in 1:n]
+        moved(; kw...) = (h1 = to_test_device(ha); underrelax!(UnderRelaxation(TEST_BACKEND, T, ImsSpec(; under_relaxation = :simple, under_relaxation_gamma = 0.3), n), h1, to_test_device(δ), ibd, 2, 1.0; kw...); Array(h1) .- ha)
+        a, b = moved(), moved(; full = true)
+        @test all(iszero, a[2:2:end]) && b[2:2:end] == δ[2:2:end]
+        @test a[1:2:end] == b[1:2:end] && b[1] == T(40) + T(0.3) - T(40) && b[7] == 0
+    end
+end
+
+# T9.16: with strong under-relaxation the relaxed changes round to nothing in Float32 while the correction
+# is still above OUTER_DVCLOSE (before: 1000 outer iterations without convergence in steps 1 and 2).
+@testset "Float32: under-relaxation below the resolution of the heads" begin
+    sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
+    ims0 = only(only(sim.solution_groups).solutions)
+    ims = ImsSpec(; (f => getfield(ims0, f) for f in fieldnames(ImsSpec))..., under_relaxation = :simple, under_relaxation_gamma = 0.1)
+    m = GwfModel(TEST_BACKEND, Float32, only(sim.models), 1)
+    ps = PicardSolver(m, PicardSettings(ims, Float32))
+    ModflowGPU.apply_period!(m, 1)
+    for kstp in 1:2
+        start_timestep!(m, 1.0)
+        r = solve_timestep!(ps, m, kstp)
+        @test r.converged && r.iterations < 200 && abs(r.hncg) <= 1.0e-6
     end
 end
 
@@ -202,6 +225,9 @@ end
             end
             @test err isa ModflowGPU.ConvergenceError
             @test (err.kper, err.kstp, err.iterations) == (1, 1, 1)
+            # T9.16: the message names settings to try.
+            msg = sprint(showerror, err)
+            @test occursin("preconditioner = :amg", msg) && occursin("precision = :mixed", msg) == (p.T === Float32)
             # The failed step's output is written first, with its budget table.
             lst = read(joinpath(out, "rde.lst"), String)
             @test occursin("FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP 1 OF STRESS PERIOD 1", lst)
@@ -290,6 +316,60 @@ end
                 @test !s.noise_floor && s.krylov.settings.dvclose == ps.krylov.settings.dvclose
             end
         end
+    end
+end
+
+# T9.16: ex-gwf-fhb with its own solver settings (INNER_RCLOSE 1e-6 STRICT, OUTER_MAXIMUM 50). In Float32
+# rounding the heads leaves a residual above the floor of INNER_RCLOSE: before, period 2, step 4 repeated
+# two states for ever.
+@testset "Float32: ex-gwf-fhb with its own solver settings" begin
+    rundir = joinpath(REFERENCE_DIR, "runs", "ex-gwf-fhb", "raw")
+    if !isdir(rundir)
+        @info "Skipping the test of ex-gwf-fhb with its own solver settings: $rundir not found"
+    else
+        for_each_precision() do p
+            mktempdir() do out
+                r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+                @test r.converged && length(r.steps) == 20
+                @test sum(s -> s.outer.iterations, r.steps) <= (p.T === Float32 ? 60 : 41)
+                @test dependent_file_difference(joinpath(rundir, "ex-gwf-fhb.hds"), r.head_file; scale = :range) < (p.T === Float32 ? 1.0e-6 : 1.0e-9)
+                p.T === Float32 || @test all(s -> s.outer.rounding_residual == 0, r.steps)
+            end
+        end
+        # The rule by itself, with a floor of INNER_RCLOSE that no Float32 state can meet.
+        sim = load_simulation(rundir)
+        ims = only(only(sim.solution_groups).solutions)
+        st = PicardSettings(ims, Float32)
+        @test st.krylov.icnvgopt == 1
+        low = PicardSettings(st.dvclose, st.maxiter, ModflowGPU._with(st.krylov; rclose = 1.0e-9), ims, st.symmetric, st.dvclose_head_factor, 1.0e-5, st.relative)
+        m = GwfModel(TEST_BACKEND, Float32, only(sim.models), 1)
+        ps = PicardSolver(m, low)
+        delt = first(time_steps(sim.tdis)).delt
+        ModflowGPU.apply_period!(m, 1; window = (0.0, delt))
+        start_timestep!(m, delt)
+        s = ModflowGPU.OuterState(ps)
+        while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
+        end
+        @test s.converged && s.stalled == 0
+        @test maximum(abs, Array(ps.krylov.r)) <= s.rclose  # the accepted solve met INNER_RCLOSE too
+        level, rmax, l2norm = ModflowGPU.rounding_residual(ps, m)  # of the last formulation, with the heads after it
+        h, d, ib = Float64.(Array(m.h)), Float64.(Array(m.sys.diag)), Array(m.ibound)
+        @test level ≈ eps(Float32) * maximum(abs.(h .* d) .* (ib .> 0)) rtol = 1.0e-6
+        @test l2norm ≈ sqrt(sum(abs2, Float64.(Array(m.res)) .* (ib .> 0))) rtol = 1.0e-5
+        @test s.rclose < rmax <= s.rounding_residual
+        @test s.rounding_residual ≈ level rtol = 1.0e-3
+        @test ModflowGPU.OuterResult(s).rounding_residual == s.rounding_residual
+        # No convergence where solving the residual changes the heads: a confirming solve from heads that
+        # are off by 1e-3 m applies its correction and the iterations go on.
+        s = ModflowGPU.OuterState(ps)
+        s.stalled = 2
+        s.noise_floor = true
+        m.h .+= ifelse.(m.ibound .> 0, 1.0f-3, 0.0f0)
+        @test !ModflowGPU.outer_iteration!(s, ps, m, 1)
+        @test s.stalled == 0 && abs(s.hncg) > 5.0e-4 && s.rounding_residual == 0
+        while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
+        end
+        @test s.converged && maximum(abs, Array(m.h) .- h) < 2.0e-6
     end
 end
 

@@ -53,16 +53,23 @@ Adapt.adapt_structure(to, u::UnderRelaxation) = UnderRelaxation(
     adapt(to, u.wsave), adapt(to, u.hchold), adapt(to, u.deold),
 )
 
-@kernel function relax_update_kernel!(h, @Const(δ), @Const(ibound), w)
+# `hn + relaxed`; with `full` (T9.16, Float32) `hn + δn` where the relaxed change is too small to
+# change `hn` in `T`: such a head would never move again, and its correction never become smaller.
+@inline function _relaxed_head(hn, relaxed, δn, full::Bool)
+    x = hn + relaxed
+    return full && x == hn ? hn + δn : x
+end
+
+@kernel function relax_update_kernel!(h, @Const(δ), @Const(ibound), w, full::Bool)
     n = @index(Global)
     @inbounds if ibound[n] > 0
-        h[n] = h[n] + w * δ[n]
+        h[n] = _relaxed_head(h[n], w * δ[n], δ[n], full)
     end
 end
 
 # sln_underrelax, nonmeth 3 (delta-bar-delta), per cell.
 @kernel function dbd_update_kernel!(
-        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom,
+        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom, full::Bool,
     )
     n = @index(Global)
     T = eltype(h)
@@ -77,24 +84,25 @@ end
         hc = first ? delx : (one(T) - gamma) * delx + gamma * hchold[n]
         hchold[n] = hc
         deold[n] = delx
-        h[n] = h[n] + (delx * ww + amom * hc)
+        h[n] = _relaxed_head(h[n], delx * ww + amom * hc, delx, full)
     end
 end
 
 """
-    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false) -> Float64
+    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false, full = false) -> Float64
 
 Update the offset heads `h` of the active cells (`ibound > 0`) with the correction `δ` of
 outer iteration `kiter` (`sln_underrelax`): `h += w·δ` with `w = 1` when the iteration
 converged or without under-relaxation, `gamma` (SIMPLE), the COOLEY factor from `bigch`
-(the signed maximum change, `hncg`), or per cell with DBD. Returns the COOLEY or SIMPLE
-factor (1 otherwise).
+(the signed maximum change, `hncg`), or per cell with DBD. `full` (T9.16; the outer
+iterations set it in Float32 when the largest correction no longer changes): a cell whose relaxed
+change rounds to nothing takes the whole correction. Returns the COOLEY or SIMPLE factor (1 otherwise).
 """
-function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false)
+function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false, full::Bool = false)
     backend = get_backend(h)
     T = eltype(h)
     n = length(h)
-    update!(w) = (relax_update_kernel!(backend, _WG)(h, δ, ibound, T(w); ndrange = n); w)
+    update!(w) = (relax_update_kernel!(backend, _WG)(h, δ, ibound, T(w), full; ndrange = n); w)
     (converged || ur.method === :none) && return update!(1.0)
     if ur.method === :simple
         return update!(ur.gamma)
@@ -116,7 +124,7 @@ function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::
     else
         amom = kiter > 4 ? ur.momentum : 0.0
         dbd_update_kernel!(backend, _WG)(
-            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom);
+            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom), full;
             ndrange = n,
         )
         return 1.0

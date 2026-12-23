@@ -620,7 +620,7 @@ it. Underscore-prefixed helpers are omitted.
   an `ImsSpec`: LINEAR_ACCELERATION, INNER_*, rclose options, NUMBER_ORTHOGONALIZATIONS,
   SCALING_METHOD, `preconditioner`; ILU0/MILU0/ILUT → `preconditioner`, `:auto` = `:mc_ilu0` by default since T4.4; the replacement is logged once per session, at info level when ILUT/MILU come from COMPLEXITY only, T5.2), `ims_preconditioner`
   (`resolve_ipc`; T5.4: once-per-session messages keyed by message, `_log_id`, not by call site), `ims_testcnvg`, `ims_epfact`, `KrylovSolver{Ts,Tp,Ta}` (device
-  workspace), `solve!(δ, solver, amat, res; kstp)` → `KrylovResult` (converged,
+  workspace; `colscale`: rows and columns beyond Float32, BiCGSTAB and since T9.16 CG), `solve!(δ, solver, amat, res; kstp)` → `KrylovResult` (converged,
   iterations, status, dvmax, rmax, l2norm0, l2norm). Device reductions: `Reducer`,
   `accumulation_type`, `device_dot`, `device_maxabs`, `device_argmaxabs` (T3.1; fused
   map-reduce kernels `mapreduce_kernel!` / `finalize_reduction_kernel!`, `map_kernel!`;
@@ -737,7 +737,8 @@ it. Underscore-prefixed helpers are omitted.
   T9.3: `abstract type NumericalModel` (`GwfModel`, `TransportModel`): what a `Simulation` steps.
 - **solver/underrelax.jl**: `sln_underrelax`. `UnderRelaxation` (SIMPLE, COOLEY host
   scalars, DBD device state), `underrelax!` (`relax_update_kernel!`,
-  `dbd_update_kernel!`); Adapt. Tests: picard (vs a host port), run (variants vs MF6).
+  `dbd_update_kernel!`); Adapt. Tests: picard (vs a host port), run (variants vs MF6). T9.16:
+  `full`: where the relaxed change rounds to nothing in Float32, the whole correction.
 - **solver/backtracking.jl** (T6.2a): `sln_backtracking`. `BacktrackRecord` (kiter, flag,
   count, resin, resout: MF6's "Backtracking" row), `backtrack!` (the reduction loop on a
   `reformulate` callback; reusable for Newton, T6.2), `residual_l2norm` (`sln_l2norm`,
@@ -772,6 +773,8 @@ it. Underscore-prefixed helpers are omitted.
   T9.3: works on a `NumericalModel` through accessors (`_matrix_csr`, `_matrix_colors`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, `_scale_changes`, `_dxmax_function`, `ptc_period`);
   `PicardSettings(...; relative)`: closure floors relative to the largest concentration.
+  T9.16 (Float32): the confirming solve under STRICT (`OuterState.stalled`, `rounding_residual`,
+  `OuterResult.rounding_residual`: the level the step converged at, else 0; a listing line).
 - **budget.jl**: `gwf_cq`/`gwf_bd`. `npf_flowja!` (one work item per entry, T4.5; T6.1 `connection_terms`, STO-SY term), `calc_flows!` (NPF, STO, packages with
   `bnd_cf` + `simvals`, CHD `calc_chd_rate!`, `csr_diagsum`), `BudgetTerm`, `ModelBudget`
   (`total_rate_in`/`_out`, `total_cum_in`/`_out`, `percent_discrepancy`,
@@ -933,7 +936,7 @@ it. Underscore-prefixed helpers are omitted.
 
 - **run.jl** (T2.8): `run_simulation(simdir or SimulationSpec; backend, precision,
   outdir, closures, write_output, preconditioner, precond_options)` (on the stepping API since T3.3) → `RunResult` (model, precision types, `StepResult`s,
-  `ModelBudget`s, final heads, output paths); `ConvergenceError`. One model, one IMS
+  `ModelBudget`s, final heads, output paths); `ConvergenceError` (T9.16: `hint`, from `_convergence_hint`). One model, one IMS
   solution. Tests: run (parity vs MF6 on Tier 0, ex-gwf-fhb, ts_tas, coupling_rde and IMS
   variants; flopy read-back with MFGPU_FLOPY=1). `_write_step` (step output) copies the
   heads to the host only when OC saves or prints them (T5.2). `run` is a `const` alias

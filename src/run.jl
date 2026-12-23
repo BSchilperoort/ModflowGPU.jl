@@ -70,11 +70,11 @@ struct RunResult{M <: NumericalModel}
 end
 
 """
-    ConvergenceError(kper, kstp, iterations)
+    ConvergenceError(kper, kstp, iterations, hint = "")
 
 Thrown by [`run_simulation`](@ref) (and `BasicModelInterface.update`) when time step
 `kstp` of stress period `kper` did not converge within OUTER_MAXIMUM (`iterations` outer
-iterations) and the simulation has no CONTINUE option. As MF6, the run stops after writing
+iterations) and the simulation has no CONTINUE option. `hint` says which settings to try. As MF6, the run stops after writing
 the output of that step.
 
 # Example
@@ -91,12 +91,29 @@ struct ConvergenceError <: Exception
     kper::Int
     kstp::Int
     iterations::Int
+    hint::String
 end
+
+ConvergenceError(kper, kstp, iterations) = ConvergenceError(kper, kstp, iterations, "")
 
 Base.showerror(io::IO, e::ConvergenceError) = print(
     io, "ConvergenceError: the solution did not converge in time step ", e.kstp, " of stress period ", e.kper,
-    " (", e.iterations, " outer iterations); add CONTINUE to the mfsim.nam OPTIONS to continue",
+    " (", e.iterations, " outer iterations); add CONTINUE to the mfsim.nam OPTIONS to continue", isempty(e.hint) ? "" : ". ", e.hint,
 )
+
+# What to try after a step that did not converge (T9.16): what helps the MF6 examples that converge in
+# mf6 with their own solver settings, but not here with the defaults (docs/dev/precision.md).
+function _convergence_hint(s::Simulation)
+    k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
+    st = s.sols[k].solver.settings
+    what = String[]
+    s.T === Float32 && push!(what, "precision = :mixed")
+    st.krylov.preconditioner === :amg || push!(what, "preconditioner = :amg")
+    # The perched flow is in the row of the cell below only: the matrix is not symmetric.
+    st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
+    push!(what, "a larger INNER_MAXIMUM or OUTER_MAXIMUM")
+    return "What may help: " * join(what, ", ")
+end
 
 """
     run_simulation(simdir::AbstractString; kwargs...) -> RunResult
@@ -170,7 +187,7 @@ function run_simulation(
     try
         # T6.16: with ATS6 until MF6's `endofsimulation` (`Mf6Run`).
         while !_simulation_ended(s)
-            update(s) || (r = _failed_result(s); throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations)))
+            update(s) || (r = _failed_result(s); throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations, _convergence_hint(s))))
         end
     finally
         finalize_simulation(s; free = false)   # the model is returned (RunResult)
@@ -226,6 +243,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     k = st.krylov
     @printf(io, " OUTER_DVCLOSE = %.4e, OUTER_MAXIMUM = %d, UNDER_RELAXATION = %s\n", st.dvclose, st.maxiter, uppercase(String(st.ims.under_relaxation)))
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
+    T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE, INNER_DVCLOSE and INNER_RCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).
     write_conversions(io, m, 0, 0)
     return nothing
@@ -236,6 +254,7 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     oc = _vspec(m).oc
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
+    r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (AT MOST %.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
     r.converged || @printf(io, "\n Solution did not converge for stress period %d and time step %d\n", step.kper, step.kstp)
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step
