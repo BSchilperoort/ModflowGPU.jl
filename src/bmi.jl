@@ -149,7 +149,7 @@ BMI.initialize(::Type{Simulation}) = _bmi_unsupported(:initialize, "a Simulation
 function BMI.update(s::Simulation)
     if !update(s)
         r = last(s.results)
-        throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations))
+        throw(ConvergenceError(r.step.kper, r.step.kstp, r.outer.iterations, _convergence_hint(s)))
     end
     return nothing
 end
