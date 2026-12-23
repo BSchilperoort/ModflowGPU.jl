@@ -170,7 +170,7 @@ function run_parallel_tests(jobs::Int)
     limit = parse(Float64, get(ENV, "MFGPU_TEST_WORKER_MEMORY", string(WORKER_MEMORY_GB)))
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
     keep_logs = !isempty(logdir)
-    logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir()
+    logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir(; cleanup = false)
     @info "Running $(length(units)) test units in $jobs parallel workers (logs: $logdir)"
 
     queue = copy(units)
@@ -199,7 +199,8 @@ function run_parallel_tests(jobs::Int)
                 push!(done, u.group)
                 crash = ""
                 if isnothing(r)
-                    kill(worker, Base.SIGKILL)  # when it still runs without its output
+                    # Normally it is ending already; kill one that runs on without its output.
+                    timedwait(() -> process_exited(worker), 30) === :ok || kill(worker, Base.SIGKILL)
                     wait(worker)
                     crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
                     worker = nothing
