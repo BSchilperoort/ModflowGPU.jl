@@ -1290,6 +1290,19 @@ CHEBYSHEV with BiCGSTAB on coupling_rde (INNER_RCLOSE 1e-10; 933 iterations per 
 `:single`; with INNER_RCLOSE 1e-4, about its former floor, it does.
 A restart of BiCGSTAB when `rho` vanishes, as for Newton, was tried for these cases and did not help.
 
+**Cost** (synthetic `global5m`, 6.6 million cells, rocm, `:single`, MC-ILU0; steady state and 10 daily steps, two runs each). The floor
+needed a reduction per time step (per outer iteration with convertible cells); the tolerances need one kernel per outer iteration without
+synchronisation instead, and the confirming solve one reduction.
+
+| Closures | Steady state (s, outer / inner) | Daily step (s, outer / inner) |
+| --- | --- | --- |
+| `parity` (option 0), before | 1.02, 11 / 264 | 0.091, 5.3 / 13.1 |
+| now | 1.24, 11 / 333 | 0.092, 5.3 / 13.3 |
+| `production` (STRICT, OUTER_DVCLOSE 5 m), before | 1.00, 7 / 107 | 0.071, 1.8 / 2.6 |
+| now | 0.97, 5 / 106 | 0.052, 2.0 / 3.9 |
+
+An outer iteration of a daily step takes 17 ms (`parity`) before and now; the longer steady state is the 69 extra inner iterations.
+
 **CG with SCALING_METHOD DIAGONAL, DEWATERED and PERCHED** (T9.16's open point). 80 random variants in `:double`; mf6 converges in 67, ours not in 4 of these
 (one is the 9th variant, that fails with all preconditioners; the other three converge with JACOBI or MC_SGS). mf6 itself fails on
 three of the four with INNER_RCLOSE 1e-8, and on the same three with a RELAXATION_FACTOR of 0.97. So whether such a model converges depends on the
