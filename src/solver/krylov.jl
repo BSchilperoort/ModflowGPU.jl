@@ -262,6 +262,11 @@ struct _AlphaPost end
     end
 end
 
+# The residual measure of the inner test (`ims_testcnvg`): the largest residual or the L2 norm. With row
+# tolerances (T9.17, `tol` of `solve!`) `rmax` leaves out the rows within theirs, and an L2 norm
+# counts as zero when all rows are.
+@inline _tested_residual(icnvgopt, rmax, l2norm, rowtol::Bool) = icnvgopt < 2 || (rowtol && rmax == zero(rmax)) ? rmax : l2norm
+
 # CG with a preconditioner other than Jacobi (T4.7): the inner convergence test of the
 # update's reduction (deltax, rmax, |r|², 0), as the host runs it (`ims_testcnvg`, and a zero
 # residual), in `Ta`; `sa[4]` = 1 when the iterations stop here, so that the preconditioner
@@ -273,12 +278,14 @@ struct _CgStopPost{Ta}
     rclose::Ta
     l2norm0::Ta
     epfact::Ta
+    rowtol::Bool
 end
 @inline function _post(p::_CgStopPost, v, sa, ss)
     @inbounds begin
-        rc = p.icnvgopt >= Int32(2) ? sqrt(v[3]) : v[2]
+        l2 = sqrt(v[3])
+        rc = _tested_residual(p.icnvgopt, v[2], l2, p.rowtol)
         ic = ims_testcnvg(p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose)
-        stop = ic != 0 || rc == zero(rc) ? one(eltype(sa)) : zero(eltype(sa))
+        stop = ic != 0 || (p.rowtol ? l2 : rc) == zero(rc) ? one(eltype(sa)) : zero(eltype(sa))
         sa[4] = stop
         return (v[1], v[2], v[3], stop)
     end
@@ -902,6 +909,22 @@ _op_factors(s::KrylovSolver) =
 @inline _cg_res(rn, ::Nothing, n) = rn
 @inline _cg_res(rn, fac::Tuple, n) = @inbounds rn / fac[1][n]
 
+# T9.17: the residual of row `n` as the convergence test sees it: zero within the row's tolerance.
+@inline _beyond(rn, ::Nothing, n) = rn
+@inline _beyond(rn, tol, n) = @inbounds abs(rn) <= tol[n] ? zero(rn) : rn
+
+# T9.17: with row tolerances INNER_RCLOSE is at least the rounding of the first residual: an inner solve cannot
+# reduce it by more than a factor of 1/eps, and one that tries runs to INNER_MAXIMUM or diverges
+# (ex-gwf-whirl from flat heads). The next outer iteration starts from what is left.
+_attainable_rclose(st::KrylovSettings, l2norm0, ::Type{Ts}, tol) where {Ts} =
+    isnothing(tol) || st.icnvgopt == 3 ? st.rclose : max(st.rclose, eps(Ts) * l2norm0)
+
+# The tolerances in the units of the residual that CG tests (scaled rows, unless `colscale`).
+@inline function _scale_tolerance(n, tol, rowfac)
+    @inbounds tol[n] *= abs(convert(eltype(tol), rowfac[n]))
+    return nothing
+end
+
 @inline function _cg_init(::Type{Ta}, n, x, r, p, z, b0, res, rowfac, minv, fac = nothing) where {Ta}
     Ts = eltype(r)
     @inbounds begin
@@ -954,7 +977,7 @@ end
     return (@inbounds(Ta(w[n]) * Ta(qn)), zero(Ta), zero(Ta), zero(Ta))
 end
 
-@inline function _cg_update(::Type{Ta}, n, x, r, z, p, q, minv, ss, fac = nothing) where {Ta}
+@inline function _cg_update(::Type{Ta}, n, x, r, z, p, q, minv, ss, tol, fac = nothing) where {Ta}
     @inbounds begin
         alpha = ss[2]
         tv = alpha * p[n]
@@ -965,7 +988,7 @@ end
         z[n] = zn
     end
     ru = _cg_res(rn, fac, n)
-    return (Ta(_cg_dv(tv, fac, n)), Ta(ru), Ta(ru) * Ta(ru), Ta(rn) * Ta(zn))
+    return (Ta(_cg_dv(tv, fac, n)), Ta(_beyond(ru, tol, n)), Ta(ru) * Ta(ru), Ta(rn) * Ta(zn))
 end
 
 @inline function _cg_true_residual(::Type{Ta}, n, r, z, x, b0, amat, ia, ja, rowfac, colfac, minv) where {Ta}
@@ -992,7 +1015,7 @@ end
     return (Ta(ru) * Ta(ru), zero(Ta), zero(Ta), zero(Ta))
 end
 
-@inline function _cg_update_nf(::Type{Ta}, n, x, r, p, q, ss, fac = nothing) where {Ta}
+@inline function _cg_update_nf(::Type{Ta}, n, x, r, p, q, ss, tol, fac = nothing) where {Ta}
     @inbounds begin
         alpha = ss[2]
         tv = alpha * p[n]
@@ -1001,7 +1024,7 @@ end
         r[n] = rn
     end
     ru = _cg_res(rn, fac, n)
-    return (Ta(_cg_dv(tv, fac, n)), Ta(ru), Ta(ru) * Ta(ru), zero(Ta))
+    return (Ta(_cg_dv(tv, fac, n)), Ta(_beyond(ru, tol, n)), Ta(ru) * Ta(ru), zero(Ta))
 end
 
 @inline function _true_residual_nf(n, r, x, b0, amat, ia, ja, rowfac, colfac)
@@ -1069,7 +1092,7 @@ end
     return (@inbounds(Ta(tn) * Ta(q[n])), Ta(tn) * Ta(tn), zero(Ta), zero(Ta))
 end
 
-@inline function _bcgs_update(::Type{Ta}, n, x, r, dhat, phat, qhat, q, t, rowfac, dvfac, ss) where {Ta}
+@inline function _bcgs_update(::Type{Ta}, n, x, r, dhat, phat, qhat, q, t, rowfac, dvfac, ss, tol) where {Ta}
     @inbounds begin
         alpha = ss[2]
         omega = ss[3]
@@ -1081,7 +1104,7 @@ end
         # `dvfac` is `rowfac`, or `colfac` with `colscale` (equal for DIAGONAL).
         dv = tv * dvfac[n]
         ru = rn / rowfac[n]
-        return (Ta(dv), Ta(ru), Ta(ru) * Ta(ru), Ta(dhat[n]) * Ta(rn))
+        return (Ta(dv), Ta(_beyond(ru, tol, n)), Ta(ru) * Ta(ru), Ta(dhat[n]) * Ta(rn))
     end
 end
 
@@ -1119,7 +1142,7 @@ const _CG_UPDATE_OPS = (_MaxAbsOp(), _MaxAbsOp(), _SumOp(), _SumOp())
 @inline _safe_div(num::T, d::T) where {T <: AbstractFloat} = num / (d + copysign(max(eps(T) * abs(num), floatmin(T)), d))
 
 """
-    solve!(δ, solver::KrylovSolver, amat, res; kstp = 1, diag = nothing, offdiag_id = 0, newton = false, colscale = false, trace = nothing) -> KrylovResult
+    solve!(δ, solver::KrylovSolver, amat, res; kstp = 1, diag = nothing, offdiag_id = 0, newton = false, colscale = false, trace = nothing, tol = nothing) -> KrylovResult
 
 Solve the correction system `A·δ = res` (PLAN.md section 3.7, rule 3) with a zero
 initial guess: `amat` is MF6's matrix in the CSR layout of `solver.csr` (a
@@ -1145,10 +1168,14 @@ convergence test still uses `δ` and the residual.
 
 T6.17: `trace` (an `InnerTrace`, for IMS CSV_INNER_OUTPUT) gets the record of every inner
 iteration; `nothing` (the default) changes nothing.
+
+T9.17: `tol`, a device vector with a residual per row: the residual test counts a row within its
+tolerance as zero, so each row is held to the larger of INNER_RCLOSE and its own tolerance (for an L2
+norm: to INNER_RCLOSE, or every row to its tolerance). `solve!` overwrites it. `nothing` (the default) is MF6's test.
 """
 function solve!(
         δ, solver::KrylovSolver{Ts}, amat, res; kstp::Integer = 1, diag = nothing, offdiag_id::Integer = 0, newton::Bool = false,
-        colscale::Bool = false, trace = nothing,
+        colscale::Bool = false, trace = nothing, tol = nothing,
     ) where {Ts}
     st = solver.settings
     csr = solver.csr
@@ -1168,15 +1195,19 @@ function solve!(
         end
         scaling == 2 && _map!(backend, _setup_l2col, n, solver.colfac, solver.rowfac, amat, csr.ia, csr.ja, csr.isym)
         _precond_setup!(solver.precond, solver, amat, usediag ? diag : nothing, Int(offdiag_id))
+        # CG tests the scaled residual (without `colscale`).
+        !isnothing(tol) && cg && scaling != 0 && !colscale && _map!(backend, _scale_tolerance, n, tol, solver.rowfac)
     end
-    result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace)
+    result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace, tol) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace, tol)
     _precond_record!(solver.precond, result)
-    if !result.converged && _precond_retry!(solver.precond)
+    # A confirming solve (T9.16: no test on the change) ends with :criterion when it succeeds.
+    confirmed = !isnothing(tol) && st.dvclose == 0 && result.status === :criterion
+    if !result.converged && !confirmed && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.
         @timed_section :precond_setup precond_setup!(solver.precond, solver, amat)
         first = result
-        result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace)
+        result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace, tol) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace, tol)
         _precond_record!(solver.precond, result)
         result = KrylovResult(
             result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax,
@@ -1203,10 +1234,10 @@ end
 # continues after all (it cannot with Float64 reductions, which the host tests unchanged),
 # the application is repeated. The direction update is fused into the SpMV
 # (`_dir_apply_dot`, two direction vectors `p` and `phat`).
-_solve_cg!(s::KrylovSolver, amat, kstp, res; colscale::Bool = false, trace = nothing) =
-    _solve_cg!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; fac = colscale ? ((s.rowfac, s.colfac),) : (), trace)
+_solve_cg!(s::KrylovSolver, amat, kstp, res; colscale::Bool = false, trace = nothing, tol = nothing) =
+    _solve_cg!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; fac = colscale ? ((s.rowfac, s.colfac),) : (), trace, tol)
 
-function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (), trace = nothing) where {Ts}
+function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (), trace = nothing, tol = nothing) where {Ts}
     st = s.settings
     csr = s.csr
     backend = get_backend(s)
@@ -1242,7 +1273,8 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
     deltax = rmax = 0.0
     l2norm = l2norm0
     Ta = eltype(sa)
-    stoppost = _CgStopPost{Ta}(Int32(st.icnvgopt), Ta(st.dvclose), Ta(st.rclose), Ta(l2norm0), Ta(epfact))
+    rclose = _attainable_rclose(st, l2norm0, Ts, tol)
+    stoppost = _CgStopPost{Ta}(Int32(st.icnvgopt), Ta(st.dvclose), Ta(rclose), Ta(l2norm0), Ta(epfact), !isnothing(tol))
     pold, p = s.p, s.phat
     for iiter in 1:itmax
         innerit += 1
@@ -1255,7 +1287,7 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         north = st.north > 0 && mod(iiter + 1, st.north) == 0
         if jac
             @timed_section :update_reduce _reduce_async!(
-                red, backend, _cg_update, _CG_UPDATE_OPS, n, s.x, s.r, s.z, p, s.q, s.minv, ss, fac...;
+                red, backend, _cg_update, _CG_UPDATE_OPS, n, s.x, s.r, s.z, p, s.q, s.minv, ss, tol, fac...;
                 post = north ? _NoPost() : _SetRho{4}(), sa, ss,
             )
             north && @timed_section :true_residual _reduce_async!(
@@ -1264,7 +1296,7 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
             )
         else
             @timed_section :update_reduce _reduce_async!(
-                red, backend, _cg_update_nf, _CG_UPDATE_OPS, n, s.x, s.r, p, s.q, ss, fac...; post = stoppost, sa, ss,
+                red, backend, _cg_update_nf, _CG_UPDATE_OPS, n, s.x, s.r, p, s.q, ss, tol, fac...; post = stoppost, sa, ss,
             )
             north && @timed_section :true_residual _map!(backend, _true_residual_nf, n, s.r, s.x, s.b0, amat, csr.ia, csr.ja, rf, cf)
             _apply_dot_async!(s, backend, n, red3, _SetRho{1}())
@@ -1275,9 +1307,9 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         isnothing(trace) || _trace_inner!(trace, backend, _trace_cg_dv, (p, ss, fac...), _trace_cg_r, (s.r, fac...), _reduced(red2)[2], NaN)
         stopped = !jac && rz != 0
         l2norm = sqrt(l2sq)
-        rcnvg = st.icnvgopt >= 2 ? l2norm : rmax
-        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, st.rclose)
-        rcnvg == 0 && (icnvg = 1)
+        rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
+        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
+        (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
         _is_close(rho, rho0) && break
         rho == 0 && break
@@ -1294,10 +1326,10 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
     return KrylovResult(icnvg == 1, innerit, _status(icnvg, innerit, st.maxiter), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
 
-_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing) =
-    _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace)
+_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing, tol = nothing) =
+    _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace, tol)
 
-function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, dvfac = s.rowfac, trace = nothing) where {Ts}
+function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, dvfac = s.rowfac, trace = nothing, tol = nothing) where {Ts}
     st = s.settings
     csr = s.csr
     backend = get_backend(s)
@@ -1323,6 +1355,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
     deltax = rmax = 0.0
     l2norm = l2norm0
     dnorm = l2norm0  # |dhat|
+    rclose = _attainable_rclose(st, l2norm0, Ts, tol)
     restart = true
     for iiter in 1:itmax
         innerit += 1
@@ -1348,7 +1381,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         )
         north = st.north > 0 && mod(iiter + 1, st.north) == 0
         @timed_section :update_reduce _reduce_async!(
-            red, backend, _bcgs_update, _CG_UPDATE_OPS, n, s.x, s.r, s.dhat, s.phat, s.qhat, s.q, s.t, s.rowfac, dvfac, ss;
+            red, backend, _bcgs_update, _CG_UPDATE_OPS, n, s.x, s.r, s.dhat, s.phat, s.qhat, s.q, s.t, s.rowfac, dvfac, ss, tol;
             post = north ? _NoPost() : _SetRho{4}(), sa, ss,
         )
         _sync(backend)
@@ -1365,9 +1398,9 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         end
         isnothing(trace) || _trace_inner!(trace, backend, _trace_bcgs_dv, (s.phat, s.qhat, dvfac, ss), _trace_bcgs_r, (s.r, s.rowfac), alpha, omega)
         l2norm = sqrt(l2sq)
-        rcnvg = st.icnvgopt >= 2 ? l2norm : rmax
-        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, st.rclose)
-        rcnvg == 0 && (icnvg = 1)
+        rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
+        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
+        (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
         (_is_close(rho, rho0) || _is_close(alpha, alpha0) || _is_close(omega, omega0)) && break
         north && (rho_next = _reduced(red2)[1])
