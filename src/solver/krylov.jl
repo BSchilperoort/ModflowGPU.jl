@@ -1220,6 +1220,13 @@ function solve!(
         !isnothing(tol) && cg && scaling != 0 && !colscale && _map!(backend, _scale_tolerance, n, tol, solver.rowfac)
     end
     result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace, tol) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace, tol)
+    # T9.17: no better iterate than zero. The next outer iteration would be the same, so solve once more without
+    # restarts, which slow solves do not survive (coupling_rde with Chebyshev, 650 iterations per solve).
+    if !cg && Ts === Float32 && !result.converged && result.status !== :criterion && result.l2norm == result.l2norm0
+        first = result
+        result = _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace, tol, restarts = false)
+        result = KrylovResult(result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax, result.l2norm0, result.l2norm)
+    end
     _precond_record!(solver.precond, result)
     # A confirming solve (T9.16: no test on the change) ends with :criterion when it succeeds.
     confirmed = !isnothing(tol) && st.dvclose == 0 && result.status === :criterion
@@ -1358,13 +1365,14 @@ end
 # - A solve that ends unconverged returns the best iterate if the residual has grown by more than `growth`, or above
 #   the first residual. Returning the best iterate always is no better: the rows with large conductances dominate the
 #   residual, and the error may fall while it rises.
+# - A solve without any better iterate than zero is done again without restarts (`solve!`).
 # This costs no synchronisation, except in a restart. Sweeps of the alternatives: docs/dev/precision.md.
 const BCGS_GUARD = (; stall = 50, growth = 100.0)
 
-_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing, tol = nothing) =
-    _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace, tol)
+_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing, tol = nothing, restarts::Bool = true) =
+    _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace, tol, restarts)
 
-function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, dvfac = s.rowfac, trace = nothing, tol = nothing) where {Ts}
+function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, dvfac = s.rowfac, trace = nothing, tol = nothing, restarts::Bool = true) where {Ts}
     st = s.settings
     csr = s.csr
     backend = get_backend(s)
@@ -1455,7 +1463,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
             # The iterate of the last start again would repeat the same iterations.
             again = back && saved == start
             again && !isfinite(l2norm) && break
-            if iiter < itmax && !again && (breakdown || !isfinite(l2norm) || stalled >= BCGS_GUARD.stall)
+            if restarts && iiter < itmax && !again && (breakdown || !isfinite(l2norm) || stalled >= BCGS_GUARD.stall)
                 back && _map!(backend, _copy_to, n, s.x, s.saved)
                 start = back ? saved : l2norm
                 @timed_section :true_residual _reduce_async!(
