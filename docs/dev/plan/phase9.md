@@ -149,6 +149,9 @@ its parity test and results row. All rows also need T9.3.
 
 **T9.3a, T9.3b, T9.3c Trim the test suite.** Depends: T9.3. Cards A, C and B of
 `docs/dev/test_suite.md`, in this order, with the owner's decisions recorded there.
+- From T9.3a, for T9.3b: a small test of the driver itself, with failing groups. Milestone runs use
+  `MFGPU_TEST_FAST_COMPILE=0`: only those and serial runs use the CPU kernels without bounds
+  checks that users get.
 
 **T9.15 CHD outflow in a wetting model (S).** Depends: T9.3.
 - Found in the review of T9.3: in the wetting model of the transport tests (`wetdry_transport`)
