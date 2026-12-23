@@ -41,9 +41,11 @@ julia --project=benchmark benchmark/hardware.jl rocm          # hardware baselin
 a combined summary with test counts. It exits with an error if any unit fails or crashes, or if
 no test ran (logs: `MFGPU_TEST_LOGDIR`); the summary says when a run was not the full suite. Use
 N=8 on CPU and N=6 on rocm. Full suite on this machine (8 cores, 61 GB) on 2026-12-23, after
-T9.3b: CPU 6.4 min (306,137 checks, 21 GB); rocm, after T9.3a, 10.6 min (307,138 checks, 22 GB, and 2 GB on
-the GPU). The workers compile less than a normal run, with bitwise the same results; milestone
-runs set `MFGPU_TEST_FAST_COMPILE=0` (8.5 and 13.1 min). Two test files must not use one global
+T9.3c: CPU 6 min (299,331 checks, 21 GB), rocm 10 min (261,426 checks, 22 GB, and 2 GB on the
+GPU). A normal run leaves out what adds little: tests that never use the device on rocm, and
+`:double` of the four largest models. Its workers also compile less, with bitwise the same results.
+`MFGPU_TEST_TIER=milestone` runs everything, compiled as for users (CPU 9 min, 306,167 checks;
+rocm 13 min, 307,159 checks). Two test files must not use one global
 name for two things: a worker includes them in any order. `Pkg.test()` is serial unless the variable is set (CI sets 3).
 
 `test/` and `benchmark/` are workspace projects of the package (`[workspace]` in `Project.toml`), so there is
@@ -64,7 +66,8 @@ above works without extra setup. CI (`.github/workflows/`) runs only the CPU tes
     driver needs the full CPU suite.
   - Other cards need no full run; CI runs after the push. CI has no `reference/`, so it checks
     almost nothing against MF6.
-  - Milestones: both full suites with `MFGPU_TEST_FAST_COMPILE=0`.
+  - Milestones: both full suites with `MFGPU_TEST_TIER=milestone`, with
+    `INDUS_DATA` set and `reference/` present (else tests are skipped, noted only in the logs).
   - Times, and rules for new tests: `docs/dev/test_suite.md`.
 - **Read before you write:** read the MF6 Fortran source for the feature
   (`reference/modflow6`, fetched by `validation/fetch_reference.sh`, T0.2). Port behaviour,

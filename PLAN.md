@@ -667,7 +667,7 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.2 Flow field on the device (**done** 2026-12-22)
   - T9.3 Transport core: storage, advection, CNC, SSM, output (**done** 2026-12-22)
   - T9.3a, T9.3b, T9.3c Trim the test suite: cards A, C and B of
-    [docs/dev/test_suite.md](docs/dev/test_suite.md) (before T9.4; T9.3a and T9.3b **done** 2026-12-23)
+    [docs/dev/test_suite.md](docs/dev/test_suite.md) (**done** 2026-12-23)
   - T9.15 CHD outflow in a wetting model (before T9.4)
   - T9.4 SRC, SPC6 and observations
   - T9.5 Dispersion without XT3D
@@ -743,7 +743,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.3b are done. Next: T9.3c (test suite), T9.15, then T9.4.
+- T9.0–T9.3c are done. Next: T9.15, then T9.4.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.
