@@ -1055,8 +1055,9 @@ _sync(backend) = KernelAbstractions.synchronize(backend)
         p[n] = zero(Ts)
         v[n] = zero(Ts)
         length(b0) > 0 && (b0[n] = rn)
+        ru = rn / rowfac[n]
     end
-    return (Ta(rn) * Ta(rn), Ta(rn) * Ta(rn), zero(Ta), zero(Ta))
+    return (Ta(rn) * Ta(rn), Ta(rn) * Ta(rn), Ta(ru) * Ta(ru), zero(Ta))
 end
 
 @inline function _bcgs_direction(n, p, phat, r, v, minv, beta, omega0)
@@ -1385,7 +1386,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         red, backend, _bcgs_init, _SUM4, n, s.x, s.r, s.dhat, s.p, s.v, s.b0, res, s.rowfac; post = _SetRho{2}(), sa, ss,
     )
     _sync(backend)
-    rr, rho, _, _ = _reduced(red)
+    rr, rho, ru2, _ = _reduced(red)
     l2norm0 = sqrt(rr)
     icnvg = 0
     itmax = st.maxiter
@@ -1401,10 +1402,12 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
     rclose = _attainable_rclose(st, l2norm0, Ts, tol)
     restart = true
     guard = Ts === Float32 && isfinite(l2norm0)
-    saved = l2norm0  # the residual of the best iterate, `s.saved`
+    # `l2norm0` is that of the scaled rows, as in MF6; the residuals below are unscaled.
+    unscaled0 = sqrt(ru2)
+    saved = unscaled0  # the residual of the best iterate, `s.saved`
     guard && _map!(backend, _copy_to, n, s.saved, s.x)
     stalled = 0
-    start = l2norm0  # the residual where the iterations (re)started
+    start = unscaled0  # the residual where the iterations (re)started
     for iiter in 1:itmax
         innerit += 1
         beta = restart ? 0.0 : (rho / rho0) * (alpha0 / omega0)
@@ -1503,9 +1506,9 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
             restart = true
         end
     end
-    if guard && icnvg == 0 && !(l2norm <= min(l2norm0, BCGS_GUARD.growth * saved))
+    if guard && icnvg == 0 && !(l2norm <= min(unscaled0, BCGS_GUARD.growth * saved))
         _map!(backend, _copy_to, n, s.x, s.saved)
-        l2norm = saved
+        l2norm = saved == unscaled0 ? l2norm0 : saved  # `l2norm0`: nothing gained (`solve!`)
     end
     return KrylovResult(icnvg == 1, innerit, _status(icnvg, innerit, st.maxiter), abs(deltax), abs(rmax), l2norm0, l2norm)
 end

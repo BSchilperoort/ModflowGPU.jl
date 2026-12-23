@@ -1297,6 +1297,11 @@ So with Float32 vectors BiCGSTAB (`BCGS_GUARD` in krylov.jl)
 - returns the best iterate when it ends unconverged with a residual above the first one or above 100 times the best;
 - solves once more without restarts when it found no better iterate than zero.
 
+The residuals compared are those of the unscaled rows. (Review of T9.17: the first one was that of the scaled rows, as MF6's `L2NORM0`, so with SCALING_METHOD the
+best iterate was almost always zero and good solves were thrown away. The tables below are from before that correction. In the reviewer's 420 models, 854 BiCGSTAB
+steps: not converged 91 before T9.17, 143 rows only, 25 with the error, 17 now; wrongly dry 12, 33, 0, 0; wrong by > 10 times 233, 19, 47, 22, all 22 within their INNER_RCLOSE.
+The strip above with DIAGONAL, 45 variants: 20, 12, 31 and 2 not converged.)
+
 Then no diverged correction reaches the heads, and the outer iterations need no test of their own. Sweep of 420 random strips (60 to 300 cells, 80 % BiCGSTAB for the models without
 Newton, log-normal K, GHB 1e3 to 1e8, all options; 1559 steps, those after a failed step of the same model are counted only as steps) and the strip above with
 amplitudes 1.2, 1.6 and 2.0, all options, CG, BiCGSTAB and Newton (45):

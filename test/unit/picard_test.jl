@@ -438,21 +438,22 @@ end
 # T9.17: BiCGSTAB broke down in Float32 and its correction of 28,000 m was applied: 177 of the 240 cells were dry in a
 # step reported as converged (RELATIVE_RCLOSE, K x 40: heads of 1e19 m).
 @testset "Float32: a BiCGSTAB solve that breaks down dries no cells" begin
-    function heads(preset, amp, rclose_option)
+    function heads(preset, amp, rclose_option, scaling_method)
         n = 240
         dis = ModflowGPU.build_dis(; delr = 25.0, delc = [25.0], top = 5.0, botm = fill(-45.0, n, 1, 1))
         k = [round(10 * 10^(amp * sin(Float64(j)^2)); sigdigits = 5) for j in 1:n, _ in 1:1, _ in 1:1]
         ghb = ModflowGPU.build_boundary(:GHB, dis; periods = [1 => (; cells = [(1, 1, 120)], values = [0.0 1.0e7])])
         rch = ModflowGPU.build_array_boundary(:RCH, dis; periods = [1 => (; recharge = 5.0e-5)])
         m = ModflowGPU.build_model("m"; dis, npf = ModflowGPU.build_npf(dis; k, k33 = k ./ 10, icelltype = 1), ic = ModflowGPU.build_ic(dis; strt = 1.0), boundaries = [ghb, rch])
-        ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-4, outer_maximum = 100, inner_dvclose = 1.0e-5, inner_rclose = rclose_option === :relative ? 1.0e-4 : 1.0e-6, rclose_option, inner_maximum = 600, linear_acceleration = :bicgstab)
+        ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-4, outer_maximum = 100, inner_dvclose = 1.0e-5, inner_rclose = rclose_option === :relative ? 1.0e-4 : 1.0e-6, rclose_option, inner_maximum = 600, linear_acceleration = :bicgstab, scaling_method)
         r = ModflowGPU.run(ModflowGPU.build_simulation(m; tdis = ModflowGPU.build_tdis(; perlen = 1.0), ims, continue_on_nonconvergence = true); backend = TEST_BACKEND, precision = preset, write_output = false)
         return r.converged, r.heads
     end
-    for (amp, rclose_option) in ((1.2, :infinity_norm), (1.6, :relative))
-        ok, ref = heads(:double, amp, rclose_option)
+    # With a scaling method the best iterate is that with the smallest unscaled residual.
+    for (amp, rclose_option, scaling) in ((1.2, :infinity_norm, :none), (1.6, :relative, :none), (1.6, :infinity_norm, :diagonal))
+        ok, ref = heads(:double, amp, rclose_option, scaling)
         @test ok && maximum(abs, ref) < 10
-        ok, h = heads(:single, amp, rclose_option)
+        ok, h = heads(:single, amp, rclose_option, scaling)
         @test ok
         @test maximum(abs, h - ref) < 0.01
     end
