@@ -60,12 +60,14 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   number of outer iterations can differ by a few, and the inner counts differ more. In
   `:single` the outer loop stops at the Float32 closures, often in fewer outer iterations
   than MODFLOW 6.
-- **`STRICT` and `L2NORM_RELATIVE_RCLOSE` in `:single`.** Rounding the heads to Float32 can leave a flow
-  residual above `INNER_RCLOSE`, so that no outer iteration would ever pass these tests
-  (`ex-gwf-fhb` with its own settings). After two such outer iterations in a row, with head changes
-  within `OUTER_DVCLOSE`, ModflowGPU reduces the residual by a factor 1e4 and to `INNER_RCLOSE`. The step has converged if
-  this changes no head by more than `OUTER_DVCLOSE` and the residual is no larger than that rounding;
-  the listing file says so. Otherwise the iterations go on.
+- **The `INNER_RCLOSE` options in `:single`.** Rounding the heads to Float32 can leave a flow
+  residual above `INNER_RCLOSE`, so that `STRICT` and `L2NORM_RELATIVE_RCLOSE` would never pass
+  (`ex-gwf-fhb` with its own settings), and with the other options the linear solve can stop while that rounding
+  hides an error. So with any of the four options, once the head changes are within `OUTER_DVCLOSE`, one more
+  outer iteration solves the remaining residual completely. The step has converged if this
+  changes no head by more than `OUTER_DVCLOSE`; the listing file says so when the residual was above
+  `INNER_RCLOSE`. Otherwise the iterations go on. A step that passes `STRICT` or
+  `L2NORM_RELATIVE_RCLOSE` as MODFLOW 6 tests them has converged without it.
 - **Under-relaxation in `:single`.** A relaxed head change can be too small to change a Float32 head at all.
   When the largest correction stays the same in the same cell, cells with such a change
   take the whole correction (`ex-gwf-nwt-p02a` with its own settings).
@@ -235,13 +237,17 @@ Float32, which MODFLOW 6 cannot:
 - **Closures are raised** to what Float32 can resolve: `OUTER_DVCLOSE` and
   `INNER_DVCLOSE` to at least 1e-6 m (an `Info` message says when this happens),
   `OUTER_DVCLOSE` also to the resolution of the heads of the model (with heads 1000 m
-  from their reference that is about 1e-4 m; at most 1 cm), and an absolute `INNER_RCLOSE` to the
-  rounding level of the residual. Once a
+  from their reference that is about 1e-4 m; at most 1 cm). Once a
   step's head change meets `OUTER_DVCLOSE` but its linear solve did not converge, the
   inner `INNER_DVCLOSE` is raised to the head resolution for the rest of that step.
+- **`INNER_RCLOSE` is tested per cell**: a cell passes if its residual is below `INNER_RCLOSE` or below a tenth of
+  the rounding of its own flows (about 1e-8 of the sum of their magnitudes). An L2 norm also passes when
+  every cell is below that rounding. One linear solve is not asked to reduce the residual by more than a factor of
+  about 1e7, the limit of Float32; the next outer iteration starts from what is left.
 - **Transport models** have no fixed floors, as concentrations have no natural size:
   `OUTER_DVCLOSE` and `INNER_DVCLOSE` are at least the rounding of the largest concentration
-  (about 1e-7 of it). This also holds in `:double` (about 2e-16 of it), where it only
+  (about 1e-7 of it); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
+  change. The floors also hold in `:double` (about 2e-16 of it), where it only
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
 - **Results differ from MODFLOW 6** by up to about 1e-4 m in heads, and budgets by
   about 1e-6 to 1e-4 of the total inflow; where conductances or storage coefficients are

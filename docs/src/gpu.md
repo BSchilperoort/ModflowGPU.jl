@@ -76,13 +76,20 @@ What you will notice in `:single`:
   size, so OUTER_DVCLOSE and INNER_DVCLOSE below 1e-6 m (or below 1e-7 times the largest
   head offset) are raised, with a logged message such as
   `Float32 run: OUTER_DVCLOSE 1.0e-9 and INNER_DVCLOSE 1.0e-10 raised to at least 1.0e-6 and 1.0e-6 (FLOAT32_CLOSURES)`.
-  INNER_RCLOSE gets a similar floor. The model then often converges in fewer outer
-  iterations than in MODFLOW 6.
-- **`INNER_RCLOSE ... STRICT` can be out of reach.** STRICT accepts a time step only if the flow
-  residual of the heads is below INNER_RCLOSE at once, and rounding the heads to Float32 can leave
-  more. ModflowGPU then solves that residual fully. If this changes no head by more than
-  OUTER_DVCLOSE, the step has converged: an `Info` says so once, and the listing file has the
-  line `FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS` at each such step.
+  The model then often converges in fewer outer iterations than in MODFLOW 6.
+- **A converged step is checked against rounding.** Rounding the heads to Float32 leaves a flow residual
+  that can be far above INNER_RCLOSE and can hide an error spread over many cells.
+  INNER_RCLOSE itself is not raised: only a cell whose own flows are too large to resolve it gets a
+  larger tolerance, a tenth of the rounding of those flows. A very large conductance therefore does not
+  loosen the test in the other cells. With an INNER_RCLOSE option (STRICT, L2NORM_RCLOSE, RELATIVE_RCLOSE or
+  L2NORM_RELATIVE_RCLOSE) the remaining residual is also solved completely before a step is accepted. If
+  this changes no head by more than OUTER_DVCLOSE, the step has converged. Where the residual of the rounded
+  heads is above INNER_RCLOSE, an `Info` says so once, and the listing file has the line
+  `FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS` at each such step. This costs extra inner
+  iterations. As in MODFLOW 6, a loose INNER_RCLOSE still allows heads that are further off than OUTER_DVCLOSE.
+- **Very small closures can be out of reach.** With OUTER_DVCLOSE near 1e-6 m, large conductances and heads
+  many metres from their reference, the corrections can stay a few times above OUTER_DVCLOSE. The step is
+  then reported as not converged, although its heads may be good to 1e-5 m. Use a larger OUTER_DVCLOSE or `:mixed`.
 - **Steady states can stop short.** On a badly conditioned steady state (a regional
   spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
   the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and

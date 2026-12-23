@@ -331,42 +331,44 @@ end
             mktempdir() do out
                 r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
                 @test r.converged && length(r.steps) == 20
-                @test sum(s -> s.outer.iterations, r.steps) <= (p.T === Float32 ? 60 : 41)
+                @test sum(s -> s.outer.iterations, r.steps) <= (p.T === Float32 ? 80 : 41)
                 @test dependent_file_difference(joinpath(rundir, "ex-gwf-fhb.hds"), r.head_file; scale = :range) < (p.T === Float32 ? 1.0e-6 : 1.0e-9)
                 p.T === Float32 || @test all(s -> s.outer.rounding_residual == 0, r.steps)
             end
         end
-        # The rule by itself, with a floor of INNER_RCLOSE that no Float32 state can meet.
+        # The rule by itself: STRICT with an INNER_RCLOSE that no Float32 state can meet.
         sim = load_simulation(rundir)
         ims = only(only(sim.solution_groups).solutions)
-        st = PicardSettings(ims, Float32)
+        st = PicardSettings(ims, Float32; closures = (; inner_rclose = 1.0e-9))
         @test st.krylov.icnvgopt == 1
-        low = PicardSettings(st.dvclose, st.maxiter, ModflowGPU._with(st.krylov; rclose = 1.0e-9), ims, st.symmetric, st.dvclose_head_factor, 1.0e-5, st.relative)
         m = GwfModel(TEST_BACKEND, Float32, only(sim.models), 1)
-        ps = PicardSolver(m, low)
+        ps = PicardSolver(m, st)
         delt = first(time_steps(sim.tdis)).delt
         ModflowGPU.apply_period!(m, 1; window = (0.0, delt))
         start_timestep!(m, delt)
         s = ModflowGPU.OuterState(ps)
         while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
         end
-        @test s.converged && s.stalled == 0
-        @test maximum(abs, Array(ps.krylov.r)) <= s.rclose  # the accepted solve met INNER_RCLOSE too
-        level, rmax, l2norm = ModflowGPU.rounding_residual(ps, m)  # of the last formulation, with the heads after it
-        h, d, ib = Float64.(Array(m.h)), Float64.(Array(m.sys.diag)), Array(m.ibound)
-        @test level ≈ eps(Float32) * maximum(abs.(h .* d) .* (ib .> 0)) rtol = 1.0e-6
-        @test l2norm ≈ sqrt(sum(abs2, Float64.(Array(m.res)) .* (ib .> 0))) rtol = 1.0e-5
-        @test s.rclose < rmax <= s.rounding_residual
-        @test s.rounding_residual ≈ level rtol = 1.0e-3
+        @test s.converged && !s.confirm && s.rclose == 1.0e-9
+        ib = Array(m.ibound) .> 0
+        rmax, l2norm = ModflowGPU.rounding_residual(ps, m)  # of the last formulation
+        res = Float64.(Array(m.res)) .* ib
+        @test rmax ≈ maximum(abs, res) rtol = 1.0e-6
+        @test l2norm ≈ sqrt(sum(abs2, res)) rtol = 1.0e-5
+        @test s.rounding_residual == rmax > s.rclose
         @test ModflowGPU.OuterResult(s).rounding_residual == s.rounding_residual
+        # T9.17: the accepted solve met the tolerance of each row (`ps.scale`), a fraction of the
+        # rounding of its terms.
+        r, tol = Float64.(Array(ps.krylov.r)), Float64.(Array(ps.scale))
+        @test all(abs.(r[ib]) .<= tol[ib]) && maximum(tol[ib]) > 3 * minimum(tol[ib]) > 0
         # No convergence where solving the residual changes the heads: a confirming solve from heads that
         # are off by 1e-3 m applies its correction and the iterations go on.
+        h = Float64.(Array(m.h))
         s = ModflowGPU.OuterState(ps)
-        s.stalled = 2
-        s.noise_floor = true
+        s.confirm = true
         m.h .+= ifelse.(m.ibound .> 0, 1.0f-3, 0.0f0)
         @test !ModflowGPU.outer_iteration!(s, ps, m, 1)
-        @test s.stalled == 0 && abs(s.hncg) > 5.0e-4 && s.rounding_residual == 0
+        @test !s.confirm && abs(s.hncg) > 5.0e-4 && s.rounding_residual == 0
         while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
         end
         @test s.converged && maximum(abs, Array(m.h) .- h) < 2.0e-6
@@ -409,5 +411,26 @@ end
         # And back to the CPU: same state.
         mb = adapt(CPU(), md)
         @test mb.h isa Array && Array(md.h) == mb.h && Array(md.sys.amat) == mb.sys.amat
+    end
+end
+
+# T9.17: one large conductance does not loosen the residual test of the other cells. Before, `:single` took its
+# rounding as INNER_RCLOSE for all cells: heads were 2.8e-5 m off, and with L2NORM_RCLOSE no step converged.
+@testset "Float32: a large conductance in one cell, all RCLOSE options" begin
+    function sim(; kw...)
+        s = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
+        m = only(s.models)
+        riv = only(filter(b -> boundary_kind(b) === :RIV, m.boundaries))
+        foreach(p -> (p.bound[2, 1] = 6.5e7), riv.periods.data)
+        ims = ModflowGPU._with(ModflowGPU.build_ims(; kw...); models = [m.name])
+        return ModflowGPU._with(s; continue_on_nonconvergence = true, solution_groups = [ModflowGPU.SolutionGroupSpec(; solutions = [ims])])
+    end
+    heads(s, preset) = ModflowGPU.run(s; backend = TEST_BACKEND, precision = preset, write_output = false)
+    ref = heads(sim(; outer_dvclose = 1.0e-10, inner_dvclose = 1.0e-11, inner_rclose = 1.0e-8, inner_maximum = 500, outer_maximum = 100, linear_acceleration = :bicgstab), :double)
+    @test ref.converged
+    for rclose_option in (:infinity_norm, :strict, :l2norm, :relative, :l2norm_relative)
+        r = heads(sim(; outer_dvclose = 1.0e-4, inner_dvclose = 1.0e-5, inner_rclose = 1.0e-4, rclose_option, inner_maximum = 300, outer_maximum = 60, linear_acceleration = :cg), :single)
+        @test r.converged
+        @test maximum(abs, r.heads - ref.heads) < 1.0e-5
     end
 end

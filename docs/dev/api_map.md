@@ -620,7 +620,7 @@ it. Underscore-prefixed helpers are omitted.
   an `ImsSpec`: LINEAR_ACCELERATION, INNER_*, rclose options, NUMBER_ORTHOGONALIZATIONS,
   SCALING_METHOD, `preconditioner`; ILU0/MILU0/ILUT → `preconditioner`, `:auto` = `:mc_ilu0` by default since T4.4; the replacement is logged once per session, at info level when ILUT/MILU come from COMPLEXITY only, T5.2), `ims_preconditioner`
   (`resolve_ipc`; T5.4: once-per-session messages keyed by message, `_log_id`, not by call site), `ims_testcnvg`, `ims_epfact`, `KrylovSolver{Ts,Tp,Ta}` (device
-  workspace; `colscale`: rows and columns beyond Float32, BiCGSTAB and since T9.16 CG), `solve!(δ, solver, amat, res; kstp)` → `KrylovResult` (converged,
+  workspace; `colscale`: rows and columns beyond Float32, BiCGSTAB and since T9.16 CG), `solve!(δ, solver, amat, res; kstp, tol)` (`tol`, T9.17: residual tolerances per row, `_beyond`) → `KrylovResult` (converged,
   iterations, status, dvmax, rmax, l2norm0, l2norm). Device reductions: `Reducer`,
   `accumulation_type`, `device_dot`, `device_maxabs`, `device_argmaxabs` (T3.1; fused
   map-reduce kernels `mapreduce_kernel!` / `finalize_reduction_kernel!`, `map_kernel!`;
@@ -760,8 +760,7 @@ it. Underscore-prefixed helpers are omitted.
   iteration, T3.3; `solve_timestep!` loops over it; T5.3/T6.0: in Float32, once a
   correction meets OUTER_DVCLOSE and only the inner test failed, `OuterState.noise_floor`
   holds INNER_DVCLOSE >= `OuterState.dvfloor` = eps32·max|h'| for the rest of the step;
-  T6.1: `wetdry!` before each formulation, and with convertible cells the Float32 rclose
-  floor is the maximum over the step's iterations; T6.5: also with XT3D, whose rclose scale
+  T6.1: `wetdry!` before each formulation; T6.5: with XT3D the rclose scale of a row
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
@@ -773,8 +772,10 @@ it. Underscore-prefixed helpers are omitted.
   T9.3: works on a `NumericalModel` through accessors (`_matrix_csr`, `_matrix_colors`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, `_scale_changes`, `_dxmax_function`, `ptc_period`);
   `PicardSettings(...; relative)`: closure floors relative to the largest concentration.
-  T9.16 (Float32): the confirming solve under STRICT (`OuterState.stalled`, `rounding_residual`,
-  `OuterResult.rounding_residual`: the level the step converged at, else 0; a listing line).
+  T9.16, T9.17 (Float32): a residual tolerance per row (`FLOAT32_CLOSURES.inner_rclose_factor`, `_row_tolerance`, passed to
+  `solve!` as `tol`; INNER_RCLOSE has a floor only for transport in Float64), and the confirming solve with RCLOSE options 1 to 4
+  (`OuterState.confirm`, `rounding_residual`; `OuterResult.rounding_residual`: the residual of the rounded heads the
+  step converged at, else 0; a listing line).
 - **budget.jl**: `gwf_cq`/`gwf_bd`. `npf_flowja!` (one work item per entry, T4.5; T6.1 `connection_terms`, STO-SY term), `calc_flows!` (NPF, STO, packages with
   `bnd_cf` + `simvals`, CHD `calc_chd_rate!`, `csr_diagsum`), `BudgetTerm`, `ModelBudget`
   (`total_rate_in`/`_out`, `total_cum_in`/`_out`, `percent_discrepancy`,

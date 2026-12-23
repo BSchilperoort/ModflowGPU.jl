@@ -60,7 +60,8 @@ that are not dry, without a cap, and INNER_DVCLOSE at least `eps(Float32)` times
 on. The same floors with `eps(Float64)` hold in Float64: they matter only where concentrations
 grow without bound (the CENTRAL scheme on a Voronoi grid: 3e7, closures 1e-9). Its residual test in
 Float32 is that of the heads; in Float64 an absolute INNER_RCLOSE is at least `eps(Float64)·max_n Σ|terms|`
-of the first outer iteration, with the row sums of `formulate!(::TransportModel)`.
+of the first outer iteration, with the row sums of `formulate!(::TransportModel)`. The tolerance of a row (Float32) is
+at least the residual of a change of its cell by the floor of INNER_DVCLOSE.
 """
 const FLOAT32_CLOSURES = (;
     outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, dvclose_head_factor = 1.0, dvclose_head_cap = 1.0e-2, inner_rclose_factor = 0.1,
@@ -234,9 +235,14 @@ _wets(m::GwfModel) = !isnothing(m.wd)
 _scale_changes(m::GwfModel) = !isnothing(m.npf.cv) || !isnothing(m.xt3d)
 _dxmax_function(::GwfModel) = _dxmax_term
 
-# T9.17: from Σ|terms| of a row to its residual tolerance.
-@inline function _row_tolerance(n, tol, factor)
+# T9.17: from Σ|terms| of a row to its residual tolerance. For concentrations at least the residual of a change of
+# `dvmin` in the cell: a row of clean water has terms far below what the solve of the whole plume can resolve.
+@inline function _row_tolerance(n, tol, factor, ::Nothing, dvmin)
     @inbounds tol[n] *= factor
+    return nothing
+end
+@inline function _row_tolerance(n, tol, factor, diag, dvmin)
+    @inbounds tol[n] = max(tol[n] * factor, abs(diag[n]) * dvmin)
     return nothing
 end
 
@@ -397,7 +403,9 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     tol = nothing
     if rowtol && (confirm || st.krylov.icnvgopt != 3)
         tol = ps.scale
-        @timed_section :outer_reduction _map!(backend, _row_tolerance, n, tol, T(st.rclose_floor_factor * eps(T)))
+        @timed_section :outer_reduction _map!(
+            backend, _row_tolerance, n, tol, T(st.rclose_floor_factor * eps(T)), st.relative ? m.sys.diag : nothing, T(dvfloor),
+        )
     end
     res = @timed_section :linear_solve solve!(m.δ, krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
     state.inner += res.iterations

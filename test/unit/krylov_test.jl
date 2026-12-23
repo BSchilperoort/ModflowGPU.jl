@@ -429,6 +429,34 @@ _tight(T, method; kw...) = KrylovSettings(;
                 end
             end
         end
+        # T9.17: residual tolerances per row. Zero tolerances change nothing; with a tolerance for a few rows the
+        # others still meet INNER_RCLOSE; with all rows within theirs an L2 norm counts as met.
+        for method in (:cg, :bicgstab), scaling in (:none, :diagonal), option in (:infinity_norm, :l2norm)
+            a = method === :cg ? asym : anon
+            A = _dense(ia, ja, a)
+            st = KrylovSettings(; method, scaling, maxiter = 500, dvclose = option === :l2norm ? 0.0 : 1.0e3, rclose = 1.0e-3, rclose_option = option)
+            for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+                s = KrylovSolver(TEST_BACKEND, csr, st; Ts = p.Ts, Tp = p.Tp)
+                d(v) = to_test_device(p.T.(v))
+                function run_tol(tol)
+                    δ = d(zeros(n))
+                    r = solve!(δ, s, d(a), d(b); tol = isnothing(tol) ? nothing : d(tol))
+                    return Float64.(Array(δ)), r, r.status in (:converged, :criterion)
+                end
+                x0, r0, met0 = run_tol(nothing)
+                x1, r1, _ = run_tol(zeros(n))
+                @test x1 == x0 && r1 == r0 && met0
+                loose = [i % 7 == 0 ? 0.05 : 0.0 for i in 1:n]
+                x2, r2, met2 = run_tol(loose)
+                @test met2 && r2.iterations <= r0.iterations
+                w = method === :cg && scaling === :diagonal ? 1 ./ sqrt.(abs.(LinearAlgebra.diag(A))) : ones(n)  # CG tests the scaled residual
+                option === :infinity_norm && @test all(w .* abs.(b .- A * x2) .<= max.(w .* loose, 1.0e-3) .* 1.01)
+                x3, r3, met3 = run_tol(fill(0.05, n))
+                @test met3 && r3.iterations <= r0.iterations && r3.rmax == 0
+                option === :infinity_norm && @test r3.iterations < r0.iterations
+                @test maximum(abs, b .- A * x3) <= 0.05 * 1.01 && r3.l2norm > 1.0e-3
+            end
+        end
         # zero right-hand side: no iterations, converged
         for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
             x, r = _device_solve(p, csr, asym, zeros(n), KrylovSettings())
