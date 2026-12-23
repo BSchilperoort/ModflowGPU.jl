@@ -105,11 +105,14 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 # mf6 with their own solver settings, but not here with the defaults (docs/dev/precision.md).
 function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
-    amg = s.sols[k].solver.settings.krylov.preconditioner === :amg
-    single = s.T === Float32
-    single || !amg || return ""
-    what = [single ? ["precision = :mixed"] : String[]; amg ? String[] : ["preconditioner = :amg"]]
-    return "Settings that may help: " * join(what, " or ") * (amg ? "" : ", or a larger INNER_MAXIMUM and OUTER_MAXIMUM")
+    st = s.sols[k].solver.settings
+    what = String[]
+    s.T === Float32 && push!(what, "precision = :mixed")
+    st.krylov.preconditioner === :amg || push!(what, "preconditioner = :amg")
+    # The perched flow is in the row of the cell below only: the matrix is not symmetric.
+    st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
+    push!(what, "a larger INNER_MAXIMUM or OUTER_MAXIMUM")
+    return "What may help: " * join(what, ", ")
 end
 
 """

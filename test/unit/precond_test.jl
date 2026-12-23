@@ -314,3 +314,22 @@ end
     @test Array(δ) ≈ Float64.(big.(A) \ big.(b)) rtol = 1.0e-9
     @test Array(δ)[1] ≈ Float64((big.(A) \ big.(b))[1]) rtol = 1.0e-9
 end
+
+# T9.16: the same for CG without scaling, with a constant head below (its column is on the right-hand side).
+@testset "column beyond Float32, CG: $kind $option" for kind in (:jacobi, :mc_ilu0), option in (:infinity_norm, :l2norm)
+    ModflowGPU.supports_float64(TEST_BACKEND) || continue
+    ia, ja, isym = _csr_from_neighbours([[2, 3], [1, 4], [1, 4], [2, 3]])
+    A = [-1.0e60 1.0 0.0 0.0; 1.0 -3.0 0.0 1.0; 0.0 0.0 -2.0 1.0; 0.0 1.0 1.0 -3.0]
+    a = [A[i, ja[ii]] for i in 1:4 for ii in ia[i]:(ia[i + 1] - 1)]
+    b = [100.0, 1.0, -2.0, 3.0]
+    st = KrylovSettings(; method = :cg, maxiter = 50, dvclose = 1.0e-10, rclose = 1.0e-10, rclose_option = option, preconditioner = kind)
+    solver = KrylovSolver(TEST_BACKEND, _device_csr(ia, ja, isym), st; Ts = Float64, Tp = Float32)
+    δ = to_test_device(zeros(4))
+    r = solve!(δ, solver, to_test_device(a), to_test_device(b); colscale = true)
+    @test r.l2norm0 ≈ sqrt(sum(abs2, b))  # that of the unscaled residual
+    option === :l2norm && continue  # stops at 1 % of it
+    x = Float64.(big.(A) \ big.(b))
+    @test r.converged
+    @test Array(δ) ≈ x rtol = 1.0e-9
+    @test Array(δ)[1] ≈ x[1] rtol = 1.0e-9
+end
