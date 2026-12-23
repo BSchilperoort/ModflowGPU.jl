@@ -341,7 +341,7 @@ end
         ims = only(only(sim.solution_groups).solutions)
         st = PicardSettings(ims, Float32)
         @test st.krylov.icnvgopt == 1
-        low = PicardSettings(st.dvclose, st.maxiter, st.krylov, ims, st.symmetric, st.dvclose_head_factor, 1.0e-3, st.relative)
+        low = PicardSettings(st.dvclose, st.maxiter, ModflowGPU._with(st.krylov; rclose = 1.0e-9), ims, st.symmetric, st.dvclose_head_factor, 1.0e-5, st.relative)
         m = GwfModel(TEST_BACKEND, Float32, only(sim.models), 1)
         ps = PicardSolver(m, low)
         delt = first(time_steps(sim.tdis)).delt
