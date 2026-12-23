@@ -218,6 +218,8 @@ end
 _dependent(m::GwfModel) = m.h
 _ibound(m::GwfModel) = m.ibound
 _newton(m::GwfModel) = m.newton
+# Whether the model has the rows of `drained_rows!` (`colscale` of `solve!`).
+_drains(m::GwfModel) = !isnothing(m.wd) && !isempty(m.wd.r)
 _newton_ur(m::GwfModel) = !isempty(m.nurbot)
 _wets(m::GwfModel) = !isnothing(m.wd)
 # Whether the row sums for the Float32 floor of INNER_RCLOSE change within a time step.
@@ -343,7 +345,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         k = state.krylov
         kdv == k.settings.dvclose || (state.krylov = _with_settings(k, _with(k.settings; dvclose = kdv)))
     end
-    res = @timed_section :linear_solve solve!(m.δ, state.krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), trace = state.trace)
+    res = @timed_section :linear_solve solve!(m.δ, state.krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace)
     state.inner += res.iterations
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg, lrch

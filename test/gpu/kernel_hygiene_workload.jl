@@ -163,6 +163,13 @@ function workload(dir)
         scale = similar(m.res)
         bound = similar(m.res)
         M.flux_residual!(m.res, m.sys, m.csr, m.npf, m.h, m.ibound; scale, bound)
+        if name == "wetdry"
+            # T9.15: `drained_rows!` runs with a Float64 state only; compiled here all the same.
+            M.npf_drained_row_kernel!(BACKEND, 64)(
+                m.res, m.csr.ia, m.csr.ja, m.csr.jas, m.npf.cv, m.npf.Δr, m.h, m.ibound, (), M.storage_args(m.sto, m.hold),
+                m.npf.cv.icelltype, m.wd.spacing, m.h; ndrange = length(m.h),
+            )
+        end
         M.reset_terms!(m.sys)
         isnothing(m.sto) || M.add_terms!(m.sys, m.csr, m.sto, m.hold, m.ibound; h = m.h)
         M.assemble!(m.sys, m.csr, m.npf, m.h, m.ibound)

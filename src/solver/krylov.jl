@@ -793,6 +793,9 @@ KernelAbstractions.get_backend(s::KrylovSolver) = get_backend(s.x)
 
 # Row factor: the sign of the diagonal for CG (S·A), times the DIAGONAL scaling
 # 1/√|a_nn| or the L2NORM row scaling 1/‖a_n·‖₂; column factor for DIAGONAL scaling.
+# Scaling 3 and 4 (T9.15, `colscale` of `solve!`): NONE and DIAGONAL, but a column whose
+# diagonal would overflow or underflow in a Float32 preconditioner gets the factor 1/|a_nn|
+# and its row the factor 1.
 @inline function _setup_row(n, rowfac, colfac, amat, ia, signed::Bool, scaling::Int32)
     Ts = eltype(rowfac)
     @inbounds begin
@@ -818,7 +821,9 @@ end
     @inbounds begin
         s = (signed && d < zero(Ts)) ? -one(Ts) : one(Ts)
         c = one(Ts)
-        if scaling == Int32(1)
+        if scaling >= Int32(3) && abs(d) > Ts(1.0f30)
+            colfac[n] = one(Ts) / abs(d)
+        elseif scaling == Int32(1) || scaling == Int32(4)
             d != zero(Ts) && (c = one(Ts) / sqrt(abs(d)))
             colfac[n] = c
         elseif scaling == Int32(2)
@@ -1052,7 +1057,7 @@ end
     return (@inbounds(Ta(tn) * Ta(q[n])), Ta(tn) * Ta(tn), zero(Ta), zero(Ta))
 end
 
-@inline function _bcgs_update(::Type{Ta}, n, x, r, dhat, phat, qhat, q, t, rowfac, ss) where {Ta}
+@inline function _bcgs_update(::Type{Ta}, n, x, r, dhat, phat, qhat, q, t, rowfac, dvfac, ss) where {Ta}
     @inbounds begin
         alpha = ss[2]
         omega = ss[3]
@@ -1061,7 +1066,8 @@ end
         rn = q[n] - omega * t[n]
         r[n] = rn
         # Unscaled values for the convergence test (ims_base_bcgs: tv·DSCALE, r/DSCALE).
-        dv = tv * rowfac[n]
+        # `dvfac` is `rowfac`, or `colfac` with `colscale` (equal for DIAGONAL).
+        dv = tv * dvfac[n]
         ru = rn / rowfac[n]
         return (Ta(dv), Ta(ru), Ta(ru) * Ta(ru), Ta(dhat[n]) * Ta(rn))
     end
@@ -1101,7 +1107,7 @@ const _CG_UPDATE_OPS = (_MaxAbsOp(), _MaxAbsOp(), _SumOp(), _SumOp())
 @inline _safe_div(num::T, d::T) where {T <: AbstractFloat} = num / (d + copysign(max(eps(T) * abs(num), floatmin(T)), d))
 
 """
-    solve!(δ, solver::KrylovSolver, amat, res; kstp = 1, diag = nothing, offdiag_id = 0, newton = false, trace = nothing) -> KrylovResult
+    solve!(δ, solver::KrylovSolver, amat, res; kstp = 1, diag = nothing, offdiag_id = 0, newton = false, colscale = false, trace = nothing) -> KrylovResult
 
 Solve the correction system `A·δ = res` (PLAN.md section 3.7, rule 3) with a zero
 initial guess: `amat` is MF6's matrix in the CSR layout of `solver.csr` (a
@@ -1120,12 +1126,16 @@ same id, so the preconditioner may update only what depends on changed diagonal 
 T6.2: `newton` (a Newton–Raphson system): BiCGSTAB restarts when `rho` vanishes at the
 rounding level of the vectors (`_solve_bcgs!`); without it there is no restart, as in MF6.
 
+T9.15: `colscale`: the diagonal can exceed the range of Float32 (a draining cell of a
+DEWATERED and PERCHED model, `drained_rows!`). BiCGSTAB with a Float32 preconditioner then
+solves for `a_nn·δ_n` in those columns; the convergence test still uses `δ` and the residual.
+
 T6.17: `trace` (an `InnerTrace`, for IMS CSV_INNER_OUTPUT) gets the record of every inner
 iteration; `nothing` (the default) changes nothing.
 """
 function solve!(
         δ, solver::KrylovSolver{Ts}, amat, res; kstp::Integer = 1, diag = nothing, offdiag_id::Integer = 0, newton::Bool = false,
-        trace = nothing,
+        colscale::Bool = false, trace = nothing,
     ) where {Ts}
     st = solver.settings
     csr = solver.csr
@@ -1133,6 +1143,8 @@ function solve!(
     n = Int(csr.nodes)
     cg = st.method === :cg
     scaling = Int32(st.scaling === :diagonal ? 1 : st.scaling === :l2norm ? 2 : 0)
+    colscale = colscale && scaling != 2 && !cg && eltype(solver.minv) !== Ts
+    colscale && (scaling += Int32(3); offdiag_id = 0)
     usediag = !isnothing(diag) && scaling != 2
     @timed_section :precond_setup begin
         if usediag
@@ -1143,14 +1155,14 @@ function solve!(
         scaling == 2 && _map!(backend, _setup_l2col, n, solver.colfac, solver.rowfac, amat, csr.ia, csr.ja, csr.isym)
         _precond_setup!(solver.precond, solver, amat, usediag ? diag : nothing, Int(offdiag_id))
     end
-    result = cg ? _solve_cg!(solver, amat, kstp, res; trace) : _solve_bcgs!(solver, amat, kstp, res; newton, trace)
+    result = cg ? _solve_cg!(solver, amat, kstp, res; trace) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace)
     _precond_record!(solver.precond, result)
     if !result.converged && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.
         @timed_section :precond_setup precond_setup!(solver.precond, solver, amat)
         first = result
-        result = cg ? _solve_cg!(solver, amat, kstp, res; trace) : _solve_bcgs!(solver, amat, kstp, res; newton, trace)
+        result = cg ? _solve_cg!(solver, amat, kstp, res; trace) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace)
         _precond_record!(solver.precond, result)
         result = KrylovResult(
             result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax,
@@ -1267,9 +1279,10 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; trace = nothin
     return KrylovResult(icnvg == 1, innerit, _status(icnvg, innerit, st.maxiter), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
 
-_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, trace = nothing) = _solve_bcgs!(s, amat, kstp, res, _op_factors(s)...; newton, trace)
+_solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing) =
+    _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace)
 
-function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, trace = nothing) where {Ts}
+function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool = false, dvfac = s.rowfac, trace = nothing) where {Ts}
     st = s.settings
     csr = s.csr
     backend = get_backend(s)
@@ -1320,7 +1333,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         )
         north = st.north > 0 && mod(iiter + 1, st.north) == 0
         @timed_section :update_reduce _reduce_async!(
-            red, backend, _bcgs_update, _CG_UPDATE_OPS, n, s.x, s.r, s.dhat, s.phat, s.qhat, s.q, s.t, s.rowfac, ss;
+            red, backend, _bcgs_update, _CG_UPDATE_OPS, n, s.x, s.r, s.dhat, s.phat, s.qhat, s.q, s.t, s.rowfac, dvfac, ss;
             post = north ? _NoPost() : _SetRho{4}(), sa, ss,
         )
         _sync(backend)
@@ -1335,7 +1348,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
             )
             _sync(backend)
         end
-        isnothing(trace) || _trace_inner!(trace, backend, _trace_bcgs_dv, (s.phat, s.qhat, s.rowfac, ss), _trace_bcgs_r, (s.r, s.rowfac), alpha, omega)
+        isnothing(trace) || _trace_inner!(trace, backend, _trace_bcgs_dv, (s.phat, s.qhat, dvfac, ss), _trace_bcgs_r, (s.r, s.rowfac), alpha, omega)
         l2norm = sqrt(l2sq)
         rcnvg = st.icnvgopt >= 2 ? l2norm : rmax
         icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, st.rclose)

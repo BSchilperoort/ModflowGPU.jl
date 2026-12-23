@@ -474,7 +474,8 @@ Host-side (Float64) result of the NPF setup of one model (`npf_setup`):
 - `properties::NpfProperties` by reduced node;
 - `condsat` `(njas)`: saturated conductance per symmetric connection (`calc_condsat`);
 - `r` `(nodes)`: reference heads (`reference_heads` with the ICELLTYPE of `properties`:
-  STRT for confined cells, `clamp(STRT, bot, top)` for convertible cells);
+  STRT for confined cells, `clamp(STRT, bot, top)` for convertible cells, or their bottom,
+  `bottom_reference`);
 - `Δr` `(njas)`: `r[m] − r[n]` per symmetric connection with `n < m`
   (`reference_differences`; read a CSR entry with `reference_difference`);
 - `hyl`, `hyh` `(njas)` (T6.1): the effective K of the lower- and the higher-numbered cell
@@ -491,26 +492,39 @@ struct NpfSetup
 end
 
 """
-    npf_setup(model::GwfSpec, conn::Connectivity = build_connectivity(model)) -> NpfSetup
-    npf_setup(npf::NpfSpec, ic::IcSpec, dis::AbstractDisSpec, conn::Connectivity; newton = false) -> NpfSetup
+    bottom_reference(npf::NpfSpec) -> Bool
+
+T9.15: whether the convertible cells of a model (standard formulation) have their bottom as
+reference head with a Float64 state: with DEWATERED and PERCHED the flow out of a draining cell
+is the ratio of two heights above its bottom, which an offset from STRT resolves
+less finely than MF6's absolute head when the bottom is near elevation 0. Not in Float32: there
+the offset from the bottom is a worse choice (more cells dry in another step than in MF6).
+"""
+bottom_reference(npf::NpfSpec) = npf.dewatered && npf.perched
+
+"""
+    npf_setup(model::GwfSpec, conn::Connectivity = build_connectivity(model); float64 = false) -> NpfSetup
+    npf_setup(npf::NpfSpec, ic::IcSpec, dis::AbstractDisSpec, conn::Connectivity; newton = false, float64 = false) -> NpfSetup
 
 NPF properties (with MF6's checks, `npf_properties`), saturated conductances
 (`calc_condsat`) and the reference heads and differences (PLAN.md section 3.7, rule 1) of
-a model, all in Float64 on the host.
+a model, all in Float64 on the host. `float64`: the setup is for a Float64 state
+(`bottom_reference`).
 """
-npf_setup(model::GwfSpec, conn::Connectivity = build_connectivity(model)) =
-    npf_setup(model.npf, model.ic, model.dis, conn; newton = model.newton, iconvert = isnothing(model.sto) ? nothing : model.sto.iconvert)
+npf_setup(model::GwfSpec, conn::Connectivity = build_connectivity(model); float64::Bool = false) =
+    npf_setup(model.npf, model.ic, model.dis, conn; newton = model.newton, float64, iconvert = isnothing(model.sto) ? nothing : model.sto.iconvert)
 
 function npf_setup(
         npf::NpfSpec, ic::IcSpec, dis::AbstractDisSpec, conn::Connectivity; newton::Bool = false,
-        iconvert::Union{Nothing, AbstractVector{<:Integer}} = nothing,
+        iconvert::Union{Nothing, AbstractVector{<:Integer}} = nothing, float64::Bool = false,
     )
     p = npf_properties(npf, dis, conn; newton, strt = ic.strt)
     # Reference heads (PLAN.md 3.7 rule 1): clamped into the cell for cells whose
     # saturation is computed (ICELLTYPE /= 0, or STO ICONVERT /= 0), so the offsets of
     # top and bottom stay within a cell thickness.
     conv = Int32[(p.icelltype[n] != 0 || (!isnothing(iconvert) && iconvert[conn.nodeuser[n]] != 0)) ? 1 : 0 for n in 1:conn.nodes]
-    r = reference_heads(conn, ic.strt; icelltype = conv)
+    atbottom = float64 && !newton && bottom_reference(npf) ? p.icelltype .!= 0 : nothing
+    r = reference_heads(conn, ic.strt; icelltype = conv, atbottom)
     condsat, hyl, hyh = _calc_condsat(p, conn)
     return NpfSetup(p, condsat, r, reference_differences(conn, r), hyl, hyh)
 end

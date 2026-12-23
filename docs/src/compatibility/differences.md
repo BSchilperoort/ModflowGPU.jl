@@ -72,6 +72,46 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   ([Comparing results](@ref "Feature test models")); a model whose step growth or retry
   depends on an outer iteration count at its limit may not.
 
+## Cells that drain to their bottom
+
+With `VARIABLECV DEWATERED` and `PERCHED` (standard formulation) the flow from a cell to a partly
+dewatered cell below it is `C·(head − bottom)`, with `C` divided by the saturated height of the last
+iteration: the height cancels. A cell with less recharge than that flow then has no steady water
+table: its head falls towards its bottom in every outer iteration, and the step converges
+with a head less than about 1e-9 m above it. MODFLOW 6's heads are Float64 elevations, with a spacing
+of 1.8e-15 m at 10 m, so its flow out of such a cell depends on the last digits of the head, and its own
+budget of the cell can be out of balance by as much as the recharge.
+
+In `:double` and `:mixed` ModflowGPU rounds these heads, and the equations of the cell and its neighbours,
+as MODFLOW 6 does, and usually gives the same flows and dries the cell in the same step. In variants of a
+small test model (recharge, vertical conductivity, starting and constant heads, elevations and wetting
+options), the constant-head flows agree within 1e-5 m³/d and the cells dry in the same steps in:
+
+| Variants | Agree |
+| :-- | --: |
+| Recharge on the cell above the constant head from 0.006 to 0.0218 m/d | 80 of 80 |
+| The same with other options and elevations, also a bottom at elevation 0 | 406 of 480 |
+| Random variants for which both programs converge | 2131 of 2820 |
+| The same random variants with `INNER_RCLOSE` 1e-6 instead of 1e-10 | 2580 of 2824 |
+
+The main cause of the remaining differences is the number of outer iterations. In such a model the
+rounding in MODFLOW 6's linear solver can be larger than a small `INNER_RCLOSE`: the solver stops
+at `INNER_MAXIMUM` without convergence, and MODFLOW 6 does more outer iterations, in which the cell drains
+further. ModflowGPU solves for the correction of the heads, reaches the closure and stops earlier. With
+an `INNER_RCLOSE` that MODFLOW 6 can reach, most of these variants agree, as the table shows. The other
+differences remain: usually a cell dries in another step, and in 7 of the random variants only ModflowGPU does
+not converge (there the first difference is one or two of those spacings in the head of one cell). If only the flow
+differs, it is mostly by less than 0.01 m³/d, but the largest difference is the full outflow of the cell.
+
+Do not rely on the budget of such a cell in either program: MODFLOW 6's own flows change in 47 of
+the 80 variants with `SCALING_METHOD DIAGONAL`, and in 55 with `OUTER_DVCLOSE` 1e-10 instead of 1e-9
+or with `PRECONDITIONER_LEVELS 1`, by up to 3333 m³/d (none change with `OUTER_DVCLOSE` 1e-8 or `INNER_DVCLOSE`
+and `INNER_RCLOSE` 1e-11). In `:single` such a cell dries earlier,
+when its head is within the Float32 resolution of the bottom (2e-7 m for a starting head 4 m above it); the
+recharge on it is then lost, as in MODFLOW 6 once the cell is dry. A transport model takes these
+flows as they are. With `XT3D` or `GNC6` only the heads are rounded, not the equations, so differences are more
+likely there.
+
 ## Newton–Raphson
 
 The Newton–Raphson formulation, its pseudo-transient continuation, `NEWTON

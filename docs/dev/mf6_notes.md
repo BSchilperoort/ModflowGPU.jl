@@ -295,7 +295,16 @@ GwfConductanceUtils.f90, GwfStorageUtils.f90 and gwf-wel.f90 (6.8.2).
   depends only on lower-numbered cells, so the passes converge to the sequential result;
   usually 1–2 passes, one host synchronisation each). Then every convertible cell with
   `min(h, top) − bot <= 0` dries (IBOUND 0; a constant-head cell going dry is MF6's error
-  "CONSTANT-HEAD CELL WENT DRY"). MF6 sets the head of a dry cell to HDRY = −1e30 and never
+  "CONSTANT-HEAD CELL WENT DRY"). T9.15: MF6's `h` is an absolute Float64 value, so `h − bot` is a
+  multiple of `eps(bot)`. With DEWATERED and PERCHED the conductance goes as `1/(h − bot)` of the
+  previous iteration and the height shrinks by a constant factor (recharge / (2·K33)) per iteration, to a few spacings when the step converges: the flow `C·(bot − h)` is the ratio of two small
+  integers. The offset heads are rounded to the same spacing there. The residual of such a row, and of
+  the cell below, is rounded to `eps(C·bot)`: `rhs = −C·bot` (+ for the cell below), then SS, SY and each
+  package, minus `Σ A·h` in the order of the columns, all with absolute heads and every product rounded. This gives
+  MF6's next height in all 197 traced steady-state iterations (exact arithmetic: 163); with a Float64 state
+  `drained_rows!` computes it, and the cell bottom is the reference head (an offset from STRT is coarser than
+  MF6's head near elevation 0). Contracting a product and a sum (FMA) changes the result. Still different: MF6's
+  inner solve can stall above INNER_RCLOSE on this rounding and take more outer iterations. MF6 sets the head of a dry cell to HDRY = −1e30 and never
   reads it; the engine keeps it at the cell bottom (an offset of bounded size, so the
   Float32 reductions over `|h'|` are unaffected) and writes HDRY to the head file and the
   host heads. `npf_ad`: at the start of a step the old head of a dry cell that can rewet is

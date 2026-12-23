@@ -21,14 +21,15 @@ range before `reference_heads` falls back to the clamp (PLAN.md section 3.7, rul
 const REFERENCE_FALLBACK_MIN_DISTANCE = 1000.0
 
 """
-    reference_heads(conn::Connectivity, strt; icelltype = nothing) -> Vector{Float64}
+    reference_heads(conn::Connectivity, strt; icelltype = nothing, atbottom = nothing) -> Vector{Float64}
 
 Per reduced node, the reference head `r_n` (PLAN.md section 3.7, rule 1) in Float64.
 `strt` is the IC6 starting head by user node (`IcSpec.strt`), `icelltype` the NPF
 ICELLTYPE by reduced node (`NpfProperties.icelltype`; `nothing` treats every cell as
 convertible).
 
-- Convertible cells (ICELLTYPE ≠ 0): `r_n = clamp(STRT_n, bot_n, top_n)`.
+- Convertible cells (ICELLTYPE ≠ 0): `r_n = clamp(STRT_n, bot_n, top_n)`; T9.15: `bot_n` for
+  the cells with `atbottom[n]` (`bottom_reference`).
 - Confined cells (ICELLTYPE 0): `r_n = STRT_n`, so the offsets stay as small as the head
   changes during the run (the clamp gave offsets up to 10600 m on ex-gwf-toth). Fallback
   to the clamp when STRT is implausible: not finite, or more than
@@ -38,7 +39,7 @@ convertible).
   the distance to the cell and the result does not depend on `r`. The number of cells that
   fall back is logged.
 """
-function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icelltype::Union{Nothing, AbstractVector{<:Integer}} = nothing)
+function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icelltype::Union{Nothing, AbstractVector{<:Integer}} = nothing, atbottom = nothing)
     length(strt) == conn.nodesuser ||
         throw(ArgumentError("reference_heads: length(strt) = $(length(strt)), expected $(conn.nodesuser) user nodes"))
     isnothing(icelltype) || length(icelltype) == conn.nodes ||
@@ -53,7 +54,7 @@ function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icell
         s = Float64(strt[conn.nodeuser[n]])
         c = clamp(s, conn.bot[n], conn.top[n])
         if isnothing(icelltype) || icelltype[n] != 0
-            r[n] = c
+            r[n] = !isnothing(atbottom) && atbottom[n] ? conn.bot[n] : c
         elseif isfinite(s) && zmin - d <= s <= zmax + d
             r[n] = s
         else

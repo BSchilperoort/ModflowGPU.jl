@@ -115,7 +115,7 @@ end
 function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; variable::Union{Nothing, Bool} = nothing) where {T <: AbstractFloat}
     newton = spec.newton
     conn = build_connectivity(spec)
-    setup = npf_setup(spec, conn)
+    setup = npf_setup(spec, conn; float64 = T === Float64)
     csr = CsrStructure(backend, conn)
     hfb = hfb_state(spec)
     npf = NpfModel(backend, T, setup; options = spec.npf, conn, newton, hfb = !isnothing(hfb))
@@ -146,7 +146,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     h = initial_heads(backend, T, spec.ic, conn, setup.r)
     hold = _device_copy(backend, Array(h))
     # The Newton formulation does not dry or rewet cells (`npf_cf`, `preprocess_input`).
-    wd = (isnothing(npf.cv) || newton) ? nothing : WetDry(backend, T, setup.properties, spec.npf, conn.nodes)
+    wd = (isnothing(npf.cv) || newton) ? nothing : WetDry(backend, T, setup.properties, spec.npf, conn; r = _row_references(T, setup.r, (spec,)))
     nurbot = newton && spec.newton_under_relaxation ? _device_copy(backend, T.(newton_ur_bottoms(conn, setup))) : z(0)
     # gwf_ptc: `get_cell_volume(n, top(n))`, the volume at full saturation.
     vol = newton ? _device_copy(backend, T.(conn.area .* (conn.top .- conn.bot))) : z(0)
@@ -161,6 +161,10 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     isnothing(wd) || wetdry!(m, 0)
     return m
 end
+
+# T9.15: the reference heads `r` for `drained_rows!` with a Float64 state when a model has DEWATERED
+# and PERCHED, else empty.
+_row_references(::Type{T}, r, specs) where {T} = T === Float64 && any(s -> !s.newton && bottom_reference(s.npf), specs) ? r : Float64[]
 
 """
     newton_ur_bottoms(conn::Connectivity, setup::NpfSetup) -> Vector{Float64}
@@ -269,7 +273,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
             push!(xdr, setup.r[ex.g2[i]] - setup.r[ex.g1[i]])
         end
         wmixed = isnothing(mx) ? nothing : (; mx.wetdry, mx.wetfct, mx.ihdwet, mx.iwetit, mx.iwetits)
-        wd = WetDry(backend, T, setup.properties, options, conn.nodes; exchange = (xn1, xn2, xihc, xdr, sol.exgentry), mixed = wmixed)
+        wd = WetDry(backend, T, setup.properties, options, conn; exchange = (xn1, xn2, xihc, xdr, sol.exgentry), mixed = wmixed, r = _row_references(T, setup.r, (p.spec for p in sol.models)))
     end
     # NEWTON UNDER_RELAXATION (`npf_nur`): the bottoms of each model's own grid (T6.19: −Inf,
     # never applied, in the models without NEWTON UNDER_RELAXATION).
@@ -444,6 +448,7 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     if isnothing(m.xt3d)
         formulate_system!(m.sys, m.res, m.csr, m.npf, m.h, m.ibound, pkgs, storage; symmetric, offdiag, terms, scale, jac = jac && m.newton)
+        isnothing(m.wd) || drained_rows!(m.res, m.wd, m.npf, m.csr, m.h, m.ibound, pkgs, storage)
     elseif !isnothing(m.xvar)
         xvar_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.npf, m.h, m.ibound, pkgs, storage; offdiag, terms, scale, jac = jac && m.newton)
     else

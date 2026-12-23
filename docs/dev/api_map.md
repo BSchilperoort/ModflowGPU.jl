@@ -330,7 +330,7 @@ it. Underscore-prefixed helpers are omitted.
 
 - **gwf/offsets.jl**: heads as offsets from per-cell references (PLAN.md 3.7 rule 1).
   `reference_heads` (STRT for ICELLTYPE 0 with a clamp fallback for implausible STRT,
-  `REFERENCE_FALLBACK_MIN_DISTANCE`; clamp for convertible cells), `reference_differences`, `reference_difference` (device-safe),
+  `REFERENCE_FALLBACK_MIN_DISTANCE`; clamp for convertible cells, or T9.15 their bottom, `bottom_reference` in gwf/npf.jl), `reference_differences`, `reference_difference` (device-safe),
   `to_offsets` (Float64 head-like values → offsets, per node or per record). Tests: npf,
   boundaries.
 - **gwf/npf.jl**: NPF, confined: saturated conductance per connection (NPF.f90). T6.12:
@@ -353,6 +353,12 @@ it. Underscore-prefixed helpers are omitted.
   assembly/residual/flow kernel), `_cond_arg`, `npf_cf!` (`npf_sat_kernel!`), `WetDry` (state),
   `npf_rewet_kernel!` (Jacobi passes equal to MF6's sequential loop), `npf_rewet_apply_kernel!`,
   `npf_dry_kernel!`, `wetdry_device!` (T6.9: also returns the rewet flags), `npf_ad!`. Tests: convertible, assembly, run.
+  T9.15: heads less than 2^20 spacings of MF6's Float64 heads above a cell's bottom are rounded to
+  them (`WetDry.spacing`, `bottom_spacing`, `_bottom_height`): in `npf_dry_kernel!` before the drying
+  test, and by `round_near_bottom!` at the start of `calc_flows!`.
+  `drained_rows!` (`npf_drained_row_kernel!`; Float64 state, DEWATERED and PERCHED; end of
+  `formulate!`): the residual of those cells and their neighbours with MF6's rounding. Their diagonal can exceed
+  Float32: `colscale` of `solve!` (solver/krylov.jl). Tests: convertible, transport, krylov.
   T6.11: `ConvertibleNpf.hfb` (HYDCHR per connection of the standard-formulation barriers,
   `ihcx` bit 16; empty without HFB6), `_cv_conductance` → `_cv_npf_conductance` then
   `_hfb_conductance` (`hfb_fc`); `_convertible_npf(...; hfb)`, `NpfModel(...; hfb)`. Tests: hfb.
@@ -362,8 +368,8 @@ it. Underscore-prefixed helpers are omitted.
   (`sQuadraticSaturation[Derivative]`, SATOMEGA 1e-6), `_newton_conductance` (upstream
   saturation × condsat; ties at the offsets' rounding level go to the higher-numbered cell),
   `_newton_jacobian`, `connection_terms(...; jac)` (the Jacobian term of the upstream cell in
-  `a`/`dd`/`sb`; `q` unchanged); DEWATERED guard: a saturation below eps(T) is 0 (T6.1
-  follow-up). Tests: newton (FD Jacobian), convertible, assembly (libmf6 oracle), run.
+  `a`/`dd`/`sb`; `q` unchanged); DEWATERED guard: a saturation below `sqrt(floatmin(T))` is 0
+  (`_min_saturation`; T6.1 follow-up, eps(T) until T9.15). Tests: newton (FD Jacobian), convertible, assembly (libmf6 oracle), run.
 - **gwf/hfb.jl** (T6.11; included after gwf/convertible.jl): HFB6 (gwf-hfb.f90 `source_data`,
   `check_data`, `hfb_rp`, `condsat_reset`, `condsat_modify`, `hfb_fc`). `HfbBarriers` /
   `hfb_barriers` (a block's barriers on the grid: reduced nodes, `jas`, static or dynamic;

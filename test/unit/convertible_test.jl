@@ -65,18 +65,19 @@ end
         # DEWATERED with a partly saturated lower cell: its saturation becomes 0, bovk = 2.5.
         cvd = _cv2(T; topoff = [5.0, 5.0], botoff = [-5.0, -5.0], sat = [0.5, 0.8], condsat = 7.0, hyl = 1.0, hyh = 2.0, hwva = 1000.0, ihcx = 4, ivarcv = true, idewatcv = true)
         @test connection_terms(cvd, dr, jas, ib, T[0, 0], 1, 2, 1)[5] ≈ T(400)
-        # T6.2 (from T6.1): DEWATERED with the upper cell at its bottom. The offsets resolve
-        # a saturation of 1e-30 (MF6's absolute heads give exactly 0); without the guard
+        # T6.2 (from T6.1): DEWATERED with the upper cell at its bottom. Without the guard
         # `hwva/denom` overflowed to Inf and the flows became NaN
         # (reference/issues/T6.1-perched-dewatered-nan, VARIABLECV DEWATERED PERCHED).
-        for s in (T(1.0e-30), floatmin(T), nextfloat(zero(T)))
-            cvz = _cv2(T; topoff = [5.0, 5.0], botoff = [-5.0, -5.0], sat = [Float64(s), 0.8], condsat = 7.0, hyl = 1.0, hyh = 2.0, hwva = 1000.0, ihcx = 4, ivarcv = true, idewatcv = true)
-            tz = connection_terms(cvz, dr, jas, ib, T[-5, 0], 1, 2, 1)
+        upper(s) = _cv2(T; topoff = [5.0, 5.0], botoff = [-5.0, -5.0], sat = [Float64(s), 0.8], condsat = 7.0, hyl = 1.0, hyh = 2.0, hwva = 1000.0, ihcx = 4, ivarcv = true, idewatcv = true)
+        for s in (floatmin(T), nextfloat(zero(T)))
+            tz = connection_terms(upper(s), dr, jas, ib, T[-5, 0], 1, 2, 1)
             @test all(isfinite, tz) && tz[5] == zero(T)
         end
-        # Just above eps(T) the conductance is that of the saturation.
-        cve = _cv2(T; topoff = [5.0, 5.0], botoff = [-5.0, -5.0], sat = [2 * Float64(eps(T)), 0.8], condsat = 7.0, hyl = 1.0, hyh = 2.0, hwva = 1000.0, ihcx = 4, ivarcv = true, idewatcv = true)
-        @test connection_terms(cve, dr, jas, ib, T[-5, 0], 1, 2, 1)[5] ≈ T(1000) / (2 * eps(T) * T(5))
+        # T9.15: the conductance is that of the saturation down to one spacing of MF6's heads
+        # (2e-16 of the thickness), also in Float32.
+        for s in (2 * eps(T), T(1.8e-16), 2 * sqrt(floatmin(T)))
+            @test connection_terms(upper(s), dr, jas, ib, T[-5, 0], 1, 2, 1)[5] ≈ T(1000) / (s * T(5))
+        end
         # PERCHED: lower cell below its top: flow C·(h_1 − bot_1) from cell 1, not A·h.
         cvp = _cv2(T; topoff = [5.0, 5.0], botoff = [-5.0, -5.0], sat = [1.0, 0.8], condsat = 7.0, hyl = 1.0, hyh = 2.0, hwva = 1000.0, ihcx = 4, iperched = true)
         hp = T[2, 3]
@@ -85,6 +86,85 @@ end
         a2, dd2, sb2, q2, _, _ = connection_terms(cvp, dr, jas, ib, hp, 2, 1, 1)
         @test (a2, dd2, sb2, q2) == (T(7), zero(T), T(-35), T(49))
     end
+end
+
+# T9.15: a head just above the bottom is a multiple of the spacing of MF6's absolute Float64
+# heads there; below half of it the head is the bottom and the cell dries (`sgwf_npf_wetdry`).
+@testset "Convertible: heads just above the bottom as MF6's" begin
+    for_each_precision() do p
+        T = p.T
+        dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
+        u = eps(10.0)
+        @test ModflowGPU.bottom_spacing(T, 20.0, 10.0) == T(u) == ModflowGPU.bottom_spacing(T, 0.0, -10.0)
+        # Just above a negative power of 2 the spacing is half of `eps`.
+        @test ModflowGPU.bottom_spacing(T, 0.0, -16.0) == T(eps(16.0) / 2)
+        # A bottom at 0: heads resolve any height, but the conductance must stay finite.
+        @test ModflowGPU.bottom_spacing(T, 10.0, 0.0) ≈ 40 * sqrt(floatmin(T))
+        # Offsets from the bottom (10 m): below, 0.4 and 0.6 spacings, 5.3 spacings, far above; an
+        # inactive, a confined and a constant-head cell.
+        d = T.([-1.0e-3, 0.4u, 0.6u, 5.3u, 1.0e-3, 0.4u, 0.4u, 5.3u])
+        dry = T.([0.0, 0.0, u, 5u, 1.0e-3, 0.4u, 0.4u, 5u])
+        ib = Int32[1, 1, 1, 1, 1, 0, 1, -1]
+        ict, bot, top, sp = dev(Int32[1, 1, 1, 1, 1, 1, 0, 1]), dev(zeros(T, 8)), dev(fill(T(10), 8)), dev(fill(T(u), 8))
+        h, ibound, count = dev(d), dev(ib), dev(zeros(Int32, 3))
+        ModflowGPU.npf_dry_kernel!(TEST_BACKEND, 64)(h, ibound, count, ict, top, bot, sp; ndrange = 8)
+        @test Array(h) == dry && Array(ibound) == Int32[0, 0, 1, 1, 1, 0, 1, -1] && Array(count) == Int32[0, 1, 0]
+        # Before the flows: rounded, not dried; constant heads stay as they are given.
+        h = dev(d)
+        ModflowGPU.npf_round_kernel!(TEST_BACKEND, 64)(h, dev(ib), ict, bot, sp; ndrange = 8)
+        @test Array(h) == T[d[1], 0, T(u), 5 * T(u), d[5], d[6], d[7], d[8]]
+        # 0.4 spacings below the bottom, as the last solve of a step may leave it: no flow.
+        h = dev(-d)
+        ModflowGPU.npf_round_kernel!(TEST_BACKEND, 64)(h, dev(ib), ict, bot, sp; ndrange = 8)
+        @test Array(h)[1:4] == T[-d[1], 0, -T(u), -5 * T(u)]
+    end
+end
+
+# T9.15: the next head of a draining cell has the last digits of MF6, for the heights of mf6's own
+# iterations (libmf6, test/models/wetdry with recharge 0.006 + 0.0002i on cell 1, bottom 10 m, in the steady-state
+# period): with exact arithmetic (`e`) they are one spacing off.
+@testset "Convertible: the row of a draining cell with MF6's rounding" begin
+    T = Float64
+    dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
+    u = eps(10.0)
+    ia, ja, jas = Int32[1, 3, 5], Int32[1, 2, 2, 1], Int32[0, 1, 0, 1]
+    r = [10.0, 0.0]
+    # Residuals with recharge q on cell 1 (a record for each value); cell 2 (bottom 0) at head h2, a constant head for ib2 = −1.
+    function rows(d, q; h2 = 8.0, ib2 = -1)
+        cv = _cv2(T; topoff = [10.0, 10.0], botoff = [0.0, 0.0], sat = [d / 10, h2 / 10], condsat = 1.0, hyl = 0.5, hyh = 0.5, hwva = 1.0e4, ihcx = 4, ivarcv = true, idewatcv = true, iperched = true)
+        cond = connection_terms(cv, [-10.0], jas, Int32[1, ib2], [d, h2], 1, 2, 2)[5]
+        k = length(q)
+        pkg = (dev(zeros(k)), dev([-x for x in q]), dev(Int32[1, k + 1, k + 1]), dev(Int32.(1:k)))
+        res = dev([NaN, NaN])
+        ModflowGPU.npf_drained_row_kernel!(TEST_BACKEND, 64)(
+            res, dev(ia), dev(ja), dev(jas), ModflowGPU.Adapt.adapt(TEST_BACKEND, cv), dev([-10.0]), dev([d, h2]), dev(Int32[1, ib2]),
+            (pkg,), nothing, dev(Int32[1, 1]), dev([u, 4 * sqrt(floatmin(T)) * 10]), dev(r); ndrange = 2,
+        )
+        return Array(res), cond
+    end
+    mf6 = [
+        (4, 20792, 140), (11, 477, 3), (17, 1141, 10), (23, 2440, 25), (27, 44, 0), (31, 483357, 5898),
+        (39, 12714, 176), (45, 320, 6), (54, 722, 13), (60, 1184, 22), (69, 2340, 47), (78, 201576, 4355),
+    ]
+    for (i, k, next) in mf6
+        rate = 0.006 + 0.0002i  # as in the runs: the last digit decides ties
+        res, c = rows(k * u, rate * 1.0e4)
+        @test round((k * u - res[1] / c) / u) == next
+        @test isnan(res[2])  # a constant head
+        e = round(rate * 1.0e4 / c / u)
+        @test abs(e - next) == 1
+    end
+    # The row of an active cell below: `C·bot` and `C·h` of the upper cell with MF6's rounding.
+    res, c = rows(30u, 100.0; ib2 = 1)
+    @test res[2] == c * 10.0 - c * (10.0 + 30u)
+    @test res[2] != -c * 30u
+    # Records are added one by one (`bnd_fc`): next to C·bot, whose spacing is 256 here, two of 100 vanish.
+    c = rows(30u, 0.0)[2]
+    @test eps(c * 10.0) == 256
+    @test rows(30u, [100.0, 100.0])[1][1] == rows(30u, 0.0)[1][1]
+    @test rows(30u, 200.0)[1][1] == rows(30u, 0.0)[1][1] - 256
+    # A cell well above its bottom keeps the residual of the offsets.
+    @test all(isnan, rows(1.0e-3, 100.0; ib2 = 1)[1])
 end
 
 @testset "Convertible: storage terms (SsTerms, SyTerms)" begin

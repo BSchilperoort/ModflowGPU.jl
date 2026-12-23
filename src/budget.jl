@@ -1,6 +1,7 @@
 # Flows and the volumetric budget of a GWF model (gwf.f90 `gwf_cq`, `gwf_bd`; Budget.f90).
 #
-# `calc_flows!` (gwf_cq, then the `csr_diagsum` of gwf_bd), on the device in `T`:
+# `calc_flows!` (gwf_cq, then the `csr_diagsum` of gwf_bd), on the device in `T` (T9.15: heads
+# just above a cell's bottom first rounded as MF6's, `round_near_bottom!`):
 # 1. `flowja` off-diagonals from the offset heads, `C_nm·(h'_m − h'_n + Δr_nm)` (npf_cq;
 #    positive into cell n, zero when either cell has ibound 0), diagonals zeroed;
 # 2. storage: `strgss = rho·(hold − h)` (and for convertible cells the `SsTerms` rate and
@@ -84,6 +85,7 @@ the `simvals` of every stress package (CHD: also `ratein`, `rateout`). Device wo
 function calc_flows!(m::GwfModel)
     backend = m.backend
     csr = m.csr
+    isnothing(m.wd) || round_near_bottom!(m.wd, m.npf.cv, m.h, m.ibound)
     if isnothing(m.xt3d)
         npf_flowja!(m.flowja, csr, m.npf, m.h, m.ibound)
     elseif !isnothing(m.xvar)
