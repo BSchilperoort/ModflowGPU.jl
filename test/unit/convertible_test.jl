@@ -96,6 +96,8 @@ end
         dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
         u = eps(10.0)
         @test ModflowGPU.bottom_spacing(T, 20.0, 10.0) == T(u) == ModflowGPU.bottom_spacing(T, 0.0, -10.0)
+        # Just above a negative power of 2 the spacing is half of `eps`.
+        @test ModflowGPU.bottom_spacing(T, 0.0, -16.0) == T(eps(16.0) / 2)
         # A bottom at 0: heads resolve any height, but the conductance must stay finite.
         @test ModflowGPU.bottom_spacing(T, 10.0, 0.0) ≈ 40 * sqrt(floatmin(T))
         # Offsets from the bottom (10 m): below, 0.4 and 0.6 spacings, 5.3 spacings, far above; an
@@ -111,6 +113,10 @@ end
         h = dev(d)
         ModflowGPU.npf_round_kernel!(TEST_BACKEND, 64)(h, dev(ib), ict, bot, sp; ndrange = 8)
         @test Array(h) == T[d[1], 0, T(u), 5 * T(u), d[5], d[6], d[7], d[8]]
+        # 0.4 spacings below the bottom, as the last solve of a step may leave it: no flow.
+        h = dev(-d)
+        ModflowGPU.npf_round_kernel!(TEST_BACKEND, 64)(h, dev(ib), ict, bot, sp; ndrange = 8)
+        @test Array(h)[1:4] == T[-d[1], 0, -T(u), -5 * T(u)]
     end
 end
 

@@ -571,18 +571,19 @@ Adapt.@adapt_structure WetDry
     bottom_spacing(T, top, bot) -> T
 
 T9.15: the spacing of MF6's heads just above the bottom of a cell. MF6 stores absolute heads in
-Float64, so the height of a head above `bot` is a multiple of `eps(bot)` (1.8e-15 m for a bottom
-at 10 m), and a head less than half of it above `bot` is `bot`, which dries the cell
+Float64, so the height of a head above `bot` is a multiple of `nextfloat(bot) - bot` (1.8e-15 m for
+a bottom at 10 m; half of `eps(bot)` at a negative power of 2), and a head less than half of it above `bot` is `bot`, which dries the cell
 (`sgwf_npf_wetdry`). The offset heads resolve smaller heights. At least `4·_min_saturation(T)` of
 the thickness, for a bottom at 0.
 """
 bottom_spacing(::Type{T}, top::Float64, bot::Float64) where {T} =
-    T(max(eps(bot), 4 * Float64(_min_saturation(T)) * (top - bot)))
+    T(max(nextfloat(bot) - bot, 4 * Float64(_min_saturation(T)) * (top - bot)))
 
 # T9.15: the height `d` of a head above the cell's bottom as MF6's Float64 heads give it
 # (`bottom_spacing`). Above 2^20 spacings (2e-9 m for a bottom at 10 m) it is kept: the
-# rounding is below 1e-6 of it.
-@inline _bottom_height(d::T, spacing::T) where {T} = zero(T) < d < T(1048576) * spacing ? round(d / spacing) * spacing : d
+# rounding is below 1e-6 of it. A head less than half a spacing below the bottom is the bottom too:
+# the last solve of a step may leave it there, and the large conductance makes a flow of it.
+@inline _bottom_height(d::T, spacing::T) where {T} = abs(d) < T(1048576) * spacing ? round(d / spacing) * spacing : d
 
 """
     MixedWetDry
