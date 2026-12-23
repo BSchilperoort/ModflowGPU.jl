@@ -75,9 +75,9 @@ worker_memory_limit(jobs) = parse(Float64, get(() -> string(min(5.0, 0.6 * Sys.t
 """
 Whether the workers compile less (`MFGPU_TEST_FAST_COMPILE`, default 1): `-O1`, and one variant
 of each kernel on the CPU backend (test/worker.jl). The results are bitwise the same
-(docs/dev/test_suite.md); milestone runs set it to 0.
+(docs/dev/test_suite.md); milestone runs turn it off too.
 """
-fast_compile() = get(ENV, "MFGPU_TEST_FAST_COMPILE", "1") != "0"
+fast_compile() = get(ENV, "MFGPU_TEST_FAST_COMPILE", "1") != "0" && !milestone_run()
 
 struct WorkUnit
     name::String
@@ -239,7 +239,9 @@ function run_parallel_tests(jobs::Int)
     ran = sort!(collect(results); by = first)
     foreach(((name, r),) -> row(name, r.seconds, r.counts), ran)
     row("total", sum(r.seconds for (_, r) in ran), sum(r.counts for (_, r) in ran))
+    isempty(milestone_note()) || printstyled(stderr, milestone_note(), '\n'; bold = true)
     isempty(selection_note()) || printstyled(stderr, "Not the full suite: ", selection_note(), '\n'; color = :yellow, bold = true)
+    foreach(n -> printstyled(stderr, n, '\n'; color = :yellow), omission_notes())
     foreach(w -> printstyled(stderr, "Warning: ", w, '\n'; color = :yellow, bold = true), warnings)
 
     failed = [name for (name, r) in ran if !r.ok]
@@ -260,8 +262,8 @@ function run_parallel_tests(jobs::Int)
     passed = isempty(failed) && isempty(missed) && isempty(bad_ends) && length(empty_units) < length(units)
     passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
     passed && !keep_logs && rm(logdir; recursive = true, force = true)
-    # The times of a part of the suite are those of cold workers.
-    if passed && isempty(selection_note())
+    # The times of a part of the suite are those of cold workers; a milestone run compiles more.
+    if passed && isempty(selection_note()) && !milestone_run()
         write_unit_times(backend, Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
     end
     return passed

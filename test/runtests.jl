@@ -9,9 +9,14 @@
 # Set MFGPU_TEST_TIER=fast for the short suite (TEST_TIERS in test_groups.jl) that every card runs
 # before its review; MFGPU_TEST_GROUPS then adds whole groups to it (selection.jl):
 #   MFGPU_TEST_TIER=fast MFGPU_TEST_GROUPS=hfb MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
+# A GPU backend leaves out the tests that never use the device (HOST_GROUPS in test_groups.jl), and
+# the large models of the run parity test run without :double; the summary says so (T9.3c).
+# MFGPU_TEST_TIER=milestone runs all of it and compiles as a user's run does:
+#   MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
 # Set MFGPU_TEST_JOBS=N (N > 1) to run the groups in N parallel worker processes (test/parallel.jl);
 # unset or 1 is the serial run below. `Pkg.test()` is serial unless the variable is set. The
-# workers compile less than a serial run does; MFGPU_TEST_FAST_COMPILE=0 turns that off.
+# workers compile less than a serial run does; MFGPU_TEST_FAST_COMPILE=0 (or a milestone run)
+# turns that off.
 #   MFGPU_TEST_JOBS=4 julia --project=test test/runtests.jl
 # test/gpu/runtests.jl is the GPU entry: the same suite with MFGPU_TEST_BACKEND (default
 # rocm); every parity test then runs on the GPU, and the run and assembly parity tests also
@@ -69,5 +74,9 @@ else
     units = selected_units()
     @info "Running test groups: $(join((m == [""] ? g : "$g ($(join(m, ',')))" for (g, m) in units), ", "))"
     note = selection_note()
-    run_groups(units, isempty(note) ? "ModflowGPU" : "ModflowGPU, not the full suite: $note")
+    try
+        run_groups(units, join(filter(!isempty, ["ModflowGPU", milestone_note(), isempty(note) ? "" : "not the full suite: $note"]), ", "))
+    finally
+        foreach(n -> @info(n), omission_notes())  # after the results of the test sets
+    end
 end

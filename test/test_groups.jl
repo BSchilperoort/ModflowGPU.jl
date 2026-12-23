@@ -54,6 +54,21 @@ const TEST_GROUPS = [
     "kernel_hygiene" => ["gpu/kernel_hygiene_test.jl"],
 ]
 
+# T9.3c: groups that never use the device. A GPU backend leaves them out, as the CPU suite has
+# them, unless `MFGPU_TEST_GROUPS` names them or the run is a milestone run (selection.jl). Their
+# test files must not use `TEST_BACKEND` or a helper that does (checked by unit/driver_test.jl).
+const HOST_GROUPS = [
+    "driver", "api", "precision", "input_tokenizer", "input_blocks", "input_examples", "input_arrays",
+    "output", "compare", "simulation_loader", "transport_input", "connectivity",
+]
+
+# T9.3c: groups with a few device runs among host tests. A GPU backend runs only those, under the
+# same conditions; the test file asks `host_tests_selected`.
+const PARTLY_HOST_GROUPS = ["input_lists"]
+
+# T9.3c: the large models of the `run` group; their `:double` runs only in a milestone run.
+const LARGE_RUN_MODELS = ["ex-gwf-nwt-p02a", "ex-gwf-nwt-p02b", "ex-gwf-hwell-a", "ex-gwf-lgrv-gr"]
+
 # The tiers of `MFGPU_TEST_TIER` (T9.3b): name => entries, each a group (all of it) or
 # `group => models` (of its tests that run a list of models, those of these models only, a list as
 # in `MFGPU_TEST_MODELS`). `group => [models, models]` makes each list a unit of its own in a
