@@ -40,3 +40,6 @@ docs/src/assets/performance_*.svg
 # docs/make.jl generates from examples/*.jl
 docs/src/examples/
 docs/.cache/
+
+# Seconds per test unit of the last full run (test/parallel.jl)
+test/unit_times.toml

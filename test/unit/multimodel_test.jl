@@ -50,7 +50,7 @@ catch e
     e
 end
 
-@testset "Multi-model, convertible and NEWTON: checks" begin
+test_model_selected("multimodel_unit") && @testset "Multi-model, convertible and NEWTON: checks" begin
     mktempdir() do tmp
         # T6.19: what T6.15 rejected is supported with per-model options (`mixed`): NEWTON in
         # one model only, NEWTON on an exchange between models without NEWTON, an exchange
@@ -112,7 +112,7 @@ end
     end
 end
 
-@testset "Multi-model, convertible and NEWTON: merged model" begin
+test_model_selected("multimodel_unit") && @testset "Multi-model, convertible and NEWTON: merged model" begin
     sim = load_simulation(joinpath(MM_MODELS, "ifmod_newton"))
     sol = solution_setup(sim)
     @test [p.spec.name for p in sol.models] == ["REFMODEL", "LEFTMODEL", "RIGHTMODEL"]
@@ -161,7 +161,7 @@ end
 # maximum; a NEWTON model whose maximum is still zero sets it to 1/(10·delt). The first
 # outer iteration's pseudo-time step against libmf6's SLN_1/PTCDEL: 10 (the fallback) with
 # the zero-residual model first, 1/5e-6 (the other model's |res|/V) with it last.
-@testset "Multi-model: PTC zero-residual fallback per model (libmf6)" begin
+test_model_selected("multimodel_unit") && @testset "Multi-model: PTC zero-residual fallback per model (libmf6)" begin
     if !libmf6_available()
         @info "Skipping the PTC oracle vs libmf6: libmf6 environment not found at $LIBMF6_ENV"
     else
@@ -186,7 +186,7 @@ end
     end
 end
 
-@testset "Several solutions: stepping API" begin
+test_model_selected("multimodel_unit") && @testset "Several solutions: stepping API" begin
     dir = joinpath(MM_MODELS, "two_solutions")
     s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
     @test length(s.sols) == 2

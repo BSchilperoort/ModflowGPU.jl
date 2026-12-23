@@ -21,17 +21,29 @@ the manual; it lives in the repository.
 julia --project -e 'using Pkg; Pkg.test()'                    # CPU tests (what CI runs)
 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # GPU tests, on a machine with a GPU
 MFGPU_TEST_GROUPS=connectivity,npf julia --project=test test/runtests.jl # selected groups
-MFGPU_TEST_JOBS=4 julia --project=test test/runtests.jl       # groups in 4 parallel processes
+MFGPU_TEST_JOBS=4 julia --project=test test/runtests.jl       # groups in 4 parallel worker processes
 julia --project=@runic -m Runic --check .                     # formatting
 ```
 
-`MFGPU_TEST_JOBS=N` (N > 1) runs the test groups in N worker processes, each running the
-serial suite on its share of the groups, and prints a combined summary with the test counts;
-the run fails if any worker fails. Unset or 1 is the serial run (also for `Pkg.test()`; CI sets 3). The
-GPU workers share one GPU (about 1 GB each), so use N=3 with `MFGPU_TEST_BACKEND=rocm`; N=8 suits
-the CPU suite on a 16-core machine (about 14 min with N=8). `MFGPU_TEST_LOGDIR` keeps
-the worker logs. The long `run` group is split by model (`MFGPU_TEST_MODELS`, which also accepts
-`!a,b` for all but those); the weights that order the units are in `test/parallel.jl`.
+`MFGPU_TEST_JOBS=N` (N > 1) runs the test groups in N worker processes and prints a combined
+summary with the test counts. Each worker loads the package once and takes one test group after
+the other; one that crashes is replaced and its group fails, and the run fails if any group fails.
+The summary names the groups in which no test ran, e.g. after a typing error in `MFGPU_TEST_MODELS`;
+a run without any test fails.
+Unset or 1 is the serial run (also for `Pkg.test()`; CI sets 3). On a machine with 8 cores (16
+threads), N=8 suits the CPU suite (about 6.5 min, 21 GB of memory) and N=6 the suite on
+`MFGPU_TEST_BACKEND=rocm` (about 11 min, 22 GB, and 2 GB on the GPU).
+
+- `MFGPU_TEST_LOGDIR` keeps the logs, one per group.
+- The long groups are split by model or part (`GROUP_SPLITS` in `test/parallel.jl`). You can select
+  models yourself with `MFGPU_TEST_MODELS=a,b`, or `!a,b` for all but those.
+- The groups start in the order of the times measured in earlier full runs, longest first
+  (`test/unit_times.toml`, not committed).
+- The workers compile less than a normal run does (`-O1`, and one variant of each kernel on the CPU
+  backend), which gives bitwise the same results. `MFGPU_TEST_FAST_COMPILE=0` turns this off, for a
+  milestone run: 8.5 min on the CPU and 13 min on rocm.
+- `MFGPU_TEST_WORKER_MEMORY` is the memory in GB above which a worker is replaced (default 5, or less
+  on a small machine).
 
 ## Building this manual
 

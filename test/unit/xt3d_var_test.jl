@@ -39,7 +39,7 @@ function _xv_scaled(xs::Xt3dVarSetup, conn, n, m, j, ar01, ar10)
     return c[1], c[2:nn], -c[(nn + 1):end]
 end
 
-@testset "XT3D var: the unscaled terms reproduce qconds" begin
+test_model_selected("xt3d_var_unit") && @testset "XT3D var: the unscaled terms reproduce qconds" begin
     spec = only(load_simulation(joinpath(XT3D_VAR_MODELS, "xt3d_var", "xt3d_conv")).models)
     conn = build_connectivity(spec)
     setup = npf_setup(spec, conn)
@@ -116,7 +116,7 @@ function _xv_same_as_constant(name, dir)
     end
 end
 
-@testset "XT3D var: a confined model gives the constant path" begin
+test_model_selected("xt3d_var_unit") && @testset "XT3D var: a confined model gives the constant path" begin
     _xv_same_as_constant("xt3d", joinpath(XT3D_VAR_MODELS, "xt3d"))
     _xv_same_as_constant("gnc_disv", joinpath(XT3D_VAR_MODELS, "gnc", "gnc_disv"))
 end

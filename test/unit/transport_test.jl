@@ -6,7 +6,8 @@
 using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, MF6InputError, MF6UnsupportedError,
     get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions
 using LinearAlgebra: norm
-using ModflowGPU: BMI
+
+const BMI = ModflowGPU.BMI  # as in the other files: a worker includes them in any order
 
 _tm_files(edits...) = transport_files(edits...; files = core_transport_files())
 _tm_error(files; run = initialize) = mktempdir() do dir
@@ -50,7 +51,7 @@ function _tm_against_mf6(f, make, t; limits)
     return nothing
 end
 
-@testset "The matrix is minus the derivative of the residual" begin
+test_model_selected("transport_unit") && @testset "The matrix is minus the derivative of the residual" begin
     for scheme in ("CENTRAL", "UPSTREAM"), symmetric in (false, true)
         mktempdir() do dir
             write_files(dir, _tm_files("trans.adv" => ("CENTRAL" => scheme), "flow.wel" => ("40.0" => "0.0"), "flow.wel" => ("1000.0" => "900.0")))
@@ -78,7 +79,7 @@ end
     end
 end
 
-@testset "Core model against mf6" begin
+test_model_selected("transport_unit") && @testset "Core model against mf6" begin
     limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-4, 1.0e-4))
     _tm_against_mf6(dir -> write_files(mkpath(dir), core_transport_files()), "trans"; limits) do p, r, dir, out
         a, b = (ModflowGPU.open_budget_file(joinpath(d, "trans.cbc")) for d in (dir, out))
@@ -117,7 +118,7 @@ function _tm_two_flows(dir)
     return write_files(mkpath(dir), files)
 end
 
-@testset "Flows of a model with others in its solution against mf6" begin
+test_model_selected("transport_unit") && @testset "Flows of a model with others in its solution against mf6" begin
     _tm_against_mf6((_...) -> nothing, _tm_two_flows, "trans2"; limits = (:double => (1.0e-6, 1.0e-6),))
 end
 
@@ -137,7 +138,7 @@ function _tm_wetdry(dir, scheme)
     return dir
 end
 
-@testset "Cells that dry and rewet against mf6" begin
+test_model_selected("transport_unit") && @testset "Cells that dry and rewet against mf6" begin
     # The flows of the wetting model in Float32 are off by 1e-4 of the total (docs/dev/precision.md).
     limits = (:double => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
     for scheme in ("UPSTREAM", "CENTRAL")
@@ -161,7 +162,7 @@ function _tm_retry(dir)
     return add_transport!(dir, "gwf_ats02a", "gwf_ats02a.tdis"; strt = [[1.0], [2.0], [4.0], [8.0], [16.0]], sorption = false)
 end
 
-@testset "Retry of a failed time step against mf6" begin
+test_model_selected("transport_unit") && @testset "Retry of a failed time step against mf6" begin
     _tm_against_mf6(_tm_retry, "t"; limits = (:double => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))) do p, r, dir, out
         n = count("will be retried", read(joinpath(dir, "mfsim.lst"), String))
         @test n > 0 && length(unique(x -> (x.step.kper, x.step.kstp, x.step.delt), r.retried)) == n
@@ -169,7 +170,7 @@ end
     end
 end
 
-@testset "Input MF6 rejects" begin
+test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
     cases = [
         ("CNC cell twice", ["trans.cnc" => ("  3 1 4 0.0 1.0" => "  1 3 1 0.0 1.0")]),
         ("CNC negative", ["trans.cnc" => ("  1 3 1 2.0 1.5" => "  1 3 1 -2.0 1.5")]),
@@ -193,7 +194,7 @@ end
     @test isnothing(_tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false)))
 end
 
-@testset "Unsupported parts of transport" begin
+test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
     nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
     mst(line) = "trans.mst" => ("  SAVE_FLOWS" => "  $line\n  SAVE_FLOWS")
     grid(txt) = "trans.mst" => ("END griddata" => "$txt\nEND griddata")
@@ -225,7 +226,7 @@ end
     @test e isa MF6UnsupportedError && occursin("GWT6-GWT6", e.msg)
 end
 
-@testset "EXPORT_ARRAY_ASCII as mf6 writes it" begin
+test_model_selected("transport_unit") && @testset "EXPORT_ARRAY_ASCII as mf6 writes it" begin
     models = joinpath(@__DIR__, "..", "models")
     # Values with every form of G0.10.
     values(n) = join((x -> string(x)).([(-1.0)^i * 1.2345678912 * 10.0^(mod(7 * i, 23) - 9) for i in 1:n]), " ")
@@ -269,7 +270,7 @@ end
     end
 end
 
-@testset "API of a transport model" begin
+test_model_selected("transport_unit") && @testset "API of a transport model" begin
     mktempdir() do dir
         write_files(dir, core_transport_files())
         s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)

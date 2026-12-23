@@ -1,213 +1,256 @@
-# Parallel test driver (T6.8): `MFGPU_TEST_JOBS=N julia --project=test test/runtests.jl`.
+# Parallel test driver (T6.8, persistent workers since T9.3a):
+# `MFGPU_TEST_JOBS=N julia --project=test test/runtests.jl`.
 #
-# Splits the selected test groups into work units, runs the units in worker processes (N at a
-# time, the longest first, each worker taking the next unit when it is free), and prints a
-# combined summary. Each worker is `test/runtests.jl` run serially (MFGPU_TEST_JOBS=1) with
-# `MFGPU_TEST_GROUPS` (and, for the groups that are split by model, `MFGPU_TEST_MODELS`) set to
-# its unit, so a worker is exactly the serial run of those groups; its output goes to a log
-# file, shown when it fails. The run fails if any worker fails or crashes. A hand-written
-# driver instead of ParallelTestRunner.jl: that package takes one test file as a unit, runs
-# the files in one process pool with its own test-file discovery and output, and would need
-# the test files to be self-contained, while here the helpers are shared and the units are
-# selected by two existing environment variables; the driver is about 100 lines.
+# Splits the selected test groups into work units and hands them to N worker processes, the
+# longest first. A worker (test/worker.jl) loads the package once and runs unit after unit, so
+# the code the engine compiles for a kind of model is compiled once per worker and not once per
+# unit. (Giving units that share code to the same worker gained nothing more: every worker soon
+# has most of it, docs/dev/test_suite.md.) Every unit has its own test set, log file, counts and
+# seconds. A worker that crashes fails its unit and is replaced; one that uses too much memory
+# after a unit is replaced too. The run fails unless every unit ran and passed.
 #
-# Needs only Base and Test (loaded by runtests.jl) and `TEST_GROUPS` (test_groups.jl).
+# The driver talks to a worker over its stdin and stdout, one line per unit. That takes less
+# code than Distributed (which is not in test/Project.toml and shares worker output, closures
+# and exceptions, none of which are needed here) and a crash is simply the end of the stream.
+#
+# Needs only Base, TOML and `TEST_GROUPS` (test_groups.jl).
+using TOML: TOML
 
 """
-Measured serial wall time in seconds (CPU backend, 2026-11, including about 3 s of Julia
-start-up and package loading) of each test group, used to order and balance the work
-units; groups that are not listed count as `DEFAULT_WEIGHT`. Re-measure when a group changes
-a lot (`MFGPU_TEST_GROUPS=<group> julia --project=test test/runtests.jl`).
-"""
-const GROUP_WEIGHTS = Dict{String, Float64}(
-    "backend" => 7,
-    "precision" => 2,
-    "api" => 10,
-    "kernel" => 4,
-    "input_tokenizer" => 3,
-    "input_blocks" => 4,
-    "input_examples" => 6,
-    "input_arrays" => 8,
-    "input_lists" => 190,
-    "timeseries" => 17,
-    "output" => 24,
-    "simulation_loader" => 12,
-    "connectivity" => 32,
-    "disv_disu" => 86,
-    "npf" => 60,
-    "boundaries" => 35,
-    "sto" => 26,
-    "convertible" => 26,
-    "newton" => 22,
-    "xt3d" => 60,
-    "hfb" => 85,
-    "tv" => 60,
-    "gnc" => 40,
-    "xt3d_var" => 225,
-    "exchange" => 55,
-    "multimodel" => 240,
-    "ats" => 30,  # T6.16
-    "riv_drn_evt" => 35,
-    "assembly" => 160,
-    "krylov" => 97,
-    "amg" => 69,
-    "picard" => 81,
-    "stepping" => 87,
-    "bmi" => 92,
-    "obs" => 30,
-    "builder" => 73,
-    "synthetic" => 88,
-    "kernel_hygiene" => 340,  # on rocm; nothing to do on the CPU
-    "flow_field" => 180,
-    "arraygrid" => 170,
-    "csv" => 90,
-    "transport_input" => 70,
-    "transport" => 230,  # T9.3
-)
-const DEFAULT_WEIGHT = 30.0
-
-"""
-The group that dominates the run time, `run`, is split by model (`MFGPU_TEST_MODELS`, see
-`test_model_selected` in input_files.jl): group => `(units, rest)` where `units` are
-`(models, weight)` pairs and `rest` is the weight of the last unit, which is every other model
-(`MFGPU_TEST_MODELS=!<all listed>`). The weights are the seconds measured for the unit alone.
+The groups that take longest are split by model or part, `group => [part => names]`: the unit
+`group[part]` runs with `MFGPU_TEST_MODELS=names`, and `group[rest]` with everything else
+(`!<all listed>`, see `test_model_selected` in input_files.jl). A name that matches nothing
+here cannot lose a test: it then runs in `rest`.
 """
 const GROUP_SPLITS = Dict(
-    "run" => (
-        [
-            ("ex-gwf-lgrv-gr", 205.0),
-            ("ex-gwf-nwt-p02a,ex-gwf-nwt-p02b", 215.0),
-            ("ex-gwf-hwell-a,ex-gwf-advtidal", 150.0),
-            ("coupling_rde", 70.0),
-            # T6.6: the Tier 7 examples (several models, exchanges).
-            ("ex-gwf-lgrv-lgr,ex-gwf-spbc,ex-gwf-u1gwfgwf-s1,ex-gwf-u1gwfgwf-s2,ex-gwf-u1gwfgwf-s3,ex-gwf-u1gwfgwf-s4", 60.0),
-            (
-                "ex-gwf-bcf2ss-p01a,ex-gwf-bcf2ss-p02a,ex-gwf-bump-p01a,ex-gwf-bump-p01b,ex-gwf-bump-p01c,ex-gwf-curve-90," *
-                    "ex-gwf-curvilin,ex-gwf-fhb,ex-gwf-hanic,ex-gwf-hanir,ex-gwf-lgrv-gc,ex-gwf-maw-p03a,ex-gwf-maw-p03c", 170.0,
-            ),
-        ],
-        170.0,
-    ),
+    "run" => [
+        "lgrv-gr" => "ex-gwf-lgrv-gr",
+        "nwt-p02" => "ex-gwf-nwt-p02a,ex-gwf-nwt-p02b",
+        "hwell-a" => "ex-gwf-hwell-a,ex-gwf-advtidal",
+        "coupling_rde" => "coupling_rde",
+        # T6.6: the Tier 7 examples (several models, exchanges).
+        "exchanges" => "ex-gwf-lgrv-lgr,ex-gwf-spbc,ex-gwf-u1gwfgwf-s1,ex-gwf-u1gwfgwf-s2,ex-gwf-u1gwfgwf-s3,ex-gwf-u1gwfgwf-s4",
+        "mixed" => "ex-gwf-bcf2ss-p01a,ex-gwf-bcf2ss-p02a,ex-gwf-bump-p01a,ex-gwf-bump-p01b,ex-gwf-bump-p01c,ex-gwf-curve-90," *
+            "ex-gwf-curvilin,ex-gwf-fhb,ex-gwf-hanic,ex-gwf-hanir,ex-gwf-lgrv-gc,ex-gwf-maw-p03a,ex-gwf-maw-p03c",
+    ],
+    "xt3d_var" => [
+        "gnc" => "gnc_disv_conv,gnc_disv_conv_newton,gnc_disv_conv_explicit,gnc_disv_dry,gnc_disv_dry_explicit,gnc_disv_dry_ats," *
+            "gnc_disv_dry_ats_explicit,gnc_disv_hfb,gnc_disv_tvk",
+        "newton" => "xt3dnr_cont,xt3dnr_conv,xt3dnr_conv_std,xt3d_conv_newton,xt3d_disv_conv_newton,xt3d_hfb_conv_newton",
+    ],
+    "multimodel" => [
+        "unit" => "multimodel_unit,two_solutions,two_solutions_mxiter",
+        "disu" => "disu_noverts_no,disu_noverts_left,disu_noverts_right,disu_noverts_all,disu_xt3d_all",
+    ],
+    "flow_field" => ["unit" => "flow_field_unit"],
+    "transport" => ["unit" => "transport_unit,transport_residual"],
+    "kernel_hygiene" => ["float32acc" => "float32acc"],
 )
+
+"""
+Seconds per unit in a warm worker, for the first run on a machine; later runs use the times
+measured in full runs (`UNIT_TIMES_FILE`). Units that are not listed count as `DEFAULT_SECONDS`.
+"""
+const UNIT_SECONDS = Dict(
+    "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
+    "xt3d_var[rest]" => 170.0, "xt3d_var[newton]" => 170.0, "xt3d_var[gnc]" => 55.0, "assembly" => 150.0,
+    "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
+    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0,
+    "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
+    "arraygrid" => 45.0, "bmi" => 40.0,
+)
+const DEFAULT_SECONDS = 20.0
+
+"Measured seconds per backend and unit of the full runs that passed (not committed)."
+const UNIT_TIMES_FILE = joinpath(@__DIR__, "unit_times.toml")
+
+"""
+Resident memory in GB above which a worker is replaced after a unit (`MFGPU_TEST_WORKER_MEMORY`):
+at most 5, since a worker of a full run ends with 2 to 3.2 GB on the CPU backend (8 workers) and
+3 to 4.4 GB on rocm, and less where the workers would together fill the machine (CI: 16 GB).
+"""
+worker_memory_limit(jobs) = parse(Float64, get(() -> string(min(5.0, 0.6 * Sys.total_memory() / 2^30 / jobs)), ENV, "MFGPU_TEST_WORKER_MEMORY"))
+
+"""
+Whether the workers compile less (`MFGPU_TEST_FAST_COMPILE`, default 1): `-O1`, and one variant
+of each kernel on the CPU backend (test/worker.jl). The results are bitwise the same
+(docs/dev/test_suite.md); milestone runs set it to 0.
+"""
+fast_compile() = get(ENV, "MFGPU_TEST_FAST_COMPILE", "1") != "0"
 
 struct WorkUnit
     name::String
     group::String
     models::String
-    weight::Float64
+    seconds::Float64  # expected
 end
 
-"The work units for `groups`; `models` is the user's MFGPU_TEST_MODELS (empty: split as in `GROUP_SPLITS`)."
-function work_units(groups::Vector{String}, models::AbstractString)
-    reference = get(ENV, "REFERENCE_DIR", joinpath(@__DIR__, "..", "reference"))
+"The work units for `groups`, longest first; `models` is the user's MFGPU_TEST_MODELS (empty: split as in `GROUP_SPLITS`)."
+function work_units(groups, models::AbstractString, times::AbstractDict)
     units = WorkUnit[]
+    add(name, g, m) = push!(units, WorkUnit(name, g, m, get(times, name, get(UNIT_SECONDS, name, DEFAULT_SECONDS))))
     for g in groups
-        # Without reference/ (CI) the run group skips every model: one unit is enough.
-        if isempty(models) && haskey(GROUP_SPLITS, g) && isdir(reference)
-            listed, rest = GROUP_SPLITS[g]
-            names = strip.(split(join(first.(listed), ','), ','))
-            allunique(names) || error("GROUP_SPLITS[\"$g\"] lists a model twice")
-            for (i, (ms, w)) in enumerate(listed)
-                push!(units, WorkUnit("$g[$i]", g, ms, w))
-            end
-            push!(units, WorkUnit("$g[rest]", g, "!" * join(first.(listed), ','), rest))
+        if isempty(models) && haskey(GROUP_SPLITS, g)
+            parts = GROUP_SPLITS[g]
+            listed = join(last.(parts), ',')
+            allunique(split(listed, ',')) || error("GROUP_SPLITS[\"$g\"] lists a name twice")
+            foreach(((part, names),) -> add("$g[$part]", g, names), parts)
+            add("$g[rest]", g, "!$listed")
         else
-            push!(units, WorkUnit(g, g, String(models), get(GROUP_WEIGHTS, g, DEFAULT_WEIGHT)))
+            add(g, g, String(models))
         end
     end
-    return sort!(units; by = u -> -u.weight)
+    return sort!(units; by = u -> -u.seconds)
+end
+
+read_unit_times() = isfile(UNIT_TIMES_FILE) ? TOML.parsefile(UNIT_TIMES_FILE) : Dict{String, Any}()
+
+function write_unit_times(backend, times)
+    all = read_unit_times()
+    old = get(all, backend, times)
+    # A unit is fast when its worker happened to run a similar one before (xt3d_var[gnc]: 11 or
+    # 64 s), and starting a long unit last costs most: a time goes up at once and down slowly.
+    all[backend] = Dict(k => max(t, round((t + get(old, k, t)) / 2; digits = 1)) for (k, t) in times)
+    try
+        open(io -> TOML.print(io, all; sorted = true), UNIT_TIMES_FILE, "w")
+    catch err
+        @warn "Could not store the unit times in $UNIT_TIMES_FILE" err
+    end
+    return nothing
+end
+
+"Start a worker with its own output in `log`; returns the process and a warning of the worker (or an empty string)."
+function start_worker(log)
+    threads = "$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))"  # as Pkg.test
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --threads=$threads`
+    fast_compile() && (cmd = `$cmd -O1`)
+    cmd = addenv(`$cmd $(joinpath(@__DIR__, "runtests.jl"))`, "MFGPU_TEST_WORKER" => "1", "MFGPU_TEST_JOBS" => nothing, "MFGPU_TEST_FAST_COMPILE" => fast_compile() ? "1" : "0")
+    worker = open(pipeline(cmd; stderr = log), "r+")
+    line = split(readline(worker), '\t')
+    return worker, line[1] == "ready" ? line[2] : ""
+end
+
+"Let `worker` end; returns how it ended when that was not normal, else an empty string."
+function stop_worker(worker)
+    close(worker.in)
+    return success(worker) ? "" : "exit code $(worker.exitcode), signal $(worker.termsignal)"
+end
+
+"Run unit `u` on `worker`; `nothing` when the worker died, else its counts, seconds and memory."
+function run_unit(worker, u::WorkUnit, log)
+    try
+        println(worker, join((u.group, u.models, log), '\t'))
+        line = split(readline(worker), '\t')
+        line[1] == "done" || return nothing
+        n = parse.(Float64, line[2:end])
+        return (; counts = Int.(n[1:4]), seconds = n[5], memory = n[6] / 2^30)
+    catch err
+        err isa Base.IOError || rethrow()
+        return nothing
+    end
 end
 
 """
     run_parallel_tests(jobs) -> Bool
 
 Run the selected test groups (`MFGPU_TEST_GROUPS`, default all) in `jobs` worker processes
-and print a combined summary; `true` when every worker passed. Worker logs are in
+and print a combined summary; `true` when every unit ran and passed. The logs are in
 `MFGPU_TEST_LOGDIR` (default a temporary directory, removed when everything passed).
 """
 function run_parallel_tests(jobs::Int)
-    valid = first.(TEST_GROUPS)
-    env = strip(get(ENV, "MFGPU_TEST_GROUPS", ""))
-    groups = isempty(env) ? valid : [lowercase(strip(g)) for g in split(env, ',') if !isempty(strip(g))]
-    unknown = setdiff(groups, valid)
-    isempty(unknown) || error("Unknown MFGPU_TEST_GROUPS name(s): $(join(unknown, ", ")). Valid groups are: $(join(valid, ", "))")
-    # Keep the run order of TEST_GROUPS for equal weights.
-    groups = filter(in(groups), valid)
-    units = work_units(groups, strip(get(ENV, "MFGPU_TEST_MODELS", "")))
+    groups = selected_groups()
+    models = strip(get(ENV, "MFGPU_TEST_MODELS", ""))
+    backend = lowercase(get(ENV, "MFGPU_TEST_BACKEND", "cpu"))
+    units = work_units(groups, models, get(read_unit_times(), backend, Dict{String, Any}()))
     jobs = min(jobs, length(units))
+    limit = worker_memory_limit(jobs)
     logdir = get(ENV, "MFGPU_TEST_LOGDIR", "")
     keep_logs = !isempty(logdir)
-    isempty(logdir) && (logdir = mktempdir())
-    mkpath(logdir)
+    logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir(; cleanup = false)
     @info "Running $(length(units)) test units in $jobs parallel workers (logs: $logdir)"
 
-    runtests = joinpath(@__DIR__, "runtests.jl")
-    julia = Base.julia_cmd()
-    project = Base.active_project()
-    threads = "$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))"  # as Pkg.test
+    queue = copy(units)
     results = Dict{String, NamedTuple}()
-    queue = Channel{WorkUnit}(length(units))
-    foreach(u -> put!(queue, u), units)
-    close(queue)
-    print_lock = ReentrantLock()
+    warnings = Set{String}()
+    bad_ends = String[]  # workers that failed after their last unit
     t0 = time()
+    elapsed() = "$(round(time() - t0; digits = 1)) s elapsed"
 
-    function run_unit(u::WorkUnit)
-        log = joinpath(logdir, "$(replace(u.name, r"[\[\]!,]" => "_")).log")
-        counts = joinpath(logdir, "$(replace(u.name, r"[\[\]!,]" => "_")).counts")
-        rm(counts; force = true)
-        cenv = copy(ENV)
-        cenv["MFGPU_TEST_JOBS"] = "1"
-        cenv["MFGPU_TEST_GROUPS"] = u.group
-        cenv["MFGPU_TEST_RESULT_FILE"] = counts
-        isempty(u.models) ? delete!(cenv, "MFGPU_TEST_MODELS") : (cenv["MFGPU_TEST_MODELS"] = u.models)
-        cmd = setenv(`$julia --project=$project --threads=$threads $runtests`, cenv)
-        t = time()
-        ok = open(log, "w") do io
-            success(pipeline(ignorestatus(cmd); stdout = io, stderr = io))
+    # The tasks run on one thread and switch only while they wait for a worker.
+    function serve(k)
+        worker, worker_log, nstarts = nothing, "", 0
+        function stop(w)
+            ended = stop_worker(w)
+            return isempty(ended) || push!(bad_ends, "worker $k ended with $ended after its last unit (log: $worker_log)")
         end
-        dt = time() - t
-        c = try
-            parse.(Int, split(read(counts, String)))
-        catch
-            nothing  # crashed before the testset ended
+        while !isempty(queue)
+            u = popfirst!(queue)
+            if isnothing(worker)
+                nstarts += 1
+                worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
+                worker, warning = start_worker(worker_log)
+                isempty(warning) || push!(warnings, warning)
+            end
+            log = joinpath(logdir, replace(u.name, '[' => '_', ']' => "") * ".log")
+            rm(log; force = true)
+            t = time()
+            r = run_unit(worker, u, log)
+            crash = ""
+            if isnothing(r)
+                # Normally it is ending already; kill one that runs on without its output.
+                timedwait(() -> process_exited(worker), 30) === :ok || kill(worker, Base.SIGKILL)
+                wait(worker)
+                crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
+                worker = nothing
+                r = (; counts = zeros(Int, 4), seconds = time() - t, memory = NaN)
+            end
+            ok = isempty(crash) && r.counts[2] == r.counts[3] == 0
+            results[u.name] = (; r..., ok, crash, worker = k, logs = isempty(crash) ? [log] : [worker_log, log])
+            mark = sprint((io, m) -> printstyled(io, m; color = ok ? :green : :red, bold = true), ok ? "[ok]   " : "[FAIL] "; context = stderr)
+            println(stderr, mark, rpad(u.name, 27), lpad(round(r.seconds; digits = 1), 7), " s  worker $k, $(round(r.memory; digits = 1)) GB  (", elapsed(), ")", isempty(crash) ? "" : "  CRASHED: $crash")
+            flush(stderr)  # a file is buffered
+            if !isnothing(worker) && r.memory > limit && !isempty(queue)
+                println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
+                stop(worker)
+                worker = nothing
+            end
         end
-        r = (; ok = ok && !isnothing(c), seconds = dt, counts = something(c, [0, 0, 0, 0]), crashed = isnothing(c), log)
-        @lock print_lock begin
-            results[u.name] = r
-            printstyled(stderr, r.ok ? "[ok]   " : "[FAIL] "; color = r.ok ? :green : :red, bold = true)
-            println(stderr, rpad(u.name, 20), " ", round(dt; digits = 1), " s  (", round(time() - t0; digits = 1), " s elapsed)")
-        end
+        isnothing(worker) || stop(worker)
         return nothing
     end
-
-    workers = [
-        @async(
-            for u in queue
-                run_unit(u)
-            end
-        ) for _ in 1:jobs
-    ]
-    foreach(wait, workers)
+    @sync foreach(k -> @async(serve(k)), 1:jobs)
     wall = time() - t0
 
     println(stderr)
     println(stderr, "Parallel test summary ($jobs workers, wall time $(round(wall; digits = 1)) s)")
-    println(stderr, rpad("unit", 22), lpad("seconds", 9), lpad("pass", 8), lpad("fail", 6), lpad("error", 7), lpad("broken", 8))
-    total = zeros(Int, 4)
-    for u in sort!(collect(keys(results)))
-        r = results[u]
-        total .+= r.counts
-        println(stderr, rpad(u, 22), lpad(round(r.seconds; digits = 1), 9), lpad(r.counts[1], 8), lpad(r.counts[2], 6), lpad(r.counts[3], 7), lpad(r.counts[4], 8), r.crashed ? "  CRASHED" : "")
-    end
-    println(stderr, rpad("total", 22), lpad(round(sum(r.seconds for r in values(results)); digits = 1), 9), lpad(total[1], 8), lpad(total[2], 6), lpad(total[3], 7), lpad(total[4], 8))
-    failed = [u for u in sort!(collect(keys(results))) if !results[u].ok]
-    for u in failed
-        println(stderr, "\n===== Worker $u failed; end of its log ($(results[u].log)) =====")
-        lines = readlines(results[u].log)
+    row(name, x, c) = println(stderr, rpad(name, 27), lpad(round(x; digits = 1), 9), lpad(c[1], 8), lpad(c[2], 6), lpad(c[3], 7), lpad(c[4], 8))
+    println(stderr, rpad("unit", 27), lpad("seconds", 9), lpad("pass", 8), lpad("fail", 6), lpad("error", 7), lpad("broken", 8))
+    ran = sort!(collect(results); by = first)
+    foreach(((name, r),) -> row(name, r.seconds, r.counts), ran)
+    row("total", sum(r.seconds for (_, r) in ran), sum(r.counts for (_, r) in ran))
+    foreach(w -> printstyled(stderr, "Warning: ", w, '\n'; color = :yellow, bold = true), warnings)
+
+    failed = [name for (name, r) in ran if !r.ok]
+    for name in failed, log in filter(isfile, results[name].logs)
+        println(stderr, "\n===== $name failed; end of $log =====")
+        lines = readlines(log)
         foreach(l -> println(stderr, l), lines[max(1, end - 80):end])
     end
-    isempty(failed) && !keep_logs && rm(logdir; recursive = true, force = true)
-    isempty(failed) || println(stderr, "\nFailed workers: ", join(failed, ", "), " (full logs in $logdir)")
-    return isempty(failed)
+    crashed = [name for name in failed if !isempty(results[name].crash)]
+    isempty(crashed) || println(stderr, "\nCrashed: ", join(("$n ($(results[n].crash))" for n in crashed), ", "))
+    missed = [u.name for u in units if !haskey(results, u.name)]
+    isempty(missed) || println(stderr, "\nNot run: ", join(missed, ", "))
+    foreach(e -> println(stderr, "\nFailed: ", e), bad_ends)
+    # E.g. a misspelt name in MFGPU_TEST_MODELS, or a group that only a GPU backend runs.
+    empty_units = [name for (name, r) in ran if r.ok && iszero(sum(r.counts))]
+    isempty(empty_units) || println(stderr, "\nWithout any test: ", join(empty_units, ", "))
+    length(empty_units) == length(units) && println(stderr, "\nFailed: no test ran")
+    passed = isempty(failed) && isempty(missed) && isempty(bad_ends) && length(empty_units) < length(units)
+    passed || println(stderr, "\nFailed units: ", isempty(failed) ? "none, see above" : join(failed, ", "), " (logs in $logdir)")
+    passed && !keep_logs && rm(logdir; recursive = true, force = true)
+    # The times of a part of the suite are those of cold workers.
+    if passed && isempty(models) && length(groups) == length(TEST_GROUPS)
+        write_unit_times(backend, Dict(name => round(r.seconds; digits = 1) for (name, r) in ran))
+    end
+    return passed
 end

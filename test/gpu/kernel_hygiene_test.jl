@@ -15,6 +15,8 @@
 #
 # Every kernel the package defines (`gpu_*` functions of ModflowGPU) must be compiled by
 # the workload, so a new kernel cannot escape the test: add work for it to the workload.
+# The `float64acc` pass checks this (`float32acc` has no `galerkin_store_kernel!`), so that the
+# parallel driver can run the passes in two units (T9.3a, `test_model_selected`).
 
 const HYGIENE_EXEMPT = ("mapreduce_kernel!", "mapreduce_last_kernel!", "finalize_reduction_kernel!", "galerkin_kernel!", "galerkin_store_kernel!")
 
@@ -41,11 +43,9 @@ end
 
 if TEST_BACKEND_NAME == "rocm"
     @testset "Kernel hygiene (no double in :single device IR, ROCm)" begin
-        compiled = Set{String}()
-        for pass in ("float64acc", "float32acc")
+        for pass in filter(test_model_selected, ("float64acc", "float32acc"))
             jobs, static = _hygiene_pass(pass)
             own = filter(j -> j[1] != "external", jobs)
-            union!(compiled, first.(own))
             @test !isempty(static)
             bad = [(j[1], j[2]) for j in own if j[2] > 0 && !(pass == "float64acc" && j[1] in HYGIENE_EXEMPT)]
             for (name, n, job) in own
@@ -70,10 +70,12 @@ if TEST_BACKEND_NAME == "rocm"
                 K === :CHD && continue
                 @test any(j -> j[1] == "boundary_formulate_kernel!" && occursin("BoundaryKind{:$K}", j[3]), own)
             end
-            missing_kernels = setdiff(static, compiled)
-            pass == "float32acc" && !isempty(missing_kernels) &&
-                @error "Kernels not compiled by the hygiene workload (add work for them to test/gpu/kernel_hygiene_workload.jl): $(join(missing_kernels, ", "))"
-            pass == "float32acc" && @test isempty(missing_kernels)
+            if pass == "float64acc"
+                missing_kernels = setdiff(static, first.(own))
+                isempty(missing_kernels) ||
+                    @error "Kernels not compiled by the hygiene workload (add work for them to test/gpu/kernel_hygiene_workload.jl): $(join(missing_kernels, ", "))"
+                @test isempty(missing_kernels)
+            end
             @info "Kernel hygiene ($pass): $(length(own)) kernel specialisations of $(length(unique(first.(own)))) kernels checked, $(length(bad)) with double"
         end
     end

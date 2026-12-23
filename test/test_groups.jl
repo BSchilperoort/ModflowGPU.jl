@@ -1,5 +1,8 @@
 # Test groups, in run order: group name => test files. A parity file shares the group
 # name of its unit counterpart. The helpers above are loaded regardless of selection.
+# A worker of the parallel driver includes the files of its units in any order, some of them
+# more than once, all in `Main`: two test files must not give one global name two meanings
+# (helpers have a prefix per file, e.g. `_xv_`).
 const TEST_GROUPS = [
     "backend" => ["unit/backend_test.jl"],
     "precision" => ["unit/precision_test.jl"],
@@ -49,3 +52,14 @@ const TEST_GROUPS = [
     # GPU only (skips with a message on other backends): no `double` in :single kernels.
     "kernel_hygiene" => ["gpu/kernel_hygiene_test.jl"],
 ]
+
+"The groups of `MFGPU_TEST_GROUPS` (a comma-separated list; default all), in run order."
+function selected_groups()
+    valid = first.(TEST_GROUPS)
+    env = strip(get(ENV, "MFGPU_TEST_GROUPS", ""))
+    isempty(env) && return valid
+    selected = [lowercase(strip(g)) for g in split(env, ',') if !isempty(strip(g))]
+    unknown = setdiff(selected, valid)
+    isempty(unknown) || error("Unknown MFGPU_TEST_GROUPS name(s): $(join(unknown, ", ")). Valid groups are: $(join(valid, ", "))")
+    return filter(in(selected), valid)
+end
