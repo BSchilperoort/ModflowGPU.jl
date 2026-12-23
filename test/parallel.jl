@@ -4,9 +4,10 @@
 # Splits the selected test groups into work units and hands them to N worker processes, the
 # longest first. A worker (test/worker.jl) loads the package once and runs unit after unit, so
 # the code the engine compiles for a kind of model is compiled once per worker and not once per
-# unit. Per unit there is a test set, a log file, the counts and the seconds. A worker that
-# crashes fails its unit and is replaced; one that uses too much memory after a unit is replaced
-# too. The run fails unless every unit ran and passed.
+# unit. (Giving units that share code to the same worker gained nothing more: every worker soon
+# has most of it, docs/dev/test_suite.md.) Every unit has its own test set, log file, counts and
+# seconds. A worker that crashes fails its unit and is replaced; one that uses too much memory
+# after a unit is replaced too. The run fails unless every unit ran and passed.
 #
 # The driver talks to a worker over its stdin and stdout, one line per unit. That takes less
 # code than Distributed (which is not in test/Project.toml and shares worker output, closures
@@ -45,14 +46,6 @@ const GROUP_SPLITS = Dict(
     "transport" => ["unit" => "transport_unit,transport_residual"],
     "kernel_hygiene" => ["float32acc" => "float32acc"],
 )
-
-"""
-Groups that compile much of the same code. A worker that ran one of a family takes the next of
-that family before other units, unless a much longer unit waits (`take_unit!`).
-"""
-const FAMILIES = [
-    ["xt3d", "xt3d_var", "gnc"], ["exchange", "multimodel"], ["transport", "flow_field"],
-]
 
 """
 Seconds per unit in a warm worker, for the first run on a machine; later runs use the times of
@@ -104,16 +97,6 @@ function work_units(groups, models::AbstractString, times::AbstractDict)
         end
     end
     return sort!(units; by = u -> -u.seconds)
-end
-
-"""
-Take the next unit from `queue` (longest first) for a worker that ran `groups`: the longest one
-of a family it has compiled for, if that is at least half as long as the longest of all.
-"""
-function take_unit!(queue::Vector{WorkUnit}, groups)
-    related(u) = any(f -> u.group in f && !isdisjoint(f, groups), FAMILIES)
-    i = findfirst(u -> related(u) && 2 * u.seconds >= first(queue).seconds, queue)
-    return popat!(queue, something(i, 1))
 end
 
 read_unit_times() = isfile(UNIT_TIMES_FILE) ? TOML.parsefile(UNIT_TIMES_FILE) : Dict{String, Any}()
@@ -181,22 +164,20 @@ function run_parallel_tests(jobs::Int)
 
     # The tasks run on one thread and switch only while they wait for a worker.
     function serve(k)
-        worker, worker_log, nstarts, done = nothing, "", 0, Set{String}()
+        worker, worker_log, nstarts = nothing, "", 0
         try
             while !isempty(queue)
-                u = take_unit!(queue, done)
+                u = popfirst!(queue)
                 if isnothing(worker)
                     nstarts += 1
                     worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
                     worker, warning = start_worker(worker_log)
                     isempty(warning) || push!(warnings, warning)
-                    empty!(done)
                 end
                 log = joinpath(logdir, replace(u.name, '[' => '_', ']' => "") * ".log")
                 rm(log; force = true)
                 t = time()
                 r = run_unit(worker, u, log)
-                push!(done, u.group)
                 crash = ""
                 if isnothing(r)
                     # Normally it is ending already; kill one that runs on without its output.
