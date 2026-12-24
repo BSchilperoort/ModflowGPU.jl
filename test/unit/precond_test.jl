@@ -256,6 +256,15 @@ end
             z = _apply(_setup_solver(p, _device_csr(sia, sja, sisym), a, :tridiagonal), p, fill(1.0e-3, 200))
             @test all(<(-1.0e-3 / maximum(cond)), z)
         end
+        # A large diagonal (a boundary with a large conductance, or the 1 of a constant head next to small conductances)
+        # does not make the pivots of the other cells rounding.
+        a = [j == i ? -(sia[i + 1] - sia[i] - 1.0) : 1.0 for i in 1:200 for j in sja[sia[i]:(sia[i + 1] - 1)]]
+        a[sia[100]] = -1.0e18
+        x = randn(MersenneTwister(21), 200)
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            z = _apply(_setup_solver(p, _device_csr(sia, sja, sisym), a, :tridiagonal), p, _dense(sia, sja, a) * x)
+            @test _relerr(z, x) < (p.Ts == Float64 ? 1.0e-9 : 1.0e-2)
+        end
     end
 
     @testset "grid Connectivity with constant heads" begin

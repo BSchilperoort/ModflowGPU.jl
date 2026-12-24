@@ -679,7 +679,7 @@ it. Underscore-prefixed helpers are omitted.
   group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. Tests: krylov.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
-  `:auto`); T9.20: `e`, the largest diagonal of the eliminated rows, tells which pivots are rounding (singular blocks between dry
+  `:auto`); T9.20: `e`, the size of the terms whose rounding is in a pivot, tells which pivots are rounding (singular blocks between dry
   cells). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
 - **solver/precond/amg.jl** (T4.3): smoothed-aggregation AMG. `AMGOptions`,
   `AMGPreconditioner` (host Float64 setup: `_strength`, `_aggregate`, `_tentative`,

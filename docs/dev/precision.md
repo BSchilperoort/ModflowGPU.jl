@@ -1514,8 +1514,9 @@ jump, until the block falls dry, and what is left is well posed. In 208, 313 and
 In 285 and 341 it always ends with the block dry; our correction, from a residual in flux form, wanders by 1e-6 to 1e-4 m around OUTER_DVCLOSE instead.
 
 Parallel cyclic reduction ends with a pivot per row, so in a singular block all are rounding, with random signs, and the cells moved in different directions. Now a pivot
-within `eps` times the largest diagonal eliminated so far (100 times that when its sign is wrong too) becomes one of that size with the sign of the diagonal, so that the
-block moves as a whole. On the 91 models of development without this rule 6 failed in `:double`, 3 of which had converged before.
+within the rounding error carried into it (100 times that when its sign is wrong too) becomes one of that size with the sign of the diagonal, so that the
+block moves as a whole. The first version compared with the largest diagonal eliminated. The review found that this replaced good pivots next to a constant head (diagonal 1) with
+small conductances, or a GHB with a large one: 3 inner iterations became 77 in `:double` with a GHB conductance of 1e14 and an error of 3e-5 m, and 5 became 101 with 4e-3 m in `:single`. On the 91 models of development without this rule 6 failed in `:double`, 3 of which had converged before.
 
 In the parity table (45 flow examples, 76 transport cases, CPU and rocm) only the flow models on rows changed: ex-gwf-zaidel (27 outer and 1563 inner iterations before, 22 and 43 now, 7.2e-8 m
 from mf6), afr (244 and 137 inner) and the transport cases with such a flow model in memory (in the last digits).
@@ -1553,7 +1554,8 @@ The heads (hash of the file) and the iterations of all 67, 67 and 69 models that
 in 5 of 9 runs with its flow closures scaled by 0.1 to 5. The same holds for the models of development that are left (mf6 fails in 6, 3 and 1 of 9).
 
 **Accepted too early.** Error in the concentration above 1e-3 and 10 times that of mf6 itself, on the new models: before 9 of 66 (`:double`), 12 of 67 and 18 of 69; now 11 of 109, 14 of 109 and 32 of 107; `:amg` 3 of 88, 2 of 86 and 10 of 83.
-The flow model causes it: with loose closures its last MC-ILU0 corrections are small while the heads are still off. Starting with AMG for flow would mend that, but changes the heads of models that converge now, so it was not done.
+The flow model causes it: with loose closures its last MC-ILU0 corrections are small while the heads are still off. In the review (212 other models, `:double`) 29 of 181 before and
+22 of 208 now, also 7 of 28 plan views; inner closures 10 times smaller leave 3 of 207 (1.3 times the inner iterations), `:amg` 0 of 204 (4 do not converge), `:ilu0` 0 of 207. Starting with AMG for flow would mend that, but changes the heads of models that converge now, so it was not done.
 
 **Cost** (rocm, `:mixed`, 1 million cells). Models that converge are as fast and take as much memory as before (ms per step, before and now: plan view 1000 × 1000 658 and 659, 200 × 200 × 25 492 and 492, the same convertible 593 and 595),
 with bitwise equal heads. With INNER_MAXIMUM 50 to 62 the same three failed in their first step (0.75, 0.75 and 1.6 s) and now take 626 to 664 ms per step, the failed tries included, with 0.2 to 0.4 GiB more memory.

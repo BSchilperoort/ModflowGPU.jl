@@ -191,9 +191,9 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
   In 114 random flow and transport models that MODFLOW 6 solves within its usual limits (cross sections, strips of 2 to 8 rows, 3-D grids and plan views) 47 needed that
   in `:double`, mostly in the flow model; one then still ended in a `ConvergenceError` (4 in `:single`), and with slightly smaller closures
   MODFLOW 6 fails on that one too. One row of cells is solved directly.
-- **Loose closures on such grids.** A solver also stops when its corrections are smaller than the closures, and with a preconditioner that
-  passes information slowly small corrections do not mean a small error. In 9 of 66 of these models the concentrations (through the
-  heads) were more than 10 times further from the exact solution than those of MODFLOW 6. Smaller closures or `preconditioner = :amg` help.
+- **Loose closures.** A solver also stops when its corrections are smaller than the closures, and with a preconditioner that
+  passes information slowly small corrections do not mean a small error. In 22 of 208 other random
+  models, plan views too, heads or concentrations were more than 1e-3 off and more than 10 times further from the exact solution than those of MODFLOW 6. Smaller closures or `preconditioner = :amg` help.
 
 ## XT3D
 

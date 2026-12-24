@@ -12,8 +12,10 @@
 # Cells cut off by dry cells, without storage or a boundary, make a singular block (T9.20). In MF6 the last pivot is then
 # rounding, so the heads of the whole block move far in one step, down when it loses water: it falls dry and the
 # iterations converge. Here every row ends with a pivot of its own, all rounding, with random signs, which moved the
-# cells of the block in different directions, for ever. So the largest diagonal of the block (`e`, collected in the
-# passes) tells what is rounding: such a pivot becomes one of that size with the sign of the diagonal.
+# cells of the block in different directions, for ever. So `e`, the size of the terms whose rounding is left in a pivot
+# (carried through the passes), tells what is rounding: such a pivot becomes one of that size with the sign of the
+# diagonal. Not simply the largest diagonal eliminated: next to a constant head or a boundary with a large conductance
+# that would replace good pivots.
 
 """
     chain_order(ia, ja) -> Union{Nothing, NamedTuple}
@@ -71,7 +73,7 @@ struct TridiagonalPreconditioner{VI <: AbstractVector{Int32}, VP <: AbstractVect
     b::NTuple{2, VP}
     c::NTuple{2, VP}
     d::NTuple{2, VP}
-    e::NTuple{2, VP}  # the largest |diagonal| of the rows that were eliminated
+    e::NTuple{2, VP}  # `eps(T)·e[p]` is the size of the rounding error of `b[p]`
 end
 
 Adapt.@adapt_structure TridiagonalPreconditioner
@@ -122,15 +124,17 @@ end
             m = p - s
             l = b[m] != zero(T) ? -a[p] / b[m] : zero(T)
             an = l * a[m]
-            bp += l * c[m]
-            l != zero(T) && (ep = max(ep, e[m]))
+            t = l * c[m]
+            bp += t
+            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
         end
         if p + s <= last[p]
             m = p + s
             u = b[m] != zero(T) ? -c[p] / b[m] : zero(T)
             cn = u * c[m]
-            bp += u * a[m]
-            u != zero(T) && (ep = max(ep, e[m]))
+            t = u * a[m]
+            bp += t
+            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
         end
         lower[p, k], upper[p, k] = l, u
         a2[p], b2[p], c2[p], e2[p] = an, bp, cn, ep
