@@ -205,7 +205,7 @@ its parity test and results row. All rows also need T9.3.
   T9.17 it was not run again.
 - `:mixed` and `:double` must not change.
 
-**T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
+**T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
   `tsp-obs.f90`.
 - Deliver: SRC with HIGHEST_SATURATED; SSM FILEINPUT with SPC6 in list and array form, MIXED,
@@ -235,6 +235,11 @@ its parity test and results row. All rows also need T9.3.
 - From T9.17: in Float32 a transport row counts as solved within a tolerance that includes `|a_nn|` times the
   INNER_DVCLOSE floor. It was checked for advection only; check it with dispersion (small and
   large concentrations).
+- From T9.4 (in `:double` too): with an in-memory Newton flow and cells of zero saturation, rounding flows of about 1e-13
+  replace the concentration that mf6 keeps in such a cell. After rewetting the difference is 0.25 (relative), and
+  `:single` gives a ConvergenceError. With mf6's flows through FMI6 we match to 2e-11. Find out which flow differs
+  and match mf6; this also concerns `keating`.
+- From T9.4: run `src01`, `ssm01` and `ssm01_gp` with their DSP6.
 - Done when: they meet section 4.2; the assembly test passes on DIS, DISV and DISU.
 
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.
@@ -260,6 +265,7 @@ its parity test and results row. All rows also need T9.3.
   use the loosest closure that keeps both engines within section 4.2, and record it.
 - Use cases: the other 18 `adv-schemes` runs; `moc3d-p01a`, `p01b`, `moc3d-p02`, `mt3dms-p06`;
   autotests `adv05` and the TVD cases of `adv01`–`adv04`.
+- From T9.4: run `ssm01fmi` with TVD as in the autotest (it ran with UPSTREAM).
 - Done when: all 36 `adv-schemes` runs pass on structured, triangle and Voronoi meshes.
 
 **T9.8 Decay and sorption (M).** Depends: T9.3.
