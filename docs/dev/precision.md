@@ -1428,8 +1428,8 @@ CENTRAL, dispersivity 10 and 100 m, with and without recharge, OUTER/INNER_MAXIM
 
 So the breakdown of `rho` is a symptom, and the restart is not switched on for transport. Instead `:auto` solves such a grid directly
 (`TridiagonalPreconditioner`, parallel cyclic reduction, `log2` of the longest chain passes) as preconditioner, so the tests of IMS
-and the outer iterations are the same. The errors against tight mf6 are at most 4.5e-8 in Float64 (1.4e-4 in `:single`, as before).
-144 models with little or no dispersion (300 to 5000 cells): `:double` 144 (`:amg` 108). The reduction runs in `Ts`: in
+and the outer iterations are the same. The errors against tight mf6 are at most 4.5e-8 in Float64 (7.7e-5 in `:single`).
+144 models with little or no dispersion (300 to 5000 cells): `:double` and `:mixed` 144 (`:amg` 108 in `:double`). The reduction runs in `Ts`: with
 Float32 `:mixed` converged in 142 of them, and one accepted result was 2.0 off (concentrations of 0 to 1).
 
 Not rows: strips 2 to 8 cells wide gave no clear gain with the restart (models that fail where mf6 converges, before and with it, `:double`: 7 and 8 at 2

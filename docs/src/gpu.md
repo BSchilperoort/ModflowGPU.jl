@@ -148,7 +148,7 @@ for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start
 that are not connected), it solves the linear equations of transport models, and in `:single` also those of flow models, directly
 with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of iterations there, or fails, on a row of 1000 cells;
 the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file then shows
-`BICGSTAB (tridiagonal)`. For a flow model in `:mixed` or `:double` on such a grid that does not converge,
+`BICGSTAB (tridiagonal)`. With `precond_options`, `:auto` is always `:mc_ilu0`. For a flow model in `:mixed` or `:double` on such a grid that does not converge,
 use `:amg`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
