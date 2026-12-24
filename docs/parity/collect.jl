@@ -134,7 +134,7 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3, T9.4): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3, T9.4, T9.5; `keating` with all its steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
@@ -144,7 +144,7 @@ function transport_rows()
         for (b, mod) in zip(BACKENDS, MODULES)
             res = Dict{String, Any}()
             for p in mod.transport_presets(case, (:single, :mixed, :double))
-                r = mod.run_transport_case(case, flow, p)
+                r = withenv(() -> mod.run_transport_case(case, flow, p), "MFGPU_TEST_TIER" => "milestone")
                 limit = mod.transport_limit(case, p, flow)
                 row["passed"] &= r.converged && max(r.conc, r.budget, r.listing) < limit && r.obs < max(limit, mod.observation_rounding(case))
                 row["time_steps"] = r.steps
