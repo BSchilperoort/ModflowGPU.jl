@@ -54,8 +54,8 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   iteration of a Newton–Raphson steady state with the red–black ILU0 (`ex-gwf-zaidel`),
   where the solve would otherwise diverge. Other models do not restart, as in MODFLOW 6,
   except in `:single`.
-- In `:single` BiCGSTAB restarts, for every model, from the best heads so far when `rho` vanishes at the rounding
-  level, or after 50 iterations without a smaller residual. A solve that ends at `INNER_MAXIMUM`
+- In `:single` BiCGSTAB restarts, for every model, when `rho` vanishes at the rounding
+  level, or after 50 iterations without a smaller residual: from the current heads, or from the best ones so far if the residual is over 100 times theirs. A solve that ends at `INNER_MAXIMUM`
   with a larger residual than it started from (or 100 times its best one) returns the best heads, and one that gains nothing is done once more without restarts,
   so it can take twice `INNER_MAXIMUM` iterations. MODFLOW 6 uses the last heads;
   in Float32 those could be off by thousands of metres and dry most of a model.
