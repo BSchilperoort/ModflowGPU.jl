@@ -180,6 +180,12 @@ This is a deliberate difference: MODFLOW 6 has no such limit.
   `INNER_DVCLOSE`, or starting heads 0.1 m lower, 14 % and 22 % of the models are within 1e-6. In a few models (4 of 125) ModflowGPU had the same
   rounding as MODFLOW 6 and no longer agrees with it.
 
+- **When it can matter:** a real flow through dry cells is lost if it is below the limit, for example recharge on its way to a deep water table.
+  In a model in m³/s with a flow of 1 m³/s or more between two cells, such as near a large well, the limit is 1e-9 m³/s: a recharge of 31 mm per year
+  on a cell of 1 m². The water below such cells then gets no mass from that recharge. With `FLOW_IMBALANCE_CORRECTION` the budget does not show
+  it; without, the percent discrepancy does. In days instead of seconds the limit is 86,400 times lower. The flows of MODFLOW 6 or ModflowGPU
+  read through FMI6 have no limit.
+
 In `:single` the limit does little: the rounding of Float32 heads gives dry cells flows of 1e-6 to 1e-3, which cannot be told from real ones. Their
 concentrations differ from those of MODFLOW 6, and such a cell can still stop the run with a `ConvergenceError`, mostly with `SCHEME CENTRAL`; use `:mixed`.
 

@@ -1178,9 +1178,18 @@ water at its start or end (V_new and V_old of `mst_fc_sto`). With the saturation
 - keating with the flow in memory (20425 of 32000 cells dry; 150 steps): largest relative difference with mf6 in all cells 1.0 before and 1.2e-5 after in
   `:double` and `:mixed`; 1.0 in `:single` both times. In cells with water 1.0e-8 / 1.8e-5 (`:single`), before and after.
 - Mass balance of transport (58 of the models, largest |in − out| / in of any step): 2.1e-14 in `:double` and 1.2e-5 in `:single`, before and after.
-- Cost on ROCm, 1.2 million cells, without the reduction for the largest flow: 1.0 (`:single`) / 1.5 ms (`:double`) per flow step, NEWTON only, and a copy of the flows in memory.
-- The numbers above are from a fixed limit of 1e-9. The relative one gave the same results in all 125 models. A fixed limit loses the mass of
-  real flows below 1e-9 through dry cells: with recharge of 1e-11 to 6e-10 m³/s per cell on cells of 1 to 5 cm the concentration was 0 instead of 1.
+- Cost on ROCm, 1.2 million cells: 0.58 (`:single`) / 1.61 ms (`:double`) per flow step, of which the reduction for the largest flow 0.12 / 0.14 ms;
+  NEWTON only, and a copy of the flows in memory (32 / 64 MB).
+- The table is from a fixed limit of 1e-9. In these models the largest flow is above 1, so the relative limit is the same. Review, 68 other models with the
+  relative limit: within 1e-6 of "mf6, limit" 2 before and 50 after, of mf6 1 and 9; none got worse; ROCm the same.
+- Rates divided and times multiplied by up to 1e10 (9 of the models): the same results with the relative limit, not with the fixed one. Multiplied by
+  1e4 the limit hardly helps: it is at most 1e-9, and the rounding is above that.
+- A fixed limit loses the mass of real flows below 1e-9 through dry cells: with recharge of 1e-11 to 6e-10 m³/s per cell on cells of 1 to 5 cm the
+  concentration was 0 instead of 1 (`_tm_small_flows` in test/unit/transport_test.jl).
+- **The relative limit has the same problem beside a large flow.** The same columns next to separate cells with a flow of 0.03, 0.1 and 1 m³/s: 0 to 12 %, 8 to 30 % and
+  all of the recharge is below the limit, and the concentration under those cells is 0 instead of 1. The lost flow is 1e-11 to 3e-9 of the
+  largest one. The budget is out by up to 200 %, or by 0 with FLOW_IMBALANCE_CORRECTION, which takes the mass out.
+- Flows of dry cells relative to the largest flow of the step, 68 models in `:double`: rounding below 1e-11, real flows above 1e-8, nothing between.
 
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water

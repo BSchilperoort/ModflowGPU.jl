@@ -331,6 +331,41 @@ test_model_selected("transport_unit") && @testset "Limit for the flows of dry NE
     end
 end
 
+# Four columns of sand in m and s, 3 cm wide, on a water table in the lowest of 4 layers: recharge of 2e-11 to 5e-10 m³/s
+# with concentration 1 passes through completely dry cells. These flows are real, and all below 1e-9.
+function _tm_small_flows(dir)
+    long_row_transport(dir; n = 4)
+    f(name) = joinpath(dir, name)
+    package(name, records) = write(f("flow.$name"), "BEGIN options\n  AUXILIARY c\nEND options\n" * _rt_block("dimensions", ["  MAXBOUND $(length(records))"]) * _rt_block("period 1", records))
+    _edit(s -> replace(s, "NLAY 1" => "NLAY 4", "10.0" => "0.03", "CONSTANT 1.0\n  botm\n    CONSTANT 0.0" => "CONSTANT 0.12\n  botm LAYERED\n    CONSTANT 0.09\n    CONSTANT 0.06\n    CONSTANT 0.03\n    CONSTANT 0.0", "CONSTANT 1.0" => "CONSTANT 0.03"), f("grid.dis"))
+    _edit(s -> replace(_drop_lines(s, r"WEL6|STO6"), "SAVE_FLOWS\n" => "SAVE_FLOWS\n  NEWTON\n"), f("flow.nam"))
+    _edit(s -> replace(s, "CONSTANT 0\n" => "CONSTANT 1\n", "CONSTANT 10.0" => "CONSTANT 1.0e-4"), f("flow.npf"))
+    _edit(s -> replace(s, "10.0" => "0.015"), f("flow.ic"))
+    package("chd", ["  4 1 1 0.015 0.0", "  4 1 4 0.015 0.0"])
+    package("rch", ["  1 1 $j $(q / 0.03^2) 1.0" for (j, q) in enumerate((2.0e-11, 1.0e-10, 5.0e-10, 2.0e-10))])
+    _edit(s -> replace(s, "4.0e5 2 1.0" => "2.0e6 5 1.0"), f("sim.tdis"))
+    _edit(s -> _drop_lines(s, r"DSP6|CNC6"), f("trans.nam"))
+    _edit(s -> _drop_lines(s, r"wel-1"), f("trans.ssm"))
+    _edit(s -> replace(s, "CENTRAL" => "UPSTREAM"), f("trans.adv"))
+    for name in ("flow", "trans")
+        # mf6 does not converge on such small coefficients without scaling, nor with its pseudo-transient steps.
+        _edit(f("$name.ims")) do s
+            s = replace(s, r"_MAXIMUM \d+" => "_MAXIMUM 500", r"INNER_RCLOSE \S+" => "INNER_RCLOSE 1.0e-13", "END linear" => "  SCALING_METHOD DIAGONAL\nEND linear")
+            (name == "flow" ? "BEGIN options\n  NO_PTC ALL\nEND options\n" : "") * s
+        end
+    end
+    return dir
+end
+
+test_model_selected("transport_unit") && @testset "Small flows through dry NEWTON cells against mf6" begin
+    # With a limit of 1e-9 for every model no recharge arrives: the concentration below is 0 instead of 1.
+    # In :double the difference, 4e-6, is that of mf6's flows, which are out of balance by 1.9e-15 in a cell (ours by 6e-19).
+    limits = (:double => (1.0e-5, 1.0e-5), :single => (1.0e-4, 1.0e-4))
+    _tm_against_mf6(_tm_small_flows, "trans"; limits) do p, r, dir, out
+        @test minimum(read_head(open_head_file(joinpath(out, "trans.ucn")), 5)[:, :, 2:3]) > 0.99
+    end
+end
+
 # T9.15: the wetting model with recharge `rate` on the cell above the constant head (cell 1). It
 # drains until its head is a few spacings of MF6's Float64 heads (1.8e-15 m) above its bottom, and its
 # outflow is that of the rounded heads: MF6's own budget of the cell is out of balance.
