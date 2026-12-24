@@ -255,8 +255,8 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Waits for the owner's decision: it changes the last
-digits of flow models that converge now.
+**T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
+digits of flow models that converge now change: "We always want the results to be as close to mf6 as possible."
 - From the review of T9.20, 208 models, `:double`: 22 have an error above 1e-3 and more than 10 times that of mf6 against a
   tight reference, on every grid shape except rows, also with the SIMPLE and MODERATE defaults (0.0043 m against 4.4e-5; 0.016 against
   0.0014). `:mixed` 21, `:single` 19 of 199. The convergence test is mf6's; it looks at the change per iteration, and with the
@@ -268,6 +268,7 @@ digits of flow models that converge now.
   section 166 / 312 / 33; convertible plan view 25 / 30 / 89, box 76 / 123 / 416.
 - Proposal: `:auto` = `:amg` for flow with a constant matrix (confined, no Newton), else `:mc_ilu0` with inner closures x0.1;
   `:mc_ilu0` or `:ilu0` as the second try after `:amg`. The mix was not run as a whole.
+  Accuracy comes first: if another choice is closer to mf6, take that one and report its cost.
 - Done when: a sweep of 200 models has at most 1 % that are off and no new failures; small models, the Indus and the global
   model are timed on rocm (time and memory); parity table and docs updated; both full suites pass.
 - Also: name both preconditioners in the error after two failed tries.
