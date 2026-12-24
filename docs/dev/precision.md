@@ -1435,7 +1435,7 @@ Float32 `:mixed` converged in 142 of them, and one accepted result was 2.0 off (
 Not rows: strips 2 to 8 cells wide gave no clear gain with the restart (models that fail where mf6 converges, before and with it, `:double`: 7 and 8 at 2
 wide, 8 and 10 at 8 wide; mf6 itself fails 32 of 120 and 12 of 48 of these). `:amg` solved all 80 that were 3 wide. Nothing changes there.
 
-**Flow models on a row** use the same solve in `:single` only, so that Float64 results stay bitwise the same. In `:double` 6 of 240 random rows fail
+**Flow models on a row** used the same solve in `:single` only until T9.20 (next section), so that Float64 results stayed bitwise the same. In `:double` 6 of 240 random rows fail
 where mf6 converges; the direct solve would mend that too.
 In the review 20 of 120 other rows (50 to 1500 cells) failed in `:double` and 19 in `:mixed`; with the direct solve all converged, with 1,133 inner iterations
 in all instead of 261,000.
@@ -1495,3 +1495,24 @@ lgrv-gr still need `:amg` or another preset.
 **Cost** (rocm). Transport on 100 × 10,000 cells (CENTRAL, dispersion, 1 million cells): 215.6 ms per step in `:mixed` before and now, 5.0 outer and 198.6 inner iterations in both;
 `:single` 201 ms (4.6 / 146) before and 205 ms (3.7 / 120) now, with the solve of the flow model included. The tridiagonal solver on 1 million cells in rows of 1000: setup 1.4 ms and
 0.53 ms per application in Float64 (0.57 and 0.35 in Float32), for one row of a million cells 2.7 and 1.0 ms; MC-ILU0 takes 0.25 and 0.06 ms, for 100 or more times as many iterations.
+
+## Rows, cross sections and strips (T9.20)
+
+**Flow models on a row of cells** are solved directly in `:mixed` and `:double` too (approved by the owner); the last digits of their results
+change. 150 random rows (50 to 1500 cells, log-normal K, sloping bottoms, three stress periods with falling and rising constant heads; confined, convertible,
+NEWTON, REWET; OUTER_MAXIMUM 20 to 50, INNER_MAXIMUM 50 to 100; not used for the development). mf6 converges in 108: 27, 30, 29 and 22 of the four kinds.
+
+| | `:double` before | now | `:mixed` before | now | `:single` (both) |
+| --- | --- | --- | --- | --- | --- |
+| No convergence | 63 | 4 | 67 | 4 | 13 |
+| Outer / inner iterations of the models that converge in both | 2149 / 75,085 | 1019 / 1839 | 1522 / 57,940 | 844 / 1498 | 2645 / 10,074 |
+| Error above 1e-3 m and 10 times that of mf6 itself | 29 of 44 | 1 of 99 | 22 of 40 | 1 of 99 | 7 and 8 of 93 |
+
+Two models converged before and do not now (208 and 313; the repeated time step below solves them). The five that fail or are wrong have cells cut off by dry cells, without
+storage or a boundary: a singular block. In MF6's ILU0 the last pivot of such a block is rounding, and so is the correction of its heads: they
+jump, until the block falls dry, and what is left is well posed. In 208, 313 and 204 (0.4 m off) mf6 itself ends with other cells dry when K changes by 1e-12 (relative).
+In 285 and 341 it always ends with the block dry; our correction, from a residual in flux form, wanders by 1e-6 to 1e-4 m around OUTER_DVCLOSE instead.
+
+Parallel cyclic reduction ends with a pivot per row, so in a singular block all are rounding, with random signs, and the cells moved in different directions. Now a pivot
+within `eps` times the largest diagonal eliminated so far (100 times that when its sign is wrong too) becomes one of that size with the sign of the diagonal, so that the
+block moves as a whole. On the 91 models of development without this rule 6 failed in `:double`, 3 of which had converged before.

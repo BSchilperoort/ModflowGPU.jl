@@ -662,7 +662,7 @@ it. Underscore-prefixed helpers are omitted.
   (`:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:amg`), `DEFAULT_PRECONDITIONER` /
   `resolve_preconditioner` (`:auto` → `:mc_ilu0`, T4.4), `build_preconditioner` (the
   constructor; `precond_options` as its keywords), `auto_preconditioner(model)` (T9.18: `:auto` on a grid of chains is
-  `:tridiagonal`, for transport models and for flow models in Float32; called in stepping.jl). Tests: krylov (unit/precond_test.jl), amg.
+  `:tridiagonal`; T9.20: also for flow models in Float64; called in stepping.jl). Tests: krylov (unit/precond_test.jl), amg.
 - **solver/precond/chebyshev.jl** (T4.2): `ChebyshevPreconditioner` (scaled operator copy in
   `Tp`, host interval `bounds`; options `degree`, `ratio`, `lanczos`, `safety`),
   `lanczos_extremes`. Tests: krylov.
@@ -678,7 +678,8 @@ it. Underscore-prefixed helpers are omitted.
   full setup. Tests: krylov.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
-  `:auto`). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
+  `:auto`); T9.20: `e`, the largest diagonal of the eliminated rows, tells which pivots are rounding (singular blocks between dry
+  cells). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
 - **solver/precond/amg.jl** (T4.3): smoothed-aggregation AMG. `AMGOptions`,
   `AMGPreconditioner` (host Float64 setup: `_strength`, `_aggregate`, `_tentative`,
   `_smoother_matrix`, threaded `_spgemm`, `_build_hierarchy`; device `AMGLevel`s in `Tp`),

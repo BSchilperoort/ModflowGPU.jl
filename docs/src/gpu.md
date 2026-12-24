@@ -145,11 +145,9 @@ relaxation factor, IMS RELAXATION_FACTOR, which is not taken from the IMS file),
 for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start.
 
 `:auto` makes one exception. Where no cell has more than two neighbours (one row, column or chain of cells, or several of them
-that are not connected), it solves the linear equations of transport models, and in `:single` also those of flow models, directly
-with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of iterations there, or fails, on a row of 1000 cells;
-the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file then shows
-`BICGSTAB (tridiagonal)`. With `precond_options`, `:auto` is always `:mc_ilu0`. For a flow model in `:mixed` or `:double` on such a grid that does not converge,
-use `:amg`.
+that are not connected), it solves the linear equations directly with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of
+iterations there, or fails, on a row of 1000 cells; the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file
+then shows `(tridiagonal)` after the acceleration method. With `precond_options`, `:auto` is always `:mc_ilu0`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

@@ -62,8 +62,7 @@ resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER :
     auto_preconditioner(m::NumericalModel) -> Symbol
 
 What `:auto` stands for in the solution of `m`: `:tridiagonal` (T9.18; src/solver/precond/tridiagonal.jl) on a grid of
-chains for a transport model, and for a flow model in `:single`: MF6's ILU0 is an exact solve there and a multicolour
-one is slow. Else `:auto`.
+chains: MF6's ILU0 is an exact solve there and a multicolour one is slow. Else `:auto`.
 """
 auto_preconditioner(m) = :auto
 

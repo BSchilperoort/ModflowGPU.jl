@@ -18,7 +18,7 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
-  tridiagonal solve, for transport models and in `:single` also for flow models;
+  tridiagonal solve;
 - `:amg` (smoothed-aggregation algebraic multigrid), `:jacobi`, `:chebyshev` and
   `:mc_sgs` (multicolour symmetric Gauss–Seidel).
 

@@ -227,9 +227,7 @@ function _matrix_colors(m::GwfModel)
     m.scsr === m.csr || return greedy_colors(Array(m.scsr.ia), Array(m.scsr.ja))
     return isnothing(m.solution) ? grid_colors(m.conn, m.spec.dis) : solution_colors(m.solution)
 end
-# Only in Float32: the results of flow models with Float64 heads stay what they were (T9.18).
-auto_preconditioner(m::GwfModel) =
-    eltype(m) === Float32 && m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
+auto_preconditioner(m::GwfModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
 _dependent(m::GwfModel) = m.h
 _ibound(m::GwfModel) = m.ibound
 _newton(m::GwfModel) = m.newton

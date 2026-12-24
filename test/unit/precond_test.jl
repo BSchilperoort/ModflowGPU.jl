@@ -228,6 +228,15 @@ end
                 scaling === :none && @test _relerr(_apply(_setup_solver(p, tcsr, a, :tridiagonal), p, A * x), x) < tol
             end
         end
+        # T9.20: a chain without storage or a boundary is singular. All its cells move the same way, as with MF6's ILU0.
+        sia, sja, sisym = _csr_from_neighbours([filter(j -> 1 <= j <= 200, [i - 1, i + 1]) for i in 1:200])
+        cond = 10 .^ (4 .* rand(MersenneTwister(20), 200) .- 2)
+        a = [j == i ? 0.0 : cond[min(i, j)] for i in 1:200 for j in sja[sia[i]:(sia[i + 1] - 1)]]
+        foreach(i -> a[sia[i]] = -sum(@view a[(sia[i] + 1):(sia[i + 1] - 1)]), 1:200)
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            z = _apply(_setup_solver(p, _device_csr(sia, sja, sisym), a, :tridiagonal), p, fill(1.0e-3, 200))
+            @test all(<(-1.0e-3 / maximum(cond)), z)
+        end
     end
 
     @testset "grid Connectivity with constant heads" begin
