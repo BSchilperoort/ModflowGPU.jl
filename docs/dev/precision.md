@@ -955,7 +955,7 @@ below the bottom). The parity test checks that a cell below its bottom in MF6 is
 bottom in ours, and leaves its head out of |Δh| (also out of the ROCm vs CPU and `:single`
 vs `:double` comparisons).
 
-**ex-gwf-nwt-p03b `:single`.** The Newton iterations do not converge in Float32 (500
+**ex-gwf-nwt-p03b `:single`** (until T9.18; now with some settings, see the last section)**.** The Newton iterations do not converge in Float32 (500
 outer iterations, with MC-ILU0 and with AMG). MF6's own path is erratic (inner solves at
 INNER_MAXIMUM in outer iterations 1–3, head changes up to 1420 m, 159 outer iterations in
 `:double`); in Float32 the unconverged inner solves end far off and the iterations wander
@@ -1148,6 +1148,7 @@ So it is not done by default; a user can set the option.
   reaches with an error of about `eps32·N²·max|c|` times a factor below one. A column with fixed concentrations at both ends, steady after 10 steps, `:single` −
   `:double`: 9e-6 (100 cells), 5e-5 (300), 7e-4 (CG) to 9e-4 (BiCGSTAB) (1000), the same for concentrations × 1e-3 and × 1e3, and with STRICT or
   RELATIVE_RCLOSE. AMG gives 6e-6 at 300 cells with slow flow (3e-5 with the default). Not changed: it would change every transport result in `:single`.
+  T9.18: a row is solved directly now, with 3.0e-8 for 100, 300 and 1000 cells (as with `:amg`; MC-ILU0 7.5e-6, 6.8e-5 and 6.0e-4 in the same models).
 - **Cost** (ROCm, 1.2 million cells, DIS, `:single` / `:mixed`): coefficients 0.67 / 1.49 ms (the ellipse 0.21 / 0.56 of that) and the specific
   discharge 0.62 / 1.34 ms per step with changing flow. Steady flow from files: a transport step takes 7.2 / 10.5 ms with DSP6 and 5.6 / 8.4 ms without
   (3 to 4 inner iterations against 3); the coefficients are computed once.
@@ -1455,3 +1456,37 @@ Failing models with the restart at a multiple of that (random strips of 1 to 4 r
 
 (Before T9.18 39 of the first 240 failed; the rows among them are gone through the direct solve.) Accepted steps that are wrong by more than the closures: 21 before, 22 now, the
 extra one in a model on which mf6 fails too. Of 43 failures that were left, 30 converge with INNER_MAXIMUM 2000: these solves are too long for the limit of the model, not stuck.
+
+**Survey of the examples** as in T9.16 and T9.17: 231 runs per preset (the `run` models, `test/models` and the transport cases, with their own and the
+test settings), before and after. Flow models in `:mixed` and `:double` are bitwise equal in all runs. Transport changed on rows only (56 and 54 of
+152 runs); with own settings the largest error against mf6 there was 6.7e-6 (src01) and is now 2e-8 (dvscale).
+In `:single` (failing steps, outer / inner iterations, largest difference from mf6):
+
+| Case | Before | Now |
+| --- | --- | --- |
+| **ex-gwf-nwt-p03b**, own settings | fails, 500/53130 | 0, 107/21362, 1.3e-5 |
+| ex-gwf-nwt-p03b, tight | fails, 500/74080 | 0, 439/92750, 8.8e-6 |
+| rad_disu_confined, own | 5 of 24 | 3 of 24 |
+| rad_disu_confined, tight | 13 of 24 | 12 of 24 |
+| ex-gwf-lgrv-gr, own | fails | fails (as in every preset) |
+| ex-gwf-rad-disu, tight | 5 of 24 | 5 of 24 |
+| ex-gwf-zaidel, own | 0, 26/988, 3.5e-5 | 0, 21/43, 5.5e-7 |
+| dsp02b, flow in memory, own | 0, 601/1617, 1.6e-5 | 0, 602/605, 3.4e-8 |
+| adv02b, flow in memory, own | 0, 602/1492, 8.1e-4 | 0, 602/1006, 1.6e-3 |
+| ex-gwf-nwt-p02a, own | 0, 300/10269, 1.5e-4 | 0, 291/10581, 9.2e-4 |
+| ex-gwf-nwt-p03a, own | 0, 8/779, 7.9e-6 | 0, 8/1566, 6.5e-6 |
+| ex-gwf-hwell-a, tight | 0, 149/13627, 2.8e-7 | 0, 148/22327, 2.9e-7 |
+
+No case has more failing steps. Worse in another way:
+
+- adv02b: the rounding of the heads (above, T9.3). `:amg` and `:jacobi` gave 1.6e-3 before too.
+- nwt-p02a with its own loose closures: 1.5e-4 to 9.2e-4 in no order for multiples of 1, 10, 30, 100, 300 and 1000 in the breakdown test (`:double` 1.7e-4), so it follows
+  the path of the solves; with tight closures 2.4e-6 for all.
+- nwt-p03a and hwell-a: more restarts, twice and 1.6 times the inner iterations; the multiple 1 gives the old counts, 100 gives 1092 and 18295.
+
+nwt-p03b is near the edge: with the tight closures it converges with the multiples 10, 30, 300 and 1000 and fails with 1 and 100; with its own it fails with 1 and 10. rad_disu_confined and
+lgrv-gr still need `:amg` or another preset.
+
+**Cost** (rocm). Transport on 100 × 10,000 cells (CENTRAL, dispersion, 1 million cells): 215.6 ms per step in `:mixed` before and now, 5.0 outer and 198.6 inner iterations in both;
+`:single` 201 ms (4.6 / 146) before and 205 ms (3.7 / 120) now, with the solve of the flow model included. The tridiagonal solver on 1 million cells in rows of 1000: setup 1.4 ms and
+0.53 ms per application in Float64 (0.57 and 0.35 in Float32), for one row of a million cells 2.7 and 1.0 ms; MC-ILU0 takes 0.25 and 0.06 ms, for 100 or more times as many iterations.

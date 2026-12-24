@@ -154,8 +154,8 @@ libmf6's), but:
 - **Iteration counts differ more** than with the standard formulation: the iterations of
   a Newton steady state depend on the preconditioner through the pseudo-transient
   continuation (`ex-gwf-nwt-p03b`: 96 outer iterations, MODFLOW 6 159).
-- **`:single` may not converge** on hard Newton problems: `ex-gwf-nwt-p03b` does not
-  converge in Float32, while `:mixed` and `:double` do ([Comparing results](results.md)).
+- **`:single` may not converge** on hard Newton problems: `ex-gwf-nwt-p03b` converges
+  in Float32 with some settings only, while `:mixed` and `:double` do ([Comparing results](results.md)).
   Its water table lies a fraction of a millimetre above the cell bottoms in most cells,
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
@@ -179,7 +179,8 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
   simulation. The other cells, DIS grids and flows from files do not have this.
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
-  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` gives 6e-6 over 300 cells; or use `:mixed`.
+  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
+  One row or column of cells does not have this: it is solved directly (3e-8).
 - **Long narrow grids.** For a nearly steady state with advection and dispersion on a grid of hundreds of cells by 2 to 8, the
   iterations with the default preconditioner can take more outer iterations than in MODFLOW 6 or end in a `ConvergenceError`, and the reverse
   also happens: MODFLOW 6 fails on some of these models where ModflowGPU converges. Use `preconditioner = :amg`. One row of cells is solved directly.

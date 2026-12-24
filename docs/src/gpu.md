@@ -102,9 +102,9 @@ What you will notice in `:single`:
   the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and
   other long steady states in `:mixed` (the `:auto` default where Float64 exists).
 - **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
-  message names settings to try. With the solver settings of the MODFLOW 6 examples these are
-  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`) and `ex-gwf-nwt-p03b`
-  (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
+  message names settings to try. With the solver settings of the MODFLOW 6 examples this is
+  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`). `ex-gwf-nwt-p03b` is close to it:
+  small changes in its settings make it fail (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
 - **Budgets with very large coefficients are rounded coarsely.** A flow is computed from
   Float32 heads, so where a very large conductance or storage coefficient meets a small
   flow, the rounding of the heads shows in the flow. On a radial test grid with

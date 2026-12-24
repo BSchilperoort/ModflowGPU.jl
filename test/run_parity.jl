@@ -835,14 +835,14 @@ function run_parity_options(name)
     # T6.2: test/models/newton (COMPLEXITY COMPLEX with NEWTON) backtracks in the same outer
     # iterations as MF6.
     bt = name == "newton"
-    # ex-gwf-nwt-p03b in :single (T6.2): the Newton iterations do not converge in Float32
-    # (500 outer iterations, with MC-ILU0 and with AMG). MF6's own path is erratic (inner
+    # ex-gwf-nwt-p03b in :single (T6.2): the Newton iterations hardly converge in Float32
+    # (T9.18: with some settings; before 500 outer iterations, with MC-ILU0 and with AMG). MF6's own path is erratic (inner
     # solves at INNER_MAXIMUM in outer iterations 1–3, changes up to 1420 m, 159 outer
     # iterations in :double); in Float32 the unconverged inner solves end far off and the
     # iterations wander between states with changes of 10–1000 m (docs/dev/precision.md).
     # :mixed and :double converge.
     presets = name == "ex-gwf-nwt-p03b" ? (:mixed, :double) : SOLVER_TEST_PRESETS
-    name == "ex-gwf-nwt-p03b" && @info "Run parity: $name without :single (the Newton iterations do not converge in Float32; docs/dev/precision.md)"
+    name == "ex-gwf-nwt-p03b" && @info "Run parity: $name without :single (the Newton iterations hardly converge in Float32; docs/dev/precision.md)"
     # T6.7: ex-gwf-maw-p03c observes the flows next to its (former) well, where heads are
     # flat (10.0001 m) and conductances large: in :single the Float32 rounding of these flows
     # is 2.2e-4 × the total inflow (the raw :single CBC difference there is 1.0e-3,

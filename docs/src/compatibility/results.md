@@ -63,7 +63,7 @@ Why `:single` has wider limits, in plain terms:
 - **Iterations.** Some models converge slowly or not at all in `:single` with the default preconditioner.
   `ex-gwf-lgrv-gr` is run with `preconditioner = :amg` in `:single` (see the
   [GPU guide](@ref "Which preset to use")). The Newton–Raphson example `ex-gwf-nwt-p03b`
-  does not converge in `:single` at all and is tested in `:mixed` and `:double` only.
+  converges in `:single` with some solver settings only and is tested in `:mixed` and `:double` only.
 - **Newton–Raphson.** Cells whose head is below their bottom are dry, and their head is
   not unique ([Differences from MODFLOW 6](@ref "Newton–Raphson")): the comparison checks
   that such cells are below their bottom in both runs and leaves their heads out of the
