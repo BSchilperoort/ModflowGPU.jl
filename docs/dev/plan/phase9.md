@@ -213,14 +213,21 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the long rows converge in every preset, with a small test; new parity numbers where results
   changed; both full suites pass.
 
-**T9.19 Rounding flows of dry Newton cells (S).** Depends: T9.5. Waits for the owner's decision.
+**T9.19 Rounding flows of dry Newton cells (S).** Depends: T9.5. Approved by the owner on 2026-12-24.
 - With an in-memory Newton flow model, the flow between a dry cell and the cell below is exactly 0 in mf6 when their
   heads are bitwise equal, and about 1e-13 with our offset heads. That flow sets the concentration of the dry cell, which
   counts after rewetting. mf6 has the same noise, but less often (0.5-4 % of dry cell-steps, ours 4-14 %).
 - Models within 1e-6 of mf6, of 40 DISU / 25 DIS / 38 others: mf6 against itself (other closures or starting
   heads) 32-38 / 7-18 / 5-9, ours 15 / 1 / 0, with absolute heads 27 / 1 / 0, with flows below 1e-9 set to 0
   33 / 8 / 4 (tested by editing flow files, not in the engine).
-- mf6 has no such threshold, so it needs the owner's decision (rule: always match MF6).
+- mf6 has no such threshold. The owner approved it as an exception to the rule to always match MF6.
+- Deliver: in the flow field of a transport model that runs with an in-memory Newton flow model, flows with an absolute
+  value below 1e-9 of completely dry cells (zero saturation) are 0, on both sides of the connection. Nothing
+  else changes: not the flow model, its budget and output, not partly saturated cells, not flows read through FMI6
+  (with mf6's flows we match to 2e-11 already).
+- Document it as a deliberate difference in `docs/src/compatibility/differences.md`, replacing the present note.
+- Done when: the counts above are measured again with the limit in the engine, in every preset; a small test of drying and
+  rewetting; mass balance of transport not worse; CPU and rocm suites pass.
 - Also: the ConvergenceError of `:single` in such cells.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
