@@ -240,9 +240,10 @@ its parity test and results row. All rows also need T9.3.
 - Compare: an exact natural-order ILU0 with level scheduling; line solves along the strongest direction with the
   kernels of `src/solver/precond/tridiagonal.jl`; a second attempt with another preconditioner when a solve fails (costs
   nothing where the default works). Measure the time per step on rocm for large models as well.
-- Flow models that converge now must stay bitwise equal in `:mixed` and `:double`, unless the owner decides otherwise.
-- Waits for the owner's decision: the direct solve for flow models on rows in `:mixed` and `:double`. 20 of 120 random
-  rows fail in `:double` now and 0 with it (1,133 inner iterations instead of 261,000), but the last digits change.
+- First step, approved by the owner on 2026-12-24: the direct solve of T9.18 also for flow models on rows of cells in
+  `:mixed` and `:double` (`auto_preconditioner` in `src/solver/picard.jl`). 20 of 120 random rows fail in `:double` now
+  and 0 with it (1,133 inner iterations instead of 261,000). The last digits change on these grids; update the docs.
+- Flow models on all other grids that converge now must stay bitwise equal in `:mixed` and `:double`.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
