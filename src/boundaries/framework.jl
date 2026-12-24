@@ -175,7 +175,7 @@ was taken from; `nothing` after the cells change), `tsblock` (T6.3: the working 
 the PERIOD block in force when it has time-series values, `nothing` otherwise) and
 `tswindow` (the time step `(t0, t1)` its series values are for), `icelltype` (T6.1: NPF
 ICELLTYPE by reduced node for the cell-bottom checks of `*_ck`, empty when not given),
-`moved` (T6.1: a RCH/EVT record is on another cell than given, `highest_active`) and
+`moved` (T6.1: a RCH/EVT record is on another cell than given, `highest_active`, or an SRC record, T9.4) and
 `uoffset` (T6.6: in a multi-model solution, the model's first user node minus one in the
 solution's numbering, keyword `uoffset`; 0 otherwise), `device_written` (T6.9: `bound` was
 written on the device through `device_bound!` since it was last staged in full from the host)
