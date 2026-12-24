@@ -176,7 +176,14 @@ test_model_selected("transport_unit") && @testset "Another grid than that of the
     dis = replace(core_transport_files()["trans.dis"], r"(delr\n +CONSTANT) \S+" => s"\1 7.0", "CONSTANT 2.0" => "CONSTANT 3.0")
     @test dis != core_transport_files()["trans.dis"]
     other = "trans.dis" => dis
-    _tm_against_mf6((_...) -> nothing, dir -> write_files(mkpath(dir), core_transport_files(other)), "trans"; limits = (:double => (1.0e-6, 1.0e-6),))
+    limits = (:double => (1.0e-6, 1.0e-6),)
+    _tm_against_mf6((_...) -> nothing, dir -> write_files(mkpath(dir), core_transport_files(other)), "trans"; limits)
+    # 5 rows of 3 cells for 3 rows of 5: as many connections, so MF6 runs with the flows by position.
+    full = replace(core_transport_files()["trans.dis"], "1 1 1 1 0" => "1 1 1 1 1")
+    turned = replace(full, "NROW 3" => "NROW 5", "NCOL 5" => "NCOL 3", r"    INTERNAL\n( +1 1 1 1 1\n)+" => "    CONSTANT 1\n")
+    cnc = replace(core_transport_files()["trans.cnc"], "3 1 4" => "3 4 1")
+    files = core_transport_files("flow.dis" => full, "trans.dis" => turned, "trans.cnc" => cnc)
+    _tm_against_mf6((_...) -> nothing, dir -> write_files(mkpath(dir), files), "trans"; limits)
 end
 
 # Two flow models in one solution (GWF6-GWF6 exchange), each with its transport model: the flows of a

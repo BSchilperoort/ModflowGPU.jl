@@ -149,8 +149,9 @@ function _transport_grid(spec::AbstractTransportSpec, flow)
     conn, dis = _vconn(flow), _vspec(flow).dis
     _same_geometry(dis, spec.dis) && return conn
     own = build_connectivity(spec.dis)
-    # The flows are read by position in JA.
-    (own.ia == conn.ia && own.ja == conn.ja) || throw(MF6InputError(spec.dis.file, 0, "the cells of GWT model '$(spec.name)' are not connected as those of GWF model '$(_vspec(flow).name)'."))
+    # MF6 reads the flows by position in JA: it also runs with other connections, if there are as many of them.
+    # With another number it reads past the end of the flows.
+    length(own.ja) == length(conn.ja) || throw(MF6InputError(spec.dis.file, 0, "the grid of GWT model '$(spec.name)' has another number of connections than that of GWF model '$(_vspec(flow).name)'."))
     return own
 end
 
