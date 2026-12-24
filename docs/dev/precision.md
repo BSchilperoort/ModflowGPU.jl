@@ -1126,6 +1126,31 @@ which without the option would be missing from the mass balance. It is also not 
 the flow model leaves a real imbalance (loose closures), which Float32 flows do not tell from rounding.
 So it is not done by default; a user can set the option.
 
+**Dispersion (T9.5).** Largest relative difference with mf6, concentration / budgets (`:mixed` as `:double`; CPU and ROCm the same):
+
+| Cases | Flow | `:double`, `:mixed` | `:single` |
+| --- | --- | --- | --- |
+| dsp01a, dsp02b, dsp03a, dsp04a, dsp05a | FMI6 | 4.1e-10 / 1.8e-9 | 2.1e-6 / 8.0e-6 |
+| dsp01a, dsp02b, dsp03a, dsp04a | memory | 4.1e-10 / 1.8e-9 | 2.1e-6 / 7.3e-6 |
+| mt3dms-p01b, p03 | FMI6 | 3.6e-13 / 4.1e-13 | 1.7e-7 / 1.2e-6 |
+| | memory | 1.1e-12 / 4.3e-13 | 2.1e-6 / 1.4e-6 |
+| mt3dms-p02c, 500 of 1500 steps | FMI6 | 4.5e-9 / 4.2e-7 | 6.3e-7 / 2.0e-6 |
+| keating, all 3000 steps | FMI6 | 7.2e-9 / 0 | 1.9e-7 / 0 |
+| random models (12 seeds; DIS, DISV, DISU; confined and convertible) | FMI6 | 8.6e-13 / 6.4e-13 | 1.9e-7 / 1.6e-6 |
+
+- p02c: over all 1500 steps the difference is 8.2e-6 in `:double`. That is the reference run: mf6 with closures of 1e-12 differs from it by the same
+  8.2e-6 (step 990: the largest concentration is 4e-7, and the reference is off by 4e-7).
+- **The row tolerance of T9.17 with dispersion.** Random models (15, dispersion as is and × 100) with all concentrations and the
+  closures multiplied by 1e-6, 1e-3, 1, 1e3 and 1e6: `:single` stays within 1.0e-7 to 6.4e-7 of mf6 and takes the same inner iterations within
+  0.5 %. The tolerance scales with the unit, as it should.
+- **Smooth errors.** The tolerance `|a_nn|·eps32·max|c|` is a residual that a smooth error over N cells of a diffusive steady state
+  reaches with an error of about `eps32·N²·max|c|` times a factor below one. A column with fixed concentrations at both ends, steady after 10 steps, `:single` −
+  `:double`: 9e-6 (100 cells), 5e-5 (300), 7e-4 (CG) to 9e-4 (BiCGSTAB) (1000), the same for concentrations × 1e-3 and × 1e3, and with STRICT or
+  RELATIVE_RCLOSE. AMG gives 6e-6 at 300 cells with slow flow (3e-5 with the default). Not changed: it would change every transport result in `:single`.
+- **Cost** (ROCm, 1.2 million cells, DIS, `:single` / `:mixed`): coefficients 0.67 / 1.49 ms (the ellipse 0.21 / 0.56 of that) and the specific
+  discharge 0.62 / 1.34 ms per step with changing flow. Steady flow from files: a transport step takes 7.2 / 10.5 ms with DSP6 and 5.6 / 8.4 ms without
+  (3 to 4 inner iterations against 3); the coefficients are computed once.
+
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water
 (cell 2594 of sin2). mf6's solver leaves about 1e-20 there and ours the closure, 1e-10, so the same growth

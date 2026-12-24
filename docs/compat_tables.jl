@@ -56,6 +56,7 @@ const FILE_NAMES = [
     "gwt-fmi" => ("Flow model interface", "FMI6"),
     "gwt-mst" => ("Mobile storage and transfer", "MST6"),
     "gwt-adv" => ("Advection", "ADV6"),
+    "gwt-dsp" => ("Dispersion (needs `XT3D_OFF`)", "DSP6"),
     "gwt-ssm" => ("Source and sink mixing", "SSM6"),
     "gwt-cnc" => ("Constant concentration", "CNC6"),
     "gwt-src" => ("Mass source loading", "SRC6"),
@@ -66,8 +67,9 @@ const FILE_NAMES = [
 
 # Transport packages and options that are read but do not run yet (`check_transport_spec`,
 # `simulation_solutions`): not in the table. Remove an entry with the card that adds it.
-const NOT_RUN = Set(["gwt-dsp", "gwt-ist", "exg-gwtgwt"])
+const NOT_RUN = Set(["gwt-ist", "exg-gwtgwt"])
 const NOT_RUN_OPTIONS = Dict(
+    "gwt-dsp" => ["XT3D_RHS"],
     "gwt-mst" => ["FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
 )
 const RUN_VALUES = Dict(("gwt-adv", "SCHEME") => ["UPSTREAM", "CENTRAL"])

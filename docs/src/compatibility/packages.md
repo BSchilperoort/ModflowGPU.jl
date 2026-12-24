@@ -123,6 +123,10 @@ As in MODFLOW 6:
 - `ATS_PERCEL` of ADV6 limits the time step when ATS6 is active;
 - `FLOW_IMBALANCE_CORRECTION` of FMI6 is applied, and cells that dry and rewet in the flow model
   leave and enter the transport model;
+- `DSP6` has molecular diffusion (`DIFFC`) and mechanical dispersion (`ALH`, `ALV`, `ATH1`, `ATH2`, `ATV`, with
+  MODFLOW 6's defaults) on DIS, DISV and DISU grids. The option `XT3D_OFF` is required for now: without it
+  MODFLOW 6 uses XT3D for dispersion, which ModflowGPU does not have yet. With flows from files, the flow model must save
+  its specific discharge (`SAVE_SPECIFIC_DISCHARGE` in NPF6);
 - a source of a flow package has the concentration of its auxiliary variable (`AUX`, `AUXMIXED`
   in the `SOURCES` block of SSM6) or of an SPC6 file (`FILEINPUT` block, also with `MIXED`), and
   zero without one. SPC6 files are lists by record number, with time series, or arrays for RCH and
@@ -144,7 +148,7 @@ In the stepping API and BMI a transport model has the addresses `"<model>/X"` (c
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: DSP6 (dispersion), the `TVD` and `UTVD` schemes, sorption, decay and
+they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), the `TVD` and `UTVD` schemes, sorption, decay and
 `SORBATE` of MST6, IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
@@ -422,7 +426,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): dispersion, TVD, sorption, decay, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): dispersion with XT3D, TVD, sorption, decay, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

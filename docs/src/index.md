@@ -36,7 +36,7 @@ Several models in one solution can have convertible cells and `NEWTON`, and a si
 can have several IMS solutions (see
 [Supported packages](@ref "Several models and GWF–GWF exchanges")). Input that uses
 something unsupported is rejected with an error that names it, never silently ignored. The
-other transport processes (dispersion, sorption, decay), the energy and particle tracking models and the stream, lake, multi-aquifer well and
+other transport processes (dispersion with XT3D, sorption, decay), the energy and particle tracking models and the stream, lake, multi-aquifer well and
 unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [Supported packages](compatibility/packages.md).
 
 ## When to use it
@@ -56,7 +56,7 @@ unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [S
 - You need identical iteration counts or listing files. ModflowGPU uses a different
   preconditioner, so iteration counts differ; heads and budgets agree within the closure
   criteria of the model.
-- You need dispersion, sorption or decay in a transport model, or MODFLOW 6's energy or
+- You need dispersion with XT3D (MODFLOW 6's default), sorption or decay in a transport model, or MODFLOW 6's energy or
   particle tracking models (planned, not available yet) or its full set of output files.
 
 ## How to cite

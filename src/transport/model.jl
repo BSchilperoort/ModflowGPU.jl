@@ -1,4 +1,4 @@
-# One transport model on a device (T9.3): storage, advection, constant concentrations and the
+# One transport model on a device (T9.3): storage, advection, dispersion (T9.5), constant concentrations and the
 # sources and sinks of the flow packages, in the flux form of PLAN.md section 3.8. Ports
 # gwt.f90 (`gwt_ad`, `gwt_fc`, `gwt_cq`), gwt-mst.f90 (`mst_fc_sto`, `mst_cq_sto`), tsp-adv.f90
 # (`adv_fc`, `adv_cq`), tsp-ssm.f90 (`ssm_term`, `ssm_fc`, `ssm_cq`), tsp-fmi.f90 (`fmi_fc`,
@@ -6,12 +6,12 @@
 #
 # MF6 assembles for an active cell n, with the flows q_nm (positive into n) of the flow field:
 #
-#     Σ_m q_nm·(w_n·c_n + w_m·c_m) + Σ_terms (hcof·c_n − rhs) = 0,     w_n + w_m = 1.
+#     Σ_m [q_nm·(w_n·c_n + w_m·c_m) + D_nm·(c_m − c_n)] + Σ_terms (hcof·c_n − rhs) = 0,     w_n + w_m = 1.
 #
 # The matrix here is the same. The residual is written with concentration differences, so that a
 # uniform concentration in a balanced flow gives rounding of the flows only, not of q·c:
 #
-#     Σ_m q_nm·w_m·(c_m − c_n) + c_n·Σ_m q_nm + Σ_terms rate_n(c),
+#     Σ_m (q_nm·w_m + D_nm)·(c_m − c_n) + c_n·Σ_m q_nm + Σ_terms rate_n(c),
 #
 # with Σ_m q_nm by compensated summation. The node terms are storage, the sources of each flow
 # package and FLOW_IMBALANCE_CORRECTION; storage is
@@ -22,7 +22,7 @@
 #
 # A new process is one more node term (`node_term`: sorption, decay, SRC, IST, energy storage)
 # or, between cells, one more term in the loop over the connections of
-# `transport_formulate_kernel!` and in `advective_flowja_kernel!`.
+# `transport_formulate_kernel!` and in `transport_flowja_kernel!`.
 
 """
     SsmPackage
@@ -47,11 +47,13 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 
 - host: `spec`, `conn` (the grid, reduced as in the flow model), `kper`, `delt`, `messages`
   (the listing lines since the last output: the origin of the flows, dried and rewetted cells),
-  `offdiag` (whether the off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`);
+  `offdiag` (whether the off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`),
+  `dispersion_stale` (no coefficients in `dsp` yet);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
 - device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
-  `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `pore` (mobile
+  `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `dsp` (`Dispersion`, or
+  `nothing` without DSP6), `pore` (mobile
   pore volumes at full saturation), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
@@ -70,6 +72,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const field::FlowField
     const status::CellStatus
     const scheme::Any
+    const dsp::Any
     const pore::V
     const packages::Vector{BoundaryPackage}
     const srctop::Vector{Union{Nothing, HighestSaturated}}
@@ -86,6 +89,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     delt::Float64
     offdiag::Bool
     offdiag_id::Int
+    dispersion_stale::Bool
     const messages::Vector{String}
 end
 
@@ -97,15 +101,15 @@ are read from the files of FMI6 (relative to `simdir`), or are zero.
 """
 function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothing, simdir::AbstractString = "") where {T <: AbstractFloat}
     check_transport_spec(spec)
-    conn = isnothing(flow) ? build_connectivity(spec.dis) : _vconn(flow)
+    conn = _transport_grid(spec, flow)
     csr = CsrStructure(backend, conn)
-    # The specific discharge is for dispersion (T9.5).
+    spdis = !isnothing(spec.dsp)  # only for dispersion
     producer = if !isnothing(flow)
-        GwfFlows(flow; spdis = false)
+        GwfFlows(flow; spdis)
     elseif !isnothing(spec.fmi) && !isempty(spec.fmi.files)
-        FmiFlows(backend, T, spec.fmi, spec.dis, conn; simdir, spdis = false)
+        FmiFlows(backend, T, spec.fmi, spec.dis, conn; simdir, spdis)
     end
-    field = isnothing(producer) ? zero_flow_field(backend, T, conn; spdis = false) : producer.field
+    field = isnothing(producer) ? zero_flow_field(backend, T, conn; spdis) : producer.field
     check_ssm_packages(spec, field.packages)
     n = Int(conn.nodes)
     z(k = n) = KernelAbstractions.zeros(backend, T, k)
@@ -117,9 +121,10 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
-        advection_scheme(backend, T, spec.adv, conn), _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
+        advection_scheme(backend, T, spec.adv, conn), isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
+        _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
-        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, [_flow_message(spec, flow, producer)],
+        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, [_flow_message(spec, flow, producer)],
     )
 end
 
@@ -136,16 +141,37 @@ function _ssm_package(spec::AbstractTransportSpec, pf::PackageFlows, rate, backe
     return SsmPackage(pf, findfirst(==(s.auxname), pf.auxnames), mixed, nothing, rate)
 end
 
+# The grid of the transport model. MF6 compares only the cell counts and IDOMAIN with the flow model
+# (`_check_flow_transport`) and takes the lengths, areas and elevations from the transport model's own
+# grid. The flow model's `Connectivity` is shared when the two are the same, which they nearly always are.
+_transport_grid(spec::AbstractTransportSpec, ::Nothing) = build_connectivity(spec.dis)
+function _transport_grid(spec::AbstractTransportSpec, flow)
+    conn, dis = _vconn(flow), _vspec(flow).dis
+    _same_geometry(dis, spec.dis) && return conn
+    own = build_connectivity(spec.dis)
+    # MF6 reads the flows by position in JA: it also runs with other connections, if there are as many of them.
+    # With another number it reads past the end of the flows.
+    length(own.ja) == length(conn.ja) || throw(MF6InputError(spec.dis.file, 0, "the grid of GWT model '$(spec.name)' has another number of connections than that of GWF model '$(_vspec(flow).name)'."))
+    return own
+end
+
+_same_geometry(a::AbstractDisSpec, b::AbstractDisSpec) = false
+function _same_geometry(a::D, b::D) where {D <: AbstractDisSpec}
+    skip = (:file, :grb_file, :nogrb, :length_units, :xorigin, :yorigin, :angrot, :spherical)
+    # A spherical grid (T7.2) comes with the flow model.
+    return all(f -> f in skip || isequal(getfield(a, f), getfield(b, f)), fieldnames(D))
+end
+
 """
     check_transport_spec(spec::GwtSpec)
 
 Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
-input is ignored: dispersion (T9.5, T9.6), TVD and UTVD (T9.7), decay, sorption and SORBATE
+input is ignored: XT3D for dispersion (T9.6), TVD and UTVD (T9.7), decay, sorption and SORBATE
 (T9.8) and IST6 (T9.9).
 """
 function check_transport_spec(spec::GwtSpec)
     no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
-    isnothing(spec.dsp) || no(spec.dsp.file, "DSP6 package")
+    isnothing(spec.dsp) || spec.dsp.xt3d === :off || no(spec.dsp.file, "DSP6 package with XT3D (MF6 uses it unless the option XT3D_OFF is set)")
     isnothing(spec.adv) || spec.adv.scheme in (:upstream, :central) || no(spec.adv.file, "ADV6 SCHEME $(uppercase(String(spec.adv.scheme)))")
     mst = spec.mst
     mst.sorption === :none || no(mst.file, "MST6 option SORPTION")
@@ -256,6 +282,11 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     changed && _status_messages!(m)
     # MF6 computes the coefficients in every step; they are the same while the flows are.
     (changed || (m.field.updated && !isnothing(m.flow))) && (m.offdiag = false)
+    # `dsp_ad`. Without a flow model the field never changes: once.
+    if !isnothing(m.dsp) && (m.dispersion_stale || (m.field.updated && !isnothing(m.flow)))
+        dispersion_coefficients!(m.dsp, m.field, m.csr)
+        m.dispersion_stale = false
+    end
     for s in m.sources
         isnothing(s.spc) && continue
         _ts_active(s.spc) && _check_spc_files(m, s)
@@ -454,7 +485,7 @@ end
 # ---------------------------------------------------------------------------------------
 
 @kernel function transport_formulate_kernel!(
-        amat, diag, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, @Const(c), @Const(cold), @Const(ibound),
+        amat, diag, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(cold), @Const(ibound),
         terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny,
     )
     n = @index(Global)
@@ -478,8 +509,16 @@ end
                     qs, qr = _sum_add(qs, qr, q)
                     sc += abs(a * c[m]) + abs((q - a) * cn)
                 end
+                if disp !== nothing
+                    # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
+                    g = disp[jas[ii]]
+                    a += g
+                    d -= g
+                    s, r = _sum_add(s, r, -g * (c[m] - cn))
+                    sc += g * (abs(c[m]) + abs(cn))
+                end
                 # `sln_ls` with a symmetric solver: the columns of constant cells.
-                offdiag && (amat[ii] = symmetric && ibound[m] < Int32(0) ? zero(T) : a)
+                offdiag && (amat[ii] = symmetric && ibound[m] <= Int32(0) ? zero(T) : a)
             end
             s, r = _sum_add(s, r, -cn * (qs + qr))
             d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
@@ -514,7 +553,7 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     csr = m.csr
     transport_formulate_kernel!(m.backend, _WG)(
-        m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, m.c, m.cold, m.status.ibound,
+        m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
         _node_terms(m), T(m.eqnsclfac), symmetric, offdiag, T(1.0e-15); ndrange = Int(csr.nodes),
     )
     m.offdiag = true
@@ -540,7 +579,11 @@ ptc_period(::TransportModel) = false
 # Flows and budget
 # ---------------------------------------------------------------------------------------
 
-@kernel function advective_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, @Const(c), @Const(ibound), eqnsclfac)
+_coef(::Nothing) = nothing
+_coef(d::Dispersion) = d.coef
+
+# `adv_cq` and `dsp_cq`.
+@kernel function transport_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), eqnsclfac)
     ii = @index(Global)
     T = eltype(out)
     @inbounds begin
@@ -551,6 +594,9 @@ ptc_period(::TransportModel) = false
             q = flowja[ii] * eqnsclfac
             w = face_weight(scheme, jas, n, m, ii, q)
             f = q * (one(T) - w) * c[n] + q * w * c[m]
+        end
+        if disp !== nothing && ii != ia[n]
+            f += disp[jas[ii]] * (c[m] - c[n])
         end
         out[ii] = f
     end
@@ -577,13 +623,13 @@ end
     calc_flows!(m::TransportModel) -> m
 
 The mass rates of the step from the final concentrations (`gwt_cq`): `flowja` over the
-connections (`adv_cq`) with the residual of each cell on the diagonal, and the rates of storage,
+connections (`adv_cq`, `dsp_cq`) with the residual of each cell on the diagonal, and the rates of storage,
 the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages and the constant concentrations.
 """
 function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
     n = Int(csr.nodes)
-    advective_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
+    transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
     node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound; ndrange = n)
     for s in m.sources
         f = s.flows

@@ -1,4 +1,4 @@
-# Runs of the transport cases against MF6's own output (T9.3, T9.4; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
 # (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
@@ -20,9 +20,25 @@ const SOURCE_AUTOTESTS = [
             "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
         )
 ]
-# These have DSP6 (T9.5) and ssm01fmi the TVD scheme (T9.7): without dispersion and with UPSTREAM, against mf6 run here.
-# src01 has no flow, so it gets a head difference.
-_has_dispersion(case) = occursin(r"autotest-(src01|ssm01fmi)__", case)
+# These have XT3D (T9.6) and the TVD scheme (T9.7): with XT3D_OFF and UPSTREAM, against mf6 run here.
+_is_adapted(case) = occursin(r"autotest-ssm01fmi__", case)
+# T9.5: DSP6 with XT3D_OFF.
+const DISPERSION_CASES = [
+    "autotest-dsp01__dsp01a", "autotest-dsp02__dsp02b", "autotest-dsp03__dsp03a", "autotest-dsp04__dsp04a", "autotest-dsp05_noadv__dsp05a_noadv",
+    "ex-gwt-mt3dms-p01b", "ex-gwt-mt3dms-p03", "ex-gwt-mt3dms-p02c", "ex-gwt-keating",
+]
+# The flow and the transport model are simulations of their own; dsp05 has no flow at all.
+_from_files(case) = occursin(r"p02c$|keating$|dsp05", case)
+# Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
+# - p02c: 500 of the 1500 steps. Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
+#   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
+#   run with tighter closures; at step 1000 nothing of its concentrations is right.
+# - keating: 150 of the 3000 steps; all of them in a milestone run and in the parity table.
+const SHORT_CASES = Dict(
+    "ex-gwt-mt3dms-p02c" => (r"1340\.0+ +1340" => "340.0 340"),
+    "ex-gwt-keating" => (r"29270\.0+ +2927" => "770.0 77"),
+)
+_is_short(case; full = milestone_run()) = haskey(SHORT_CASES, case) && !(full && case == "ex-gwt-keating")
 # One cell whose recharge carries no mass: the terms of the listing budget are rounding (1e-11).
 _zero_budget(case) = endswith(case, "__ssm02")
 const ADV_SCHEMES = [
@@ -35,11 +51,12 @@ const ADV_SCHEMES = [
 _is_unstable(case) = occursin(r"voronoi.*central", case)
 const STABLE_TIME = 40.0
 
-"The cases of T9.3 and T9.4 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
+"The cases of T9.3, T9.4 and T9.5 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases() = [
     [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
     [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
     [(c, (:fmi,)) for c in ADV_SCHEMES]
+    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in DISPERSION_CASES]
 ]
 
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
@@ -93,12 +110,22 @@ function transport_rundir(f, case, flow::Symbol)
                 _run_mf6(dir)
                 src = run
             end
+        elseif isdir(joinpath(run, "mf6gwt"))
+            flow === :fmi || error("$case reads its flows from files")
+            sub = "mf6gwt"
+            if _is_short(case)
+                # p02c has a record of the flows for every step: mf6 wants as many in this period.
+                for (d, file) in (endswith(case, "p02c") ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
+                    _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, d, file))
+                    _run_mf6(joinpath(run, d))
+                end
+                src = run
+            end
         else
             nam, name = _transport_model_entry(run)
-            if _has_dispersion(case)
-                _edit(s -> _drop_lines(s, r"^\s*DSP6"i), joinpath(run, nam))
+            if _is_adapted(case)
+                _edit(s -> replace(s, r"(BEGIN options\s*\n)"i => s"\1  XT3D_OFF\n"; count = 1), joinpath(run, replace(nam, ".nam" => ".dsp")))
                 _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), joinpath(run, replace(nam, ".nam" => ".adv")))
-                occursin("src01", case) && _edit(s -> replace(s, r"1 1 1 +0\.0+E\+00" => "1 1 1 1.0"), joinpath(run, replace(nam, "gwt_" => "gwf_", ".nam" => ".chd")))
                 _run_mf6(run)
                 src = run
             end

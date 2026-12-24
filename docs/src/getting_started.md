@@ -306,8 +306,8 @@ ERROR: MF6UnsupportedError: unsupported: DIS6 option EXPORT_ARRAY_NETCDF (model 
 [...]
 ```
 
-Packages and options that ModflowGPU does not support (SFR, LAK, MAW, UZF, MVR, CSUB, the
-dispersion package of transport models, the `MOVER` option of the stress packages, ...) give the same error.
+Packages and options that ModflowGPU does not support (SFR, LAK, MAW, UZF, MVR, CSUB, XT3D
+in the dispersion package of transport models, the `MOVER` option of the stress packages, ...) give the same error.
 [Supported packages](compatibility/packages.md) lists what is supported.
 
 Reading is strict by default. [`load_simulation`](@ref) with `strict = false` reads all
