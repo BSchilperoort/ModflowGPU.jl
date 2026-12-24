@@ -209,6 +209,8 @@ function csv_outer_iteration!(c::CsvOutput, state::OuterState, step::TimeStep, i
                 abs(t.dv[i]) > abs(dv) && ((dv, ldv) = (t.dv[i], t.ldv[i]))
                 abs(t.r[i]) > abs(r) && ((r, lr) = (t.r[i], t.lr[i]))
             end
+            # DEPENDENT_VARIABLE_SCALING (T9.4): the values of MF6's scaled system.
+            dv, r = dv / state.dscale, r / state.dscale
             dv == 0 && (ldv = 0)
             r == 0 && (lr = 0)
             mdv, ndv = _csv_location(c, ldv)
@@ -218,7 +220,7 @@ function csv_outer_iteration!(c::CsvOutput, state::OuterState, step::TimeStep, i
             if nm > 1
                 for j in 1:nm
                     i = (k - 1) * nm + j
-                    print(io, ",", _csv_g0(t.dv[i]), ",", last(_csv_location(c, t.ldv[i])), ",", _csv_g0(t.r[i]), ",", last(_csv_location(c, t.lr[i])))
+                    print(io, ",", _csv_g0(t.dv[i] / state.dscale), ",", last(_csv_location(c, t.ldv[i])), ",", _csv_g0(t.r[i] / state.dscale), ",", last(_csv_location(c, t.lr[i])))
                 end
             end
             println(io)

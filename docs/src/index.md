@@ -27,8 +27,8 @@ The package is under development and not yet registered; install it from its Git
 - the Picard outer iteration and the Newton–Raphson formulation, with backtracking and
   under-relaxation, and CG or BiCGSTAB inner solvers, in double, mixed or single
   precision, with volumetric budgets;
-- observations (OBS6) of heads, flows and stress packages;
-- groundwater transport (GWT) by advection, with sources, sinks and constant concentrations
+- observations (OBS6) of heads, concentrations, flows and stress packages;
+- groundwater transport (GWT) by advection, with sources, sinks, mass loading and constant concentrations
   (see [Transport models](@ref));
 - the stepping API and BMI for coupling.
 

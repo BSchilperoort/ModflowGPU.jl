@@ -255,6 +255,7 @@ Float32, which MODFLOW 6 cannot:
   (about 1e-7 of it); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
   change. The floors also hold in `:double` (about 2e-16 of it), where it only
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
+  Concentrations beyond the range of Float32 (about 3e38) stop a `:single` run with an error; use `:double` or `:mixed`.
 - **Results differ from MODFLOW 6** by up to about 1e-4 m in heads, and budgets by
   about 1e-6 to 1e-4 of the total inflow; where conductances or storage coefficients are
   very large, single flows differ by more ([Comparing results](@ref "Acceptance limits")).

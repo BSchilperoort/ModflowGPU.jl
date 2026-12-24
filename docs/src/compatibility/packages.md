@@ -108,7 +108,8 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
 ## Transport models
 
 A GWT model runs with storage (MST6), advection (ADV6 with the `UPSTREAM` and `CENTRAL`
-schemes), sources and sinks (SSM6), constant concentrations (CNC6) and output control (OC6).
+schemes), sources and sinks (SSM6), constant concentrations (CNC6), mass loading (SRC6), observations
+(OBS6) and output control (OC6).
 Its flows come from
 
 - a GWF model of the same simulation (a `GWF6-GWT6` exchange; the flow model has an IMS
@@ -123,20 +124,28 @@ As in MODFLOW 6:
 - `FLOW_IMBALANCE_CORRECTION` of FMI6 is applied, and cells that dry and rewet in the flow model
   leave and enter the transport model;
 - a source of a flow package has the concentration of its auxiliary variable (`AUX`, `AUXMIXED`
-  in the `SOURCES` block of SSM6), and zero without one;
+  in the `SOURCES` block of SSM6) or of an SPC6 file (`FILEINPUT` block, also with `MIXED`), and
+  zero without one. SPC6 files are lists by record number, with time series, or arrays for RCH and
+  EVT with `READASARRAYS`, with time-array series;
+- with flows from files, `MAXBOUND` of an SPC6 file is compared with the number of records of the
+  time step before, so MODFLOW 6 accepts a value that is too small in the first step. Where it then
+  uses a value beyond the end of the array, ModflowGPU stops with the `MAXBOUND` error;
+- `HIGHEST_SATURATED` of SRC6 puts the load in the highest saturated cell at or below the given one;
+- with `DEPENDENT_VARIABLE_SCALING` the closures `OUTER_DVCLOSE`, `INNER_DVCLOSE` and `INNER_RCLOSE` and the
+  changes in the CSV files are relative to the largest concentration. Do not use it with a flow
+  model whose cells dry: the scale is then the value of a dry cell (1e30), and as in MODFLOW 6 no
+  concentration changes any more in such a time step (ModflowGPU gives a warning);
 - the concentration file, the budget file, `BUDGETCSV` and the mass budget tables of the
   listing file are written;
 - a transport model with ADV6 needs `LINEAR_ACCELERATION BICGSTAB`.
 
 `run_simulation` returns the results of all models in `models`, in the order of the solutions.
 In the stepping API and BMI a transport model has the addresses `"<model>/X"` (concentrations),
-`XOLD`, `IBOUND`, and those of its CNC packages.
+`XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
 they are added: DSP6 (dispersion), the `TVD` and `UTVD` schemes, sorption, decay and
-`SORBATE` of MST6, IST6, SRC6, SPC6 files (`FILEINPUT` of SSM6), OBS6 of transport models and
-their packages, `DEPENDENT_VARIABLE_SCALING`, `GWT6-GWT6` exchanges and several GWT models in
-one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+`SORBATE` of MST6, IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -201,7 +210,10 @@ observation types are MODFLOW 6's:
 | `CHD`, `WEL`, `DRN`, `RIV`, `GHB`, `RCH`, `EVT` | the package type (`CHD`, `WEL`, ...): the flow of the package, positive into the model | a cellid, or a boundary name (`BOUNDNAMES`) |
 | `WEL` | `WEL-REDUCTION`: the rate taken off by `AUTO_FLOW_REDUCE` | a cellid or a boundary name |
 | GWF–GWF exchange (`OBS6 FILEIN` in its OPTIONS) | `FLOW-JA-FACE`: the flow across the exchange, positive into the cell of the first model | an exchange number (its line in `EXCHANGEDATA`), or a boundary name (the sum over its connections) |
-| `WEL`, `DRN`, `RIV`, `GHB` | `TO-MVR` | accepted; always `3.0e30` (MVR is not supported) |
+| GWT model (`OBS6` in the name file) | `CONCENTRATION` | a cellid |
+| | `FLOW-JA-FACE` (mass flow from the second cell into the first) | two cellids |
+| `CNC`, `SRC` | the package type: the mass rate of the package, positive into the model | a cellid, or a boundary name |
+| `WEL`, `DRN`, `RIV`, `GHB`, `SRC` | `TO-MVR` | accepted; always `3.0e30` (MVR is not supported) |
 
 A package observation sums the records that match it (all records of a boundary name,
 or every record in the cell), as MODFLOW 6 does; when no record matches in a time step,
@@ -410,7 +422,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): dispersion, TVD, sorption, decay, immobile domains, SPC6, SRC6, observations, exchanges | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): dispersion, TVD, sorption, decay, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

@@ -1,10 +1,9 @@
-# Runs of the transport cases against MF6's own output (T9.3; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
 # (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
 #   an FMI6 package and lose their flow model), or
 # - `:memory`: of our flow model in the same simulation.
-# OBS6 of the transport model is left out until T9.4.
 
 const TRANSPORT_AUTOTESTS = [
     "autotest-$g" for g in (
@@ -13,6 +12,19 @@ const TRANSPORT_AUTOTESTS = [
             "tsp_adv_ats_dtadj__advdtadj0gwt", "tsp_adv_ats_dtadj__advdtadj1gwt",
         )
 ]
+# T9.4: SRC6, SPC6, OBS6 and DEPENDENT_VARIABLE_SCALING.
+const SOURCE_AUTOTESTS = [
+    "autotest-$g" for g in (
+            "src01__src01a", "src01__srcmult", "src02_ha__src02_ha", "src02_ha__src02_hawd", "ssm01fmi__ssm01", "ssm01fmi__ssm01_gp",
+            "ssm02__ssm02", "ssm03__ssm03", "ssm04__ssm04", "ssm05__ssm05", "spc_ts__spccontinue", "spc_ts__spcempty", "spc_ts__spcswitch",
+            "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
+        )
+]
+# These have DSP6 (T9.5) and ssm01fmi the TVD scheme (T9.7): without dispersion and with UPSTREAM, against mf6 run here.
+# src01 has no flow, so it gets a head difference.
+_has_dispersion(case) = occursin(r"autotest-(src01|ssm01fmi)__", case)
+# One cell whose recharge carries no mass: the terms of the listing budget are rounding (1e-11).
+_zero_budget(case) = endswith(case, "__ssm02")
 const ADV_SCHEMES = [
     "ex-gwt-adv-schemes__$(g)_$(w)_$s" for g in ("structured", "triangle", "voronoi") for w in ("sin2-wave", "square-wave", "step-wave")
         for s in ("upstream", "central")
@@ -23,9 +35,10 @@ const ADV_SCHEMES = [
 _is_unstable(case) = occursin(r"voronoi.*central", case)
 const STABLE_TIME = 40.0
 
-"The cases of T9.3 and the flows each runs with: `(name, (:fmi, :memory))` or `(name, (:fmi,))`."
+"The cases of T9.3 and T9.4 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases() = [
     [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
+    [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
     [(c, (:fmi,)) for c in ADV_SCHEMES]
 ]
 
@@ -33,7 +46,15 @@ transport_cases() = [
 # model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
 # 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
 # concentrations of a purely advective model (docs/dev/precision.md).
-transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && endswith(case, "adv02b") ? 1.0e-3 : 1.0e-4
+# The largest differences of src02_ha are in a cell of which 1e-4 is saturated, in the step in which the water table leaves
+# it: its volume of water follows the rounding of the head.
+transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && occursin(r"adv02b$|src02_ha", case) ? 1.0e-3 : 1.0e-4
+
+# Concentrations of 1e-120 and 1e130: not in the range of Float32.
+transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single), presets) : presets
+
+# The digits mf6 prints in the observation file.
+observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
 
 transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
 
@@ -74,8 +95,14 @@ function transport_rundir(f, case, flow::Symbol)
             end
         else
             nam, name = _transport_model_entry(run)
-            _edit(s -> _drop_lines(s, r"^\s*OBS6"i), joinpath(run, nam))
-            flow === :fmi && _use_flow_files!(run, nam, name)
+            if _has_dispersion(case)
+                _edit(s -> _drop_lines(s, r"^\s*DSP6"i), joinpath(run, nam))
+                _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), joinpath(run, replace(nam, ".nam" => ".adv")))
+                occursin("src01", case) && _edit(s -> replace(s, r"1 1 1 +0\.0+E\+00" => "1 1 1 1.0"), joinpath(run, replace(nam, "gwt_" => "gwf_", ".nam" => ".chd")))
+                _run_mf6(run)
+                src = run
+            end
+            flow === :fmi && occursin(r"^\s*gwf6\s"im, read(joinpath(run, "mfsim.nam"), String)) && _use_flow_files!(run, nam, name)
         end
         f(joinpath(run, sub), joinpath(src, sub))
     end
@@ -84,6 +111,16 @@ end
 function _run_mf6(dir)
     out = read(Cmd(`$RUN_MF6`; dir), String)
     return occursin("Normal termination", out) || error("mf6 failed in $dir")
+end
+
+# The simulation of `make(dir)` after mf6 ran it: its transport model alone, on the flow files.
+function _flow_from_files!(dir, flow, fmi)
+    _edit(joinpath(dir, "mfsim.nam")) do s
+        s = _drop_lines(s, r"^\s*(GWF6|GWF6-GWT6)\s"i)
+        _drop_lines(s, Regex("^\\s*IMS6\\s+$flow\\.ims", "i"))
+    end
+    _edit(s -> s * "BEGIN packagedata\n  GWFHEAD FILEIN $flow.hds\n  GWFBUDGET FILEIN $flow.cbc\nEND packagedata\n", joinpath(dir, fmi))
+    return dir
 end
 
 # Replace the flow model of the simulation in `dir` by an FMI6 package on MF6's output files. The
@@ -117,7 +154,7 @@ end
     run_transport_case(case, flow, precision; backend, keywords...) -> NamedTuple
 
 Run `case` and compare with MF6: `conc` and `budget` (the largest differences of the
-concentration and budget files), `listing` (of the listing budgets; digits as printed), and the outer and
+concentration and budget files), `obs` (of the observation files), `listing` (of the listing budgets; digits as printed), and the outer and
 inner iterations of the transport solution of ours and of mf6. `outdir`: where to write
 (default: a temporary directory).
 """
@@ -136,11 +173,21 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         dif(f, p; k...) = isempty(p) ? 0.0 : f(file(p), p; k...)
         return (;
             r.converged, conc = dif(dependent_file_difference, m.head_file; time_rtol), budget = dif(budget_file_difference, m.budget_file),
-            listing = dif(listing_budget_difference, m.listing_file), iterations = its, steps = length(mine),
+            obs = maximum(f -> observation_file_difference(file(f), f), r.obs_files; init = 0.0), listing = _zero_budget(case) ? 0.0 : dif(listing_budget_difference, m.listing_file), iterations = its, steps = length(mine),
             mf6 = mf6_solution_iterations(ref), flows = nsol == 1 ? 0.0 :
                 dif(dependent_file_difference, first(r.models).head_file; scale = :range, time_rtol),
         )
     end
+end
+
+"""
+The largest difference of two observation files, relative to the largest value of the reference file (the
+observations of a file have one unit in the cases above). The names and the times must be the same.
+"""
+function observation_file_difference(ref::AbstractString, ours::AbstractString)
+    a, b = ModflowGPU.read_observations(ref), ModflowGPU.read_observations(ours)
+    a.names == b.names && size(a.values) == size(b.values) && isapprox(a.times, b.times; rtol = 1.0e-5) || return Inf
+    return maximum(abs, a.values .- b.values; init = 0.0) / maximum(abs, a.values; init = 1.0e-30)
 end
 
 "Total outer and inner iterations of the last solution of the simulation mf6 ran in `dir`."

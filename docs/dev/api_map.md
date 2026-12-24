@@ -74,6 +74,8 @@ it. Underscore-prefixed helpers are omitted.
   `_check_fileout` (an output name that MF6's `openfile` REPLACE cannot open: blank, a
   missing directory or a directory; thrown at load); OBS CONTINUOUS FILEOUT without a name
   is Obs.f90's message.
+  T9.4: `read_input_file(...; nper)`: nothing is read after the PERIOD block of the last period
+  (`dynamic_rp`), with a warning (`_warn_after_nper`).
   T6.24: `_resolve_path` joins the name as given without normalizing it (`./sub/../x`:
   the system resolves it, as for MF6; messages keep the name-file spelling).
 - **input/arrays.jl**: READARRAY (ArrayReaderBase.f90): control records, CONSTANT /
@@ -772,6 +774,8 @@ it. Underscore-prefixed helpers are omitted.
   T9.3: works on a `NumericalModel` through accessors (`_matrix_csr`, `_matrix_colors`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, `_scale_changes`, `_dxmax_function`, `ptc_period`);
   `PicardSettings(...; relative)`: closure floors relative to the largest concentration.
+  T9.4: `PicardSettings(...; scaled)`, `dependent_scale` (DEPENDENT_VARIABLE_SCALING: the closures times the
+  scale, `hncg` and the CSV values divided by it, `OuterState.dscale`); `solution_scaled` (gwf/exchange.jl).
   T9.16, T9.17 (Float32): a residual tolerance per row (`FLOAT32_CLOSURES.inner_rclose_factor`, `_row_tolerance`, passed to
   `solve!` as `tol`; INNER_RCLOSE has a floor only for transport in Float64), and the confirming solve with RCLOSE options 1 to 4
   (`OuterState.confirm`, `rounding_residual`; `OuterResult.rounding_residual`: the residual of the rounded heads the
@@ -820,6 +824,7 @@ it. Underscore-prefixed helpers are omitted.
   observation files, `_obs_difference` in test/run_parity.jl).
   T6.6: `ObservationOutput(::ModelView, ...)` (nodes, connections and packages of the
   merged model, `_obs_node`, `_obs_ja`).
+  T9.4: for any `NumericalModel` (CONCENTRATION; CNC and SRC packages). Tests: transport.
   T6.9: `ObservationOutput.hostidx`: `_obs_plan!` keeps the plan when a period gives the
   same records and reuses the device index vectors and value buffers of the same length.
   T6.10: `_obs_open_all` (closes the files already opened when one fails; also used by
@@ -887,19 +892,25 @@ it. Underscore-prefixed helpers are omitted.
   Tests: transport.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
-  scheme, pore volumes, `c`/`cold`, `packages` (CNC), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
+  scheme, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
   `check_transport_spec` (what does not run yet: remove a line with the card that adds it),
   `apply_period!`, `start_timestep!(m, step, last; retry)` (`gwt_ad`: old concentrations,
   `update_flow!`, `set_active_status!`, CNC), `courant_timestep` (ATS_PERCEL), `formulate!` (matrix
   and flux-form residual in one kernel), `calc_flows!` (`gwt_cq`), `model_budget!` (`gwt_bd`),
   `_budget_terms` (the budget terms in MF6's order), `dependent_values`, `dependent_name`.
   Terms of a cell: `node_term(term, n, c, cold) -> (hcof, rate, size)` with `StorageTerm`,
-  `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), listed in `_node_terms(m)`; a new
+  `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), `LoadTerm` (T9.4, SRC), listed in `_node_terms(m)`; a new
   process is a new term there. The accessors of the outer loop (`_matrix_csr`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, ...) are here for a transport model, in solver/picard.jl for GWF.
   Tests: transport (unit and parity), kernel_hygiene.
 - **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS,
   SSM lists `SSM_<package>`, FLOW-CORRECTION, CNC) and the listing lines of a transport model. Tests: transport.
+- **transport/spc.jl** (T9.4; TspSpc.f90): `SpcInput`, the concentrations of an SPC6 file during a run (host
+  values, one device array per flow record): `spc_rp!`, `spc_ad!` (time series), `spc_sync!` (`get_value`),
+  `check_spc_flow` (`check_flow_package`; the loader calls it for flows in memory, `_check_spc_files` for
+  FMI6). Tests: transport.
+- **boundaries/src.jl** (T9.4; gwt-src.f90): SRC as a kind of the boundary framework; `HighestSaturated`,
+  `move_to_highest_saturated!`. Tests: transport.
 - **boundaries/cnc.jl** (T9.3; gwt-cnc.f90): CNC as a kind of the boundary framework, on the CHD code
   (`apply_chd_heads!`, `calc_chd_rate!`); `check_records` (negative concentration). Tests: transport.
 - **solution.jl** (T6.6; included after output/oc.jl): multi-model solutions at run time
@@ -1063,10 +1074,10 @@ it. Underscore-prefixed helpers are omitted.
   GWF6 + GWT6 simulation with every phase 9 package; `write_files(dir, files)`. T9.3:
   `core_transport_files(edits...)` (only what runs), `transport_files` (edits that must match),
   `gwtgwt_files`, `add_transport!` (a GWT model for a flow model on disk), `wetdry_transport`,
-  `save_all_flows`.
-- **transport_runs.jl** (T9.3): the cases of T9.3: `transport_cases()`, `transport_limit(case, preset, flow)`,
+  `save_all_flows`. T9.4: `source_transport_files` (SRC6, SPC6, OBS6, DEPENDENT_VARIABLE_SCALING).
+- **transport_runs.jl** (T9.3): the cases of T9.3 and T9.4: `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
-  `mf6_solution_iterations`. Used by the parity test and docs/parity/collect.jl.
+  `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
   `run_libmf6_script` (validation/libmf6_connectivity.jl, libmf6_first_solve.jl), `libmf6_connectivity`, `write_dis_simulation` (synthetic DIS sims; DISV/DISU since T6.4),
   `_libmf6_first_solve` (T6.5: moved from the assembly test; SLN_1 IA/JA/AMAT/RHS/X0 after the first solve; T6.20: PTCDEL).

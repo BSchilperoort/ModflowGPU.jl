@@ -252,24 +252,162 @@ test_model_selected("transport_unit") && @testset "Retry of a failed time step a
     end
 end
 
+# The transport model of the simulation in `dir` alone, on the files of its flow model, which mf6 wrote.
+function _tm_from_files!(dir)
+    _run_mf6(dir)
+    return _flow_from_files!(dir, "flow", "trans.fmi")
+end
+
+# T9.4: SRC, SPC6, the observations and DEPENDENT_VARIABLE_SCALING in one model.
+test_model_selected("transport_unit") && @testset "Sources, SPC6 and observations against mf6" begin
+    make(dir) = write_files(mkpath(dir), source_transport_files())
+    limits = [:double => (1.0e-8, 1.0e-8), :mixed => (1.0e-8, 1.0e-8), :single => (1.0e-5, 1.0e-4)]
+    for (flow, build, presets) in (("in memory", make, 1:3), ("from files", _tm_from_files! ∘ make, 1:1))
+        @testset "flow $flow" begin
+            _tm_against_mf6(build, "trans"; limits = limits[presets]) do p, r, dir, out
+                @test sort(basename.(r.obs_files)) == ["trans.cnc.obs.csv", "trans.obs.csv", "trans.src.obs.csv"]
+                for f in r.obs_files
+                    @test observation_file_difference(joinpath(dir, basename(f)), f) < (p.preset === :single ? 1.0e-4 : 1.0e-8)
+                end
+            end
+        end
+    end
+end
+
+# HIGHEST_SATURATED of SRC6: every cell of the upper layers has the one below it, and sources move down and back.
+test_model_selected("transport_unit") && @testset "HIGHEST_SATURATED" begin
+    mktempdir() do dir
+        write_files(
+            dir, source_transport_files(
+                "trans.src" => "BEGIN options\n  HIGHEST_SATURATED\nEND options\nBEGIN dimensions\n  MAXBOUND 3\nEND dimensions\n" *
+                    "BEGIN period 1\n  1 2 3 1.0\n  1 1 1 1.0\n  2 3 2 1.0\nEND period\n"
+            )
+        )
+        s = initialize(dir; backend = TEST_BACKEND, precision = :single, write_output = false)
+        ModflowGPU.update(s)
+        m = s.sols[2].model
+        k = findfirst(!isnothing, m.srctop)
+        user = Int.(m.conn.nodeuser)  # 3 layers of 15 cells
+        moved(dry) = begin
+            ModflowGPU.move_to_highest_saturated!(m.srctop[k], m.packages[k], copyto!(similar(m.field.sat), Float32[!(u in dry) for u in user]))
+            user[Array(m.packages[k].nodelist)]
+        end
+        @test moved(()) == [8, 1, 27]
+        @test moved((8, 1, 27)) == [23, 16, 42]
+        @test moved((8, 23)) == [38, 1, 27]
+        @test moved((8, 23, 38)) == [38, 1, 27]  # none has water: the bottom cell
+        finalize_simulation(s)
+    end
+end
+
+test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "DEPENDENT_VARIABLE_SCALING against mf6" begin
+    # The changes in the CSV file and the closures are those of the scaled concentrations: with
+    # UNDER_RELAXATION SIMPLE the outer iterations are those of mf6.
+    ims(relax) = "BEGIN options\n  CSV_OUTER_OUTPUT FILEOUT outer.csv\nEND options\nBEGIN nonlinear\n  OUTER_DVCLOSE 1.0e-8\n  OUTER_MAXIMUM 100\n$relax\nEND nonlinear\n" *
+        "BEGIN linear\n  INNER_MAXIMUM 200\n  INNER_DVCLOSE 1.0e-9\n  INNER_RCLOSE 1.0e-9\n  LINEAR_ACCELERATION BICGSTAB\nEND linear\n"
+    simple = ims("  UNDER_RELAXATION SIMPLE\n  UNDER_RELAXATION_GAMMA 0.7")
+    dbd = ims("  UNDER_RELAXATION DBD\n  UNDER_RELAXATION_THETA 0.7\n  UNDER_RELAXATION_KAPPA 0.1\n  UNDER_RELAXATION_GAMMA 0.2\n  UNDER_RELAXATION_MOMENTUM 0.1\n  BACKTRACKING_NUMBER 5\n  BACKTRACKING_TOLERANCE 1.1\n  BACKTRACKING_REDUCTION_FACTOR 0.5\n  BACKTRACKING_RESIDUAL_LIMIT 1.0e-3")
+    for (name, file) in (("simple", simple), ("dbd", dbd))
+        make(dir) = write_files(mkpath(dir), source_transport_files("trans.ims" => file))
+        _tm_against_mf6(make, "trans"; limits = [:double => (1.0e-7, 1.0e-7)]) do p, r, dir, out
+            changes(d) = [parse(Float64, split(l, ',')[7]) for l in readlines(joinpath(d, "outer.csv"))[2:end]]
+            theirs, ours = changes(dir), changes(out)
+            @test length(theirs) == length(ours)
+            name == "simple" && @test length(theirs) > 100 && maximum(abs, theirs .- ours) < 1.0e-7
+        end
+    end
+    # A dry cell holds DHDRY, which becomes the scale: mf6 then changes no concentration at all.
+    function dry(dir)
+        wetdry_transport(dir; sorption = false)
+        chmod(dir, 0o755; recursive = true)
+        return _edit(s -> replace(s, "  SAVE_FLOWS\n" => "  SAVE_FLOWS\n  DEPENDENT_VARIABLE_SCALING\n"; count = 1), joinpath(dir, "t.nam"))
+    end
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        dry(dir)
+        _run_mf6(dir)
+        for_each_precision() do p
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, "out"))
+            @test dependent_file_difference(joinpath(dir, "t.ucn"), joinpath(tmp, "out", "t.ucn")) < (p.preset === :single ? 1.0e-5 : 1.0e-9)
+            @test r.steps[end].outer.iterations == r.steps[end].outer.inner == 1
+        end
+    end
+end
+
+# The records of a budget file that lie beyond MAXBOUND of an SPC6 file (T9.4): MF6 checks NBOUND of the
+# step before, so not in the first step.
+test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "MAXBOUND of SPC6 with FMI6 files" begin
+    ssm = "trans.ssm" => "BEGIN options\nEND options\nBEGIN sources\nEND sources\nBEGIN fileinput\n  wel-1 SPC6 FILEIN w.spc\nEND fileinput\n"
+    period(k) = "BEGIN period $k\n  1 CONCENTRATION 7.0\nEND period\n"
+    spc(periods) = "w.spc" => "BEGIN dimensions\n  MAXBOUND 2\nEND dimensions\n" * periods
+    mktempdir() do tmp
+        base = _tm_from_files!(write_files(mkpath(joinpath(tmp, "base")), core_transport_files()))
+        function run_both(name, files...)
+            dir = cp(base, joinpath(tmp, name))
+            write_files(dir, files)
+            out = _run_mf6_output(dir)
+            e = try
+                run_simulation(dir; backend = TEST_BACKEND, precision = :double, outdir = joinpath(tmp, "$name-out"))
+                nothing
+            catch e
+                e
+            end
+            return out, e
+        end
+        # Record 3 is a sink, whose concentration MF6 does not use.
+        out, e = run_both("first", ssm, spc(period(1)))
+        @test occursin("Normal termination", out) && isnothing(e)
+        @test dependent_file_difference(joinpath(tmp, "first", "trans.ucn"), joinpath(tmp, "first-out", "trans.ucn")) < 1.0e-8
+        out, e = run_both("second", ssm, spc(period(1) * period(2)))
+        @test e isa MF6InputError && occursin("MAXBOUND set less than the number of boundaries", e.msg)
+        @test occursin(replace(e.msg, r"\s+" => ""), replace(out, r"\s+" => ""))
+        # With MIXED the value of record 3 matters: undefined in MF6.
+        _, e = run_both("mixed", "trans.ssm" => replace(last(ssm), "w.spc" => "w.spc MIXED"), spc(period(1)))
+        @test e isa MF6InputError && occursin("MAXBOUND", e.msg)
+    end
+end
+
 test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
+    src(records) = ["trans.src" => (r"MAXBOUND 3(.|\n)*" => "MAXBOUND 1\nEND dimensions\nBEGIN period 1\n$records\nEND period\n")]
+    obs(line) = ["trans.obs" => ("  c1 " => "  $line\n  c1 ")]
+    spc(old, new) = ["trans.wel.spc" => (old => new)]
+    sources = [
+        ("SRC outside the active cells", src("  3 1 5 1.0 x")),
+        ("SRC beyond MAXBOUND", src("  1 1 2 1.0 x\n  1 1 3 1.0 x")),
+        ("SRC periods 2, 1", ["trans.src" => ("BEGIN period 3" => "BEGIN period 1")]),
+        ("SPC6 MAXBOUND", ["trans.wel.spc" => ("MAXBOUND 4" => "MAXBOUND 2"), "trans.wel.spc" => (r"  3 CONCENTRATION.*\n  3 TEMP.*\n" => "")]),
+        ("SPC6 BNDNO", spc("  2 CONCENTRATION 1000.0", "  5 CONCENTRATION 1000.0")),
+        ("SPC6 keyword", spc("CONCENTRATION 7.0", "CONC 7.0")),
+        ("SPC6 series without TS6", ["trans.wel.spc" => ("  TS6 FILEIN trans.wel.spc.ts\n" => "")]),
+        ("SPC6 list for a list package", ["trans.ssm" => (r"trans.wel.spc +MIXED" => "trans.rch.spc")]),
+        ("SPC6 list for RCHA", ["trans.ssm" => ("trans.rch.spc" => "trans.wel.spc")]),
+        ("observed cells not connected", obs("bad FLOW-JA-FACE 1 2 2 1 2 4")),
+        ("observation in an inactive cell", obs("bad CONCENTRATION 3 1 5")),
+        ("observation type of a flow model", obs("bad HEAD 1 2 2")),
+        ("CNC twice with NOCHECK", ["mfsim.nam" => ("BEGIN options" => "BEGIN options\n  NOCHECK"), "trans.cnc" => ("  3 1 4 0.0 1.0 outlet" => "  1 3 1 0.0 1.0 inlet")]),
+    ]
     cases = [
         ("CNC cell twice", ["trans.cnc" => ("  3 1 4 0.0 1.0" => "  1 3 1 0.0 1.0")]),
         ("CNC negative", ["trans.cnc" => ("  1 3 1 2.0 1.5" => "  1 3 1 -2.0 1.5")]),
         ("CG with ADV", ["trans.ims" => ("BICGSTAB" => "CG")]),
     ]
-    for (name, edits) in cases
+    for (name, edits) in [cases; sources]
         @testset "$name" begin
-            files = _tm_files(edits...)
+            files = transport_files(edits...; files = (name, edits) in sources ? source_transport_files() : core_transport_files())
             e = _tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false))
             @test e isa MF6InputError
             (e isa MF6InputError && isfile(RUN_MF6)) || continue
-            plain(s) = replace(s, r"\s+" => "")
+            plain(s) = replace(replace(s, r" \(line: \"[^\"]*\"\)$" => ""), r"\s+" => "")
             theirs = mktempdir(d -> _run_mf6_output(write_files(d, files)))
             ok = occursin(plain(e.msg), plain(theirs))
             ok || @info "mf6 differs" name e.msg theirs
             @test ok
         end
+    end
+    # NOCHECK leaves out the check of `cnc_ck`, not that of the cells (T9.4).
+    if isfile(RUN_MF6)
+        nocheck = _tm_files("mfsim.nam" => ("BEGIN options" => "BEGIN options\n  NOCHECK"), "trans.cnc" => ("  1 3 1 2.0 1.5" => "  1 3 1 -2.0 1.5"))
+        _tm_against_mf6((_...) -> nothing, dir -> write_files(mkpath(dir), nocheck), "trans"; limits = [:double => (1.0e-8, 1.0e-8)])
     end
     # Without ADV the matrix is symmetric: CG is accepted.
     files = _tm_files("trans.ims" => ("BICGSTAB" => "CG"), "trans.nam" => ("  ADV6  trans.adv\n" => ""))
@@ -292,11 +430,6 @@ test_model_selected("transport_unit") && @testset "Unsupported parts of transpor
         ("MST6 decay", [mst("FIRST_ORDER_DECAY"), decay], extra()),
         ("MST6 decay", [mst("ZERO_ORDER_DECAY"), decay], extra()),
         ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
-        ("SRC6 package 'SRC-1'", [nam("SRC6 trans.src src-1")], extra("trans.src")),
-        ("OBS6 package", [nam("OBS6 trans.obs")], extra("trans.obs")),
-        ("OBS6 of package", ["trans.cnc" => ("  TS6" => "  OBS6 FILEIN trans.cnc.obs\n  TS6")], extra("trans.cnc.obs")),
-        ("SSM6 FILEINPUT (SPC6) of flow package", ["trans.ssm" => ("  wel-1  AUXMIXED  cwell\nEND sources\n" => "END sources\nBEGIN fileinput\n  wel-1 SPC6 FILEIN trans.wel.spc\nEND fileinput\n")], extra("trans.wel.spc", "trans.wel.spc.ts")),
-        ("GWT6 option DEPENDENT_VARIABLE_SCALING", ["trans.nam" => ("  SAVE_FLOWS" => "  DEPENDENT_VARIABLE_SCALING\n  SAVE_FLOWS")], extra()),
     ]
     for (what, edits, files) in cases
         e = _tm_error(merge(_tm_files(edits...), files))

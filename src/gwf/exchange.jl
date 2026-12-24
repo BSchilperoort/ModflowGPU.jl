@@ -479,6 +479,29 @@ function solution_setup(sim::SimulationSpec, isol::Integer = 1)
     return solution_setup(sol.models, sim.exchanges[sol.exchanges]; ids = gwf_exchange_ids(sim)[sol.exchanges])
 end
 
+_scales(::GwfSpec) = false
+_scales(m::AbstractTransportSpec) = m.dependent_variable_scaling
+
+"""
+    solution_scaled(models) -> Bool
+
+Whether the solution of `models` scales its unknowns (T9.4, DEPENDENT_VARIABLE_SCALING;
+NumericalSolution.f90 `sln_get_idvscale`, `sln_ar`). As in MF6 it is an error when a model without the
+option follows one that has it; a model without it before the first is not noticed.
+"""
+function solution_scaled(models)
+    scale = 0
+    for m in models
+        scale = _scales(m) ? 1 : scale == 1 ? -1 : scale
+    end
+    scale < 0 && throw(
+        MF6InputError(
+            "mfsim.nam", 0, "dependent_variable_scaling must be specified for all models in the solution and can only be used with GWT and GWE models. ",
+        ),
+    )
+    return scale > 0
+end
+
 """
     simulation_solutions(sim::SimulationSpec) -> Vector{NamedTuple}
 
@@ -496,6 +519,7 @@ function simulation_solutions(sim::SimulationSpec)
     for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions
         names = (isempty(ims.models) && nsol == 1) ? [[m.name for m in sim.models]; [m.name for m in sim.transport]] : ims.models
         models = [model_spec(sim, n) for n in names]
+        solution_scaled(models)
         if any(m -> m isa AbstractTransportSpec, models)
             length(models) == 1 || unsupported(isempty(ims.file) ? "mfsim.nam" : ims.file, "a transport model with other models in one IMS solution ($(join(names, ", ")))")
             models = GwtSpec[only(models)]

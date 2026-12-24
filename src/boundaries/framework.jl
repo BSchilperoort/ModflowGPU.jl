@@ -131,7 +131,7 @@ support yet (MVR), `MF6InputError` for invalid EVT dimensions
 kinds without a formulation.
 """
 function check_boundary_spec(spec::BoundarySpec{K}) where {K}
-    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT, :CNC) ||
+    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT, :CNC, :SRC) ||
         throw(ArgumentError("$(spec.name): boundary package $K has no engine formulation yet"))
     spec.mover && throw(MF6UnsupportedError(spec.file, "unsupported: MOVER option of $(spec.name)"))
     if K === :WEL
@@ -175,7 +175,7 @@ was taken from; `nothing` after the cells change), `tsblock` (T6.3: the working 
 the PERIOD block in force when it has time-series values, `nothing` otherwise) and
 `tswindow` (the time step `(t0, t1)` its series values are for), `icelltype` (T6.1: NPF
 ICELLTYPE by reduced node for the cell-bottom checks of `*_ck`, empty when not given),
-`moved` (T6.1: a RCH/EVT record is on another cell than given, `highest_active`) and
+`moved` (T6.1: a RCH/EVT record is on another cell than given, `highest_active`, or an SRC record, T9.4) and
 `uoffset` (T6.6: in a multi-model solution, the model's first user node minus one in the
 solution's numbering, keyword `uoffset`; 0 otherwise), `device_written` (T6.9: `bound` was
 written on the device through `device_bound!` since it was last staged in full from the host)
