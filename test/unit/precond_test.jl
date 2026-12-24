@@ -288,7 +288,10 @@ end
                 rm = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0)
                 @test ra.heads == rm.heads && [s.outer.inner for s in ra.steps] == [s.outer.inner for s in rm.steps]
                 for kind in (_NEW_PRECONDITIONERS..., :amg)
-                    r = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, outdir = tmp, write_output = false, preconditioner = kind)
+                    # T9.17: with the INNER_RCLOSE of this model, 1e-10, Chebyshev in Float32 needs 550,000 inner
+                    # iterations (:mixed 1,000 per solve too); before, it converged at the floor of the largest row.
+                    closures = kind === :chebyshev && p.Ts === Float32 ? (; inner_rclose = 1.0e-4) : nothing
+                    r = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, outdir = tmp, write_output = false, preconditioner = kind, closures)
                     @test r.converged
                     @test maximum(abs, r.heads .- ref.heads) < (p.T == Float64 ? 1.0e-7 : 1.0e-3)
                     kind in (:mc_ilu0, :amg) && @test sum(s.outer.inner for s in r.steps) < sum(s.outer.inner for s in ref.steps)

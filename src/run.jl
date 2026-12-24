@@ -243,7 +243,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     k = st.krylov
     @printf(io, " OUTER_DVCLOSE = %.4e, OUTER_MAXIMUM = %d, UNDER_RELAXATION = %s\n", st.dvclose, st.maxiter, uppercase(String(st.ims.under_relaxation)))
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
-    T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE, INNER_DVCLOSE and INNER_RCLOSE are raised where Float32 cannot reach them")
+    T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).
     write_conversions(io, m, 0, 0)
     return nothing
@@ -254,7 +254,7 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     oc = _vspec(m).oc
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
-    r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (AT MOST %.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
+    r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
     r.converged || @printf(io, "\n Solution did not converge for stress period %d and time step %d\n", step.kper, step.kstp)
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step
