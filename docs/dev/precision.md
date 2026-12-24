@@ -1153,6 +1153,35 @@ So it is not done by default; a user can set the option.
   discharge 0.62 / 1.34 ms per step with changing flow. Steady flow from files: a transport step takes 7.2 / 10.5 ms with DSP6 and 5.6 / 8.4 ms without
   (3 to 4 inner iterations against 3); the coefficients are computed once.
 
+**Dry cells of a NEWTON flow model in memory (T9.19).** `DRY_CELL_FLOW_LIMIT` (src/flow_field.jl), a deliberate deviation from mf6: in the flows
+of transport, those below 1e-9 of a completely dry cell are 0. Dry means that the saturation and both storage rates of the step are 0, so no
+water at its start or end (V_new and V_old of `mst_fc_sto`). With the saturation at the end alone all results were the same.
+- Flows of dry cells in 9 random models of about 1 to 100 m³/d (`:double`, number per decade): 1e-15 to 1e-10 rounding, none from 1e-10 to 1e-6, above that real
+  flows. In mf6 the same, with about a third as many rounding flows. In `:single` the rounding is 1e-6 to 1e-3, in the range of real flows, so no limit separates them.
+- Storage rates and flows of WEL, RCH and CHD of dry cells have no such rounding: 0 or above 1e-10 (storage of a cell that drains) in these models.
+  Dispersion is 0 in a cell without water, so the specific discharge there does not matter.
+- Random models of drying and rewetting, number within 1e-6 (relative) of mf6 in all cells and steps. "mf6, limit": mf6 with its own flows after the
+  same limit, through FMI6. `:mixed` differs from `:double` by at most one model. mf6 against itself: INNER_DVCLOSE and OUTER_DVCLOSE / 10; starting heads 0.1 m lower.
+
+| Grid | Models | ours − mf6, before / after | ours − "mf6, limit", before / after | mf6, "mf6, limit" − mf6 | mf6, closures | mf6, starting heads |
+| --- | --- | --- | --- | --- | --- | --- |
+| DIS | 39 | 1 / 3 | 1 / 36 | 3 | 3 | 4 |
+| DISU | 35 | 1 / 4 | 1 / 12 | 6 | 5 | 5 |
+| DISV | 27 | 0 / 2 | 0 / 16 | 3 | 1 | 3 |
+| DIS, 2 layers (test/models/newton) | 24 | 7 / 6 | 12 / 24 | 6 | 7 of 10 | 14 of 18 |
+
+- DISU and DISV without dispersivities, where the undetermined specific discharge of cells with one or two faces plays no part: 33 of 35 and 25 of 27
+  instead of 12 and 16. What is left are models in which CENTRAL amplifies small differences.
+- Models that got worse: 4 of 125 left the 1e-6 (all with 2 layers); there mf6 has rounding flows and ours were the same. No model moved away from "mf6, limit".
+- `:single`: no number changes, and the 29 of 125 runs that end in a ConvergenceError still do. In 28 it is the transport model, all with CENTRAL, with
+  the largest error in a dry cell.
+- keating with the flow in memory (20425 of 32000 cells dry; 150 steps): largest relative difference with mf6 in all cells 1.0 before and 1.2e-5 after in
+  `:double` and `:mixed`; 1.0 in `:single` both times. In cells with water 1.0e-8 / 1.8e-5 (`:single`), before and after.
+- Mass balance of transport (58 of the models, largest |in − out| / in of any step): 2.1e-14 in `:double` and 1.2e-5 in `:single`, before and after.
+- Cost on ROCm, 1.2 million cells: 1.0 (`:single`) / 1.5 ms (`:double`) per flow step, NEWTON only, and a copy of the flows in memory.
+- Limit relative to the largest flow of the model, `min(1e-9, 1e-9·max|q|)`: the same results in all 125 models, and right for models with
+  recharge below 1e-9 per cell, where the fixed limit loses its mass (differences.md). It is not used: it needs a reduction over the flows in every step.
+
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water
 (cell 2594 of sin2). mf6's solver leaves about 1e-20 there and ours the closure, 1e-10, so the same growth

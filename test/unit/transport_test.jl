@@ -242,6 +242,93 @@ test_model_selected("transport_unit") && @testset "Cells that dry and rewet agai
     end
 end
 
+# T9.19: test/models/newton without DRN and WEL, with constant heads that fall to 8.5 and rise to `high`: three to six
+# cells of the upper layer dry and rewet.
+function _tm_dry_newton(dir, high)
+    cp(joinpath(@__DIR__, "..", "models", "newton"), dir)
+    chmod(dir, 0o755; recursive = true)
+    strt = [("\n" * join(range(a, b, 12), " ") for _ in 1:3) for (a, b) in ((1.0, 12.0), (24.0, 13.0))]
+    add_transport!(dir, "nwt", "nwt.tdis"; strt, sorption = false)
+    f(ext) = joinpath(dir, "nwt.$ext")
+    _edit(s -> _drop_lines(s, r"^ *(DRN6|WEL6)"), f("nam"))
+    _edit(f("chd")) do s
+        first(split(s, "BEGIN period")) * join("BEGIN period $p\n" * join("  2 $i 12 $h\n" for i in 1:3) * "END period\n" for (p, h) in enumerate((15.0, 8.5, high)))
+    end
+    _edit(s -> replace(s, "NPER  2" => "NPER  3", "50.0  5  1.5" => "200.0  5  1.4\n  300.0  5  1.3"), f("tdis"))
+    dbd = "  UNDER_RELAXATION  DBD\n  UNDER_RELAXATION_THETA  0.9\n  UNDER_RELAXATION_KAPPA  0.0001\n  UNDER_RELAXATION_GAMMA  0.0\n"
+    _edit(s -> replace(s, "END nonlinear" => dbd * "END nonlinear"), f("ims"))
+    return dir
+end
+
+test_model_selected("transport_unit") && @testset "Dry cells of a NEWTON model against mf6" begin
+    # In mf6 the heads of the dry cells and of the cells below are equal here. Ours differ by rounding: without the limit
+    # the concentrations are off by 0.14 in :double and :mixed.
+    limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-5, 1.0e-4))
+    for high in (15.7, 17.1)
+        _tm_against_mf6((_...) -> nothing, dir -> _tm_dry_newton(dir, high), "t"; limits)
+    end
+end
+
+# The same model after another flow model in one solution (a `ModelView`).
+function _tm_dry_newton_pair(dir)
+    _tm_dry_newton(dir, 15.7)
+    f(name) = joinpath(dir, name)
+    cp(f("nwt.dis"), f("other.dis"))
+    write(f("other.nam"), replace(_drop_lines(read(f("nwt.nam"), String), "OC6"), "nwt.dis" => "other.dis"))
+    _edit(s -> replace(s, "BEGIN models\n" => "BEGIN models\n  GWF6  other.nam  other\n", "nwt.ims  nwt" => "nwt.ims  other  nwt"), f("mfsim.nam"))
+    return dir
+end
+
+# Give the flow model flows just below and above the limit, and check which of them transport gets.
+function _tm_check_limit(s, T)
+    limit = ModflowGPU.DRY_CELL_FLOW_LIMIT
+    t = last(s.sols).model
+    ff, conn, view = t.field, t.conn, t.flow.m
+    flow = ModflowGPU._vmodel(view)
+    place = view isa ModflowGPU.ModelView ? view.part.jamap : 1:Int(conn.nja)
+    sat, storage = Array(ff.sat), Array(ff.strgss) .+ Array(ff.strgsy)
+    isdry(n) = sat[n] == 0 && storage[n] == 0
+    @test 0 < count(isdry, 1:conn.nodes) < conn.nodes
+    rows = [(conn.ia[n] + 1):(conn.ia[n + 1] - 1) for n in 1:conn.nodes]
+    q = zeros(T, conn.nja)
+    for n in 1:conn.nodes
+        for ii in rows[n]
+            q[ii] = (conn.ja[ii] > n ? 1 : -1) * limit * (conn.jas[ii] % 3 == 0 ? 1.01 : 0.99)
+        end
+        q[conn.ia[n]] = sum(q[rows[n]]) + n * limit
+    end
+    given = Array(flow.flowja)
+    given[place] = q
+    copyto!(flow.flowja, given)
+    ModflowGPU.update_flow!(t.flow)
+    out = Array(ff.flowja)
+    @test Array(flow.flowja) == given  # the flow model keeps its flows
+    zeroed(n, ii) = (isdry(n) || isdry(conn.ja[ii])) && abs(q[ii]) < limit
+    @test any(zeroed(n, ii) for n in 1:conn.nodes for ii in rows[n])
+    @test all(out[ii] == (zeroed(n, ii) ? 0 : q[ii]) for n in 1:conn.nodes for ii in rows[n])
+    # The flow imbalance of each cell stays.
+    @test all(isapprox(out[conn.ia[n]] - sum(out[rows[n]]), n * limit; rtol = 100 * eps(T)) for n in 1:conn.nodes)
+    return nothing
+end
+
+test_model_selected("transport_unit") && @testset "Limit for the flows of dry NEWTON cells" begin
+    mktempdir() do tmp
+        for (name, make) in ("one" => dir -> _tm_dry_newton(dir, 15.7), "pair" => _tm_dry_newton_pair)
+            dir = make(joinpath(tmp, name))
+            for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+                foreach(_ -> ModflowGPU.update(s), 1:4)
+                _tm_check_limit(s, p.T)
+                finalize_simulation(s)
+            end
+        end
+        # Without NEWTON the field holds the array of the flow model.
+        s = initialize(wetdry_transport(joinpath(tmp, "wd"); sorption = false); backend = TEST_BACKEND, precision = :double, write_output = false)
+        @test last(s.sols).model.field.flowja === first(s.sols).model.flowja
+        finalize_simulation(s)
+    end
+end
+
 # T9.15: the wetting model with recharge `rate` on the cell above the constant head (cell 1). It
 # drains until its head is a few spacings of MF6's Float64 heads (1.8e-15 m) above its bottom, and its
 # outflow is that of the rounded heads: MF6's own budget of the cell is out of balance.

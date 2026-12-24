@@ -93,24 +93,34 @@ end
 # Producer 1: the GWF model in memory
 # ---------------------------------------------------------------------------------------
 
+# A deliberate deviation from MF6 (which has no such limit), approved by the owner on 2026-12-24 (T9.19): in the flows
+# transport uses, those of a completely dry cell of an in-memory NEWTON model below this limit are 0. They are rounding of
+# the heads (up to about 1e-10 in Float64) and would set the concentration the cell rewets with. In the units of the
+# model (volume per time).
+const DRY_CELL_FLOW_LIMIT = 1.0e-9
+
 """
-    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true)
+    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true, limit_dry = false)
 
 The producer of the `FlowField` (`.field`) of a GWF model in memory. `update_flow!(p)` after
 the `finalize_solve` of its solution brings it up to date. For a model alone in its
 solution the field holds the model's own arrays, and only the specific discharge (with
 `spdis`; `check_spdis`), the dry cells and changed auxiliary values are computed or copied. For
 a model of a multi-model solution its part is copied on the device.
+
+With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flows
+of completely dry cells below `DRY_CELL_FLOW_LIMIT` are 0 (`dry_cell_flows_kernel!`).
 """
-struct GwfFlows{F <: FlowField, G, S, X}
+struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
     m::G
     sd::S
     split::X
+    limit::L
     auxfor::Vector{Tuple{Int, NTuple{2, Float64}}}
 end
 
-function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
+function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::Bool = false)
     mm = _vmodel(m)
     spec, conn = _vspec(m), _vconn(m)
     T = eltype(mm)
@@ -134,8 +144,9 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
             KernelAbstractions.zeros(backend, T, length(pkg.spec.auxnames), length(pkg.nodelist)),
         )
     end
+    limited = limit_dry && spec.newton && !isnothing(cv)
     field = FlowField(
-        part ? zt(Int(conn.nja)) : mm.flowja,
+        part || limited ? zt(Int(conn.nja)) : mm.flowja,
         isnothing(cv) ? _device_copy(backend, T.(cell_saturation(m))) : own(cv.sat),
         own(mm.h), _vsetup(m).r, KernelAbstractions.zeros(backend, Int32, isnothing(mm.wd) ? 0 : n),
         spdis ? sd.out : KernelAbstractions.zeros(backend, T, 3, 0),
@@ -143,7 +154,8 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
         collect(PackageFlows, packages), true,
     )
     split = part ? (; jamap = _device_copy(backend, m.part.jamap), ia = _device_copy(backend, conn.ia)) : nothing
-    return GwfFlows(field, m, sd, split, fill((-1, (NaN, NaN)), length(packages)))
+    limit = !limited ? nothing : part ? (; split.ia, ja = _device_copy(backend, conn.ja)) : (; mm.csr.ia, mm.csr.ja)
+    return GwfFlows(field, m, sd, split, limit, fill((-1, (NaN, NaN)), length(packages)))
 end
 
 """
@@ -171,6 +183,12 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         isempty(ff.strgss) || part!(ff.strgss, mm.sto.strgss)
         isempty(ff.strgsy) || part!(ff.strgsy, mm.sto.strgsy)
     end
+    if !isnothing(p.limit)
+        q = isnothing(p.split) ? mm.flowja : ff.flowja
+        dry_cell_flows_kernel!(backend, _WG)(
+            ff.flowja, q, p.limit.ia, p.limit.ja, ff.sat, ff.strgss, ff.strgsy, eltype(q)(DRY_CELL_FLOW_LIMIT); ndrange = length(ff.head),
+        )
+    end
     if !isempty(ff.dry)
         keep = any(mm.keephead) ? _device_copy(backend, Int32.(mm.keephead)) : nothing
         dry_cells_kernel!(backend, _WG)(ff.dry, mm.ibound, keep, Int32(off); ndrange = length(ff.dry))
@@ -189,6 +207,35 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         end
     end
     return ff
+end
+
+# The flows `q` of the model without those below `limit` between two cells of which one is completely dry: 0 on
+# both sides of the connection, and taken out of the flow residual on the diagonal (`flow_imbalance`). `out` may be `q`.
+@kernel function dry_cell_flows_kernel!(out, q, @Const(ia), @Const(ja), @Const(sat), @Const(strgss), @Const(strgsy), limit)
+    n = @index(Global)
+    T = eltype(out)
+    @inbounds begin
+        id = ia[n]
+        dry = _holds_no_water(sat, strgss, strgsy, n)
+        s, r = q[id], zero(T)
+        for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
+            x = q[ii]
+            if abs(x) < limit && (dry || _holds_no_water(sat, strgss, strgsy, ja[ii]))
+                s, r = _sum_add(s, r, -x)
+                x = zero(T)
+            end
+            out[ii] = x
+        end
+        out[id] = s + r
+    end
+end
+
+# Whether cell `n` is dry during the whole step. Transport has the water volumes V_new = V·sat and
+# V_old = V_new + (strgss + strgsy)·Δt (gwt-mst.f90 `mst_fc_sto`): both must be 0. A cell that drains in this step
+# (sat 0, storage not 0) still sends its water and mass to its neighbours.
+@inline function _holds_no_water(sat, strgss, strgsy, n)
+    z = zero(eltype(sat))
+    return @inbounds sat[n] == z && _or_zero(strgss, n) == z && _or_zero(strgsy, n) == z
 end
 
 # The diagonal of a constant-head cell without the flows of its exchange connections, as
