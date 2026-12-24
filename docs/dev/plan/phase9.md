@@ -173,7 +173,7 @@ its parity test and results row. All rows also need T9.3.
   scales such columns (`colscale` in `src/solver/krylov.jl`, only with a Float32 preconditioner).
 - Done when: the example converges, or the user is told why not and what to set.
 
-**T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (M).** Depends: T9.16.
+**T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (M; done 2026-12-24).** Depends: T9.16.
 - Found in the review of T9.16, already on main before it: in Float32 INNER_RCLOSE is at least
   `eps32·max_n Σ|terms|` (`inner_rclose_factor`, `src/solver/picard.jl`), one number for the whole solution. One large
   conductance therefore loosens the test in every cell, and `:single` reports wrong heads as converged.
@@ -193,6 +193,17 @@ its parity test and results row. All rows also need T9.3.
   converge in mf6 but not here. Find out whether that is only the preconditioner.
 - Acceptance: the example and a random sweep against tight mf6 runs as above; cost per outer iteration on rocm
   for the global 5' model; both full suites; `gpu.md` and `differences.md` say what `:single` guarantees.
+
+**T9.18 BiCGSTAB in `:single`: stalled solves and scaled norms (S).** Depends: T9.17. Blocks nothing.
+- From the review of T9.17: a few random BiCGSTAB models stall just above OUTER_DVCLOSE and fail (4 of 420;
+  a larger INNER_MAXIMUM helped 1 of 8 failing models). On main before T9.17 one of them, with L2NORM scaling, was fine.
+  Two CG models that were fine now fail too, not through the guard.
+- With SCALING_METHOD two tests mix norms of scaled and unscaled rows: the breakdown test of `rho`
+  (`dnorm * l2norm`, as in T6.2) and `_attainable_rclose` (`eps32·‖r0‖` of the scaled rows against the unscaled
+  residual). The second was only read, not measured: with diagonals far below 1 it could loosen option 0.
+- Repeat the example survey in `:single` (own and tight settings) on the result: after the last fix of
+  T9.17 it was not run again.
+- `:mixed` and `:double` must not change.
 
 **T9.4 SRC, SPC6 and observations (M).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -221,6 +232,9 @@ its parity test and results row. All rows also need T9.3.
   FLOW_IMBALANCE_CORRECTION); autotests `dsp01`, and the XT3D_OFF cases of `dsp02`–`dsp05`.
 - From T9.3: concentrations in dry cells of a NEWTON flow model (`keating`) are not determined,
   in mf6 either: leave those cells out of the comparison.
+- From T9.17: in Float32 a transport row counts as solved within a tolerance that includes `|a_nn|` times the
+  INNER_DVCLOSE floor. It was checked for advection only; check it with dispersion (small and
+  large concentrations).
 - Done when: they meet section 4.2; the assembly test passes on DIS, DISV and DISU.
 
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.

@@ -671,7 +671,8 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
     [docs/dev/test_suite.md](docs/dev/test_suite.md) (**done** 2026-12-23)
   - T9.15 CHD outflow in a wetting model (**done** 2026-12-23)
   - T9.16 ex-gwf-fhb in `:single` with its own solver settings (**done** 2026-12-23)
-  - T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (before T9.4)
+  - T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (**done** 2026-12-24)
+  - T9.18 BiCGSTAB in `:single`: stalled solves and scaled norms (any time before T9.12)
   - T9.4 SRC, SPC6 and observations
   - T9.5 Dispersion without XT3D
   - T9.6 Dispersion with XT3D
@@ -746,7 +747,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.3c, T9.15 and T9.16 are done. Next: T9.17, then T9.4.
+- T9.0–T9.3c and T9.15–T9.17 are done. Next: T9.4. T9.18 is small and blocks nothing.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.
