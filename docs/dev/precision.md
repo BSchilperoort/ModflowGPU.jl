@@ -1437,6 +1437,11 @@ wide, 8 and 10 at 8 wide; mf6 itself fails 32 of 120 and 12 of 48 of these). `:a
 
 **Flow models on a row** use the same solve in `:single` only, so that Float64 results stay bitwise the same. In `:double` 6 of 240 random rows fail
 where mf6 converges; the direct solve would mend that too.
+In the review 20 of 120 other rows (50 to 1500 cells) failed in `:double` and 19 in `:mixed`; with the direct solve all converged, with 1,133 inner iterations
+in all instead of 261,000.
+
+**Cross sections** (review; 150 random transport models with mf6's usual limits, `:double`): the default fails where mf6 converges in 10 of 60 cross
+sections of 100 to 600 columns by 10 to 40 layers (4 in the flow model), 2 of 30 strips, 2 of 30 3-D grids and 0 of 30 plan views. `:amg` solves 13 of these 14 and fails on 7 others.
 
 **Norms with SCALING_METHOD.** `dhat` and `rho` are those of the scaled rows, the residual that is tested is not. Both places that mixed them are corrected
 for Float32 vectors: the breakdown test compares `rho` with `|dhat|` and the scaled `|r| = sqrt(q·q − ω(2 t·q − ω t·t))`, from a sum in a reduction that

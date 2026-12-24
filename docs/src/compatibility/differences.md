@@ -181,9 +181,13 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
   One row or column of cells does not have this: it is solved directly (3e-8).
-- **Long narrow grids.** For a nearly steady state with advection and dispersion on a grid of hundreds of cells by 2 to 8, the
-  iterations with the default preconditioner can take more outer iterations than in MODFLOW 6 or end in a `ConvergenceError`, and the reverse
-  also happens: MODFLOW 6 fails on some of these models where ModflowGPU converges. Use `preconditioner = :amg`. One row of cells is solved directly.
+- **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
+  column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long and only a few cells wide,
+  and on cross sections of many thin layers, it can take more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow and end in a
+  `ConvergenceError`, in every precision. In 150 random transport models that happened, where MODFLOW 6 converged, in 10 of 60 cross
+  sections (in half of them already in the flow model), 2 of 30 strips of 2 to 8 rows, 2 of 30 3-D grids and none of 30 plan views (`:double`; `:single`
+  more often). Use `preconditioner = :amg`: it solved all but one of these, but failed on 7 others, all with the `CENTRAL` scheme.
+  The reverse also happens: MODFLOW 6 fails on some strips where ModflowGPU converges. One row of cells is solved directly.
 
 ## XT3D
 
