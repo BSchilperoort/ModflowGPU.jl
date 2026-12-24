@@ -355,22 +355,17 @@ function _tm_check_dry_flows(s, T)
     place = view isa ModflowGPU.ModelView ? view.part.jamap : 1:Int(conn.nja)
     q, out = Array(ModflowGPU._vmodel(view).flowja)[place], Array(ff.flowja)
     isdry = (Array(ff.sat) .== 0) .& (Array(ff.strgss) .+ Array(ff.strgsy) .== 0)
-    rounding, small = 0, T === Float32 ? 1.0e-2 : 1.0e-6
-    for n in 1:conn.nodes
-        row = (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
-        for ii in row
-            d = isdry[n] || isdry[conn.ja[ii]]
-            if d && conn.ihc[conn.jas[ii]] == 0 && abs(q[ii]) < small
-                rounding += q[ii] != 0
-                @test out[ii] == 0
-            else
-                @test out[ii] == q[ii]
-            end
-        end
-        # The flow imbalance of the cell stays (storage and packages are in the diagonal).
-        @test isapprox(out[conn.ia[n]] - sum(out[row]), q[conn.ia[n]] - sum(q[row]); atol = 20 * eps(T) * maximum(abs, q[row]))
-    end
-    return rounding
+    small = T === Float32 ? 1.0e-2 : 1.0e-6
+    row = [n for n in 1:conn.nodes for _ in conn.ia[n]:(conn.ia[n + 1] - 1)]
+    off = [ii != conn.ia[n] for (ii, n) in enumerate(row)]
+    below = [off[ii] && conn.ihc[conn.jas[ii]] == 0 && (isdry[row[ii]] || isdry[conn.ja[ii]]) for ii in eachindex(q)]
+    rounding = below .& (abs.(q) .< small)
+    @test out[off] == ifelse.(rounding, zero(T), q)[off]
+    # The flow imbalance of each cell stays (storage and packages are in the diagonal).
+    rows = [conn.ia[n]:(conn.ia[n + 1] - 1) for n in 1:conn.nodes]
+    rest(x, r) = x[first(r)] - sum(x[r[2:end]])
+    @test all(r -> isapprox(rest(out, r), rest(q, r); atol = 20 * eps(T) * maximum(abs, q[r[2:end]])), rows)
+    return count(!iszero, q[rounding])
 end
 
 test_model_selected("transport_unit") && @testset "Rounding flows of dry NEWTON cells" begin
