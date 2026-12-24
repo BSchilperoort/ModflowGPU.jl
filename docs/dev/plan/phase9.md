@@ -238,7 +238,7 @@ its parity test and results row. All rows also need T9.3.
   rewetting; mass balance of transport not worse; CPU and rocm suites pass.
 - Also: the ConvergenceError of `:single` in such cells.
 
-**T9.20 Cross sections and strips that do not converge (M).** Depends: T9.18.
+**T9.20 Cross sections and strips that do not converge (M; done 2026-12-24).** Depends: T9.18.
 - From the review of T9.18: with the default preconditioner random transport models with mf6's usual limits end in a
   ConvergenceError in `:double` where mf6 converges: 10 of 60 cross sections (100-600 columns, 10-40 layers; 4 of them in
   the flow model), 2 of 30 strips of 2-8 rows, 2 of 30 3-D grids, 0 of 30 plan views. `:mixed` has the same totals;
@@ -254,6 +254,23 @@ its parity test and results row. All rows also need T9.3.
 - Flow models on all other grids that converge now must stay bitwise equal in `:mixed` and `:double`.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
+
+**T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Waits for the owner's decision: it changes the last
+digits of flow models that converge now.
+- From the review of T9.20, 208 models, `:double`: 22 have an error above 1e-3 and more than 10 times that of mf6 against a
+  tight reference, on every grid shape except rows, also with the SIMPLE and MODERATE defaults (0.0043 m against 4.4e-5; 0.016 against
+  0.0014). `:mixed` 21, `:single` 19 of 199. The convergence test is mf6's; it looks at the change per iteration, and with the
+  slower multicolour ILU0 a small change leaves a larger error.
+- Remedies, models that are off / not converged / flow inner iterations: now 22 / 0 / 214,556; inner closures x0.1
+  3 / 1 / 280,270; `:amg` for all 0 / 4 / 24,363; `:ilu0` for all 0 / 1 / 98,162; a confirming solve 3 / 1 / 248,314
+  (157 models).
+- rocm, `:mixed`, 1M cells, ms per step now / inner x0.1 / `:amg`: confined plan view 240 / 297 / 31, box 106 / 200 / 93,
+  section 166 / 312 / 33; convertible plan view 25 / 30 / 89, box 76 / 123 / 416.
+- Proposal: `:auto` = `:amg` for flow with a constant matrix (confined, no Newton), else `:mc_ilu0` with inner closures x0.1;
+  `:mc_ilu0` or `:ilu0` as the second try after `:amg`. The mix was not run as a whole.
+- Done when: a sweep of 200 models has at most 1 % that are off and no new failures; small models, the Indus and the global
+  model are timed on rocm (time and memory); parity table and docs updated; both full suites pass.
+- Also: name both preconditioners in the error after two failed tries.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -364,6 +381,8 @@ its parity test and results row. All rows also need T9.3.
   libmf6 on `mt3dms-p03`.
 - From T9.3: `write_simulation` drops EXPORT_ARRAY_ASCII. Add a budget check of the
   FLOW-CORRECTION term to the `transport` test group; only `flow_field` checks that rate now.
+- From T9.20: a step that does not converge is repeated only by `do_time_step`. The ModflowCoupling patches loop over `solve`
+  themselves, so they get no repeat: let the patch call `do_time_step`. Look at ATS periods and MXITER > 1 as well.
 - Done when: the round trip and the address tests pass.
 
 **T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11.
