@@ -672,8 +672,9 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.15 CHD outflow in a wetting model (**done** 2026-12-23)
   - T9.16 ex-gwf-fhb in `:single` with its own solver settings (**done** 2026-12-23)
   - T9.17 False convergence in `:single`: the floor of INNER_RCLOSE (**done** 2026-12-24)
-  - T9.18 BiCGSTAB: breakdown in transport models, stalled solves in `:single` (next)
-  - T9.19 Rounding flows of dry Newton cells (approved by the owner; after T9.18)
+  - T9.18 BiCGSTAB: breakdown in transport models, stalled solves in `:single` (**done** 2026-12-24)
+  - T9.19 Rounding flows of dry Newton cells (next; approved by the owner)
+  - T9.20 Cross sections and strips that do not converge
   - T9.4 SRC, SPC6 and observations (**done** 2026-12-24)
   - T9.5 Dispersion without XT3D (**done** 2026-12-24)
   - T9.6 Dispersion with XT3D
@@ -748,7 +749,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.5 and T9.15–T9.17 are done. Next: T9.18, then T9.19, T9.8, T9.7 and T9.6.
+- T9.0–T9.5 and T9.15–T9.18 are done. Next: T9.19, then T9.20, T9.8, T9.7 and T9.6.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.

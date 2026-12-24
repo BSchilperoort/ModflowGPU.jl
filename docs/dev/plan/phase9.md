@@ -194,7 +194,7 @@ its parity test and results row. All rows also need T9.3.
 - Acceptance: the example and a random sweep against tight mf6 runs as above; cost per outer iteration on rocm
   for the global 5' model; both full suites; `gpu.md` and `differences.md` say what `:single` guarantees.
 
-**T9.18 BiCGSTAB: breakdown in transport models, stalled solves in `:single` (M).** Depends: T9.5, T9.17.
+**T9.18 BiCGSTAB: breakdown in transport models, stalled solves in `:single` (M; done 2026-12-24).** Depends: T9.5, T9.17.
 - From T9.5, first priority, `:double` and `:mixed`: on a row of hundreds of cells with nearly steady advection and
   dispersion, `rho` is 1.5e-16·|dhat||r| after the first inner iteration with the red-black ILU0, and the next steps are
   noise. 14 of 72 runs with ordinary limits (OUTER 10-25, INNER 50-100) end in a ConvergenceError in `:double`; mf6
@@ -229,6 +229,22 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the counts above are measured again with the limit in the engine, in every preset; a small test of drying and
   rewetting; mass balance of transport not worse; CPU and rocm suites pass.
 - Also: the ConvergenceError of `:single` in such cells.
+
+**T9.20 Cross sections and strips that do not converge (M).** Depends: T9.18.
+- From the review of T9.18: with the default preconditioner random transport models with mf6's usual limits end in a
+  ConvergenceError in `:double` where mf6 converges: 10 of 60 cross sections (100-600 columns, 10-40 layers; 4 of them in
+  the flow model), 2 of 30 strips of 2-8 rows, 2 of 30 3-D grids, 0 of 30 plan views. `:mixed` has the same totals;
+  `:single` fails on 28 of the 145 that mf6 solves. `:amg` solves 13 of the 14 and fails on 7 others, all
+  CENTRAL. It is older than T9.18.
+- Cause: mf6's ILU0 in natural order passes information along a whole row or column; the multicolour one does not.
+- Compare: an exact natural-order ILU0 with level scheduling; line solves along the strongest direction with the
+  kernels of `src/solver/precond/tridiagonal.jl`; a second attempt with another preconditioner when a solve fails (costs
+  nothing where the default works). Measure the time per step on rocm for large models as well.
+- Flow models that converge now must stay bitwise equal in `:mixed` and `:double`, unless the owner decides otherwise.
+- Waits for the owner's decision: the direct solve for flow models on rows in `:mixed` and `:double`. 20 of 120 random
+  rows fail in `:double` now and 0 with it (1,133 inner iterations instead of 261,000), but the last digits change.
+- Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
+  large models are not slower; both full suites pass.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -269,6 +285,10 @@ its parity test and results row. All rows also need T9.3.
 
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.
 - XT3D is MF6's default for dispersion. The 2-D and 3-D examples mostly use it.
+- From T9.5: run `dsp01b`, `dsp02a`, `dsp03b`, `dsp04b`, `dsp05`, `ssm01` and `ssm01_gp` with XT3D as well.
+- From T9.18: on a DISU row along x with ANGLDEGX 180, mf6 computes qy as rounding / sin(pi) (87 where qx is 0.01), so the
+  dispersion is noise: ours differs by up to 0.1 in concentration, and `:single` does not converge. Match it if
+  possible, else document it.
 - Read: `gwt-dsp.f90`, `Model/ModelUtilities/Xt3dInterface.f90`, `Xt3dAlgorithm.f90`;
   `src/gwf/xt3d.jl`, `src/gwf/xt3d_var.jl` and the reports of T6.5 and T6.14.
 - Deliver: XT3D coefficients on the device from the dispersion tensor of each cell, computed
@@ -283,6 +303,7 @@ its parity test and results row. All rows also need T9.3.
   `hecht-mendez-b` (266,000 cells).
 
 **T9.7 TVD and UTVD (M).** Depends: T9.3.
+- From T9.5: run `ssm01` and `ssm01_gp` with their TVD scheme.
 - Read: `InterpolationScheme/TVDScheme.f90`, `UTVDScheme.f90`,
   `Gradient/LeastSquaresGradient.f90`, `CachedGradient.f90`.
 - Deliver: SCHEME TVD and UTVD, with the high-order part on the right-hand side as in MF6.
