@@ -222,7 +222,9 @@ its parity test and results row. All rows also need T9.3.
   33 / 8 / 4 (tested by editing flow files, not in the engine).
 - mf6 has no such threshold. The owner approved it as an exception to the rule to always match MF6.
 - Deliver: in the flow field of a transport model that runs with an in-memory Newton flow model, flows with an absolute
-  value below 1e-9 of completely dry cells (zero saturation) are 0, on both sides of the connection. Nothing
+  value below `min(1e-9, 1e-9·max|q|)` of completely dry cells (zero saturation) are 0, on both sides of the connection.
+  Relative to the largest flow of the model since the owner's second decision on 2026-12-24: a fixed 1e-9 cut off
+  real flows, and all mass, in a model with very small flows. Nothing
   else changes: not the flow model, its budget and output, not partly saturated cells, not flows read through FMI6
   (with mf6's flows we match to 2e-11 already).
 - Document it as a deliberate difference in `docs/src/compatibility/differences.md`, replacing the present note.
