@@ -888,8 +888,8 @@ it. Underscore-prefixed helpers are omitted.
   of the model in memory; device copies for a `ModelView`) and `FmiFlows(backend, T, fmi, dis,
   conn; simdir, component, spdis)` (GWFBUDGET, GWFHEAD, GWFGRID; `_reads_next` has the
   time-step rules of `advance_bfr`/`advance_hfr`), both advanced with `update_flow!(p, step,
-  last)`. T9.19: `limit_dry` (transport): with NEWTON, flows of completely dry cells below 1e-9, or 1e-9 of the largest flow if that is less (`DRY_CELL_FLOW_LIMIT`), are 0
-  (`dry_cell_flows_kernel!`, into a copy; a deliberate difference from mf6). `exchange_flow(x, ie)`: the device flows of a GWF-GWF exchange. Tests: flow_field
+  last)`. T9.19: `limit_dry` (transport): with NEWTON, flows of completely dry cells that are only rounding (not above
+  the flow imbalances of the dry cells above, heads equal within `dry_head_tolerance(T)`) are 0 (`limit_dry_flows!`, into a copy; a deliberate difference from mf6). `exchange_flow(x, ie)`: the device flows of a GWF-GWF exchange. Tests: flow_field
   (memory, own files and mf6's files; fmi01-fmi04; mf6's errors).
 - **transport/cell_status.jl** (T9.2): what a transport model adds to a `FlowField`
   (tsp-fmi.f90): `CellStatus` and `set_active_status!` (dried and rewetted cells, in passes that

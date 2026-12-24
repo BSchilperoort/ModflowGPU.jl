@@ -329,7 +329,7 @@ function _tm_dry_newton(dir, high)
 end
 
 test_model_selected("transport_unit") && @testset "Dry cells of a NEWTON model against mf6" begin
-    # In mf6 the heads of the dry cells and of the cells below are equal here. Ours differ by rounding: without the limit
+    # In mf6 the heads of the dry cells and of the cells below are equal here. Ours differ by rounding: with those flows
     # the concentrations are off by 0.14 in :double and :mixed.
     limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-5, 1.0e-4))
     for high in (15.7, 17.1)
@@ -347,48 +347,40 @@ function _tm_dry_newton_pair(dir)
     return dir
 end
 
-# Give the flow model flows just below and above the limit and one flow `largest` between two wet cells, and check which
-# of them transport gets.
-function _tm_check_limit(s, T, largest)
-    limit = ModflowGPU.DRY_CELL_FLOW_LIMIT * min(1.0, largest)
+# The flows transport gets from the flow model after a step: without the vertical flows of dry cells that are rounding (in
+# this model below `small`; water from a wet cell beside a dry one passes through it with more than 0.1 m³/d).
+function _tm_check_dry_flows(s, T)
     t = last(s.sols).model
     ff, conn, view = t.field, t.conn, t.flow.m
-    flow = ModflowGPU._vmodel(view)
     place = view isa ModflowGPU.ModelView ? view.part.jamap : 1:Int(conn.nja)
-    sat, storage = Array(ff.sat), Array(ff.strgss) .+ Array(ff.strgsy)
-    isdry(n) = sat[n] == 0 && storage[n] == 0
-    @test 0 < count(isdry, 1:conn.nodes) < conn.nodes
-    rows = [(conn.ia[n] + 1):(conn.ia[n + 1] - 1) for n in 1:conn.nodes]
-    q = zeros(T, conn.nja)
-    wet = first(conn.jas[ii] for n in 1:conn.nodes for ii in rows[n] if !isdry(n) && !isdry(conn.ja[ii]))
+    q, out = Array(ModflowGPU._vmodel(view).flowja)[place], Array(ff.flowja)
+    isdry = (Array(ff.sat) .== 0) .& (Array(ff.strgss) .+ Array(ff.strgsy) .== 0)
+    rounding, small = 0, T === Float32 ? 1.0e-2 : 1.0e-6
     for n in 1:conn.nodes
-        for ii in rows[n]
-            q[ii] = (conn.ja[ii] > n ? 1 : -1) * (conn.jas[ii] == wet ? largest : limit * (conn.jas[ii] % 3 == 0 ? 1.01 : 0.99))
+        row = (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+        for ii in row
+            d = isdry[n] || isdry[conn.ja[ii]]
+            if d && conn.ihc[conn.jas[ii]] == 0 && abs(q[ii]) < small
+                rounding += q[ii] != 0
+                @test out[ii] == 0
+            else
+                @test out[ii] == q[ii]
+            end
         end
-        q[conn.ia[n]] = sum(q[rows[n]]) + n * limit
+        # The flow imbalance of the cell stays (storage and packages are in the diagonal).
+        @test isapprox(out[conn.ia[n]] - sum(out[row]), q[conn.ia[n]] - sum(q[row]); atol = 20 * eps(T) * maximum(abs, q[row]))
     end
-    given = Array(flow.flowja)
-    given[place] = q
-    copyto!(flow.flowja, given)
-    ModflowGPU.update_flow!(t.flow)
-    out = Array(ff.flowja)
-    @test Array(flow.flowja) == given  # the flow model keeps its flows
-    zeroed(n, ii) = (isdry(n) || isdry(conn.ja[ii])) && abs(q[ii]) < limit
-    @test any(zeroed(n, ii) for n in 1:conn.nodes for ii in rows[n])
-    @test all(out[ii] == (zeroed(n, ii) ? 0 : q[ii]) for n in 1:conn.nodes for ii in rows[n])
-    # The flow imbalance of each cell stays.
-    @test all(isapprox(out[conn.ia[n]] - sum(out[rows[n]]), n * limit; rtol = 100 * eps(T), atol = 10 * eps(T) * maximum(abs, q[rows[n]])) for n in 1:conn.nodes)
-    return nothing
+    return rounding
 end
 
-test_model_selected("transport_unit") && @testset "Limit for the flows of dry NEWTON cells" begin
+test_model_selected("transport_unit") && @testset "Rounding flows of dry NEWTON cells" begin
     mktempdir() do tmp
         for (name, make) in ("one" => dir -> _tm_dry_newton(dir, 15.7), "pair" => _tm_dry_newton_pair)
             dir = make(joinpath(tmp, name))
             for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
                 s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
-                foreach(_ -> ModflowGPU.update(s), 1:4)
-                foreach(largest -> _tm_check_limit(s, p.T, largest), (100.0, 1.0e-3))
+                rounding = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s, p.T)), 1:8)
+                p.T === Float64 && @test rounding > 0  # in :single the heads are equal in this model
                 finalize_simulation(s)
             end
         end
@@ -397,19 +389,62 @@ test_model_selected("transport_unit") && @testset "Limit for the flows of dry NE
         @test last(s.sols).model.field.flowja === first(s.sols).model.flowja
         finalize_simulation(s)
     end
+    # A column of `d` dry cells above two wet ones. `down[i]`: the flow from cell i to i + 1; `source`: into cell 1; `dh`: the head
+    # difference between cells 1 and 2.
+    dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
+    function column(T, down, source, dh)
+        n = length(down) + 1
+        rows = [filter(m -> 1 <= m <= n, [i, i - 1, i + 1]) for i in 1:n]
+        ia, ja = Int32[1; 1 .+ cumsum(length.(rows))], Int32.(reduce(vcat, rows))
+        jas = Int32[m == i ? 0 : min(i, m) for i in 1:n for m in rows[i]]
+        q = T[m == i ? 0 : m > i ? -down[i] : down[m] for i in 1:n for m in rows[i]]
+        for i in 1:n
+            q[ia[i]] = sum(q[ia[i]:(ia[i + 1] - 1)]) + (i == 1 ? source : 0)
+        end
+        limit = (;
+            ia = dev(ia), ja = dev(ja), jas = dev(jas), Δr = dev(zeros(T, n - 1)), ihc = dev(zeros(Int32, n - 1)), passes = ceil(Int, log2(n)),
+            bounds = (dev(zeros(T, n)), dev(zeros(T, n))), above = (dev(zeros(Int32, n)), dev(zeros(Int32, n))),
+        )
+        out = dev(zeros(T, length(q)))
+        h = T[i == 1 ? 10 : 10 - dh for i in 1:n]
+        ModflowGPU.limit_dry_flows!(out, dev(q), limit, dev(h), dev(T[i > n - 2 for i in 1:n]), dev(zeros(T, n)), dev(zeros(T, 0)))
+        o = Array(out)
+        flow = [o[ia[i + 1] + 1] for i in 1:(n - 1)]
+        @test all(-o[ia[i + 1] - 1] == flow[i] for i in 1:(n - 1))
+        @test all(isapprox(o[ia[i]] - sum(o[(ia[i] + 1):(ia[i + 1] - 1)]), i == 1 ? source : 0; atol = 10 * eps(T) * maximum(abs, down)) for i in 1:n)
+        return flow
+    end
+    for_each_precision() do p
+        for unit in (1, 1.0e-12, 1.0e12), d in (3, 40)
+            e = 1.0e-3 * unit
+            # Rounding that starts in cell 1 and passes through all dry cells, whose own imbalance is 0 but for the last.
+            @test column(p.T, [fill(e, d - 1); 2e; unit], 0, 0) == p.T[zeros(d); unit]
+            # Real flow: it enters cell 1 from outside and leaves an imbalance of 1 %.
+            @test column(p.T, [fill(e, d); unit], 1.01e, 0) == p.T[fill(e, d); unit]
+            # An imbalance larger than the flow, as with loose closures: kept where the heads differ by more than rounding.
+            @test column(p.T, [fill(e, d); unit], 3e, 0.01) == p.T[e; zeros(d - 1); unit]
+        end
+    end
 end
 
 # Four columns of sand in m and s, 3 cm wide, on a water table in the lowest of 4 layers: recharge of 2e-11 to 5e-10 m³/s
-# with concentration 1 passes through completely dry cells. These flows are real, and all below 1e-9.
-function _tm_small_flows(dir)
-    long_row_transport(dir; n = 4)
+# with concentration 1 passes through completely dry cells. `large`: a flow in m³/s between two separate cells of the model.
+function _tm_small_flows(dir; large = 0.0)
+    long_row_transport(dir; n = large > 0 ? 7 : 4)
     f(name) = joinpath(dir, name)
     package(name, records) = write(f("flow.$name"), "BEGIN options\n  AUXILIARY c\nEND options\n" * _rt_block("dimensions", ["  MAXBOUND $(length(records))"]) * _rt_block("period 1", records))
-    _edit(s -> replace(s, "NLAY 1" => "NLAY 4", "10.0" => "0.03", "CONSTANT 1.0\n  botm\n    CONSTANT 0.0" => "CONSTANT 0.12\n  botm LAYERED\n    CONSTANT 0.09\n    CONSTANT 0.06\n    CONSTANT 0.03\n    CONSTANT 0.0", "CONSTANT 1.0" => "CONSTANT 0.03"), f("grid.dis"))
+    _edit(s -> replace(s, "NLAY 1" => "NLAY 4", "10.0" => "0.03", "CONSTANT 1.0\n  botm LAYERED\n    CONSTANT 0.0" => "CONSTANT 0.12\n  botm LAYERED\n    CONSTANT 0.09\n    CONSTANT 0.06\n    CONSTANT 0.03\n    CONSTANT 0.0", "CONSTANT 1.0" => "CONSTANT 0.03"), f("grid.dis"))
     _edit(s -> replace(_drop_lines(s, r"WEL6|STO6"), "SAVE_FLOWS\n" => "SAVE_FLOWS\n  NEWTON\n"), f("flow.nam"))
     _edit(s -> replace(s, "CONSTANT 0\n" => "CONSTANT 1\n", "CONSTANT 10.0" => "CONSTANT 1.0e-4"), f("flow.npf"))
     _edit(s -> replace(s, "10.0" => "0.015"), f("flow.ic"))
-    package("chd", ["  4 1 1 0.015 0.0", "  4 1 4 0.015 0.0"])
+    heads = ["  4 1 1 0.015 0.0", "  4 1 4 0.015 0.0"]
+    if large > 0
+        k = "    INTERNAL\n      1.0e-4 1.0e-4 1.0e-4 1.0e-4 1.0e-4 $(large / 0.03 / 0.005) $(large / 0.03 / 0.005)\n"
+        _edit(s -> replace(s, "END griddata" => "  idomain LAYERED\n" * "    INTERNAL\n      1 1 1 1 0 0 0\n"^3 * "    INTERNAL\n      1 1 1 1 0 1 1\nEND griddata"), f("grid.dis"))
+        _edit(s -> replace(s, "k\n    CONSTANT 1.0e-4\n" => "k LAYERED\n" * k^4), f("flow.npf"))
+        append!(heads, ["  4 1 6 0.025 0.0", "  4 1 7 0.020 0.0"])
+    end
+    package("chd", heads)
     package("rch", ["  1 1 $j $(q / 0.03^2) 1.0" for (j, q) in enumerate((2.0e-11, 1.0e-10, 5.0e-10, 2.0e-10))])
     _edit(s -> replace(s, "4.0e5 2 1.0" => "2.0e6 5 1.0"), f("sim.tdis"))
     _edit(s -> _drop_lines(s, r"DSP6|CNC6"), f("trans.nam"))
@@ -426,11 +461,13 @@ function _tm_small_flows(dir)
 end
 
 test_model_selected("transport_unit") && @testset "Small flows through dry NEWTON cells against mf6" begin
-    # With a limit of 1e-9 for every model no recharge arrives: the concentration below is 0 instead of 1.
+    # A limit in the units of the flows, or relative to the largest flow, takes the recharge out: the concentration below is 0 instead of 1.
     # In :double the difference, 4e-6, is that of mf6's flows, which are out of balance by 1.9e-15 in a cell (ours by 6e-19).
     limits = (:double => (1.0e-5, 1.0e-5), :single => (1.0e-4, 1.0e-4))
-    _tm_against_mf6(_tm_small_flows, "trans"; limits) do p, r, dir, out
-        @test minimum(read_head(open_head_file(joinpath(out, "trans.ucn")), 5)[:, :, 2:3]) > 0.99
+    for large in (0.0, 1.0)
+        _tm_against_mf6(dir -> _tm_small_flows(dir; large), "trans"; limits) do p, r, dir, out
+            @test minimum(read_head(open_head_file(joinpath(out, "trans.ucn")), 5)[1:4, :, 2:3]) > 0.99
+        end
     end
 end
 

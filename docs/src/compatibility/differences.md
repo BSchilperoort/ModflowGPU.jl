@@ -163,34 +163,30 @@ libmf6's), but:
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
 
-### [Small flows of dry cells are 0 for transport](@id dry-cell-flows)
+### [Rounding flows of dry cells are 0 for transport](@id dry-cell-flows)
 
-This is a deliberate difference: MODFLOW 6 has no such limit.
+This is a deliberate difference: MODFLOW 6 uses these flows.
 
-- **What:** a transport model that runs with its flow model in the same simulation takes a flow between two cells as 0 when
-  it is below a limit and one of the two cells is completely dry: no water at the start and at the end of the time step.
-  Both sides of the connection get the same value. The limit is one billionth (1e-9) of the largest flow between two cells of the flow model in
-  that time step, and at most 1e-9 in the units of the model (volume per time, for example m³/d).
-- **When:** only for flow models with `NEWTON` in memory. It does not apply to flows read through FMI6, to models without
-  `NEWTON`, or between two cells that hold water at some time in the step (such as a partly saturated cell or one that drains). The flow model, its budget and its output files do not
+- **What:** a transport model that runs with its flow model in the same simulation takes the flow between two cells as 0 when it is
+  only rounding: the upper cell is completely dry (no water at the start and at the end of the time step), the
+  flow is not larger than the error in the water balance of that cell and the dry cells above it, and the heads of the two cells are equal apart from
+  rounding (a relative difference of 1.5e-11, or 5e-7 in `:single`). There is no limit in the units of the flow, so very small real flows are kept.
+- **When:** only for flow models with `NEWTON` in memory, not for flows read through FMI6. The flow model, its budget and its output files do not
   change, and neither do the flows of stress packages, storage and the specific discharge.
-- **Why:** a transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. The head of such a cell is that
-  of the cell below, apart from rounding, and a flow of about 1e-13 that is only this rounding replaces the
-  concentration of the dry cell, which counts when the cell rewets. MODFLOW 6 has such flows too, in fewer cells. Where they are 0, a dry cell keeps its concentration.
-- **Effect:** in 125 small random models with cells that dry and rewet, 70 % agree in `:double` within 1e-6 (relative) with
-  MODFLOW 6 when that uses its own flows with the same limit; without the limit it was 11 %. Against MODFLOW 6 as it is, it is 12 % instead of 7 %, and
-  most models still differ by more than 1 % in some cell. MODFLOW 6 differs from itself as much: with a tighter
-  `INNER_DVCLOSE`, or starting heads 0.1 m lower, 14 % and 22 % of the models are within 1e-6. In a few models (4 of 125) ModflowGPU had the same
-  rounding as MODFLOW 6 and no longer agrees with it.
+- **Why:** a transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. The head of a dry cell that gets no water
+  is that of the cell below, apart from rounding. A flow of about 1e-13 from this rounding replaces the concentration of the dry
+  cell, which counts when the cell rewets. MODFLOW 6 has such flows too, in fewer cells. Where they are 0, a dry cell keeps its concentration.
+- **Effect:** in 669 small random models with cells that dry and rewet, 37 % agree in `:double` within 1e-6 (relative) with
+  MODFLOW 6 when that uses its own flows with the same rule; without the rule it was 4 %. Against MODFLOW 6 as it is, it is 10 % instead of 4 %, and
+  most models still differ by more than 1 % in some cell. MODFLOW 6 differs from itself in the same way: with a ten times smaller
+  `INNER_DVCLOSE`, 30 % of the models are within 1e-6. In 4 of the 669 ModflowGPU had the same rounding as MODFLOW 6 and no longer agrees with it.
+- **Real flows** through dry cells, such as recharge on its way to a deep water table, are kept: in these models all of them in `:double` and `:mixed`.
+  In `:single` 0.9 % were set to 0. Each of them was smaller than the rounding of the Float32 heads,
+  and wrong by about half or more without this rule; use `:mixed` when such small flows matter.
 
-- **When it can matter:** a real flow through dry cells is lost if it is below the limit, for example recharge on its way to a deep water table.
-  In a model in m³/s with a flow of 1 m³/s or more between two cells, such as near a large well, the limit is 1e-9 m³/s: a recharge of 31 mm per year
-  on a cell of 1 m². The water below such cells then gets no mass from that recharge. With `FLOW_IMBALANCE_CORRECTION` the budget does not show
-  it; without, the percent discrepancy does. In days instead of seconds the limit is 86,400 times lower. The flows of MODFLOW 6 or ModflowGPU
-  read through FMI6 have no limit.
-
-In `:single` the limit does little: the rounding of Float32 heads gives dry cells flows of 1e-6 to 1e-3, which cannot be told from real ones. Their
-concentrations differ from those of MODFLOW 6, and such a cell can still stop the run with a `ConvergenceError`, mostly with `SCHEME CENTRAL`; use `:mixed`.
+With loose closures of the flow model (such as the defaults of IMS6, `OUTER_DVCLOSE` 1e-2) its solver leaves larger errors in the flows of dry cells, in
+both programs. They cannot be told from real flows and are kept. In `:single` a dry cell can still stop the run with a `ConvergenceError`,
+mostly with `SCHEME CENTRAL`; use `:mixed`.
 
 ## Transport
 
