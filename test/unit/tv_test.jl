@@ -89,7 +89,7 @@ end
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  1  KX  3.0"))
         @test occursin("Unrecognized keystring keyword \"KX\" in PERIOD block.", input_error_of(() -> load_simulation(dir)).msg)
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  1  K  kser"))
-        @test occursin("Expected numeric value for K, but found 'kser'", input_error_of(() -> load_simulation(dir)).msg)
+        @test occursin("Error converting \"kser\" to a real number in following line:", input_error_of(() -> load_simulation(dir)).msg)
         w(replace(tvk, "1  1  1  K  3.0" => "1  1  4  K  3.0"))
         @test occursin("Cell is outside the model grid: (1,1,4)", input_error_of(() -> load_simulation(dir)).msg)
         w(replace(tvk, "PRINT_INPUT" => "PRINT_INPUT\n  TS6  FILEIN  none.ts"))
