@@ -29,9 +29,10 @@
 # MF6 therefore never reads (an optional block out of order, a repeated block, an
 # unknown block where only optional blocks were searched, anything after the last block
 # of a static package) are dropped with a warning naming file and line. After the static
-# blocks, stress packages read PERIOD blocks until the end of the file
-# (IdmMf6File.f90 `dynamic_read_ionper`): any other block there is an error, and period
-# numbers must increase.
+# blocks, stress packages read PERIOD blocks (IdmMf6File.f90 `dynamic_read_ionper`): any
+# other block there is an error, and period numbers must increase. The next block is only
+# searched while `kper < nper` (`dynamic_rp`), so with `nper` given nothing is read after the
+# block of the last period, nor after one with a higher number, which is never loaded (T9.4).
 
 """
     InputBlock
@@ -179,8 +180,12 @@ function _check_end(bl::InputLine, name)
 end
 
 # Split into blocks; also returns the stray END lines after the last block.
-function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn; fname::AbstractString = path, at = nothing)
+function _parse_blocks(
+        path::AbstractString, simdir::AbstractString, dfn; fname::AbstractString = path, at = nothing,
+        nper::Union{Nothing, Integer} = nothing,
+    )
     lines = read_input_lines(path; fname, at)
+    periods = !isnothing(nper) && !isnothing(dfn) && !isnothing(dfn_block(dfn, "PERIOD"))
     blocks = InputBlock[]
     strays = InputLine[]
     n = length(lines)
@@ -197,6 +202,7 @@ function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn; fname:
         name = keyword(l, 2)
         isempty(name) && input_error(l, "block name missing after BEGIN")
         suffix = collect(Iterators.drop(eachtoken(l), 2))
+        kper = periods && name == "PERIOD" ? something(parse_int(something(token(l, 3), "")), 0) : 0
         body = InputLine[]
         oc = nothing
         ended = false
@@ -208,13 +214,18 @@ function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn; fname:
             ocname = String(something(token(ocl, 2), ""))
             oc = _resolve_path(ocname, simdir)
             i += 1
-            for el in read_input_lines(oc; fname = ocname, at = ocl)
+            oclines = read_input_lines(oc; fname = ocname, at = ocl)
+            for el in (periods && kper > nper ? InputLine[] : oclines)
                 if _check_end(el, name)
                     ended = true
                     break
                 end
                 push!(body, el)
             end
+        end
+        if periods && kper > nper
+            _warn_after_nper(l, nper)
+            return blocks, strays
         end
         # GetNextLine: read until END name (after an OPEN/CLOSE file, from the package file).
         if !ended
@@ -228,9 +239,17 @@ function _parse_blocks(path::AbstractString, simdir::AbstractString, dfn; fname:
         end
         push!(blocks, InputBlock(name, suffix, body, l, oc, strays))
         strays = InputLine[]
+        if periods && kper == nper
+            next = findnext(x -> _keyword_is(x, 1, "BEGIN"), lines, i)
+            isnothing(next) || _warn_after_nper(lines[next], nper)
+            return blocks, strays
+        end
     end
     return blocks, strays
 end
+
+_warn_after_nper(l::InputLine, nper) = @warn "$(l.file):$(l.line): block $(keyword(l, 2)) $(something(token(l, 3), "")) is ignored, with all that " *
+    "follows it: the simulation has NPER = $nper stress periods (MF6 reads no PERIOD block after the last period)"
 
 function _warn_strays(ends)
     for e in ends
@@ -469,7 +488,7 @@ end
 
 """
     read_input_file(path; dfn = nothing, ftype = nothing, component = "GWF",
-                    simdir = dirname(path)) -> InputFile
+                    simdir = dirname(path), nper = nothing) -> InputFile
 
 Read the blocks of the MF6 input file `path`. When a definition is known, keep the
 blocks MF6 reads, in the order it reads them (`select_blocks`). Give the definition as
@@ -480,21 +499,22 @@ READASARRAYS / READARRAYGRID variant (`gwf-rcha`, ...) is selected from the OPTI
 block, as in MF6. Whole-block OPEN/CLOSE files are read relative to `simdir`, the
 simulation directory. T6.22: a file that cannot be opened is MF6's `openfile` error
 (`check_openfile`) for the name `fname` as given in the input, at `at` (the line or file
-that names it).
+that names it). With `nper`, the number of stress periods, reading stops where MF6 stops (T9.4):
+after the PERIOD block of the last period, or at one with a higher number.
 
 Errors are `MF6InputError`s naming the file and line; input MF6 ignores gives a warning.
 """
 function read_input_file(
         path::AbstractString; dfn = nothing, ftype = nothing,
         component::AbstractString = "GWF", simdir::AbstractString = dirname(path),
-        fname::AbstractString = path, at = nothing,
+        fname::AbstractString = path, at = nothing, nper::Union{Nothing, Integer} = nothing,
     )
     if dfn isa AbstractString
         dfn = dfn_definition(dfn)
     elseif isnothing(dfn) && !isnothing(ftype)
         dfn = dfn_definition(dfn_name(ftype; component))
     end
-    blocks, trailing = _parse_blocks(path, simdir, dfn; fname, at)
+    blocks, trailing = _parse_blocks(path, simdir, dfn; fname, at, nper)
     if isnothing(dfn)
         foreach(b -> _warn_strays(b.stray_ends), blocks)
         _warn_strays(trailing)

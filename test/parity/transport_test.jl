@@ -14,6 +14,9 @@ const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__"
 # Compared with the CPU backend on a GPU.
 const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0"
 
+# The digits mf6 prints in this file.
+_observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
+
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
         test_model_selected(case) || continue
@@ -26,12 +29,13 @@ const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0"
             for_each_precision(; presets) do p
                 mktempdir() do tmp
                     r = run_transport_case(case, flow, p.preset; outdir = joinpath(tmp, "ours"))
-                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), listing $(r.listing); " *
+                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), observations $(r.obs), listing $(r.listing); " *
                         "outer, inner iterations $(r.iterations), mf6 $(r.mf6)"
                     @test r.converged
                     limit = transport_limit(case, p.preset, flow)
                     @test r.conc < limit
                     @test r.budget < limit
+                    @test r.obs < max(limit, _observation_rounding(case))
                     @test r.listing < max(limit, 1.0e-5)
                     if !(TEST_BACKEND isa CPU) && p.preset !== :mixed && occursin(_TRANSPORT_CPU, case)
                         c = run_transport_case(case, flow, p.preset; backend = CPU(), outdir = joinpath(tmp, "cpu"))

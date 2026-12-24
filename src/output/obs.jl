@@ -1,9 +1,9 @@
 # Observations (OBS6, T6.7): values per time step and their output files.
 #
-# Ports, for the GWF model and its stress packages:
+# Ports, for the GWF and GWT models and their packages:
 # - gwf-obs.f90 `gwf_obs_bd` (HEAD = x(n), DRAWDOWN = strt(n) − x(n), FLOW-JA-FACE =
 #   flowja(jaindex)), `gwf_process_intercell_obs_id` (the connection must exist,
-#   `getjaindex`);
+#   `getjaindex`), and for a transport model tsp-obs.f90 `tsp_obs_bd` (CONCENTRATION = x(n));
 # - BoundaryPackage.f90 `bnd_rp_obs` (at the start of every stress period: the records of
 #   each observation, by boundary name or by cell, in record order), `bnd_bd_obs` (the sum
 #   of `simvals` over those records, DNODATA when there is none; TO-MVR gives DNODATA
@@ -16,7 +16,7 @@
 #   rows), gwf.f90 `gwf_ot_obs` (every time step, after the flows).
 #
 # The values are gathered on the device into one small buffer per time step
-# (`obs_gather_kernel!`, one launch per source array: heads, FLOWJA, the SIMVALS and the
+# (`obs_gather_kernel!`, one launch per source array: heads or concentrations, FLOWJA, the SIMVALS and the
 # BOUND of a package) and copied to the host once; heads are made absolute there in
 # Float64 (`r + h'`, HDRY for dry cells), sums are taken in Float64. A model without
 # observations does none of this.
@@ -72,7 +72,7 @@ mutable struct ObservationOutput{VT <: AbstractVector}
     const paths::Vector{String}
     # records of each package observation (`bnd_rp_obs`), by observation
     const recs::Vector{Vector{Int32}}
-    # gather plan: per source (`:h`, `:flowja`, `(:simvals, ip)`, `(:bound, ip)`) the
+    # gather plan: per source (`:x`, `:flowja`, `(:simvals, ip)`, `(:bound, ip)`) the
     # device indices and their offset in `vals`
     sources::Vector{Any}
     idx::Vector{Any}
@@ -89,7 +89,7 @@ mutable struct ObservationOutput{VT <: AbstractVector}
     hostidx::Vector{Vector{Int32}}
 end
 
-_has_obs(spec::GwfSpec) = !isnothing(spec.obs) || any(b -> !isnothing(b.obs), spec.boundaries)
+_has_obs(spec::Union{GwfSpec, AbstractTransportSpec}) = !isnothing(spec.obs) || any(b -> !isnothing(b.obs), spec.boundaries)
 
 function _obs_open(simdir, outdir, o::ObsOutputSpec, digits, cols)
     p = _output_path(simdir, outdir, o.file; binary = o.binary)
@@ -125,13 +125,13 @@ end
 
 # T6.6: positions in the engine arrays of a model of a multi-model solution: reduced nodes
 # and package indices shifted into the merged model, FLOW-JA-FACE entries through `jamap`.
-_obs_node(::GwfModel, n) = n
+_obs_node(::NumericalModel, n) = n
 _obs_node(v::ModelView, n) = n > 0 ? n + _voffset(v) : n
-_obs_ja(::GwfModel, ja) = ja
+_obs_ja(::NumericalModel, ja) = ja
 _obs_ja(v::ModelView, ja) = ja > 0 ? v.part.jamap[ja] : ja
 
 """
-    ObservationOutput(m::GwfModel, simdir, outdir) -> ObservationOutput or nothing
+    ObservationOutput(m::NumericalModel, simdir, outdir) -> ObservationOutput or nothing
     ObservationOutput(v::ModelView, simdir, outdir) -> ObservationOutput or nothing
 
 Open the observation output files of model `m` (`nothing` without observations) and
@@ -141,7 +141,7 @@ with MF6's message). For a model of a multi-model solution (T6.6) the nodes, con
 and packages are those of the merged model, which `obs_rp!`, `obs_values` and
 `write_observations` then take.
 """
-function ObservationOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString, outdir::AbstractString)
+function ObservationOutput(m::Union{NumericalModel, ModelView}, simdir::AbstractString, outdir::AbstractString)
     spec = _vspec(m)
     _has_obs(spec) || return nothing
     mm = _vmodel(m)
@@ -176,7 +176,7 @@ function ObservationOutput(m::Union{GwfModel, ModelView}, simdir::AbstractString
     strt = zeros(Int(mm.conn.nodes))
     strt[_vrange(m)] .= Float64[spec.ic.strt[u] for u in conn.nodeuser]
     m = mm
-    z = similar(m.h, 0)
+    z = similar(_dependent(m), 0)
     out = ObservationOutput{typeof(z)}(
         obs, files, [f.path for f in files], [Int32[] for _ in obs], Any[], Any[], Int[], z, T[], zeros(Int, length(obs)),
         zeros(Int, length(obs)), strt, Vector{Int32}[],
@@ -196,13 +196,13 @@ function Base.close(o::ObservationOutput)
 end
 
 """
-    obs_rp!(o::ObservationOutput, m::GwfModel)
+    obs_rp!(o::ObservationOutput, m::NumericalModel)
 
 The records of each package observation for the stress period that starts
 (`bnd_rp_obs`): by boundary name (BOUNDNAMES) or by cell, among the records in force, in
 record order; then the gather plan is rebuilt.
 """
-function obs_rp!(o::ObservationOutput, m::GwfModel)
+function obs_rp!(o::ObservationOutput, m::NumericalModel)
     for (i, ob) in enumerate(o.obs)
         ob.owner == 0 && continue
         pkg = m.packages[ob.owner]
@@ -225,7 +225,8 @@ end
 
 # The gather plan: device index vectors per source array and the slots of the
 # observations in the host buffer.
-function _obs_plan!(o::ObservationOutput, m::GwfModel{T}) where {T}
+function _obs_plan!(o::ObservationOutput, m::NumericalModel)
+    T = eltype(m)
     lists = Dict{Any, Vector{Int32}}()
     order = Any[]
     function add!(src, i)
@@ -238,8 +239,8 @@ function _obs_plan!(o::ObservationOutput, m::GwfModel{T}) where {T}
     bpos = Vector{Tuple{Any, Int}}(undef, length(o.obs))
     for (i, ob) in enumerate(o.obs)
         bpos[i] = (nothing, 0)
-        if ob.type in ("HEAD", "DRAWDOWN")
-            pos[i] = (:h, add!(:h, ob.node))
+        if ob.type in ("HEAD", "DRAWDOWN", "CONCENTRATION")
+            pos[i] = (:x, add!(:x, ob.node))
         elseif ob.type == "FLOW-JA-FACE"
             pos[i] = (:flowja, add!(:flowja, ob.jaindex))
         elseif ob.type == "TO-MVR" || isempty(o.recs[i])
@@ -300,36 +301,38 @@ function _obs_plan!(o::ObservationOutput, m::GwfModel{T}) where {T}
     o.idx = idx
     o.offs = offs
     o.hostidx = hostidx
-    length(o.vals) == off || (o.vals = fill!(similar(m.h, off), zero(T)))
+    length(o.vals) == off || (o.vals = fill!(similar(_dependent(m), off), zero(T)))
     length(o.host) == off || (o.host = zeros(T, off))
     return o
 end
 
-_obs_source(m::GwfModel, s::Symbol) = s === :h ? m.h : m.flowja
-_obs_source(m::GwfModel, s::Tuple) = first(s) === :simvals ? m.packages[last(s)].simvals : m.packages[last(s)].bound
+_obs_source(m::NumericalModel, s::Symbol) = s === :x ? _dependent(m) : m.flowja
+_obs_source(m::NumericalModel, s::Tuple) = first(s) === :simvals ? m.packages[last(s)].simvals : m.packages[last(s)].bound
 
 """
-    obs_values(o::ObservationOutput, m::GwfModel) -> Vector{Float64}
+    obs_values(o::ObservationOutput, m::NumericalModel) -> Vector{Float64}
 
-The value of every observation at the end of the time step (`gwf_obs_bd`, `bnd_bd_obs`,
+The value of every observation at the end of the time step (`gwf_obs_bd`, `tsp_obs_bd`, `bnd_bd_obs`,
 `wel_bd_obs`), in Float64: the device values are gathered into one buffer and copied to
 the host once.
 """
-function obs_values(o::ObservationOutput, m::GwfModel)
+function obs_values(o::ObservationOutput, m::NumericalModel)
     for (k, src) in enumerate(o.sources)
         obs_gather!(o.vals, _obs_source(m, src), o.idx[k], o.offs[k])
     end
     isempty(o.host) || copyto!(o.host, o.vals)
     v = zeros(length(o.obs))
-    r = m.setup.r
     for (i, ob) in enumerate(o.obs)
         s = o.slot[i]
         if ob.type in ("HEAD", "DRAWDOWN")
             n = ob.node
-            x = r[n] + Float64(o.host[s])
+            x = m.setup.r[n] + Float64(o.host[s])
             # Dry cells hold HDRY in MF6's x (T6.1, `absolute_heads`; T6.16: not `keephead`).
             isnothing(m.wd) || m.ibound_host[n] != 0 || m.keephead[n] || (x = HDRY)
             v[i] = ob.type == "HEAD" ? x : o.strt[n] - x
+        elseif ob.type == "CONCENTRATION"
+            c = o.host[s]
+            v[i] = c == DHDRY(eltype(c)) ? HDRY : Float64(c)  # as `dependent_values`
         elseif ob.type == "FLOW-JA-FACE"
             v[i] = Float64(o.host[s])
         elseif s == 0
@@ -378,12 +381,12 @@ end
 _obs_value_text(x, fmt) = fmt == 0 ? obs_format(x, 16) : obs_format(x, fmt; lead0 = true, edigits = 3)
 
 """
-    write_observations(o::ObservationOutput, m::GwfModel, totim)
+    write_observations(o::ObservationOutput, m::NumericalModel, totim)
 
 Append the observations of the time step that ends at `totim` to their files
 (`gwf_ot_obs`, `write_obs_simvals`).
 """
-function write_observations(o::ObservationOutput, m::GwfModel, totim::Float64)
+function write_observations(o::ObservationOutput, m::NumericalModel, totim::Float64)
     v = obs_values(o, m)
     for f in o.files
         if f.binary

@@ -2,7 +2,7 @@
 # sources and sinks of the flow packages, in the flux form of PLAN.md section 3.8. Ports
 # gwt.f90 (`gwt_ad`, `gwt_fc`, `gwt_cq`), gwt-mst.f90 (`mst_fc_sto`, `mst_cq_sto`), tsp-adv.f90
 # (`adv_fc`, `adv_cq`), tsp-ssm.f90 (`ssm_term`, `ssm_fc`, `ssm_cq`), tsp-fmi.f90 (`fmi_fc`,
-# `fmi_cq`) and gwt-cnc.f90.
+# `fmi_cq`), gwt-cnc.f90 and gwt-src.f90.
 #
 # MF6 assembles for an active cell n, with the flows q_nm (positive into n) of the flow field:
 #
@@ -29,12 +29,14 @@
 
 The sources of one flow package `flows` in SSM6 (tsp-ssm.f90): row `iaux` of its auxiliary
 variables holds the concentration (0: no SOURCES record, concentration zero), `mixed` for
-AUXMIXED. `rate` is the mass rate per record of the last `calc_flows!` (device).
+AUXMIXED, or `spc` the concentrations of an SPC6 file (`mixed` with MIXED). `rate` is the mass
+rate per record of the last `calc_flows!` (device).
 """
 mutable struct SsmPackage
     const flows::PackageFlows
     const iaux::Int
     const mixed::Bool
+    const spc::Union{Nothing, SpcInput}
     rate::AbstractVector
 end
 
@@ -54,7 +56,8 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
   FLOW_IMBALANCE_CORRECTION);
-- `packages` (CNC6) and `sources` (`SsmPackage` per flow package);
+- `packages` (CNC6, then SRC6), `srctop` (a `HighestSaturated` or `nothing` per package) and
+  `sources` (`SsmPackage` per flow package);
 - `eqnsclfac`: MF6's scale of the flow terms, 1 for GWT (GWE: ρ·c_p of water).
 """
 mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B <: Backend, C <: CsrStructure, L <: LinearSystem{T}, V <: AbstractVector{T}} <: NumericalModel
@@ -69,6 +72,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const scheme::Any
     const pore::V
     const packages::Vector{BoundaryPackage}
+    const srctop::Vector{Union{Nothing, HighestSaturated}}
     const sources::Vector{SsmPackage}
     const c::V
     const cold::V
@@ -109,11 +113,12 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     volume = conn.area .* (conn.top .- conn.bot)
     c = _device_copy(backend, T.(spec.ic.strt[conn.nodeuser]))
     correct = !isnothing(spec.fmi) && spec.fmi.flow_imbalance_correction
-    sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec.ssm, pf, z(0)) for pf in field.packages]
+    sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec, pf, z(0), backend, T, conn) for pf in field.packages]
+    packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
         advection_scheme(backend, T, spec.adv, conn), _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
-        BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries], sources,
+        packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, [_flow_message(spec, flow, producer)],
     )
 end
@@ -122,11 +127,13 @@ end
 _flow_message(spec, flow, producer) = !isnothing(flow) ? "  FLOWS PROVIDED BY A GWF MODEL IN THIS SIMULATION" :
     isnothing(producer) ? "  FLOWS ARE ASSUMED TO BE ZERO." : "  FLOWS READ FROM " * join((last(f) for f in spec.fmi.files), ", ")
 
-function _ssm_package(ssm::SsmSpec, pf::PackageFlows, rate)
-    k = findfirst(s -> s.package == pf.name, ssm.sources)
-    isnothing(k) && return SsmPackage(pf, 0, false, rate)
-    s = ssm.sources[k]
-    return SsmPackage(pf, findfirst(==(s.auxname), pf.auxnames), s.srctype === :auxmixed, rate)
+function _ssm_package(spec::AbstractTransportSpec, pf::PackageFlows, rate, backend, ::Type{T}, conn) where {T}
+    k = findfirst(s -> s.package == pf.name, spec.ssm.sources)
+    isnothing(k) && return SsmPackage(pf, 0, false, nothing, rate)
+    s = spec.ssm.sources[k]
+    mixed = s.srctype in (:auxmixed, :spc6mixed)
+    isnothing(s.spc) || return SsmPackage(pf, 1, mixed, SpcInput(backend, T, s.spc, spec.dis, conn), rate)
+    return SsmPackage(pf, findfirst(==(s.auxname), pf.auxnames), mixed, nothing, rate)
 end
 
 """
@@ -134,11 +141,10 @@ end
 
 Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
 input is ignored: dispersion (T9.5, T9.6), TVD and UTVD (T9.7), decay, sorption and SORBATE
-(T9.8), IST6 (T9.9), SRC6, SPC6 and observations (T9.4), DEPENDENT_VARIABLE_SCALING.
+(T9.8) and IST6 (T9.9).
 """
 function check_transport_spec(spec::GwtSpec)
     no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
-    spec.dependent_variable_scaling && no(spec.file, "GWT6 option DEPENDENT_VARIABLE_SCALING")
     isnothing(spec.dsp) || no(spec.dsp.file, "DSP6 package")
     isnothing(spec.adv) || spec.adv.scheme in (:upstream, :central) || no(spec.adv.file, "ADV6 SCHEME $(uppercase(String(spec.adv.scheme)))")
     mst = spec.mst
@@ -146,16 +152,6 @@ function check_transport_spec(spec::GwtSpec)
     mst.decay_order == 0 || no(mst.file, "MST6 decay")
     isempty(mst.sorbate_file) || no(mst.file, "MST6 option SORBATE")
     isempty(spec.ist) || no(first(spec.ist).file, "IST6 package")
-    for b in spec.boundaries
-        boundary_kind(b) === :CNC || no(b.file, "$(boundary_kind(b))6 package '$(b.name)'")
-        isnothing(b.obs) || no(b.file, "OBS6 of package '$(b.name)'")
-    end
-    if !isnothing(spec.ssm)
-        for s in spec.ssm.sources
-            isnothing(s.spc) || no(spec.ssm.file, "SSM6 FILEINPUT (SPC6) of flow package '$(s.package)'")
-        end
-    end
-    isnothing(spec.obs) || no(isempty(spec.obs_files) ? "" : first(spec.obs_files), "OBS6 package")
     return nothing
 end
 
@@ -192,15 +188,23 @@ end
 """
     apply_period!(m::TransportModel, kper; window = nothing) -> m
 
-Start stress period `kper` (`gwt_rp`): the period data of the CNC packages and the IBOUND of
-their cells (`cnc_rp`).
+Start stress period `kper` (`gwt_rp`): the period data of the SPC6 files (`ssm_rp`) and of the CNC
+and SRC packages, and the IBOUND of the CNC cells (`cnc_rp`).
 """
 function apply_period!(m::TransportModel, kper::Integer; window::Union{Nothing, NTuple{2, Float64}} = nothing)
+    var = Symbol(dependent_name(m.spec))
+    for s in m.sources
+        isnothing(s.spc) && continue
+        # `spc_rp` runs before `fmi_ad`: with FMI6 files NBOUND is that of the last time step. The
+        # loader checks the packages of a flow model in memory (`_check_spc_flow`).
+        spc_rp!(s.spc, var, kper) && !_ts_active(s.spc) && _check_spc_files(m, s)
+        isnothing(window) || spc_ad!(s.spc, var, window)
+    end
     for pkg in m.packages
         # Concentrations have no reference value: the third argument is not used.
         _apply_period!(pkg, kper, m.conn.bot, nothing, window)
     end
-    if !isempty(m.packages)
+    if any(p -> p isa ConstantPackage, m.packages)
         # In every period, as `cnc_rp`: `set_active_status!` may have made such a cell active.
         old = Array(m.status.ibound)
         ibound = boundary_ibound(m.conn, m.packages, old)
@@ -214,8 +218,15 @@ function apply_period!(m::TransportModel, kper::Integer; window::Union{Nothing, 
 end
 
 function advance_time_series!(m::TransportModel, window::NTuple{2, Float64})
+    foreach(s -> isnothing(s.spc) || spc_ad!(s.spc, Symbol(dependent_name(m.spec)), window), m.sources)
     foreach(pkg -> advance_time_series!(pkg, window, m.conn.bot), m.packages)
     return m
+end
+
+# `check_flow_package` with the records read from FMI6 files.
+function _check_spc_files(m::TransportModel, s::SsmPackage)
+    m.flow isa FmiFlows && check_spc_flow(s.spc.spec, length(s.spc.values), s.flows.name, s.flows.nbound, s.flows.text)
+    return nothing
 end
 
 @kernel function advance_concentration_kernel!(c, cold, @Const(ibound), retry::Bool)
@@ -233,7 +244,8 @@ end
 Start time step `step` (`gwt_ad`): the concentrations become the old ones (0 in a dry cell; in
 a `retry` of a failed ATS step the old ones are taken again, so a cell that dried in the failed
 try then has 0 and does not rewet), the flows of the step (`fmi_ad`: `update_flow!`,
-`set_active_status!`) and the constant concentrations (`cnc_ad`). `last`: the last step of the
+`set_active_status!`), the concentrations of SPC6 per flow record (`ssm_ad`), the cells of the sources
+with HIGHEST_SATURATED (`src_cf`) and the constant concentrations (`cnc_ad`). `last`: the last step of the
 simulation.
 """
 function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::Bool = false)
@@ -244,12 +256,26 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     changed && _status_messages!(m)
     # MF6 computes the coefficients in every step; they are the same while the flows are.
     (changed || (m.field.updated && !isnothing(m.flow))) && (m.offdiag = false)
-    for pkg in m.packages
-        apply_chd_heads!(m.c, pkg)
-        apply_chd_heads!(m.cold, pkg)
+    for s in m.sources
+        isnothing(s.spc) && continue
+        _ts_active(s.spc) && _check_spc_files(m, s)
+        spc_sync!(s.spc, s.flows)
+    end
+    for (pkg, st) in zip(m.packages, m.srctop)
+        if pkg isa ConstantPackage
+            apply_chd_heads!(m.c, pkg)
+            apply_chd_heads!(m.cold, pkg)
+        elseif !isnothing(st) && (st.iblock != pkg.iblock || !_constant_saturation(m.flow))
+            move_to_highest_saturated!(st, pkg, m.field.sat)
+        end
     end
     return m
 end
+
+# Whether the saturations never change: no flow, or a flow model without convertible cells.
+_constant_saturation(::Nothing) = true
+_constant_saturation(::FmiFlows) = false
+_constant_saturation(p::GwfFlows) = isnothing(_vmodel(p.m).npf.cv)
 
 # The messages of `set_active_status`: the cells dried, then those rewetted.
 function _status_messages!(m::TransportModel)
@@ -385,7 +411,26 @@ end
 
 function _source_term(m::TransportModel{T}, s::SsmPackage) where {T}
     f = s.flows
-    return SourceTerm(f.q, f.aux, f.nodeptr, f.noderec, Int32(s.iaux), s.mixed, T(m.eqnsclfac))
+    aux = isnothing(s.spc) ? f.aux : s.spc.conc
+    return SourceTerm(f.q, aux, f.nodeptr, f.noderec, Int32(s.iaux), s.mixed, T(m.eqnsclfac))
+end
+
+"The records of one SRC6 package (`src_cf`, `src_fc`)."
+struct LoadTerm{M, VI}
+    bound::M
+    nodeptr::VI
+    noderec::VI
+end
+Adapt.@adapt_structure LoadTerm
+
+@inline function node_term(t::LoadTerm, n, c, cold)
+    r, s = zero(c), zero(c)
+    @inbounds for k in t.nodeptr[n]:(t.nodeptr[n + 1] - Int32(1))
+        q = t.bound[1, t.noderec[k]]
+        r += q
+        s += abs(q)
+    end
+    return zero(c), r, s
 end
 
 _storage_term(m::TransportModel{T}) where {T} = StorageTerm(m.pore, m.field.sat, m.field.strgss, m.field.strgsy, T(1.0 / m.delt))
@@ -393,7 +438,8 @@ _storage_term(m::TransportModel{T}) where {T} = StorageTerm(m.pore, m.field.sat,
 # The terms of `gwt_fc` that depend on the cell alone.
 function _node_terms(m::TransportModel{T}) where {T}
     correction = isempty(m.correction) ? () : (CorrectionTerm(m.field.flowja, m.csr.ia, T(m.eqnsclfac)),)
-    return (_storage_term(m), correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)...)
+    loads = (LoadTerm(p.bound, p.nodeptr, p.noderec) for p in m.packages if boundary_kind(p) === :SRC && p.nbound > 0)
+    return (_storage_term(m), correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads...)
 end
 
 @inline _add_node_terms(::Tuple{}, n, c, cold, d, s, r, sc) = (d, s, r, sc)
@@ -532,7 +578,7 @@ end
 
 The mass rates of the step from the final concentrations (`gwt_cq`): `flowja` over the
 connections (`adv_cq`) with the residual of each cell on the diagonal, and the rates of storage,
-the flow packages, FLOW_IMBALANCE_CORRECTION and the constant concentrations.
+the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages and the constant concentrations.
 """
 function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
@@ -548,10 +594,21 @@ function calc_flows!(m::TransportModel{T}) where {T}
     end
     isempty(m.correction) ||
         node_rate_kernel!(b, _WG)(m.correction, m.flowja, csr.ia, CorrectionTerm(m.field.flowja, csr.ia, T(m.eqnsclfac)), m.c, m.cold, ibound; ndrange = n)
-    foreach(pkg -> calc_chd_rate!(pkg, m.flowja, csr.ia, csr.ja, ibound), m.packages)
+    for pkg in m.packages
+        if pkg isa ConstantPackage
+            calc_chd_rate!(pkg, m.flowja, csr.ia, csr.ja, ibound)
+        elseif pkg.nbound > 0
+            formulate!(pkg, m.c, ibound, m.pore)  # `src_cf`; no head or area in it
+            calc_simvals!(pkg, m.c, ibound)
+            boundary_flowja_kernel!(b, _WG)(m.flowja, csr.ia, pkg.simvals, pkg.nodeptr, pkg.noderec; ndrange = n)
+        end
+    end
     diagsum_kernel!(b, _WG)(m.flowja, csr.ia; ndrange = n)
     return m
 end
+
+_budget_rates(p::ConstantPackage) = (p.ratein, p.rateout)
+_budget_rates(p::BoundaryPackage) = (p.simvals, nothing)
 
 # The budget terms of a model in MF6's order (`gwt_bd`): name, package, and the device vectors
 # whose positive and negative parts are the rates in and out (CNC: the rates in and out).
@@ -560,7 +617,7 @@ function _budget_terms(m::TransportModel)
     t = Any[("STORAGE-AQUEOUS", "MST", n, m.storage, nothing)]
     append!(t, [(s.flows.text, "SSM_$(s.flows.name)", s.flows.nbound, s.rate, nothing) for s in m.sources])
     isempty(m.correction) || push!(t, ("FLOW-CORRECTION", "", n, m.correction, nothing))
-    append!(t, [(String(strip(budget_text(p))), uppercase(p.spec.name), p.nbound, p.ratein, p.rateout) for p in m.packages])
+    append!(t, [(String(strip(budget_text(p))), uppercase(p.spec.name), p.nbound, _budget_rates(p)...) for p in m.packages])
     return t
 end
 
@@ -575,7 +632,7 @@ end
     model_budget!(acc::BudgetAccumulator, m::TransportModel, step::TimeStep) -> ModelBudget
 
 The mass budget of the step after `calc_flows!` (`gwt_bd`: `mst_bd`, `ssm_bd`, `fmi_bd`,
-`cnc_bd`).
+`cnc_bd`, `bnd_bd` of SRC).
 """
 function model_budget!(acc::BudgetAccumulator, m::TransportModel, step::TimeStep)
     terms = BudgetTerm[]

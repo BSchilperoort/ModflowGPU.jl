@@ -99,10 +99,10 @@ const _OPENFILE_FTYPES = ("IMS6", "ATS6 FILEIN", "TS6 FILEIN", "TAS6 FILEIN", "O
 
 _rel(ld::_Loader, path) = relpath(path, ld.simdir)
 
-function _read_package(ld::_Loader, fname::AbstractString, ftype::AbstractString, component::AbstractString)
+function _read_package(ld::_Loader, fname::AbstractString, ftype::AbstractString, component::AbstractString; nper = nothing)
     _check_input_file(ld, fname, ftype)
     at = get(ld.named, fname, nothing)
-    return read_input_file(_resolve_path(fname, ld.simdir); ftype, component, simdir = ld.simdir, fname, at)
+    return read_input_file(_resolve_path(fname, ld.simdir); ftype, component, simdir = ld.simdir, fname, at, nper)
 end
 
 # T6.22: whether input file `fname` of type `ftype` opens as in MF6: a blank name is
@@ -132,19 +132,6 @@ function _fileout(ld::_Loader, o::OptionSet, name::AbstractString, tag::Abstract
     isnothing(fname) && return ""
     _check_fileout(ld.simdir, fname; binary, at = option_line(o, tag))
     return fname
-end
-
-# The PERIOD blocks MF6 reads: those numbered 1..nper (dynamic_read_ionper).
-function _periods_upto(f::InputFile, nper::Integer)
-    keep = InputBlock[]
-    for b in f.blocks
-        if b.name == "PERIOD" && block_number(b) > nper
-            @warn "$(b.header.file):$(b.header.line): PERIOD $(block_number(b)) is ignored: the simulation has NPER = $nper stress periods (MF6 reads no PERIOD block after the last period)"
-            continue
-        end
-        push!(keep, b)
-    end
-    return InputFile(f.path, f.dfn, keep)
 end
 
 # FILEIN names of an option set, checked to open (T6.22: `_check_input_file`; a blank
@@ -479,7 +466,7 @@ function _check_nonnegative(f, name, a, dis::AbstractDisSpec)
 end
 
 function _load_sto(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, np::Integer)
-    f = _periods_upto(_read_package(ld, e.file, e.ftype, "GWF"), np)
+    f = _read_package(ld, e.file, e.ftype, "GWF"; nper = np)
     ctx = "model '$mname'"
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, ctx)
@@ -516,7 +503,7 @@ function _load_ic(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, com
 end
 
 function _load_oc(ld::_Loader, e::PackageEntry, mname, np::Integer, component = "GWF")
-    f = _periods_upto(_read_package(ld, e.file, e.ftype, component), np)
+    f = _read_package(ld, e.file, e.ftype, component; nper = np)
     dv = OC_RTYPES[f.dfn.name][2]  # T9.1: the dependent variable, HEAD or CONCENTRATION
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "model '$mname'")
@@ -620,7 +607,7 @@ function _load_time_series(ld::_Loader, f::InputFile, ts_files, tas_files, perio
 end
 
 function _load_boundary(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, np::Integer, component = "GWF")
-    f = _periods_upto(_read_package(ld, e.file, e.ftype, component), np)
+    f = _read_package(ld, e.file, e.ftype, component; nper = np)
     ctx = "model '$mname'"
     kind = Symbol(rstrip(e.ftype, '6'))
     o = read_options(f, "OPTIONS")
@@ -683,7 +670,7 @@ end
 # HFB6 (T6.11; gwf-hfb.f90 `source_options`, `source_dimensions`; the PERIOD blocks are
 # read here, the cells resolved to reduced nodes by the engine, `hfb_barriers`).
 function _load_hfb(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, np::Integer)
-    f = _periods_upto(_read_package(ld, e.file, e.ftype, "GWF"), np)
+    f = _read_package(ld, e.file, e.ftype, "GWF"; nper = np)
     o = read_options(f, "OPTIONS")
     d = read_options(f, "DIMENSIONS")
     ld.strict && check_options(o, f.dfn.name, e.ftype, "package '$(e.name)', model '$mname'")
@@ -781,7 +768,7 @@ const _TV_VARIABLES = Dict(:TVK => (:K, :K22, :K33), :TVS => (:SS, :SY))
 function _load_tv(ld::_Loader, files::Vector{String}, ftype::AbstractString, owner::AbstractString, mname, dis::AbstractDisSpec, np::Integer)
     isempty(files) && return nothing
     length(files) > 1 && throw(MF6InputError(owner, 0, "Multiple $ftype FILEIN entries; only one is allowed"))
-    f = _periods_upto(_read_package(ld, only(files), ftype, "GWF"), np)
+    f = _read_package(ld, only(files), ftype, "GWF"; nper = np)
     kind = Symbol(rstrip(ftype, '6'))
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, ftype, "model '$mname'")

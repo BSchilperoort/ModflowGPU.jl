@@ -131,7 +131,7 @@ support yet (MVR), `MF6InputError` for invalid EVT dimensions
 kinds without a formulation.
 """
 function check_boundary_spec(spec::BoundarySpec{K}) where {K}
-    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT, :CNC) ||
+    K in (:CHD, :WEL, :RCH, :GHB, :RIV, :DRN, :EVT, :CNC, :SRC) ||
         throw(ArgumentError("$(spec.name): boundary package $K has no engine formulation yet"))
     spec.mover && throw(MF6UnsupportedError(spec.file, "unsupported: MOVER option of $(spec.name)"))
     if K === :WEL

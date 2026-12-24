@@ -39,20 +39,22 @@ end
 # a cell rewetted in the next iteration is backtracked as in MF6: its change is ~1e30
 # (always above OUTER_DVCLOSE) and the reduced head, ≈ (1 − breduc)·HDRY, dries it again
 # in the next `wetdry!`.
-@kernel function save_hprev_kernel!(hprev, @Const(h), @Const(ibound), hdry)
+@kernel function save_hprev_kernel!(hprev, @Const(h), @Const(ibound), hdry, ds)
     n = @index(Global)
-    @inbounds hprev[n] = ibound[n] == Int32(0) ? hdry : h[n]
+    @inbounds hprev[n] = (ibound[n] == Int32(0) ? hdry : h[n]) / ds
 end
 
 """
-    save_hprev!(hprev, h, ibound)
+    save_hprev!(hprev, h, ibound, ds = 1.0)
 
 The offset heads at the start of the next outer iteration's update (`xtemp`), with HDRY
-for dry cells (see `save_hprev_kernel!`).
+for dry cells (see `save_hprev_kernel!`). `ds`: the factor of DEPENDENT_VARIABLE_SCALING (T9.4). MF6 scales `x`
+back after the outer iteration but not `xtemp`, so its next backtracking compares unscaled with scaled values; so does
+this.
 """
-function save_hprev!(hprev, h, ibound)
+function save_hprev!(hprev, h, ibound, ds::Real = 1.0)
     backend = get_backend(h)
-    save_hprev_kernel!(backend, _WG)(hprev, h, ibound, eltype(hprev)(HDRY); ndrange = length(h))
+    save_hprev_kernel!(backend, _WG)(hprev, h, ibound, eltype(hprev)(HDRY), eltype(hprev)(ds); ndrange = length(h))
     return hprev
 end
 

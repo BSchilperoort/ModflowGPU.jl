@@ -69,7 +69,7 @@ end
 
 # sln_underrelax, nonmeth 3 (delta-bar-delta), per cell.
 @kernel function dbd_update_kernel!(
-        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom, full::Bool,
+        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom, full::Bool, rescale,
     )
     n = @index(Global)
     T = eltype(h)
@@ -81,7 +81,7 @@ end
         ww = de * delx < zero(T) ? theta * ws : ws + kappa
         ww = min(ww, one(T))
         wsave[n] = ww
-        hc = first ? delx : (one(T) - gamma) * delx + gamma * hchold[n]
+        hc = first ? delx : (one(T) - gamma) * delx + gamma * (rescale * hchold[n])
         hchold[n] = hc
         deold[n] = delx
         h[n] = _relaxed_head(h[n], delx * ww + amom * hc, delx, full)
@@ -89,16 +89,17 @@ end
 end
 
 """
-    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false, full = false) -> Float64
+    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false, full = false, rescale = 1.0) -> Float64
 
 Update the offset heads `h` of the active cells (`ibound > 0`) with the correction `δ` of
 outer iteration `kiter` (`sln_underrelax`): `h += w·δ` with `w = 1` when the iteration
 converged or without under-relaxation, `gamma` (SIMPLE), the COOLEY factor from `bigch`
 (the signed maximum change, `hncg`), or per cell with DBD. `full` (T9.16; the outer
 iterations set it in Float32 when the largest correction no longer changes): a cell whose relaxed
-change rounds to nothing takes the whole correction. Returns the COOLEY or SIMPLE factor (1 otherwise).
+change rounds to nothing takes the whole correction. `rescale` (T9.4): this iteration's factor of
+DEPENDENT_VARIABLE_SCALING over the last one's, as MF6 keeps the momentum of DBD in scaled units. Returns the COOLEY or SIMPLE factor (1 otherwise).
 """
-function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false, full::Bool = false)
+function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false, full::Bool = false, rescale::Real = 1.0)
     backend = get_backend(h)
     T = eltype(h)
     n = length(h)
@@ -124,7 +125,7 @@ function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::
     else
         amom = kiter > 4 ? ur.momentum : 0.0
         dbd_update_kernel!(backend, _WG)(
-            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom), full;
+            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom), full, T(rescale);
             ndrange = n,
         )
         return 1.0

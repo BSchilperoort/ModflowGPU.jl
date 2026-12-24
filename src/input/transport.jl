@@ -218,7 +218,7 @@ function _load_ssm(ld::_Loader, e::PackageEntry, mname, component, dis::Abstract
         name, pkg = flowpackage(l)
         _word(l, 2) == "SPC6" || input_error(l, "SRCTYPE must be SPC6. Found: $(_word(l, 2))")
         _word(l, 3) == "FILEIN" || input_error(l, "SPC6 keyword must be followed by \"FILEIN\" then by filename and optionally by <MIXED>.")
-        isnothing(pkg) || _check_spc_flow(spc, pkg, flow_first && pkg.readasarrays, np, _resolve_path(spc.file, ld.simdir))
+        isnothing(pkg) || _check_spc_flow(spc, pkg, flow_first, np, _resolve_path(spc.file, ld.simdir))
         push!(sources, SsmSource(; package = name, srctype = _word(l, 5) == "MIXED" ? :spc6mixed : :spc6, spc))
     end
     return SsmSpec(;
@@ -234,7 +234,7 @@ const _NO_FLOW_PACKAGES = "SSM package does not detect any boundary flows that r
 # The SPC6 file `fname` of FILEINPUT record `n` (line `l`).
 function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::AbstractDisSpec, np::Integer, n::Integer)
     _name!(ld, fname, l)
-    f = _periods_upto(_read_package(ld, fname, "SPC6", component), np)
+    f = _read_package(ld, fname, "SPC6", component; nper = np)
     o = read_options(f, "OPTIONS")
     ld.strict && check_options(o, f.dfn.name, "SPC6", "model '$mname'")
     g = grid_dims(dis)
@@ -275,29 +275,16 @@ function _load_spc(ld::_Loader, l::InputLine, fname, mname, component, dis::Abst
 end
 
 # TspSpc.f90 `check_flow_package`, which `spc_rp` calls in the periods with a PERIOD block of
-# the SPC6 file, and with time series `spc_ad` in every period. `readasarrays`: that of the
-# flow package as SSM6 knows it (`_load_ssm`).
-function _check_spc_flow(spc::SpcSpec, pkg::BoundarySpec, readasarrays::Bool, np::Integer, path)
+# the SPC6 file, and with time series `spc_ad` in every period. `flow_first`: `_load_ssm`; the
+# flow model reads its period data (`model_rp`) after the transport model if it is not first in
+# MODELS, so `spc_rp` then sees the list of the period before.
+function _check_spc_flow(spc::SpcSpec, pkg::BoundarySpec, flow_first::Bool, np::Integer, path)
     ts = !isempty(spc.ts_files) || !isempty(spc.tas_files)
+    text = !(flow_first && pkg.readasarrays) ? "" : boundary_kind(pkg) === :RCH ? "RCHA" : "EVTA"
     for k in (ts ? (1:np) : spc.periods.iper)
-        p = period_data(pkg.periods, k)
+        p = period_data(pkg.periods, ts || flow_first ? k : k - 1)
         n = p isa PeriodList ? nbound(p) : pkg.readasarrays && !isempty(pkg.periods.data) ? length(first(pkg.periods.data).layer) : 0  # arrays: NCPL
-        !spc.readasarrays && spc.maxbound < n && throw(
-            MF6InputError(
-                path, 0, "The SPC Package corresponding to flow package $(pkg.name) has MAXBOUND set less than the number of boundaries active in this package.  " *
-                    "Found MAXBOUND equal $(spc.maxbound) and number of flow boundaries (NBOUND) equal $n. Increase MAXBOUND in the SPC input file for this package.",
-            ),
-        )
-        readasarrays == spc.readasarrays && continue
-        msg = if readasarrays
-            what = boundary_kind(pkg) === :RCH ? "recharge" : "evapotranspiration"
-            "Array-based $what must be used with array-based stress package concentrations.  GWF Package $(pkg.name) is being used with " *
-                "list-based SPC6 input.  Use array-based SPC6 input instead."
-        else
-            "List-based packages must be used with list-based stress package concentrations.  GWF Package $(pkg.name) is being used with " *
-                "array-based SPC6 input.  Use list-based SPC6 input instead."
-        end
-        throw(MF6InputError(path, 0, msg))
+        check_spc_flow(spc, spc.readasarrays ? typemax(Int32) : spc.maxbound, pkg.name, n, text, path)
     end
     return nothing
 end

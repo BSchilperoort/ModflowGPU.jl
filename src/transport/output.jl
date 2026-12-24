@@ -2,9 +2,6 @@
 # the budget file and the listing file. As in MF6 no binary grid file is written (gwt.f90
 # `gwt_ar` does not call `dis_ar`).
 
-_has_obs(::AbstractTransportSpec) = false  # OBS6 of a transport model: T9.4 (`check_transport_spec`)
-ObservationOutput(::TransportModel, simdir::AbstractString, outdir::AbstractString) = nothing
-
 # MF6's `bdtype` and `bddim` of a model's budget table.
 _budget_labels(::GwfSpec) = (; title = "VOLUME", unit = "L**3")
 _budget_labels(::GwtSpec) = (; title = "MASS", unit = "M")
