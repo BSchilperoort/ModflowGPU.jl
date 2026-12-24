@@ -224,7 +224,13 @@ its parity test and results row. All rows also need T9.3.
 - Deliver: in the flow field of a transport model that runs with an in-memory Newton flow model, flows with an absolute
   value below `min(1e-9, 1e-9·max|q|)` of completely dry cells (zero saturation) are 0, on both sides of the connection.
   Relative to the largest flow of the model since the owner's second decision on 2026-12-24: a fixed 1e-9 cut off
-  real flows, and all mass, in a model with very small flows. Nothing
+  real flows, and all mass, in a model with very small flows.
+- Review (32749bc on `T9.19-dry-cell-flows`, not merged): the relative limit still removes real recharge through dry cells when
+  another part of the model has a flow over 1e9 times larger (concentration 0 instead of 1, silent with
+  FLOW_IMBALANCE_CORRECTION), and does not help models with flows of about 1e6 or more. The owner's decision on 2026-12-24:
+  whatever matches MF6 best. Compare a limit per connection from its own rounding (a multiple of eps·C·|h|), with and without
+  min(1e-9, 1e-9·max|q|) as its maximum, with the relative limit and with no limit. Losing real flows counts as worse
+  than rounding noise that mf6 has too. Merge the best one after a review. Nothing
   else changes: not the flow model, its budget and output, not partly saturated cells, not flows read through FMI6
   (with mf6's flows we match to 2e-11 already).
 - Document it as a deliberate difference in `docs/src/compatibility/differences.md`, replacing the present note.
