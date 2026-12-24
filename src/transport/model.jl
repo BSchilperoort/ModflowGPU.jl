@@ -576,6 +576,10 @@ timestep_start(::TransportModel, ::PicardSolver) = nothing
 end
 function restart_timestep!(m::TransportModel, ::PicardSolver, start)
     _map!(m.backend, _restart_concentration, length(m.c), m.c, m.cold, m.status.ibound, m.status.event, m.status.cwet)
+    # A cell can rewet in the step in which it gets a constant concentration.
+    for pkg in m.packages
+        pkg isa ConstantPackage && apply_chd_heads!(m.c, pkg)
+    end
     return m
 end
 _dependent(m::TransportModel) = m.c

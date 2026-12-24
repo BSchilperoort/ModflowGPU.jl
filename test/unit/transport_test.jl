@@ -208,6 +208,10 @@ end
 test_model_selected("transport_unit") && @testset "Repeating a time step" begin
     mktempdir() do tmp
         dir = wetdry_transport(joinpath(tmp, "m"); sorption = false)
+        # DBD keeps values per cell, which a cell that rewets later finds again.
+        ims = joinpath(dir, "wd.ims")
+        dbd = "  UNDER_RELAXATION  DBD\n  UNDER_RELAXATION_THETA  0.9\n  UNDER_RELAXATION_KAPPA  0.1\n  UNDER_RELAXATION_GAMMA  0.2\nEND nonlinear"
+        write(ims, replace(read(ims, String), "END nonlinear" => dbd))
         for_each_precision() do p
             sims = [initialize(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, "$(p.preset)$i")) for i in 1:2]
             moved = false

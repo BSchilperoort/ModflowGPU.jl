@@ -242,13 +242,20 @@ end
 fallback_preconditioner(::GwfModel, kind::Symbol) = kind === :mc_ilu0 ? :amg : kind === :tridiagonal ? :mc_ilu0 : nothing
 
 # What a try of a time step changes and `restart_timestep!` puts back, taken after `start_timestep!`.
-timestep_start(m::GwfModel, ps::PicardSolver) = (; ibound = _wets(m) ? copy(m.ibound_host) : nothing, ptc = (ps.ptc.ptcdel, ps.ptc.l2norm0))
+timestep_start(m::GwfModel, ps::PicardSolver) = (;
+    ibound = _wets(m) ? copy(m.ibound_host) : nothing, ptc = (ps.ptc.ptcdel, ps.ptc.l2norm0),
+    dbd = _wets(m) && m.wd.rewet ? copy.(_dbd_state(ps.ur)) : nothing,
+)
+
+# A cell that rewets after the first outer iteration goes on from what its last iteration left, in an earlier time step.
+_dbd_state(ur::UnderRelaxation) = (ur.wsave, ur.hchold, ur.deold)
 
 # The heads are `hold` again, as in the retry of a step with ATS6 (the head of a dry cell is not used); unlike there, the
 # cells that dried or rewetted are what they were too: MF6 has one try only.
 function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
     copyto!(m.h, m.hold)
     ps.ptc.ptcdel, ps.ptc.l2norm0 = start.ptc
+    isnothing(start.dbd) || copyto!.(_dbd_state(ps.ur), start.dbd)
     empty!(m.conversions)
     empty!(m.exgrewet)
     if !isnothing(start.ibound) && start.ibound != m.ibound_host
