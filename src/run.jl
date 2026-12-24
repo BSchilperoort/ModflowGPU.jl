@@ -144,7 +144,8 @@ Keywords:
   (closures in the model's units); in `:single`, closures below what Float32 can reach
   are raised (logged);
 - `preconditioner = :auto`: the linear-solver preconditioner, replacing the ILU0, MILU0
-  or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`),
+  or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`,
+  or a direct solve on rows of cells without branches),
   `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0` or `:amg`;
 - `precond_options = (;)`: keywords for the preconditioner: `degree` for `:chebyshev`,
   `relax` for `:mc_sgs` and `:mc_ilu0`, the AMG options for `:amg` (developer notes,

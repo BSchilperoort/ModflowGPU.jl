@@ -198,6 +198,38 @@ end
         end
     end
 
+    # T9.18: chains of cells in any node order, with a cell on its own: one application is the solution.
+    @testset "tridiagonal" begin
+        node = Random.shuffle(MersenneTwister(17), 1:n)
+        links = [i for i in 1:(n - 1) if !(i in (70, 71, 200))]  # chains of 70, 1, 129 and 100 cells
+        nbrs = [Int[] for _ in 1:n]
+        for i in links
+            push!(nbrs[node[i]], node[i + 1])
+            push!(nbrs[node[i + 1]], node[i])
+        end
+        tia, tja, tisym = _csr_from_neighbours(nbrs)
+        chains = ModflowGPU.chain_order(tia, tja)
+        @test sort(chains.order) == 1:n
+        @test sort(unique(chains.last .- chains.first .+ 1)) == [1, 70, 100, 129]
+        @test isnothing(ModflowGPU.chain_order(ia, ja))  # cells with more than two neighbours
+        ring = _csr_from_neighbours([[mod1(i - 1, 9), mod1(i + 1, 9)] for i in 1:9])
+        @test isnothing(ModflowGPU.chain_order(ring[1], ring[2]))
+        @test_throws ArgumentError ModflowGPU.TridiagonalPreconditioner(TEST_BACKEND, csr, Float32)
+        tcsr = _device_csr(tia, tja, tisym)
+        for (method, scaling) in ((:bicgstab, :none), (:bicgstab, :l2norm), (:cg, :diagonal))
+            a = _mmatrix(MersenneTwister(18), tia, tja, tisym; symmetric = method === :cg, negate = true, shift = 1.0e-4)
+            A = _dense(tia, tja, a)
+            x = randn(MersenneTwister(19), n)
+            for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+                tol = p.Ts == Float64 ? 1.0e-9 : 1.0e-3
+                st = KrylovSettings(; method, scaling, maxiter = 5, dvclose = 0.0, rclose_option = :relative, rclose = tol / 1000, preconditioner = :tridiagonal)
+                δ, r = _device_solve(p, tcsr, a, A * x, st)
+                @test _relerr(δ, x) < tol && r.iterations <= 3
+                scaling === :none && @test _relerr(_apply(_setup_solver(p, tcsr, a, :tridiagonal), p, A * x), x) < tol
+            end
+        end
+    end
+
     @testset "grid Connectivity with constant heads" begin
         conn = build_connectivity(_synthetic_coupling_dis())
         gcsr = CsrStructure(TEST_BACKEND, conn)

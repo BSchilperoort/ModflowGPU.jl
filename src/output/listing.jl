@@ -218,8 +218,10 @@ function percent_discrepancy(total_in::Real, total_out::Real)
 end
 
 # Budget.f90 `value_to_string`: F17.4, or 1PE17.4 (ES17.4E3 beyond 2-digit exponents) for
-# non-zero values from `big` on or below `small`.
+# non-zero values from `big` on or below `small`. NaN and Inf as Fortran writes them in these formats (MF6's
+# distributed executable never gets here with one: it is compiled to stop at an overflow or invalid operation).
 function _budget_value(v::Float64, big::Float64)
+    isfinite(v) || return _fortran_nonfinite(v, 17)
     a = abs(v)
     if v != 0 && (a >= big || a < 0.1)
         s = @sprintf("%.4E", v)
@@ -230,6 +232,11 @@ function _budget_value(v::Float64, big::Float64)
     end
     return lpad(@sprintf("%.4f", v), 17)
 end
+
+_fortran_nonfinite(v, width) = lpad(isnan(v) ? "NaN" : v > 0 ? "Infinity" : "-Infinity", width)
+
+# The percent discrepancy, F15.2 with the blank after the equals sign.
+_percent_value(v::Float64) = isfinite(v) ? @sprintf("%14.2f", v) : _fortran_nonfinite(v, 14)
 
 """
     write_listing_budget(io, kstp, kper, terms; title = "VOLUME", zone = "ENTIRE MODEL", unit = "L**3")
@@ -258,6 +265,7 @@ function write_listing_budget(io::IO, kstp::Integer, kper::Integer, terms; title
     end
     print(io, "\n", " "^11, "TOTAL OUT =", _budget_value(tout[1], big1), " "^13, "TOTAL OUT =", _budget_value(tout[2], big1), "\n")
     print(io, "\n", " "^12, "IN - OUT =", _budget_value(tin[1] - tout[1], big2), " "^14, "IN - OUT =", _budget_value(tin[2] - tout[2], big2), "\n")
-    @printf(io, "\n PERCENT DISCREPANCY = %14.2f     PERCENT DISCREPANCY = %14.2f\n\n", percent_discrepancy(tin[1], tout[1]), percent_discrepancy(tin[2], tout[2]))
+    percent = map((i, o) -> _percent_value(percent_discrepancy(i, o)), tin, tout)
+    print(io, "\n PERCENT DISCREPANCY = ", percent[1], "     PERCENT DISCREPANCY = ", percent[2], "\n\n")
     return nothing
 end

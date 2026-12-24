@@ -171,6 +171,15 @@ test_model_selected("transport_unit") && @testset "Dispersion coefficients while
     end
 end
 
+# T9.18: MF6's ILU0 solves a row of cells exactly. With a red-black ILU0 these steps did not converge in any preset.
+test_model_selected("transport_unit") && @testset "A long row of cells against mf6" begin
+    limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
+    _tm_against_mf6(long_row_transport, "trans"; limits) do p, r, dir, out
+        @test all(s -> s.outer.inner <= 5 * s.outer.iterations, r.steps[2:2:end])
+        @test occursin("BICGSTAB (tridiagonal)", read(joinpath(out, "trans.lst"), String))
+    end
+end
+
 # MF6 takes the lengths and volumes of the transport model from its own DIS file.
 test_model_selected("transport_unit") && @testset "Another grid than that of the flow model against mf6" begin
     dis = replace(core_transport_files()["trans.dis"], r"(delr\n +CONSTANT) \S+" => s"\1 7.0", "CONSTANT 2.0" => "CONSTANT 3.0")

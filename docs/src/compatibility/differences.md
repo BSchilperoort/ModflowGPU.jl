@@ -16,7 +16,9 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 [`initialize`](@ref):
 
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
-  grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel;
+  grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
+  Where no cell has more than two neighbours (rows of cells without branches) it is a direct
+  tridiagonal solve, for transport models and in `:single` also for flow models;
 - `:amg` (smoothed-aggregation algebraic multigrid), `:jacobi`, `:chebyshev` and
   `:mc_sgs` (multicolour symmetric Gauss–Seidel).
 
@@ -55,7 +57,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   where the solve would otherwise diverge. Other models do not restart, as in MODFLOW 6,
   except in `:single`.
 - In `:single` BiCGSTAB restarts, for every model, when `rho` vanishes at the rounding
-  level, or after 50 iterations without a smaller residual: from the current heads, or from the best ones so far if the residual is over 100 times theirs. A solve that ends at `INNER_MAXIMUM`
+  level (within 1000 times the rounding of its terms), or after 50 iterations without a smaller residual: from the current heads, or from the best ones so far if the residual is over 100 times theirs. A solve that ends at `INNER_MAXIMUM`
   with a larger residual than it started from (or 100 times its best one) returns the best heads, and one that gains nothing is done once more without restarts,
   so it can take twice `INNER_MAXIMUM` iterations. MODFLOW 6 uses the last heads;
   in Float32 those could be off by thousands of metres and dry most of a model.
@@ -178,9 +180,9 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` gives 6e-6 over 300 cells; or use `:mixed`.
-- **One row of cells in `:double`.** The iterations for a nearly steady state with advection and dispersion in one row of
-  hundreds of cells can break down, and then take many more outer iterations or end in a `ConvergenceError`, where MODFLOW 6's
-  ILU0 solves such a row almost exactly. Use `preconditioner = :amg`.
+- **Long narrow grids.** For a nearly steady state with advection and dispersion on a grid of hundreds of cells by 2 to 8, the
+  iterations with the default preconditioner can take more outer iterations than in MODFLOW 6 or end in a `ConvergenceError`, and the reverse
+  also happens: MODFLOW 6 fails on some of these models where ModflowGPU converges. Use `preconditioner = :amg`. One row of cells is solved directly.
 
 ## XT3D
 

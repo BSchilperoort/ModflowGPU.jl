@@ -162,6 +162,21 @@ end
     rm(path)
 end
 
+# T9.18: a run that diverged. The fields are what Fortran writes with (F17.4) and (F15.2).
+@testset "Listing budget table with NaN and Inf" begin
+    write_table(cum_in) = (io = IOBuffer(); write_listing_budget(io, 1, 1, [("WEL", "WEL_0", cum_in, 1.0, 2.0, 1.0)]); String(take!(io)))
+    s = write_table(NaN)
+    @test occursin("WEL =              NaN      ", s)
+    @test occursin("PERCENT DISCREPANCY =            NaN     PERCENT DISCREPANCY =          66.67\n", s)
+    @test occursin("WEL =         Infinity      ", write_table(Inf))
+    @test occursin("IN - OUT =        -Infinity      ", write_table(-Inf))
+    path = tempname()
+    write(path, s)
+    b = only(read_listing_budgets(path))
+    @test isnan(b.terms[1].cum_in) && isnan(b.total_cum_in) && b.total_rate_in == 2.0
+    rm(path)
+end
+
 @testset "Flows and budget reductions (gwf_cq, gwf_bd) on coupling_rde" begin
     sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
     spec = only(sim.models)

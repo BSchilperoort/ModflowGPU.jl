@@ -1113,13 +1113,14 @@ equal results). Largest relative difference, concentration / budgets:
 | wetdry (cells dry and rewet), both schemes | memory | 9.7e-11 / 8.3e-12 | 2.6e-5 / 2.6e-4 |
 | ats02 with retries | memory | 2.3e-10 / 5.2e-9 | 6.1e-8 / 1.4e-6 |
 
-**Exception: adv02b in `:single` with the flow in memory, 1e-3 instead of 1e-4** for
+**Exception: adv02b in `:single` with the flow in memory, 2e-3 (1e-3 until T9.18) instead of 1e-4** for
 concentrations and budgets; the 12 other cases with the flow in memory stay below 2.2e-5. adv02b
 (CENTRAL, pure advection, heads falling over 98 m) gives 8.1e-4 with our Float32 flow model and
 3.0e-7 with mf6's flows in Float32. The heads are offsets of up to 98 m, so each flow is rounded
 separately by up to `eps32·C·|h'|`, and a cell ends up with an imbalance of 2.3e-5 of the flow through
 it. The equation keeps the term `c·Σq`, as MF6's does, and pure advection sums it over the 100 cells of
-the path. `:mixed` does not have it.
+the path. `:mixed` does not have it. T9.18: 1.6e-3 with the direct solve of the flow, as with `:amg` and `:jacobi` before: the heads are
+closer to mf6 (2.5e-6 instead of 5.1e-6 m), but their rounding falls differently.
 Taking `Σq` from the sources and storage of the cell instead is what FLOW_IMBALANCE_CORRECTION does.
 Measured on adv02b: concentrations 5.7e-6, but a FLOW-CORRECTION term of 5.1e-4 of the total inflow,
 which without the option would be missing from the mass balance. It is also not MF6's equation where
@@ -1407,3 +1408,50 @@ An outer iteration of a daily step takes 17 ms (`parity`) before and now; the lo
 (one is the 9th variant, that fails with all preconditioners; the other three converge with JACOBI or MC_SGS). mf6 itself fails on
 three of the four with INNER_RCLOSE 1e-8, and on the same three with a RELAXATION_FACTOR of 0.97. So whether such a model converges depends on the
 path of the inner solves, through the cells that dry, and not on an error in our scaling or formulation.
+
+## Rows of cells, and BiCGSTAB again (T9.18)
+
+**Transport on a row of cells.** On a row (no cell with more than two neighbours) mf6's ILU0 in natural order is an exact LU: one or two
+inner iterations. The red–black ILU0 is Jacobi on every second cell; it passes information on by a few cells per iteration, so a nearly
+steady state on 1000 cells needs hundreds, and with INNER_MAXIMUM 50 to 100 the outer iterations run out. 120 models (100, 300 and 1000 cells, UPSTREAM and
+CENTRAL, dispersivity 10 and 100 m, with and without recharge, OUTER/INNER_MAXIMUM 25/100 and 10/50, two steps; mf6 converges in all), CPU:
+
+| Models that converge | `:double` | `:mixed` | `:single` | Inner iterations, `:double` |
+| --- | --- | --- | --- | --- |
+| before | 103 | 98 | 57 | 80,140 |
+| with the restart of T6.2 (`rho` within 1·eps of its terms) | 101 | 96 | – | – |
+| the same, within 10, 1e4, 1e8·eps | 98, 105, 100 | 95, 97, 102 | – | – |
+| with INNER_MAXIMUM 5000 | 108 | 110 | 117 | – |
+| `:amg` | 120 | 120 | 120 | – |
+| **now: tridiagonal solve** | 120 | 120 | 120 | 1,500 |
+
+So the breakdown of `rho` is a symptom, and the restart is not switched on for transport. Instead `:auto` solves such a grid directly
+(`TridiagonalPreconditioner`, parallel cyclic reduction, `log2` of the longest chain passes) as preconditioner, so the tests of IMS
+and the outer iterations are the same. The errors against tight mf6 are at most 4.5e-8 in Float64 (1.4e-4 in `:single`, as before).
+144 models with little or no dispersion (300 to 5000 cells): `:double` 144 (`:amg` 108). The reduction runs in `Ts`: in
+Float32 `:mixed` converged in 142 of them, and one accepted result was 2.0 off (concentrations of 0 to 1).
+
+Not rows: strips 2 to 8 cells wide gave no clear gain with the restart (models that fail where mf6 converges, before and with it, `:double`: 7 and 8 at 2
+wide, 8 and 10 at 8 wide; mf6 itself fails 32 of 120 and 12 of 48 of these). `:amg` solved all 80 that were 3 wide. Nothing changes there.
+
+**Flow models on a row** use the same solve in `:single` only, so that Float64 results stay bitwise the same. In `:double` 6 of 240 random rows fail
+where mf6 converges; the direct solve would mend that too.
+
+**Norms with SCALING_METHOD.** `dhat` and `rho` are those of the scaled rows, the residual that is tested is not. Both places that mixed them are corrected
+for Float32 vectors: the breakdown test compares `rho` with `|dhat|` and the scaled `|r| = sqrt(q·q − ω(2 t·q − ω t·t))`, from a sum in a reduction that
+was there already; and "not more than `eps32·‖r0‖`" (T9.17) uses the unscaled `r0`. With diagonals far below 1 the scaled one is larger, so INNER_RCLOSE was
+loosened too much. It changed 3 of 28 models in each scaled sweep (largest error 1.0e-4 before, 5.2e-5 now); we found no step accepted wrongly through it. The Newton restart of T6.2 in Float64
+keeps the unscaled norm: correcting it could change results of flow models in Float64.
+
+**BiCGSTAB in `:single` that stalls just above OUTER_DVCLOSE.** `rho` need not fall to `eps32` times its terms for the step lengths to be useless.
+Failing models with the restart at a multiple of that (random strips of 1 to 4 rows of 60 to 300 cells, log-normal K with σ up to 2.5, GHB 1e3 to 1e8, all RCLOSE options and scaling methods):
+
+| Multiple | seeds 1–240 | 241–400 | K × 1e-6, DIAGONAL (80) | K × 1e-6, L2NORM (80) | All 560 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 24 | 19 | 12 | 31 | 86 |
+| 30 | 23 | – | – | – | – |
+| 100 | – | 17 | – | – | – |
+| **1000** | 18 | 16 | 7 | 28 | 69 |
+
+(Before T9.18 39 of the first 240 failed; the rows among them are gone through the direct solve.) Accepted steps that are wrong by more than the closures: 21 before, 22 now, the
+extra one in a model on which mf6 fails too. Of 43 failures that were left, 30 converge with INNER_MAXIMUM 2000: these solves are too long for the limit of the model, not stuck.

@@ -119,10 +119,10 @@ transport model is compared, and, where the flow model is part of the test, also
 flow model in the same simulation. Differences are relative: the largest concentration
 difference over all cells and saved steps to the largest concentration, and the
 largest difference of a budget rate to the total inflow of its time step. The limits are 1e-6 in `:double` and
-`:mixed`, and 1e-4 in `:single`. Three cases have the limit 1e-3: `adv02__adv02b` in `:single` with our own
-flow model. Its heads of about 100 m give rounded flows that are out of balance by up to 2e-5
+`:mixed`, and 1e-4 in `:single`. Three cases have larger ones: 2e-3 for `adv02__adv02b` in `:single` with our own
+flow model, and 1e-3 for the two `src02_ha` cases. The first one's heads of about 100 m give rounded flows that are out of balance by up to 2e-5
 of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CORRECTION` of
-FMI6 removes it). In the two `src02_ha` cases the water table falls out of cells; the concentration
+FMI6 removes it). In the `src02_ha` cases the water table falls out of cells; the concentration
 of a cell with 1e-4 of its volume saturated follows the rounding of the head. `obs02` has
 concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. `ssm01fmi`
 runs with `XT3D_OFF` and the `UPSTREAM` scheme, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its

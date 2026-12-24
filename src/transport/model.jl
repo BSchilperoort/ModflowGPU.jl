@@ -565,6 +565,7 @@ end
 # Float32 floor of INNER_RCLOSE follow the concentrations.
 _matrix_csr(m::TransportModel) = m.csr
 _matrix_colors(m::TransportModel) = grid_colors(m.conn, m.spec.dis)
+auto_preconditioner(m::TransportModel) = isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :auto : :tridiagonal
 _dependent(m::TransportModel) = m.c
 _ibound(m::TransportModel) = m.status.ibound
 _newton(::TransportModel) = false

@@ -654,12 +654,15 @@ it. Underscore-prefixed helpers are omitted.
   T6.2: in Newton–Raphson solves (`solve!(...; newton = true)`) BiCGSTAB restarts with
   `dhat = r` (`_bcgs_restart`) when `rho` vanishes at the rounding level of the vectors
   (`|rho| <= eps(Ts)·|dhat|·|r|`; ex-gwf-zaidel with the red–black ILU0, nwt-p02a `:single`).
+  T9.18: in Float32 at `BCGS_GUARD.breakdown` (1e3) times that, with `|r|` of the scaled rows (`q·q` in slot 4 of
+  `_OmegaPost`); `_attainable_rclose` gets the unscaled first residual.
 - **solver/precond/precond.jl** (T4.2, T4.3): preconditioner interface. `AbstractPreconditioner`,
   `precond_setup!(P, solver, amat)` (per `solve!`, after scaling), `precond_apply!(z, P, r)`,
   `JacobiPreconditioner` (wraps the solver's `minv`; fused path), `PRECONDITIONERS`
   (`:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:amg`), `DEFAULT_PRECONDITIONER` /
   `resolve_preconditioner` (`:auto` → `:mc_ilu0`, T4.4), `build_preconditioner` (the
-  constructor; `precond_options` as its keywords). Tests: krylov (unit/precond_test.jl), amg.
+  constructor; `precond_options` as its keywords), `auto_preconditioner(model)` (T9.18: `:auto` on a grid of chains is
+  `:tridiagonal`, for transport models and for flow models in Float32; called in stepping.jl). Tests: krylov (unit/precond_test.jl), amg.
 - **solver/precond/chebyshev.jl** (T4.2): `ChebyshevPreconditioner` (scaled operator copy in
   `Tp`, host interval `bounds`; options `degree`, `ratio`, `lanczos`, `safety`),
   `lanczos_extremes`. Tests: krylov.
@@ -673,6 +676,9 @@ it. Underscore-prefixed helpers are omitted.
   method, `_mc_rb_diag`, `_mc_rb_refactor`; fields `dprev`, `flag`, `key`): only rows whose
   diagonal changed and their second-colour neighbours are refactored, bitwise equal to a
   full setup. Tests: krylov.
+- **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
+  `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
+  `:auto`). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
 - **solver/precond/amg.jl** (T4.3): smoothed-aggregation AMG. `AMGOptions`,
   `AMGPreconditioner` (host Float64 setup: `_strength`, `_aggregate`, `_tentative`,
   `_smoother_matrix`, threaded `_spgemm`, `_build_hierarchy`; device `AMGLevel`s in `Tp`),
@@ -810,7 +816,7 @@ it. Underscore-prefixed helpers are omitted.
   `write_budget_file`. Tests: output.
 - **output/listing.jl**: listing-file budget tables. `ListingBudget`, `ListingBudgetTerm`,
   `read_listing_budgets`, `listing_rates`, `percent_discrepancy`, `write_listing_budget`
-  (`budget_ot` layout, T2.8). Tests: output, picard.
+  (`budget_ot` layout, T2.8; T9.18: `_fortran_nonfinite`, NaN and Infinity as Fortran writes them). Tests: output, picard.
 - **output/obs.jl** (T6.7): observation values and files (gwf-obs.f90 `gwf_obs_bd`,
   BoundaryPackage.f90 `bnd_rp_obs`/`bnd_bd_obs`, gwf-wel.f90 `wel_bd_obs`, Obs.f90
   `build_headers`/`write_obs_simvals`, ObsUtility.f90 `write_fmtd_obs`/`write_unfmtd_obs`).
@@ -1080,7 +1086,8 @@ it. Underscore-prefixed helpers are omitted.
   `gwtgwt_files`, `add_transport!` (a GWT model for a flow model on disk), `wetdry_transport`,
   `save_all_flows`. T9.4: `source_transport_files` (SRC6, SPC6, OBS6, DEPENDENT_VARIABLE_SCALING).
 - **dispersion_models.jl** (T9.5): `random_transport(dir; seed, grid, flow, scheme, dsp)`, a random GWF + GWT model with DSP6 on
-  DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step.
+  DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
+  `long_row_transport(dir; n, wide)`, a nearly steady row of cells.
 - **transport_runs.jl** (T9.3): the cases of T9.3, T9.4 and T9.5 (`SHORT_CASES`: fewer steps): `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
