@@ -230,7 +230,13 @@ its parity test and results row. All rows also need T9.3.
   FLOW_IMBALANCE_CORRECTION), and does not help models with flows of about 1e6 or more. The owner's decision on 2026-12-24:
   whatever matches MF6 best. Compare a limit per connection from its own rounding (a multiple of eps·C·|h|), with and without
   min(1e-9, 1e-9·max|q|) as its maximum, with the relative limit and with no limit. Losing real flows counts as worse
-  than rounding noise that mf6 has too. Merge the best one after a review. Nothing
+  than rounding noise that mf6 has too. Merge the best one after a review.
+- Second review (bd99ef3, sent back): a rule from flow imbalances and head differences still lost real flows (611 models: 2,331 of
+  72,255 in `:double`, 12,963 of 63,986 in `:single`). Structural rule instead, without a tolerance: the flow below a completely
+  dry cell is 0 when no water enters it or the dry cells above it (no package flow, flow from the sides, from a wet cell above or over an exchange)
+  and each of these cells has one cell below. Take the package flows from `simvals`, not from the diagonal.
+- Done also when: no real flow is lost in any preset; tests of a small recharge in `:single`, of a DISU dry cell above two cells and of
+  a repeated transport step with dry Newton cells. Nothing
   else changes: not the flow model, its budget and output, not partly saturated cells, not flows read through FMI6
   (with mf6's flows we match to 2e-11 already).
 - Document it as a deliberate difference in `docs/src/compatibility/differences.md`, replacing the present note.
@@ -254,6 +260,11 @@ its parity test and results row. All rows also need T9.3.
 - Flow models on all other grids that converge now must stay bitwise equal in `:mixed` and `:double`.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
+
+**T9.22 `:single`: ConvergenceErrors of transport in dry Newton cells (S).** Depends: T9.19, T9.21.
+- From T9.19: with SCHEME CENTRAL and an in-memory Newton flow model 88 of 286 random drying models end in a ConvergenceError in
+  `:single`, with the largest error in a dry cell; `:mixed` has none in transport. The rounding flows of Float32 (1e-6 to 1e-3) are not the only cause.
+- Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
 **T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
 digits of flow models that converge now change: "We always want the results to be as close to mf6 as possible."

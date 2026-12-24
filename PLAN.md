@@ -676,6 +676,7 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.19 Rounding flows of dry Newton cells (next; approved by the owner)
   - T9.20 Cross sections and strips that do not converge (**done** 2026-12-24)
   - T9.21 Accuracy of flow with loose closures (approved by the owner; after T9.19)
+  - T9.22 `:single`: ConvergenceErrors of transport in dry Newton cells
   - T9.4 SRC, SPC6 and observations (**done** 2026-12-24)
   - T9.5 Dispersion without XT3D (**done** 2026-12-24)
   - T9.6 Dispersion with XT3D
