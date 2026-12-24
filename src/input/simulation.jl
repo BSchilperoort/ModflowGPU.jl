@@ -817,7 +817,7 @@ function _keystring_value(l::InputLine, i, var::Symbol, block, tsactive::Bool)
     isnothing(v) || return v, Symbol("")
     # T6.24: a null value is read as a number (GetDouble, `read_token`), undefined.
     is_null_value(t) && null_value_error(l, t, String(var))
-    tsactive || input_error(l, "Expected numeric value for $var, but found '$t' (no TS6 file in the OPTIONS block)")
+    tsactive || input_error(l, _conversion_error(t, "a real number"))
     return NaN, Symbol(uppercase(t))
 end
 

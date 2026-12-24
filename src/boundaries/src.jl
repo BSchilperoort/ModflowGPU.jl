@@ -35,9 +35,9 @@ function HighestSaturated(pkg::BoundaryPackage{:SRC})
     below = zeros(Int32, Int(conn.nodes))
     for n in eachindex(below), ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
         m = conn.ja[ii]
-        if conn.ihc[conn.jas[ii]] == 0 && m > n
+        # The first such connection of the row. No `break`: it would end both loops.
+        if below[n] == 0 && conn.ihc[conn.jas[ii]] == 0 && m > n
             below[n] = m
-            break
         end
     end
     return HighestSaturated(_device_copy(backend, below), KernelAbstractions.zeros(backend, Int32, length(pkg.nodelist)), 0)

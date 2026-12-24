@@ -274,6 +274,32 @@ test_model_selected("transport_unit") && @testset "Sources, SPC6 and observation
     end
 end
 
+# HIGHEST_SATURATED of SRC6: every cell of the upper layers has the one below it, and sources move down and back.
+test_model_selected("transport_unit") && @testset "HIGHEST_SATURATED" begin
+    mktempdir() do dir
+        write_files(
+            dir, source_transport_files(
+                "trans.src" => "BEGIN options\n  HIGHEST_SATURATED\nEND options\nBEGIN dimensions\n  MAXBOUND 3\nEND dimensions\n" *
+                    "BEGIN period 1\n  1 2 3 1.0\n  1 1 1 1.0\n  2 3 2 1.0\nEND period\n"
+            )
+        )
+        s = initialize(dir; backend = TEST_BACKEND, precision = :single, write_output = false)
+        ModflowGPU.update(s)
+        m = s.sols[2].model
+        k = findfirst(!isnothing, m.srctop)
+        user = Int.(m.conn.nodeuser)  # 3 layers of 15 cells
+        moved(dry) = begin
+            ModflowGPU.move_to_highest_saturated!(m.srctop[k], m.packages[k], copyto!(similar(m.field.sat), Float32[!(u in dry) for u in user]))
+            user[Array(m.packages[k].nodelist)]
+        end
+        @test moved(()) == [8, 1, 27]
+        @test moved((8, 1, 27)) == [23, 16, 42]
+        @test moved((8, 23)) == [38, 1, 27]
+        @test moved((8, 23, 38)) == [38, 1, 27]  # none has water: the bottom cell
+        finalize_simulation(s)
+    end
+end
+
 test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "DEPENDENT_VARIABLE_SCALING against mf6" begin
     # The changes in the CSV file and the closures are those of the scaled concentrations: with
     # UNDER_RELAXATION SIMPLE the outer iterations are those of mf6.
@@ -352,6 +378,7 @@ test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
         ("SPC6 MAXBOUND", ["trans.wel.spc" => ("MAXBOUND 4" => "MAXBOUND 2"), "trans.wel.spc" => (r"  3 CONCENTRATION.*\n  3 TEMP.*\n" => "")]),
         ("SPC6 BNDNO", spc("  2 CONCENTRATION 1000.0", "  5 CONCENTRATION 1000.0")),
         ("SPC6 keyword", spc("CONCENTRATION 7.0", "CONC 7.0")),
+        ("SPC6 series without TS6", ["trans.wel.spc" => ("  TS6 FILEIN trans.wel.spc.ts\n" => "")]),
         ("SPC6 list for a list package", ["trans.ssm" => (r"trans.wel.spc +MIXED" => "trans.rch.spc")]),
         ("SPC6 list for RCHA", ["trans.ssm" => ("trans.rch.spc" => "trans.wel.spc")]),
         ("observed cells not connected", obs("bad FLOW-JA-FACE 1 2 2 1 2 4")),
