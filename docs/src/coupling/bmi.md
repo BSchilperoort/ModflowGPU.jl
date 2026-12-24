@@ -44,7 +44,7 @@ format. Its keys are the keywords of [`initialize`](@ref):
 simulation = "model"          # the simulation folder or its mfsim.nam (required)
 backend = "rocm"              # a name for select_backend: "cpu" (default), "auto", "rocm", "cuda", ...
 precision = "single"          # "auto" (default), "double", "mixed" or "single"
-preconditioner = "auto"       # "auto" (default), "jacobi", "chebyshev", "mc_sgs", "mc_ilu0" or "amg"
+preconditioner = "auto"       # "auto" (default), "jacobi", "chebyshev", "mc_sgs", "mc_ilu0", "ilu0" or "amg"
 outdir = "output"             # folder for the output files (default: the simulation folder)
 write_output = true           # false writes no output files but the OBS6 observations
 

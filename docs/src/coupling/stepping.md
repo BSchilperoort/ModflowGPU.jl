@@ -47,6 +47,10 @@ in one call, and [`ModflowGPU.update`](@ref) a whole time step. Most coupling co
 needs `prepare_time_step`, `do_time_step` and `finalize_time_step`: set inputs after
 `prepare_time_step`, read outputs after `finalize_time_step` (or after `do_time_step`).
 
+Only `do_time_step` and `update` solve a step that does not converge once more with another
+[preconditioner](../gpu.md#Preconditioner) or, with ATS6, with shorter steps. After a loop over `ModflowGPU.solve`, as above,
+such a step is not repeated: `finalize_solve` and `finalize_time_step` (without the CONTINUE option) return `false`, and your code must check that.
+
 The calls must come in this order; a call out of order throws an `ArgumentError` that
 says which calls may come before it. After `prepare_time_step`,
 [`get_current_time`](@ref) is the time at the *end* of the new step, as in libmf6, and

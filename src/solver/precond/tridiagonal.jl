@@ -8,6 +8,14 @@
 # its neighbours at a distance `s = 2^(k−1)`, which couples it to those at `2s`; after `ceil(log2(length))` passes
 # only the diagonal is left. The multipliers `lower` and `upper` of each pass are kept, so an application repeats only
 # the operations on the right-hand side. As in MF6's ILU0 there is no pivoting.
+#
+# Cells cut off by dry cells, without storage or a boundary, make a singular block (T9.20). In MF6 the last pivot is then
+# rounding, so the heads of the whole block move far in one step, down when it loses water: it falls dry and the
+# iterations converge. Here every row ends with a pivot of its own, all rounding, with random signs, which moved the
+# cells of the block in different directions, for ever. So `e`, the size of the terms whose rounding is left in a pivot
+# (carried through the passes), tells what is rounding: such a pivot becomes one of that size with the sign of the
+# diagonal. Not simply the largest diagonal eliminated: next to a constant head or a boundary with a large conductance
+# that would replace good pivots.
 
 """
     chain_order(ia, ja) -> Union{Nothing, NamedTuple}
@@ -65,6 +73,7 @@ struct TridiagonalPreconditioner{VI <: AbstractVector{Int32}, VP <: AbstractVect
     b::NTuple{2, VP}
     c::NTuple{2, VP}
     d::NTuple{2, VP}
+    e::NTuple{2, VP}  # `eps(T)·e[p]` is the size of the rounding error of `b[p]`
 end
 
 Adapt.@adapt_structure TridiagonalPreconditioner
@@ -79,12 +88,12 @@ function TridiagonalPreconditioner(backend::Backend, csr, ::Type{T}) where {T}
     z(dims...) = KernelAbstractions.zeros(backend, T, dims...)
     return TridiagonalPreconditioner(
         device(chains.order), device(chains.first), device(chains.last), z(n, passes), z(n, passes), z(n),
-        (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)),
+        (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)),
     )
 end
 
 # The scaled row of position `p`: `a·x[p−1] + b·x[p] + c·x[p+1]`.
-@inline function _tri_row(p, a, b, c, order, amat, ia, ja, rowfac, colfac)
+@inline function _tri_row(p, a, b, c, e, order, amat, ia, ja, rowfac, colfac)
     T = eltype(b)
     @inbounds begin
         n = order[p]
@@ -100,35 +109,51 @@ end
         a[p] = ap
         b[p] = rowfac[n] * T(amat[ia[n]]) * colfac[n]
         c[p] = cp
+        e[p] = abs(b[p])
     end
     return nothing
 end
 
-@inline function _tri_eliminate(p, k, s, a2, b2, c2, lower, upper, a, b, c, first, last)
+@inline function _tri_eliminate(p, k, s, a2, b2, c2, e2, lower, upper, a, b, c, e, first, last)
     T = eltype(b)
     @inbounds begin
         bp = b[p]
+        ep = e[p]
         l = u = an = cn = zero(T)
         if p - s >= first[p]
             m = p - s
             l = b[m] != zero(T) ? -a[p] / b[m] : zero(T)
             an = l * a[m]
-            bp += l * c[m]
+            t = l * c[m]
+            bp += t
+            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
         end
         if p + s <= last[p]
             m = p + s
             u = b[m] != zero(T) ? -c[p] / b[m] : zero(T)
             cn = u * c[m]
-            bp += u * a[m]
+            t = u * a[m]
+            bp += t
+            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
         end
         lower[p, k], upper[p, k] = l, u
-        a2[p], b2[p], c2[p] = an, bp, cn
+        a2[p], b2[p], c2[p], e2[p] = an, bp, cn, ep
     end
     return nothing
 end
 
-@inline function _tri_invert(p, dinv, b)
-    @inbounds dinv[p] = b[p] != zero(eltype(b)) ? inv(b[p]) : one(eltype(b))
+@inline function _tri_invert(p, dinv, b, e, order, amat, ia, rowfac, colfac)
+    T = eltype(b)
+    @inbounds begin
+        n = order[p]
+        v = b[p]
+        diag = rowfac[n] * T(amat[ia[n]]) * colfac[n]
+        tiny = eps(T) * e[p]
+        if abs(v) <= tiny || (signbit(v) != signbit(diag) && abs(v) <= T(100) * tiny)
+            v = copysign(tiny, diag)
+        end
+        dinv[p] = v != zero(T) ? inv(v) : one(T)
+    end
     return nothing
 end
 
@@ -156,13 +181,13 @@ function precond_setup!(P::TridiagonalPreconditioner, solver, amat)
     backend = get_backend(P.dinv)
     csr = solver.csr
     n = length(P.dinv)
-    _map!(backend, _tri_row, n, P.a[1], P.b[1], P.c[1], P.order, amat, csr.ia, csr.ja, solver.rowfac, solver.colfac)
+    _map!(backend, _tri_row, n, P.a[1], P.b[1], P.c[1], P.e[1], P.order, amat, csr.ia, csr.ja, solver.rowfac, solver.colfac)
     i, o = 1, 2
     for k in axes(P.lower, 2)
-        _map!(backend, _tri_eliminate, n, k, 1 << (k - 1), P.a[o], P.b[o], P.c[o], P.lower, P.upper, P.a[i], P.b[i], P.c[i], P.first, P.last)
+        _map!(backend, _tri_eliminate, n, k, 1 << (k - 1), P.a[o], P.b[o], P.c[o], P.e[o], P.lower, P.upper, P.a[i], P.b[i], P.c[i], P.e[i], P.first, P.last)
         i, o = o, i
     end
-    _map!(backend, _tri_invert, n, P.dinv, P.b[i])
+    _map!(backend, _tri_invert, n, P.dinv, P.b[i], P.e[i], P.order, amat, csr.ia, solver.rowfac, solver.colfac)
     return P
 end
 

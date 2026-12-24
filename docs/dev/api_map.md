@@ -659,10 +659,10 @@ it. Underscore-prefixed helpers are omitted.
 - **solver/precond/precond.jl** (T4.2, T4.3): preconditioner interface. `AbstractPreconditioner`,
   `precond_setup!(P, solver, amat)` (per `solve!`, after scaling), `precond_apply!(z, P, r)`,
   `JacobiPreconditioner` (wraps the solver's `minv`; fused path), `PRECONDITIONERS`
-  (`:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:amg`), `DEFAULT_PRECONDITIONER` /
+  (`:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`), `DEFAULT_PRECONDITIONER` /
   `resolve_preconditioner` (`:auto` → `:mc_ilu0`, T4.4), `build_preconditioner` (the
   constructor; `precond_options` as its keywords), `auto_preconditioner(model)` (T9.18: `:auto` on a grid of chains is
-  `:tridiagonal`, for transport models and for flow models in Float32; called in stepping.jl). Tests: krylov (unit/precond_test.jl), amg.
+  `:tridiagonal`; T9.20: also for flow models in Float64; called in stepping.jl). Tests: krylov (unit/precond_test.jl), amg.
 - **solver/precond/chebyshev.jl** (T4.2): `ChebyshevPreconditioner` (scaled operator copy in
   `Tp`, host interval `bounds`; options `degree`, `ratio`, `lanczos`, `safety`),
   `lanczos_extremes`. Tests: krylov.
@@ -675,10 +675,12 @@ it. Underscore-prefixed helpers are omitted.
   kernels (`_precond_apply_dot!`). T4.7: incremental red–black setup (`_precond_setup!`
   method, `_mc_rb_diag`, `_mc_rb_refactor`; fields `dprev`, `flag`, `key`): only rows whose
   diagonal changed and their second-colour neighbours are refactored, bitwise equal to a
-  full setup. Tests: krylov.
+  full setup. T9.20: `:ilu0`, natural order: `natural_levels` as the colours, `levels = true`; `level_kernel!` runs many levels in one work
+  group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. Tests: krylov.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
-  `:auto`). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
+  `:auto`); T9.20: `e`, the size of the terms whose rounding is in a pivot, tells which pivots are rounding (singular blocks between dry
+  cells). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
 - **solver/precond/amg.jl** (T4.3): smoothed-aggregation AMG. `AMGOptions`,
   `AMGPreconditioner` (host Float64 setup: `_strength`, `_aggregate`, `_tentative`,
   `_smoother_matrix`, threaded `_spgemm`, `_build_hierarchy`; device `AMGLevel`s in `Tp`),
@@ -770,6 +772,8 @@ it. Underscore-prefixed helpers are omitted.
   holds INNER_DVCLOSE >= `OuterState.dvfloor` = eps32·max|h'| for the rest of the step;
   T6.1: `wetdry!` before each formulation; T6.5: with XT3D the rclose scale of a row
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
+  T9.20: repeating a time step with another preconditioner: `fallback_preconditioner(model, kind)`, `with_preconditioner(ps, kind)` (shares the vectors),
+  `timestep_start` / `restart_timestep!` (also in transport/model.jl), `OuterResult.preconditioner` / `.failed`; used by `_sln_ca!` (stepping.jl).
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
   update, `PicardSolver.ptc`; `FLOAT32_CLOSURES.dvclose_head_cap` (the head-resolution
@@ -1010,7 +1014,7 @@ it. Underscore-prefixed helpers are omitted.
   1's / the current one's); `_check_asymmetric` per solution; `prepare_solve(sim, k)` /
   `solve` / `finalize_solve` per solution (`_check_solution(s, isol)`, `_check_current`);
   `do_time_step` → `_solution_group!` (SolutionGroup.f90 `sgp_ca`: MXITER Picard loop, the
-  passes before the last undone) → `_sln_ca!`; addresses per view model (`_variable`,
+  passes before the last undone) → `_sln_ca!` (T9.20: repeats a step that failed with `SolutionRun.fallback`, `active_solver`); addresses per view model (`_variable`,
   `_view_variable`, `_package`, `_sln_index`: `SLN_<k>/MXITER`); `device_writes` holds the
   packages. Tests: multimodel.
   T6.16: ATS6. `Simulation` fields `clock` (`TdisClock` or `nothing`), `retry` (MF6's
@@ -1088,7 +1092,7 @@ it. Underscore-prefixed helpers are omitted.
   `save_all_flows`. T9.4: `source_transport_files` (SRC6, SPC6, OBS6, DEPENDENT_VARIABLE_SCALING).
 - **dispersion_models.jl** (T9.5): `random_transport(dir; seed, grid, flow, scheme, dsp)`, a random GWF + GWT model with DSP6 on
   DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
-  `long_row_transport(dir; n, wide)`, a nearly steady row of cells.
+  `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
 - **transport_runs.jl** (T9.3): the cases of T9.3, T9.4 and T9.5 (`SHORT_CASES`: fewer steps): `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.

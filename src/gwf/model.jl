@@ -350,8 +350,7 @@ function apply_period!(m::GwfModel, kper::Integer; window::Union{Nothing, NTuple
         if ib != m.ibound_host
             m.ibound_host = ib
             copyto!(m.ibound, ib)
-            m.offdiag = nothing
-            _xvar_ibound!(m)
+            _ibound_changed!(m)
         end
     end
     m.kper = kper
@@ -510,12 +509,18 @@ function wetdry!(m::GwfModel, kiter::Integer)
     wet = isnothing(flags) ? Int32[] : Int32.(findall(!=(0), Array(flags)))
     dry = Int32[n for n in eachindex(old) if m.ibound_host[n] == 0 && (old[n] != 0 || insorted(n, wet) || n in xwet)]
     (isempty(wet) && isempty(dry)) || push!(m.conversions, (Int(kiter), wet, dry))
+    _ibound_changed!(m)
+    return true
+end
+
+# What follows the cells that are active, after they dried or rewetted, or a dry cell got a constant head.
+function _ibound_changed!(m::GwfModel)
     m.offdiag = nothing
-    for pkg in m.packages
+    isnothing(m.wd) || for pkg in m.packages
         boundary_kind(pkg) in (:RCH, :EVT) && move_to_highest_active!(pkg, m.ibound_host, m.setup.r)
     end
     _xvar_ibound!(m)
-    return true
+    return nothing
 end
 
 # T6.19: the per-model options of a merged model (`SolutionSetup.mixed`), or `nothing`.

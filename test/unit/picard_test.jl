@@ -242,7 +242,11 @@ end
             @test (err.kper, err.kstp, err.iterations) == (1, 1, 1)
             # T9.16: the message names settings to try.
             msg = sprint(showerror, err)
-            @test occursin("preconditioner = :amg", msg) && occursin("precision = :mixed", msg) == (p.T === Float32)
+            @test occursin("precision = :mixed", msg) == (p.T === Float32) && occursin("larger INNER_MAXIMUM", msg)
+            @test !occursin("preconditioner = :amg", msg)  # T9.20: the step was repeated with it
+            @test_throws "preconditioner = :amg" ModflowGPU.run(
+                sim; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0, closures = (; outer_maximum = 1),
+            )
             # The failed step's output is written first, with its budget table.
             lst = read(joinpath(out, "rde.lst"), String)
             @test occursin("FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP 1 OF STRESS PERIOD 1", lst)

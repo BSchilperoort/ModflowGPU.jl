@@ -112,7 +112,7 @@ settings of [`initialize`](@ref):
 simulation = "model"          # the simulation directory or its mfsim.nam (required)
 backend = "cpu"               # a name for select_backend ("cpu", "rocm", "cuda", "auto", ...)
 precision = "auto"            # "auto", "double", "mixed" or "single"
-preconditioner = "auto"       # "auto", "jacobi", "chebyshev", "mc_sgs", "mc_ilu0", "amg"
+preconditioner = "auto"       # "auto", "jacobi", "chebyshev", "mc_sgs", "mc_ilu0", "ilu0", "amg"
 outdir = "output"             # directory for the output files (default: the simulation's)
 write_output = true
 

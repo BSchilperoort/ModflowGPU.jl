@@ -180,6 +180,74 @@ test_model_selected("transport_unit") && @testset "A long row of cells against m
     end
 end
 
+# T9.20: with a red-black ILU0 neither model converges on this cross section within its limits, in any preset. The first
+# step is repeated with another preconditioner, the second one starts with it.
+test_model_selected("transport_unit") && @testset "A vertical cross section against mf6" begin
+    limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
+    make(dir) = long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
+    _tm_against_mf6(make, "trans"; limits) do p, r, dir, out
+        for (k, name, kind, first, inner) in ((1, "flow", :amg, 10, 50), (2, "trans", :ilu0, 10, 50))
+            a, b = (x.outer for x in r.steps[k:2:end])
+            @test (a.preconditioner, a.failed.preconditioner, a.failed.converged, a.failed.iterations) == (kind, :mc_ilu0, false, first)
+            @test (b.preconditioner, b.failed) == (kind, nothing)
+            @test a.iterations <= first
+            @test count("TIME STEP REPEATED WITH PRECONDITIONER $kind: NO CONVERGENCE WITH mc_ilu0 IN $first CALLS", read(joinpath(out, "$name.lst"), String)) == 1
+        end
+        p.preset === :double || return
+        # Only the default is replaced.
+        e = try
+            run_simulation(dir; backend = TEST_BACKEND, precision = :double, outdir = out, preconditioner = :mc_ilu0)
+        catch e
+            e
+        end
+        @test e isa ModflowGPU.ConvergenceError
+    end
+end
+
+# T9.20: a time step that is repeated gives the bits of one that is not, also when cells dried and rewetted in the first try.
+test_model_selected("transport_unit") && @testset "Repeating a time step" begin
+    mktempdir() do tmp
+        dir = wetdry_transport(joinpath(tmp, "m"); sorption = false)
+        # DBD keeps values per cell, which a cell that rewets later finds again.
+        ims = joinpath(dir, "wd.ims")
+        dbd = "  UNDER_RELAXATION  DBD\n  UNDER_RELAXATION_THETA  0.9\n  UNDER_RELAXATION_KAPPA  0.1\n  UNDER_RELAXATION_GAMMA  0.2\nEND nonlinear"
+        write(ims, replace(read(ims, String), "END nonlinear" => dbd))
+        for_each_precision() do p
+            sims = [initialize(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, "$(p.preset)$i")) for i in 1:2]
+            moved = false
+            while !ModflowGPU._simulation_ended(first(sims))
+                foreach(ModflowGPU.prepare_time_step, sims)
+                for k in 1:2
+                    for (i, s) in enumerate(sims)
+                        ModflowGPU.prepare_solve(s, k)
+                        sol = s.sols[k]
+                        if i == 2
+                            start = ModflowGPU.timestep_start(sol.model, sol.solver)
+                            foreach(_ -> ModflowGPU.solve(s, k), 1:4)
+                            k == 1 && (moved |= !isempty(sol.model.conversions))
+                            ModflowGPU.restart_timestep!(sol.model, sol.solver, start)
+                            ModflowGPU._start_outer!(s, sol)
+                        end
+                        @test ModflowGPU._outer_iterations!(s, k)
+                        ModflowGPU.finalize_solve(s, k)
+                    end
+                    a, b = (s.sols[k] for s in sims)
+                    @test isequal(Array(ModflowGPU._dependent(a.model)), Array(ModflowGPU._dependent(b.model)))
+                    @test Array(ModflowGPU._ibound(a.model)) == Array(ModflowGPU._ibound(b.model))
+                    @test (a.outer.kiter, a.outer.inner) == (b.outer.kiter, b.outer.inner)
+                end
+                foreach(ModflowGPU.finalize_time_step, sims)
+            end
+            @test moved
+            foreach(finalize_simulation, sims)
+            for f in ("wd.lst", "wd.cbc", "t.ucn")
+                a, b = (read(joinpath(tmp, "$(p.preset)$i", f)) for i in 1:2)
+                f == "wd.lst" ? (@test _wetting_lines(joinpath(tmp, "$(p.preset)1", f)) == _wetting_lines(joinpath(tmp, "$(p.preset)2", f))) : @test a == b
+            end
+        end
+    end
+end
+
 # MF6 takes the lengths and volumes of the transport model from its own DIS file.
 test_model_selected("transport_unit") && @testset "Another grid than that of the flow model against mf6" begin
     dis = replace(core_transport_files()["trans.dis"], r"(delr\n +CONSTANT) \S+" => s"\1 7.0", "CONSTANT 2.0" => "CONSTANT 3.0")
