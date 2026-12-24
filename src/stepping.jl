@@ -328,7 +328,8 @@ function initialize(
         for pkg in m.packages
             pkg.nocheck = sim.nocheck
         end
-        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = m isa TransportModel, scaled = solution_scaled(sol.models), closures, preconditioner, precond_options); Ts, Tp)
+        pc = preconditioner === :auto && isempty(precond_options) ? auto_preconditioner(m) : preconditioner
+        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = m isa TransportModel, scaled = solution_scaled(sol.models), closures, preconditioner = pc, precond_options); Ts, Tp)
         push!(runs, (; sol, m, ps, multi))
     end
     views = Any[]

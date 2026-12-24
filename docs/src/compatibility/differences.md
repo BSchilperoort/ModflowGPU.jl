@@ -16,7 +16,9 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 [`initialize`](@ref):
 
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
-  grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel;
+  grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
+  Where no cell has more than two neighbours (rows of cells without branches) it is a direct
+  tridiagonal solve, for transport models and in `:single` also for flow models;
 - `:amg` (smoothed-aggregation algebraic multigrid), `:jacobi`, `:chebyshev` and
   `:mc_sgs` (multicolour symmetric Gauss–Seidel).
 
@@ -55,7 +57,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
   where the solve would otherwise diverge. Other models do not restart, as in MODFLOW 6,
   except in `:single`.
 - In `:single` BiCGSTAB restarts, for every model, when `rho` vanishes at the rounding
-  level, or after 50 iterations without a smaller residual: from the current heads, or from the best ones so far if the residual is over 100 times theirs. A solve that ends at `INNER_MAXIMUM`
+  level (within 1000 times the rounding of its terms), or after 50 iterations without a smaller residual: from the current heads, or from the best ones so far if the residual is over 100 times theirs. A solve that ends at `INNER_MAXIMUM`
   with a larger residual than it started from (or 100 times its best one) returns the best heads, and one that gains nothing is done once more without restarts,
   so it can take twice `INNER_MAXIMUM` iterations. MODFLOW 6 uses the last heads;
   in Float32 those could be off by thousands of metres and dry most of a model.
@@ -152,8 +154,8 @@ libmf6's), but:
 - **Iteration counts differ more** than with the standard formulation: the iterations of
   a Newton steady state depend on the preconditioner through the pseudo-transient
   continuation (`ex-gwf-nwt-p03b`: 96 outer iterations, MODFLOW 6 159).
-- **`:single` may not converge** on hard Newton problems: `ex-gwf-nwt-p03b` does not
-  converge in Float32, while `:mixed` and `:double` do ([Comparing results](results.md)).
+- **`:single` may not converge** on hard Newton problems: `ex-gwf-nwt-p03b` converges
+  in Float32 with some settings only, while `:mixed` and `:double` do ([Comparing results](results.md)).
   Its water table lies a fraction of a millimetre above the cell bottoms in most cells,
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
@@ -177,10 +179,15 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
   simulation. The other cells, DIS grids and flows from files do not have this.
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
-  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` gives 6e-6 over 300 cells; or use `:mixed`.
-- **One row of cells in `:double`.** The iterations for a nearly steady state with advection and dispersion in one row of
-  hundreds of cells can break down, and then take many more outer iterations or end in a `ConvergenceError`, where MODFLOW 6's
-  ILU0 solves such a row almost exactly. Use `preconditioner = :amg`.
+  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
+  One row or column of cells does not have this: it is solved directly (3e-8).
+- **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
+  column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long and only a few cells wide,
+  and on cross sections of many thin layers, it can take more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow and end in a
+  `ConvergenceError`, in every precision. In 150 random transport models that happened, where MODFLOW 6 converged, in 10 of 60 cross
+  sections (in 4 of them already in the flow model), 2 of 30 strips of 2 to 8 rows, 2 of 30 3-D grids and none of 30 plan views (`:double`; `:single`
+  more often). Use `preconditioner = :amg`: it solved all but one of these, but failed on 7 others, all with the `CENTRAL` scheme.
+  The reverse also happens: MODFLOW 6 fails on some strips where ModflowGPU converges. One row of cells is solved directly.
 
 ## XT3D
 

@@ -457,6 +457,15 @@ _tight(T, method; kw...) = KrylovSettings(;
                 @test maximum(abs, b .- A * x3) <= 0.05 * 1.01 && r3.l2norm > 1.0e-3
             end
         end
+        # T9.18: a residual in Float32 may stay above INNER_RCLOSE by the rounding of the first one. With diagonals far
+        # below 1 the first residual of the scaled rows, 1e4 times as large here, loosened that limit.
+        small = 1.0e-8 .* anon
+        for scaling in (:none, :diagonal, :l2norm)
+            st = KrylovSettings(; method = :bicgstab, scaling, maxiter = 500, dvclose = 1.0e30, rclose = 1.0e-30)
+            s = KrylovSolver(TEST_BACKEND, csr, st; Ts = Float32)
+            r = solve!(to_test_device(zeros(Float32, n)), s, to_test_device(Float32.(small)), to_test_device(Float32.(1.0e-8 .* b)); tol = to_test_device(zeros(Float32, n)))
+            @test r.converged && r.rmax <= 1.01 * eps(Float32) * 1.0e-8 * norm(b)
+        end
         # zero right-hand side: no iterations, converged
         for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
             x, r = _device_solve(p, csr, asym, zeros(n), KrylovSettings())

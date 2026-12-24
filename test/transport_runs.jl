@@ -62,10 +62,15 @@ transport_cases() = [
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
 # model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
 # 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
-# concentrations of a purely advective model (docs/dev/precision.md).
+# concentrations of a purely advective model (docs/dev/precision.md). An exact solve of the flow (T9.18: `:auto` on a row;
+# also `:amg` and `:jacobi`) ends at the other rounding of the heads, 1.6e-3 instead of 8.1e-4.
 # The largest differences of src02_ha are in a cell of which 1e-4 is saturated, in the step in which the water table leaves
 # it: its volume of water follows the rounding of the head.
-transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && occursin(r"adv02b$|src02_ha", case) ? 1.0e-3 : 1.0e-4
+function transport_limit(case, preset, flow)
+    preset === :single || return 1.0e-6
+    flow === :memory && endswith(case, "adv02b") && return 2.0e-3
+    return flow === :memory && occursin("src02_ha", case) ? 1.0e-3 : 1.0e-4
+end
 
 # Concentrations of 1e-120 and 1e130: not in the range of Float32.
 transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single), presets) : presets

@@ -59,6 +59,15 @@ const DEFAULT_PRECONDITIONER = :mc_ilu0
 resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER : kind
 
 """
+    auto_preconditioner(m::NumericalModel) -> Symbol
+
+What `:auto` stands for in the solution of `m`: `:tridiagonal` (T9.18; src/solver/precond/tridiagonal.jl) on a grid of
+chains for a transport model, and for a flow model in `:single`: MF6's ILU0 is an exact solve there and a multicolour
+one is slow. Else `:auto`.
+"""
+auto_preconditioner(m) = :auto
+
+"""
     precond_setup!(P::AbstractPreconditioner, solver::KrylovSolver, amat) -> P
 
 Set up `P` from the assembled matrix `amat` and the row and column factors of `solver`
@@ -157,5 +166,6 @@ function build_preconditioner(kind::Symbol, backend::Backend, csr, minv; Ts::Typ
     kind === :mc_sgs && return MulticolorPreconditioner(backend, csr, :sgs; Ts, Tp, colors, options...)
     kind === :mc_ilu0 && return MulticolorPreconditioner(backend, csr, :ilu0; Ts, Tp, colors, options...)
     kind === :amg && return AMGPreconditioner(backend, Int(csr.nodes), Ts, Tp; options...)
+    kind === :tridiagonal && return TridiagonalPreconditioner(backend, csr, Ts)
     throw(ArgumentError("unknown preconditioner $kind (expected one of $(PRECONDITIONERS))"))
 end

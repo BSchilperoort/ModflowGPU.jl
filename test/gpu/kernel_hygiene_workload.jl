@@ -256,6 +256,9 @@ function workload(dir)
     # T9.5: dispersion on a grid with staggered connections.
     random_transport(joinpath(dir, "transport_dispersion"); seed = 1, grid = :disu)
     M.run(joinpath(dir, "transport_dispersion"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_dispersion"))
+    # T9.18: the direct solve of a row of cells.
+    long_row_transport(joinpath(dir, "transport_row"); n = 20)
+    M.run(joinpath(dir, "transport_row"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_row"))
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)
         ims = M.ImsSpec(; linear_acceleration = method, outer_dvclose = 1.0e-5, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-4)

@@ -102,9 +102,9 @@ What you will notice in `:single`:
   the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and
   other long steady states in `:mixed` (the `:auto` default where Float64 exists).
 - **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
-  message names settings to try. With the solver settings of the MODFLOW 6 examples these are
-  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`) and `ex-gwf-nwt-p03b`
-  (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
+  message names settings to try. With the solver settings of the MODFLOW 6 examples this is
+  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`). `ex-gwf-nwt-p03b` is close to it:
+  small changes in its settings make it fail (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
 - **Budgets with very large coefficients are rounded coarsely.** A flow is computed from
   Float32 heads, so where a very large conductance or storage coefficient meets a small
   flow, the rounding of the heads shows in the flow. On a radial test grid with
@@ -143,6 +143,13 @@ chosen with the `preconditioner` keyword:
 `precond_options` passes settings to the preconditioner: `relax` for `:mc_ilu0` (the MILU
 relaxation factor, IMS RELAXATION_FACTOR, which is not taken from the IMS file), `degree`
 for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start.
+
+`:auto` makes one exception. Where no cell has more than two neighbours (one row, column or chain of cells, or several of them
+that are not connected), it solves the linear equations of transport models, and in `:single` also those of flow models, directly
+with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of iterations there, or fails, on a row of 1000 cells;
+the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file then shows
+`BICGSTAB (tridiagonal)`. With `precond_options`, `:auto` is always `:mc_ilu0`. For a flow model in `:mixed` or `:double` on such a grid that does not converge,
+use `:amg`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

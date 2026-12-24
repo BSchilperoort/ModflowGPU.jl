@@ -303,14 +303,14 @@ end
     return nothing
 end
 
-# BiCGSTAB omega = (t·q) / (t·t): `sa[3]`, `ss[3]`; returns (t·q, t·t, omega, 0).
+# BiCGSTAB omega = (t·q) / (t·t): `sa[3]`, `ss[3]`; returns (t·q, t·t, omega, q·q).
 struct _OmegaPost end
 @inline function _post(::_OmegaPost, v, sa, ss)
     @inbounds begin
         w = _safe_div(v[1], v[2])
         sa[3] = w
         ss[3] = convert(eltype(ss), w)
-        return (v[1], v[2], w, zero(w))
+        return (v[1], v[2], w, v[3])
     end
 end
 
@@ -523,7 +523,7 @@ function KrylovSettings(;
         rclose_option::Symbol = :infinity_norm, north::Integer = 0, scaling::Symbol = :none,
         preconditioner::Symbol = :jacobi, precond_options::NamedTuple = (;),
     )
-    preconditioner in PRECONDITIONERS ||
+    preconditioner in (PRECONDITIONERS..., :tridiagonal) ||
         throw(ArgumentError("unknown preconditioner $preconditioner (expected one of $(PRECONDITIONERS))"))
     method in (:cg, :bicgstab) || throw(ArgumentError("unknown linear acceleration $method (expected :cg or :bicgstab)"))
     scaling in (:none, :diagonal, :l2norm) || throw(ArgumentError("unknown scaling method $scaling"))
@@ -1091,7 +1091,8 @@ end
 @inline function _bcgs_apply_t(::Type{Ta}, n, t, qhat, q, amat, ia, ja, rowfac, colfac) where {Ta}
     tn = _op_row(n, amat, ia, ja, rowfac, colfac, qhat)
     @inbounds t[n] = tn
-    return (@inbounds(Ta(tn) * Ta(q[n])), Ta(tn) * Ta(tn), zero(Ta), zero(Ta))
+    qn = @inbounds Ta(q[n])
+    return (Ta(tn) * qn, Ta(tn) * Ta(tn), qn * qn, zero(Ta))
 end
 
 @inline function _bcgs_update(::Type{Ta}, n, x, r, dhat, phat, qhat, q, t, rowfac, dvfac, ss, tol) where {Ta}
@@ -1359,16 +1360,17 @@ end
 # lengths are noise, and the iterate stands still for hundreds of iterations or runs away (the recursive residual
 # is then still that of the iterate). MF6 stops at INNER_MAXIMUM and uses what it has; in Float32 such a correction
 # was up to 1e28 m and dried most of a model. So with Float32 vectors:
-# - BiCGSTAB restarts with the true residual when `dhat·r` vanishes at the rounding level, when the residual is not
-#   finite, or after `stall` iterations without a smaller one: from its iterate, or from the best iterate (`saved`) if
-#   the residual has grown by more than `growth`. It does not go back to the same iterate twice in a row: that would
-#   repeat the same iterations.
+# - BiCGSTAB restarts with the true residual when `dhat·r` is within `breakdown` times the rounding of its terms (T9.18:
+#   1e3 instead of 1, 69 instead of 86 failures in 560 random models), when the residual is not finite, or after
+#   `stall` iterations without a smaller one: from its iterate, or from the best iterate (`saved`) if the residual has
+#   grown by more than `growth`. It does not go back to the same iterate twice in a row: that would repeat the same
+#   iterations.
 # - A solve that ends unconverged returns the best iterate if the residual has grown by more than `growth`, or above
 #   the first residual. Returning the best iterate always is no better: the rows with large conductances dominate the
 #   residual, and the error may fall while it rises.
 # - A solve without any better iterate than zero is done again without restarts (`solve!`).
 # This costs no synchronisation, except in a restart. Sweeps of the alternatives: docs/dev/precision.md.
-const BCGS_GUARD = (; stall = 50, growth = 100.0)
+const BCGS_GUARD = (; stall = 50, growth = 100.0, breakdown = 1.0e3)
 
 _solve_bcgs!(s::KrylovSolver, amat, kstp, res; newton::Bool = false, colscale::Bool = false, trace = nothing, tol = nothing, restarts::Bool = true) =
     _solve_bcgs!(s, amat, kstp, res, (colscale ? (s.rowfac, s.colfac) : _op_factors(s))...; newton, dvfac = colscale ? s.colfac : s.rowfac, trace, tol, restarts)
@@ -1399,11 +1401,12 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
     deltax = rmax = 0.0
     l2norm = l2norm0
     dnorm = l2norm0  # |dhat|
-    rclose = _attainable_rclose(st, l2norm0, Ts, tol)
+    # `l2norm0` is that of the scaled rows, as in MF6; the residuals that are tested are unscaled.
+    unscaled0 = sqrt(ru2)
+    rclose = _attainable_rclose(st, unscaled0, Ts, tol)
     restart = true
     guard = Ts === Float32 && isfinite(l2norm0)
-    # `l2norm0` is that of the scaled rows, as in MF6; the residuals below are unscaled.
-    unscaled0 = sqrt(ru2)
+    scaled = guard && !(rf isa _NoScale)
     saved = unscaled0  # the residual of the best iterate, `s.saved`
     guard && _map!(backend, _copy_to, n, s.saved, s.x)
     stalled = 0
@@ -1449,6 +1452,13 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         end
         isnothing(trace) || _trace_inner!(trace, backend, _trace_bcgs_dv, (s.phat, s.qhat, dvfac, ss), _trace_bcgs_r, (s.r, s.rowfac), alpha, omega)
         l2norm = sqrt(l2sq)
+        # |r| in the scaled rows, as `dhat` and `rho` are (T9.18): r = q - omega·t. Not for Float64 vectors: the
+        # Newton test below keeps the unscaled one, so that the results of flow models stay the same.
+        rnorm = l2norm
+        if scaled
+            tq, tt, _, qq = _reduced(red3)
+            rnorm = sqrt(max(qq - omega * (2 * tq - omega * tt), 0.0))
+        end
         rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
         icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
@@ -1461,7 +1471,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
                 stalled = 0
             end
             rho_new = north ? _reduced(red2)[1] : rho_next
-            breakdown = abs(rho_new) <= eps(Ts) * dnorm * l2norm
+            breakdown = abs(rho_new) <= BCGS_GUARD.breakdown * eps(Ts) * dnorm * rnorm
             back = !(l2norm <= BCGS_GUARD.growth * saved)
             # The iterate of the last start again would repeat the same iterations.
             again = back && saved == start
@@ -1490,7 +1500,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         alpha0 = alpha
         omega0 = omega
         rho = rho_next
-        if newton && !guard && abs(rho) <= eps(Ts) * dnorm * l2norm
+        if newton && !guard && abs(rho) <= eps(Ts) * dnorm * rnorm
             # Breakdown of a Newton–Raphson solve (T6.2): `dhat·r` vanished at the rounding
             # level of the vectors, e.g. after a first iteration from a residual that is
             # nonzero in a few cells only (the first outer iteration of a Newton steady state
