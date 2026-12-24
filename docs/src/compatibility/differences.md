@@ -56,7 +56,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 - With the Newton–Raphson formulation, BiCGSTAB restarts with a new shadow residual when
   its `rho` vanishes at the rounding level (a breakdown). MODFLOW 6 has no restart. It
   happens when the residual is nonzero in a few cells only, for example in the first outer
-  iteration of a Newton–Raphson steady state with the red–black ILU0 (`ex-gwf-zaidel`),
+  iteration of a Newton–Raphson steady state (`ex-gwf-zaidel` with `:mc_ilu0`),
   where the solve would otherwise diverge. Other models do not restart, as in MODFLOW 6,
   except in `:single`.
 - In `:single` BiCGSTAB restarts, for every model, when `rho` vanishes at the rounding

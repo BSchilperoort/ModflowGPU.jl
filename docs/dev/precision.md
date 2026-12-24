@@ -1517,6 +1517,9 @@ Parallel cyclic reduction ends with a pivot per row, so in a singular block all 
 within `eps` times the largest diagonal eliminated so far (100 times that when its sign is wrong too) becomes one of that size with the sign of the diagonal, so that the
 block moves as a whole. On the 91 models of development without this rule 6 failed in `:double`, 3 of which had converged before.
 
+In the parity table (45 flow examples, 76 transport cases, CPU and rocm) only the flow models on rows changed: ex-gwf-zaidel (27 outer and 1563 inner iterations before, 22 and 43 now, 7.2e-8 m
+from mf6), afr (244 and 137 inner) and the transport cases with such a flow model in memory (in the last digits).
+
 **Why cross sections and strips failed.** Not a breakdown: iterations run out. A red–black ILU0 passes information on by a few cells per iteration, and a grid of
 hundreds of cells between its boundaries, or of layers with a vertical conductance far above the horizontal one, needs hundreds. 9 of 10 failures are
 already in the flow model. Alternatives on the 120 models of development that mf6 solves (39 cross sections, 28 strips, 24 3-D grids, 29 plan views; own closures, OUTER_MAXIMUM 10 to 25 (flow with convertible cells
