@@ -194,16 +194,34 @@ its parity test and results row. All rows also need T9.3.
 - Acceptance: the example and a random sweep against tight mf6 runs as above; cost per outer iteration on rocm
   for the global 5' model; both full suites; `gpu.md` and `differences.md` say what `:single` guarantees.
 
-**T9.18 BiCGSTAB in `:single`: stalled solves and scaled norms (S).** Depends: T9.17. Blocks nothing.
-- From the review of T9.17: a few random BiCGSTAB models stall just above OUTER_DVCLOSE and fail (4 of 420;
+**T9.18 BiCGSTAB: breakdown in transport models, stalled solves in `:single` (M).** Depends: T9.5, T9.17.
+- From T9.5, first priority, `:double` and `:mixed`: on a row of hundreds of cells with nearly steady advection and
+  dispersion, `rho` is 1.5e-16·|dhat||r| after the first inner iteration with the red-black ILU0, and the next steps are
+  noise. 14 of 72 runs with ordinary limits (OUTER 10-25, INNER 50-100) end in a ConvergenceError in `:double`; mf6
+  converges in all. The restart of T6.2 is on for Newton flow only; with it on for transport (`newton = true` in the
+  `solve!` call of `picard.jl`) 1 of 72 fails. That changes 44 of 158 transport runs, as far as seen in the last digits,
+  and one long row takes 745 instead of 677 iterations. Flow models must stay bitwise equal in `:mixed` and `:double`.
+- From T9.17, `:single`: a few random BiCGSTAB models stall just above OUTER_DVCLOSE and fail (4 of 420;
   a larger INNER_MAXIMUM helped 1 of 8 failing models). On main before T9.17 one of them, with L2NORM scaling, was fine.
   Two CG models that were fine now fail too, not through the guard.
 - With SCALING_METHOD two tests mix norms of scaled and unscaled rows: the breakdown test of `rho`
   (`dnorm * l2norm`, as in T6.2) and `_attainable_rclose` (`eps32·‖r0‖` of the scaled rows against the unscaled
   residual). The second was only read, not measured: with diagonals far below 1 it could loosen option 0.
-- Repeat the example survey in `:single` (own and tight settings) on the result: after the last fix of
-  T9.17 it was not run again.
-- `:mixed` and `:double` must not change.
+- From T9.5: `_budget_value` (`src/output/listing.jl`) throws a MethodError for a NaN or Inf budget term, which hides the
+  real failure. Write what mf6 writes.
+- Repeat the example survey in `:single` (own and tight settings): after the last fix of T9.17 it was not run again.
+- Done when: the long rows converge in every preset, with a small test; new parity numbers where results
+  changed; both full suites pass.
+
+**T9.19 Rounding flows of dry Newton cells (S).** Depends: T9.5. Waits for the owner's decision.
+- With an in-memory Newton flow model, the flow between a dry cell and the cell below is exactly 0 in mf6 when their
+  heads are bitwise equal, and about 1e-13 with our offset heads. That flow sets the concentration of the dry cell, which
+  counts after rewetting. mf6 has the same noise, but less often (0.5-4 % of dry cell-steps, ours 4-14 %).
+- Models within 1e-6 of mf6, of 40 DISU / 25 DIS / 38 others: mf6 against itself (other closures or starting
+  heads) 32-38 / 7-18 / 5-9, ours 15 / 1 / 0, with absolute heads 27 / 1 / 0, with flows below 1e-9 set to 0
+  33 / 8 / 4 (tested by editing flow files, not in the engine).
+- mf6 has no such threshold, so it needs the owner's decision (rule: always match MF6).
+- Also: the ConvergenceError of `:single` in such cells.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -224,7 +242,7 @@ its parity test and results row. All rows also need T9.3.
   add from the `NOT_RUN*` lists in `docs/compat_tables.jl`.
 - Done when: the autotests pass and budgets match per package.
 
-**T9.5 Dispersion without XT3D (M).** Depends: T9.3.
+**T9.5 Dispersion without XT3D (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-dsp.f90` (`calcdispellipse`, `calcdispcoef`, `dsp_fc`, `dsp_cq`).
 - Deliver: DIFFC, ALH, ALV, ATH1, ATH2, ATV and their defaults, XT3D_OFF. The dispersion
   ellipse and the coefficients are kernels, computed again only when the flow changed.
