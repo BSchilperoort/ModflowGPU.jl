@@ -98,7 +98,7 @@ end
         @test_throws ArgumentError AMGOptions(; smoother = :gauss_seidel)
         @test_throws ArgumentError AMGOptions(; strength = :classical)
         @test_throws ArgumentError AMGOptions(; degree = 0)
-        @test_throws ArgumentError KrylovSettings(; preconditioner = :ilu0)
+        @test_throws ArgumentError KrylovSettings(; preconditioner = :ilut)
         @test_throws ArgumentError build_preconditioner(:jacobi, TEST_BACKEND, nothing, nothing; Ts = Float64, Tp = Float64, theta = 0.1)
         @test_throws ArgumentError KrylovSettings(; precond_options = (; theta = 0.1))
         # precond_options reach the constructor of each preconditioner (T4.2's settings too).
