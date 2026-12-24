@@ -258,6 +258,22 @@ function dependent_scale(red::Reducer, x)
     return abs(vmax) < 1.0e-30 ? 1.0 : abs(vmax)
 end
 
+# A dry cell holds DHDRY (−1e30), which is then the scale. The dot products of MF6's scaled system are of the order of
+# 1e-60 and its absolute guard of the denominators (DPREC; `ims_base_bcgs`, `ims_base_cg`) makes the step lengths
+# vanish (1e-37 and less): MF6 does one inner iteration, changes nothing and has converged. So does this.
+const _DRY_SCALE = 0.99e30  # just below |HDRY| (defined later), also in Float32
+
+@inline _trace_vector(::Type{Ta}, i, off, x) where {Ta} = @inbounds (Ta(x[i + off]), zero(Ta), zero(Ta), zero(Ta))
+
+function _dry_scaled_solve!(δ, ps::PicardSolver, m::NumericalModel, trace)
+    @warn "DEPENDENT_VARIABLE_SCALING with a dry cell: the scale is the value of the dry cell ($(HDRY)) and, as in MF6, the solution does not change in such a time step" maxlog = 1
+    fill!(δ, zero(eltype(δ)))
+    rmax, l2norm = rounding_residual(ps, m)
+    l2norm == 0 && return KrylovResult(true, 0, :converged, 0.0, 0.0, 0.0, 0.0)
+    isnothing(trace) || _trace_inner!(trace, m.backend, _trace_vector, (δ,), _trace_vector, (m.res,), 0.0, 0.0)
+    return KrylovResult(true, 1, :converged, 0.0, rmax, l2norm, l2norm)
+end
+
 # T9.17: from Σ|terms| of a row to its residual tolerance. For concentrations at least the residual of a change of
 # `dvmin` in the cell: a row of clean water has terms far below what the solve of the whole plume can resolve.
 @inline function _row_tolerance(n, tol, factor, ::Nothing, dvmin)
@@ -443,7 +459,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
             backend, _row_tolerance, n, tol, T(st.rclose_floor_factor * eps(T)), st.relative ? m.sys.diag : nothing, T(dvfloor),
         )
     end
-    res = @timed_section :linear_solve solve!(m.δ, krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
+    res = ds >= _DRY_SCALE ? _dry_scaled_solve!(m.δ, ps, m, state.trace) : @timed_section :linear_solve solve!(m.δ, krylov, m.sys.amat, m.res; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
     state.inner += res.iterations
     hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)

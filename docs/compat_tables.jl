@@ -58,21 +58,23 @@ const FILE_NAMES = [
     "gwt-adv" => ("Advection", "ADV6"),
     "gwt-ssm" => ("Source and sink mixing", "SSM6"),
     "gwt-cnc" => ("Constant concentration", "CNC6"),
+    "gwt-src" => ("Mass source loading", "SRC6"),
+    "utl-spc" => ("Concentrations of a flow package (list input)", "SPC6"),
+    "utl-spca" => ("Concentrations of a flow package (`READASARRAYS`)", "SPC6"),
     "gwt-oc" => ("Output control (GWT)", "OC6"),
 ]
 
 # Transport packages and options that are read but do not run yet (`check_transport_spec`,
 # `simulation_solutions`): not in the table. Remove an entry with the card that adds it.
-const NOT_RUN = Set(["gwt-dsp", "gwt-ist", "gwt-src", "utl-spc", "utl-spca", "exg-gwtgwt"])
+const NOT_RUN = Set(["gwt-dsp", "gwt-ist", "exg-gwtgwt"])
 const NOT_RUN_OPTIONS = Dict(
-    "gwt-nam" => ["DEPENDENT_VARIABLE_SCALING"], "gwt-mst" => ["FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
-    "gwt-cnc" => ["OBS6"],
+    "gwt-mst" => ["FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
 )
 const RUN_VALUES = Dict(("gwt-adv", "SCHEME") => ["UPSTREAM", "CENTRAL"])
 
 "What the features of `SUPPORTED_FEATURES` mean for a user."
 const FEATURE_NAMES = Dict(
-    :timeseries => "Time series (TS6 files, list values given as time-series names) and time-array series (TAS6 files for RCH and EVT with `READASARRAYS`)",
+    :timeseries => "Time series (TS6 files, list values given as time-series names) and time-array series (TAS6 files for RCH, EVT and SPC6 with `READASARRAYS`)",
     :disv => "Vertex grids (DISV6)",
     :disu => "Unstructured grids (DISU6)",
     :convertible => "Convertible cells (NPF `ICELLTYPE` ≠ 0), with wetting and drying (`REWET`, `WETDRY`)",
@@ -279,12 +281,14 @@ function transport_parity_table()
     println(io, "| Model | Steps | Flows | Concentration, `:double`/`:mixed` | Concentration, `:single` | Budget, `:double`/`:mixed` | Budget, `:single` | Backends |")
     println(io, "| :-- | --: | :-- | --: | --: | --: | --: | :-- |")
     dm = ("double", "mixed")
+    # A case that has no `:single` run (concentrations beyond Float32).
+    single(row, f) = all(haskey(r, "single") for r in values(row["results"])) ? _ep(row, ("single",), f) : "–"
     c, b = r -> r["max_dc"], r -> r["max_budget"]
     for row in parity_data()["transport"]
         label = row["passed"] ? "`$(row["name"])`" : "`$(row["name"])` (failed)"
         println(
             io, "| $label | $(row["time_steps"]) | $(row["flow"] == "fmi" ? "MODFLOW 6 files" : "same simulation") | ", _e(_max(row, dm, c)), " | ",
-            _ep(row, ("single",), c), " | ", _e(_max(row, dm, b)), " | ", _ep(row, ("single",), b), " | ", join(_backend.(sort(collect(keys(row["results"])))), ", "), " |",
+            single(row, c), " | ", _e(_max(row, dm, b)), " | ", single(row, b), " | ", join(_backend.(sort(collect(keys(row["results"])))), ", "), " |",
         )
     end
     return _md(String(take!(io)))

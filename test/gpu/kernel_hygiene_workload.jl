@@ -246,6 +246,12 @@ function workload(dir)
         write_files(mkpath(d), files)
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_$scheme"))
     end
+    # T9.4: SRC (HIGHEST_SATURATED), SPC6, observations and DEPENDENT_VARIABLE_SCALING, with under-relaxation and backtracking.
+    d = joinpath(dir, "transport_sources")
+    files = source_transport_files()
+    files["trans.ims"] = replace(files["trans.ims"], "  OUTER_MAXIMUM 100" => "  OUTER_MAXIMUM 100\n  UNDER_RELAXATION DBD\n  UNDER_RELAXATION_THETA 0.7\n  UNDER_RELAXATION_KAPPA 0.1\n  UNDER_RELAXATION_GAMMA 0.2\n  BACKTRACKING_NUMBER 5")
+    write_files(mkpath(d), files)
+    M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_sources"))
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)
         ims = M.ImsSpec(; linear_acceleration = method, outer_dvclose = 1.0e-5, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-4)

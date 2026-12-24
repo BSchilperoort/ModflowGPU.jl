@@ -192,6 +192,19 @@ end
     end
 end
 
+@testset "DEPENDENT_VARIABLE_SCALING of the models of a solution" begin
+    # `sln_get_idvscale`: only a model without the option after one with it is an error (checked with mf6 6.8.2).
+    scale = "BEGIN options" => "BEGIN options\n  DEPENDENT_VARIABLE_SCALING"
+    scaled(names...) = ModflowGPU.solution_scaled(load_files(transport_files((n => scale for n in names)...; files = gwtgwt_files())).transport)
+    @test !scaled() && scaled("trans2.nam") && scaled("trans.nam", "trans2.nam")
+    e = try
+        scaled("trans.nam")
+    catch err
+        err
+    end
+    @test e isa MF6InputError && startswith(e.msg, "dependent_variable_scaling must be specified for all models in the solution")
+end
+
 @testset "GWT6-GWT6 exchange" begin
     s = load_files(gwtgwt_files())
     @test [(x.flow, x.transport, x.id) for x in s.flow_transport] == [("FLOW", "TRANS", 1), ("FLOW2", "TRANS2", 3)] && gwf_exchange_ids(s) == [2]

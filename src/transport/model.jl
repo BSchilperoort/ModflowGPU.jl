@@ -259,7 +259,7 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     for s in m.sources
         isnothing(s.spc) && continue
         _ts_active(s.spc) && _check_spc_files(m, s)
-        spc_sync!(s.spc, s.flows)
+        spc_sync!(s.spc, s.flows, s.mixed)
     end
     for (pkg, st) in zip(m.packages, m.srctop)
         if pkg isa ConstantPackage

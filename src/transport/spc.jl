@@ -20,8 +20,8 @@ mutable struct SpcInput{T <: AbstractFloat, M <: AbstractMatrix{T}}
     block::Union{Nothing, ArrayPeriod}
     iblock::Int
     window::NTuple{2, Float64}
-    const conc::M
-    const host::Matrix{T}
+    conc::M
+    host::Matrix{T}
     const nodeuser::Vector{Int32}
     nbound::Int
     stale::Bool
@@ -105,35 +105,46 @@ function spc_ad!(s::SpcInput, var::Symbol, window::NTuple{2, Float64})
 end
 
 """
-    spc_sync!(s::SpcInput, pf::PackageFlows) -> s
+    spc_sync!(s::SpcInput, pf::PackageFlows, mixed::Bool) -> s
 
 Bring `s.conc` up to date for the records of `pf` (`get_value`): list input by record number;
 array input by cell column when the flow package has a record per column, else (a budget file, which
 leaves out the columns without a cell) record `i` takes the value of the user node of cell `i`, as
-in MF6, whatever the cell of the record is.
+in MF6, whatever the cell of the record is. `mixed`: the MIXED option of the SSM6 record.
+
+With FMI6 files MF6 checks NBOUND of the step before (`check_flow_package` runs before the flows are
+read), so a record can lie beyond the array. MF6 then reads other memory, which has no effect for a
+sink without MIXED; for any other record its result is undefined, and here it is an error.
 """
-function spc_sync!(s::SpcInput{T}, pf::PackageFlows) where {T}
+function spc_sync!(s::SpcInput{T}, pf::PackageFlows, mixed::Bool) where {T}
     n = length(s.values)
-    # Beyond the array MF6 reads other memory: it checks NBOUND before it reads the flows of a step.
-    pf.nbound <= n || throw(MF6InputError(s.spec.file, 0, _spc_maxbound_error(pf.name, n, pf.nbound)))
-    bynode = s.spec.readasarrays && pf.nbound != n
-    s.stale || (s.spec.readasarrays && pf.nbound != s.nbound) || return s
-    if bynode
-        for i in 1:(pf.nbound)
-            nu = s.nodeuser[i]
-            nu <= n || throw(
-                MF6InputError(
-                    s.spec.file, 0, "The array-based SPC6 input of flow package $(pf.name) has no value for record $i of the budget file: " *
-                        "MF6 takes that of user node $nu, but the array has $n values (its result is undefined).",
-                ),
-            )
-            s.host[1, i] = T(s.values[nu])
-        end
-    else
-        s.host .= T.(reshape(s.values, 1, n))
+    nb = pf.nbound
+    bynode = s.spec.readasarrays && nb != n
+    # The index into `values` of record `i`.
+    at(i) = bynode ? Int(s.nodeuser[i]) : i
+    if nb > n || (bynode && any(i -> at(i) > n, 1:nb))
+        q = Array(pf.q)
+        k = findfirst(i -> at(i) > n && (mixed || q[i] > 0), 1:nb)
+        isnothing(k) || throw(
+            MF6InputError(
+                s.spec.file, 0, s.spec.readasarrays ?
+                    "The array-based SPC6 input of flow package $(pf.name) has no value for record $k of the budget file: " *
+                    "MF6 takes that of user node $(at(k)), but the array has $n values (its result is undefined)." :
+                    _spc_maxbound_error(pf.name, n, nb),
+            ),
+        )
+    end
+    s.stale || (nb != s.nbound && (s.spec.readasarrays || nb > size(s.conc, 2))) || return s
+    if max(n, nb) > size(s.conc, 2)
+        s.conc = KernelAbstractions.zeros(get_backend(s.conc), T, 1, nb)
+        s.host = zeros(T, 1, nb)
+    end
+    fill!(s.host, zero(T))
+    for i in 1:(bynode ? nb : n)
+        at(i) <= n && (s.host[1, i] = T(s.values[at(i)]))
     end
     copyto!(s.conc, s.host)
-    s.nbound = pf.nbound
+    s.nbound = nb
     s.stale = false
     return s
 end

@@ -352,7 +352,7 @@ write_files(dir, files) = (foreach(p -> write(joinpath(dir, first(p)), last(p)),
 
 """
 `TRANSPORT_SIM` with only what the engine runs since T9.3: storage and CENTRAL advection
-without IST, DSP, SRC, OBS6 and SPC6; AUX and AUXMIXED sources, a constant concentration from a
+without IST, DSP, SRC, OBS6 and SPC6 (those of T9.4: `source_transport_files`); AUX and AUXMIXED sources, a constant concentration from a
 time series, convertible storage in the flow model, and three adjacent layers. `edits`: file => text.
 """
 function core_transport_files(edits...)
@@ -411,6 +411,101 @@ function core_transport_files(edits...)
     files["trans.oc"] = "BEGIN options\n  BUDGET FILEOUT trans.cbc\n  BUDGETCSV FILEOUT trans.bud.csv\n  CONCENTRATION FILEOUT trans.ucn\nEND options\n" *
         "BEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n"
     return merge!(files, Dict(edits...))
+end
+
+"""
+`core_transport_files` with the parts of T9.4: SRC6 (HIGHEST_SATURATED, a time series, two records in a
+cell), SPC6 in list (time series, MIXED) and array form (time-array series), the observations of the
+model, SRC6 and CNC6, and DEPENDENT_VARIABLE_SCALING; the last PERIOD block of the SRC6 and list SPC6
+files comes after the one of period NPER.
+"""
+function source_transport_files(edits...)
+    f = core_transport_files()
+    f["trans.nam"] = replace(f["trans.nam"], "  SAVE_FLOWS" => "  DEPENDENT_VARIABLE_SCALING\n  SAVE_FLOWS", "  OC6" => "  SRC6 trans.src src-1\n  OBS6 trans.obs\n  OC6")
+    series(name, a, b) = "BEGIN attributes\n  NAME $name\n  METHOD linear\nEND attributes\nBEGIN timeseries\n  0.0 $a\n  20.0 $b\nEND timeseries\n"
+    f["trans.src"] = """
+    BEGIN options
+      HIGHEST_SATURATED
+      BOUNDNAMES
+      TS6 FILEIN trans.src.ts
+      OBS6 FILEIN trans.src.obs
+    END options
+    BEGIN dimensions
+      MAXBOUND 3
+    END dimensions
+    BEGIN period 1
+      1 1 2 0.25 spill
+    END period
+    BEGIN period 3
+      1 1 2 0.5 spill
+      1 1 2 load spill
+      2 3 4 -0.01 pit
+    END period
+    BEGIN period 2
+      1 1 2 1000.0 spill
+    END period
+    """
+    f["trans.src.ts"] = series("load", 1.0, 3.0)
+    f["trans.src.obs"] = "BEGIN continuous FILEOUT trans.src.obs.csv\n  s1 SRC spill\n  s2 SRC 2 3 4\nEND continuous\n"
+    f["trans.ssm"] = "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN sources\n  chd-1  AUX  concentration\nEND sources\n" *
+        "BEGIN fileinput\n  wel-1  SPC6  FILEIN  trans.wel.spc  MIXED\n  rch-1  SPC6  FILEIN  trans.rch.spc\nEND fileinput\n"
+    f["trans.wel.spc"] = """
+    BEGIN options
+      TS6 FILEIN trans.wel.spc.ts
+    END options
+    BEGIN dimensions
+      MAXBOUND 4
+    END dimensions
+    BEGIN period 1
+      1 CONCENTRATION 7.0
+      2 CONCENTRATION 1000.0
+    END period
+    BEGIN period 2
+      1 CONCENTRATION wellconc
+      3 CONCENTRATION 0.4
+      3 TEMPERATURE 20.0
+    END period
+    BEGIN period 3
+      2 CONCENTRATION wellconc
+      1 CONCENTRATION 3.0
+    END period
+    BEGIN period 2
+      1 CONCENTRATION 1000.0
+    END period
+    """
+    f["trans.wel.spc.ts"] = series("wellconc", 1.0, 21.0)
+    f["trans.rch.spc"] = """
+    BEGIN options
+      READASARRAYS
+      TAS6 FILEIN trans.rch.spc.tas
+    END options
+    BEGIN period 1
+      concentration TIMEARRAYSERIES rain
+    END period
+    BEGIN period 3
+      concentration
+        CONSTANT 2.0
+    END period
+    """
+    f["trans.rch.spc.tas"] = """
+    BEGIN attributes
+      NAME rain
+      METHOD linear
+    END attributes
+    BEGIN time 0.0
+      CONSTANT 1.0
+    END time
+    BEGIN time 20.0
+      INTERNAL
+      1.0 2.0 3.0 4.0 5.0
+      6.0 7.0 8.0 9.0 10.0
+      11.0 12.0 13.0 14.0 15.0
+    END time
+    """
+    f["trans.cnc"] = replace(f["trans.cnc"], "  TS6" => "  BOUNDNAMES\n  OBS6 FILEIN trans.cnc.obs\n  TS6", "2.0 1.5\n" => "2.0 1.5 inlet\n", "inlet 1.0\n" => "inlet 1.0 inlet\n", "0.0 1.0\n" => "0.0 1.0 outlet\n")
+    f["trans.cnc.obs"] = "BEGIN continuous FILEOUT trans.cnc.obs.csv\n  cnc1 CNC inlet\n  cnc2 CNC 3 1 4\nEND continuous\n"
+    f["trans.obs"] = "BEGIN options\n  DIGITS 10\nEND options\nBEGIN continuous FILEOUT trans.obs.csv\n  c1 CONCENTRATION 1 2 2\n  c2 CONCENTRATION 1 3 1\n  f1 FLOW-JA-FACE 1 2 2 1 2 3\n  f2 FLOW-JA-FACE 2 2 2 1 2 2\nEND continuous\n"
+    return merge!(f, Dict(edits...))
 end
 
 # Save everything a flow field needs in the input files of `dir`.

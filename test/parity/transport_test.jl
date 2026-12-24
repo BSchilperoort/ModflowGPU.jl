@@ -10,12 +10,9 @@ using ModflowGPU: initialize, open_head_file, read_head, finalize_simulation, pr
     finalize_solve, finalize_time_step
 
 # `:mixed` differs from `:double` in the preconditioner only.
-const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__"
+const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale"
 # Compared with the CPU backend on a GPU.
-const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0"
-
-# The digits mf6 prints in this file.
-_observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
+const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
@@ -25,7 +22,7 @@ _observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
             continue
         end
         @testset "$case, flow $flow" for flow in flows
-            presets = occursin(_TRANSPORT_MIXED, case) ? SOLVER_TEST_PRESETS : TEST_PRESETS
+            presets = transport_presets(case, occursin(_TRANSPORT_MIXED, case) ? SOLVER_TEST_PRESETS : TEST_PRESETS)
             for_each_precision(; presets) do p
                 mktempdir() do tmp
                     r = run_transport_case(case, flow, p.preset; outdir = joinpath(tmp, "ours"))
@@ -35,7 +32,7 @@ _observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
                     limit = transport_limit(case, p.preset, flow)
                     @test r.conc < limit
                     @test r.budget < limit
-                    @test r.obs < max(limit, _observation_rounding(case))
+                    @test r.obs < max(limit, observation_rounding(case))
                     @test r.listing < max(limit, 1.0e-5)
                     if !(TEST_BACKEND isa CPU) && p.preset !== :mixed && occursin(_TRANSPORT_CPU, case)
                         c = run_transport_case(case, flow, p.preset; backend = CPU(), outdir = joinpath(tmp, "cpu"))
@@ -77,16 +74,6 @@ function _transport_residual(dir, ucn, preset)
     end
     finalize_simulation(s)
     return worst
-end
-
-# The simulation of `make(dir)` after mf6 ran it: its transport model alone, on the flow files.
-function _flow_from_files!(dir, flow, fmi)
-    _edit(joinpath(dir, "mfsim.nam")) do s
-        s = _drop_lines(s, r"^\s*(GWF6|GWF6-GWT6)\s"i)
-        _drop_lines(s, Regex("^\\s*IMS6\\s+$flow\\.ims", "i"))
-    end
-    _edit(s -> s * "BEGIN packagedata\n  GWFHEAD FILEIN $flow.hds\n  GWFBUDGET FILEIN $flow.cbc\nEND packagedata\n", joinpath(dir, fmi))
-    return dir
 end
 
 # The unstable case with every step saved (its flows are files already).

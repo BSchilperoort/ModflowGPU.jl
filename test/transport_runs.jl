@@ -1,4 +1,4 @@
-# Runs of the transport cases against MF6's own output (T9.3; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
 # (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
@@ -21,6 +21,7 @@ const SOURCE_AUTOTESTS = [
         )
 ]
 # These have DSP6 (T9.5) and ssm01fmi the TVD scheme (T9.7): without dispersion and with UPSTREAM, against mf6 run here.
+# src01 has no flow, so it gets a head difference.
 _has_dispersion(case) = occursin(r"autotest-(src01|ssm01fmi)__", case)
 # One cell whose recharge carries no mass: the terms of the listing budget are rounding (1e-11).
 _zero_budget(case) = endswith(case, "__ssm02")
@@ -45,7 +46,15 @@ transport_cases() = [
 # model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
 # 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
 # concentrations of a purely advective model (docs/dev/precision.md).
-transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && endswith(case, "adv02b") ? 1.0e-3 : 1.0e-4
+# The largest differences of src02_ha are in a cell of which 1e-4 is saturated, in the step in which the water table leaves
+# it: its volume of water follows the rounding of the head.
+transport_limit(case, preset, flow) = preset !== :single ? 1.0e-6 : flow === :memory && occursin(r"adv02b$|src02_ha", case) ? 1.0e-3 : 1.0e-4
+
+# Concentrations of 1e-120 and 1e130: not in the range of Float32.
+transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single), presets) : presets
+
+# The digits mf6 prints in the observation file.
+observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
 
 transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
 
@@ -89,6 +98,7 @@ function transport_rundir(f, case, flow::Symbol)
             if _has_dispersion(case)
                 _edit(s -> _drop_lines(s, r"^\s*DSP6"i), joinpath(run, nam))
                 _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), joinpath(run, replace(nam, ".nam" => ".adv")))
+                occursin("src01", case) && _edit(s -> replace(s, r"1 1 1 +0\.0+E\+00" => "1 1 1 1.0"), joinpath(run, replace(nam, "gwt_" => "gwf_", ".nam" => ".chd")))
                 _run_mf6(run)
                 src = run
             end
@@ -101,6 +111,16 @@ end
 function _run_mf6(dir)
     out = read(Cmd(`$RUN_MF6`; dir), String)
     return occursin("Normal termination", out) || error("mf6 failed in $dir")
+end
+
+# The simulation of `make(dir)` after mf6 ran it: its transport model alone, on the flow files.
+function _flow_from_files!(dir, flow, fmi)
+    _edit(joinpath(dir, "mfsim.nam")) do s
+        s = _drop_lines(s, r"^\s*(GWF6|GWF6-GWT6)\s"i)
+        _drop_lines(s, Regex("^\\s*IMS6\\s+$flow\\.ims", "i"))
+    end
+    _edit(s -> s * "BEGIN packagedata\n  GWFHEAD FILEIN $flow.hds\n  GWFBUDGET FILEIN $flow.cbc\nEND packagedata\n", joinpath(dir, fmi))
+    return dir
 end
 
 # Replace the flow model of the simulation in `dir` by an FMI6 package on MF6's output files. The

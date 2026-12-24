@@ -332,7 +332,7 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
 
     @testset "period blocks after NPER are not read" begin
         changes = Dict{String, Any}("gwf.chd" => BASE_SIM["gwf.chd"] * "BEGIN period 3\n  9 9 9 1.0\nEND period\n")
-        s = @test_logs (:warn, r"PERIOD 3 is ignored: the simulation has NPER = 2") match_mode = :any load_variant(changes)
+        s = @test_logs (:warn, r"PERIOD 3 is ignored, with all that follows it: the simulation has NPER = 2") match_mode = :any load_variant(changes)
         @test s.models[1].boundaries[end].periods.iper == [1]
     end
 

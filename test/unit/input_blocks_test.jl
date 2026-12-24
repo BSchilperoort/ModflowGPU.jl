@@ -286,6 +286,17 @@ using ModflowGPU: MF6InputError, InputFile, InputBlock, parse_blocks, read_input
             p = write_input(dir, "z.wel", "END dimensions\nBEGIN options\nEND options\n" * wel)
             f = @test_logs (:warn, r"z.wel:1: END DIMENSIONS outside") read_input_file(p; dfn = "gwf-wel")
             @test [b.name for b in f.blocks] == ["OPTIONS", "DIMENSIONS"]
+
+            # T9.4: with `nper`, nothing after the PERIOD block of the last period is read, whatever it is.
+            period(k) = "BEGIN period $k\n 1 1 1 $k.0\nEND period\n"
+            iper(text; nper = 3) = [block_number(b) for b in read_input_file(write_input(dir, "n.wel", wel * text); dfn = "gwf-wel", nper).blocks if b.name == "PERIOD"]
+            @test (@test_logs iper(period(1) * period(3))) == [1, 3]
+            for rest in (period(2), period(3), "garbage\nBEGIN\n", "BEGIN options\nEND options\n")
+                @test (@test_logs (:warn, r"n.wel:\d+: ") iper(period(1) * period(3) * rest)) == [1, 3]
+            end
+            @test (@test_logs (:warn, r"PERIOD 4 is ignored, with all that follows it: the simulation has NPER = 3") iper(period(1) * period(4) * period(2))) == [1]
+            @test (@test_logs (:warn, r"PERIOD 4") iper("BEGIN period 4\n x y\nEND nothing\n")) == []
+            @test occursin("Period numbers not increasing", input_error_of(() -> iper(period(2) * period(1))).msg)
         end
     end
 end
