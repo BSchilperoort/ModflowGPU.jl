@@ -29,6 +29,16 @@ const DISPERSION_CASES = [
 ]
 # The flow and the transport model are simulations of their own; dsp05 has no flow at all.
 _from_files(case) = occursin(r"p02c$|keating$|dsp05", case)
+# Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
+# - p02c: 500 of the 1500 steps. Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
+#   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
+#   run with tighter closures; at step 1000 nothing of its concentrations is right.
+# - keating: 150 of the 3000 steps; all of them in a milestone run and in the parity table.
+const SHORT_CASES = Dict(
+    "ex-gwt-mt3dms-p02c" => (r"1340\.0+ +1340" => "340.0 340"),
+    "ex-gwt-keating" => (r"29270\.0+ +2927" => "770.0 77"),
+)
+_is_short(case; full = milestone_run()) = haskey(SHORT_CASES, case) && !(full && case == "ex-gwt-keating")
 # One cell whose recharge carries no mass: the terms of the listing budget are rounding (1e-11).
 _zero_budget(case) = endswith(case, "__ssm02")
 const ADV_SCHEMES = [
@@ -103,6 +113,14 @@ function transport_rundir(f, case, flow::Symbol)
         elseif isdir(joinpath(run, "mf6gwt"))
             flow === :fmi || error("$case reads its flows from files")
             sub = "mf6gwt"
+            if _is_short(case)
+                # p02c has a record of the flows for every step: mf6 wants as many in this period.
+                for (d, file) in (endswith(case, "p02c") ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
+                    _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, d, file))
+                    _run_mf6(joinpath(run, d))
+                end
+                src = run
+            end
         else
             nam, name = _transport_model_entry(run)
             if _is_adapted(case)

@@ -101,7 +101,7 @@ are read from the files of FMI6 (relative to `simdir`), or are zero.
 """
 function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothing, simdir::AbstractString = "") where {T <: AbstractFloat}
     check_transport_spec(spec)
-    conn = isnothing(flow) ? build_connectivity(spec.dis) : _vconn(flow)
+    conn = _transport_grid(spec, flow)
     csr = CsrStructure(backend, conn)
     spdis = !isnothing(spec.dsp)  # only for dispersion
     producer = if !isnothing(flow)
@@ -139,6 +139,26 @@ function _ssm_package(spec::AbstractTransportSpec, pf::PackageFlows, rate, backe
     mixed = s.srctype in (:auxmixed, :spc6mixed)
     isnothing(s.spc) || return SsmPackage(pf, 1, mixed, SpcInput(backend, T, s.spc, spec.dis, conn), rate)
     return SsmPackage(pf, findfirst(==(s.auxname), pf.auxnames), mixed, nothing, rate)
+end
+
+# The grid of the transport model. MF6 compares only the cell counts and IDOMAIN with the flow model
+# (`_check_flow_transport`) and takes the lengths, areas and elevations from the transport model's own
+# grid. The flow model's `Connectivity` is shared when the two are the same, which they nearly always are.
+_transport_grid(spec::AbstractTransportSpec, ::Nothing) = build_connectivity(spec.dis)
+function _transport_grid(spec::AbstractTransportSpec, flow)
+    conn, dis = _vconn(flow), _vspec(flow).dis
+    _same_geometry(dis, spec.dis) && return conn
+    own = build_connectivity(spec.dis)
+    # The flows are read by position in JA.
+    (own.ia == conn.ia && own.ja == conn.ja) || throw(MF6InputError(spec.dis.file, 0, "the cells of GWT model '$(spec.name)' are not connected as those of GWF model '$(_vspec(flow).name)'."))
+    return own
+end
+
+_same_geometry(a::AbstractDisSpec, b::AbstractDisSpec) = false
+function _same_geometry(a::D, b::D) where {D <: AbstractDisSpec}
+    skip = (:file, :grb_file, :nogrb, :length_units, :xorigin, :yorigin, :angrot, :spherical)
+    # A spherical grid (T7.2) comes with the flow model.
+    return all(f -> f in skip || isequal(getfield(a, f), getfield(b, f)), fieldnames(D))
 end
 
 """

@@ -52,6 +52,25 @@ function _tm_against_mf6(f, make, t; limits)
     return nothing
 end
 
+function _tm_check_matrix(m; symmetric)
+    n = Int(m.conn.nodes)
+    active = Array(m.status.ibound) .> 0
+    c0 = [2.0 + sin(3.0 * i) for i in 1:n]
+    dc = [active[i] ? cos(5.0 * i) : (symmetric ? 0.0 : 0.3) for i in 1:n]
+    m.offdiag = false
+    residual(c) = (copyto!(m.c, c); ModflowGPU.formulate!(m; symmetric); Array(m.res))
+    # Linear while no concentration passes that of a mixed sink.
+    r0, r1 = residual(c0), residual(c0 .+ dc)
+    a = Array(m.sys.amat)
+    ax = zeros(n)
+    for i in 1:n, k in m.conn.ia[i]:(m.conn.ia[i + 1] - 1)
+        ax[i] += a[k] * dc[m.conn.ja[k]]
+    end
+    @test norm((r1 .- r0 .+ ax)[active]) < 1.0e-12 * norm(ax[active])
+    @test all(iszero, r1[.!active])
+    return nothing
+end
+
 test_model_selected("transport_unit") && @testset "The matrix is minus the derivative of the residual" begin
     for scheme in ("CENTRAL", "UPSTREAM"), symmetric in (false, true)
         mktempdir() do dir
@@ -60,21 +79,7 @@ test_model_selected("transport_unit") && @testset "The matrix is minus the deriv
             foreach(_ -> ModflowGPU.update(s), 1:3)
             m = s.sols[2].model
             @test m isa TransportModel && !isempty(m.correction)
-            n = Int(m.conn.nodes)
-            active = Array(m.status.ibound) .> 0
-            c0 = [2.0 + sin(3.0 * i) for i in 1:n]
-            dc = [active[i] ? cos(5.0 * i) : (symmetric ? 0.0 : 0.3) for i in 1:n]
-            m.offdiag = false
-            residual(c) = (copyto!(m.c, c); ModflowGPU.formulate!(m; symmetric); Array(m.res))
-            # Linear while no concentration passes that of a mixed sink.
-            r0, r1 = residual(c0), residual(c0 .+ dc)
-            a = Array(m.sys.amat)
-            ax = zeros(n)
-            for i in 1:n, k in m.conn.ia[i]:(m.conn.ia[i + 1] - 1)
-                ax[i] += a[k] * dc[m.conn.ja[k]]
-            end
-            @test norm((r1 .- r0 .+ ax)[active]) < 1.0e-12 * norm(ax[active])
-            @test all(iszero, r1[.!active])
+            _tm_check_matrix(m; symmetric)
             finalize_simulation(s)
         end
     end
@@ -102,6 +107,76 @@ test_model_selected("transport_unit") && @testset "Core model against mf6" begin
     _tm_against_mf6(noflow, "trans"; limits = limits[[1, 3]]) do p, r, dir, out
         @test occursin("FLOWS ARE ASSUMED TO BE ZERO", read(joinpath(out, "trans.lst"), String))
     end
+end
+
+# T9.5: dispersion (XT3D_OFF) on random models with uneven layers, staggered connections, dry and excluded cells, and flows that
+# change in every step (test/dispersion_models.jl): the matrix, and mf6. With mf6's flows, because the specific
+# discharge in a cell with one or two faces that are not along the axes is rounding noise in mf6 itself (docs/src/compatibility/differences.md).
+test_model_selected("transport_unit") && @testset "Dispersion on a $grid grid" for grid in (:dis, :disv, :disu)
+    isfile(RUN_MF6) || return @info "Skipping dispersion against mf6: mf6 not found at $RUN_MF6"
+    limits = (:double => (1.0e-10, 1.0e-10), :single => (1.0e-5, 1.0e-5))
+    mktempdir() do tmp
+        # Steps with dry cells, in which advection and dispersion both have a part in the matrix.
+        for (seed, flow, scheme) in ((1, :convertible, "CENTRAL"), (3, :newton, "UPSTREAM"))
+            dir = random_transport(joinpath(tmp, "$flow"); seed, grid, flow, scheme)
+            _run_mf6(dir)
+            _flow_from_files!(dir, "flow", "trans.fmi")
+            for_each_precision(; presets = first.(limits)) do p
+                out = joinpath(tmp, "$(flow)_$(p.preset)")
+                r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+                c, b = Dict(limits)[p.preset]
+                @test r.converged
+                @test dependent_file_difference(joinpath(dir, "trans.ucn"), joinpath(out, "trans.ucn"); time_rtol = 1.0e-5) < c
+                @test budget_file_difference(joinpath(dir, "trans.cbc"), joinpath(out, "trans.cbc")) < b  # FLOW-JA-FACE too
+                @test observation_file_difference(joinpath(dir, "trans.obs.csv"), joinpath(out, "trans.obs.csv")) < c
+                @test listing_budget_difference(joinpath(dir, "trans.lst"), joinpath(out, "trans.lst")) < 1.0e-5
+            end
+        end
+        dir = joinpath(tmp, "convertible")
+        s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+        foreach(_ -> ModflowGPU.update(s), 1:5)
+        m = only(s.sols).model
+        @test any(iszero, Array(m.status.ibound)) && any(>(0), Array(m.dsp.coef))
+        for symmetric in (false, true)
+            _tm_check_matrix(m; symmetric)
+        end
+        finalize_simulation(s)
+    end
+end
+
+test_model_selected("transport_unit") && @testset "Dispersion with the flow model in memory" begin
+    limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
+    _tm_against_mf6((_...) -> nothing, dir -> random_transport(dir; seed = 4, grid = :dis), "trans"; limits)
+    # ATH1 and DIFFC only; without advection the solver may be CG.
+    coefficients = "BEGIN options\n  XT3D_OFF\nEND options\nBEGIN griddata\n  diffc\n    CONSTANT 0.01\n  alh\n    CONSTANT 9.0\n  ath1\n    CONSTANT 0.9\nEND griddata\n"
+    # The CG of mf6 does not reach an INNER_RCLOSE of 1e-10 here.
+    cg(dir) = (_edit(s -> replace(s, "BICGSTAB" => "CG", "INNER_RCLOSE 1.0e-10" => "INNER_RCLOSE 1.0e-8"), joinpath(random_transport(dir; seed = 4, grid = :dis, scheme = nothing, dsp = coefficients), "trans.ims")); dir)
+    _tm_against_mf6((_...) -> nothing, cg, "trans"; limits = limits[[1, 3]])
+end
+
+test_model_selected("transport_unit") && @testset "Dispersion coefficients while the flows do not change" begin
+    mktempdir() do dir
+        # Without a flow model: diffusion only, computed once.
+        random_transport(dir; seed = 1, grid = :dis)
+        _edit(s -> _drop_lines(s, r"GWF6|IMS6 flow"), joinpath(dir, "mfsim.nam"))
+        _edit(s -> _drop_lines(s, r"SSM6|FMI6"), joinpath(dir, "trans.nam"))
+        s = initialize(dir; backend = TEST_BACKEND, precision = :double, write_output = false)
+        ModflowGPU.update(s)
+        coef = only(s.sols).model.dsp.coef
+        @test any(>(0), Array(coef))
+        fill!(coef, 0.125)
+        ModflowGPU.update(s)
+        @test all(==(0.125), Array(coef))
+        finalize_simulation(s)
+    end
+end
+
+# MF6 takes the lengths and volumes of the transport model from its own DIS file.
+test_model_selected("transport_unit") && @testset "Another grid than that of the flow model against mf6" begin
+    dis = replace(core_transport_files()["trans.dis"], r"(delr\n +CONSTANT) \S+" => s"\1 7.0", "CONSTANT 2.0" => "CONSTANT 3.0")
+    @test dis != core_transport_files()["trans.dis"]
+    other = "trans.dis" => dis
+    _tm_against_mf6((_...) -> nothing, dir -> write_files(mkpath(dir), core_transport_files(other)), "trans"; limits = (:double => (1.0e-6, 1.0e-6),))
 end
 
 # Two flow models in one solution (GWF6-GWF6 exchange), each with its transport model: the flows of a
@@ -423,7 +498,8 @@ test_model_selected("transport_unit") && @testset "Unsupported parts of transpor
     ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
     extra(names...) = Dict(k => TRANSPORT_SIM[k] for k in names)
     cases = [
-        ("DSP6 package", [nam("DSP6 trans.dsp")], extra("trans.dsp")),
+        ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => ""))),
+        ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => "XT3D_RHS"))),
         ("ADV6 SCHEME TVD", ["trans.adv" => ("CENTRAL" => "TVD")], extra()),
         ("ADV6 SCHEME UTVD", ["trans.adv" => ("CENTRAL" => "UTVD")], extra()),
         ("MST6 option SORPTION", [mst("SORPTION LINEAR"), sorbed], extra()),

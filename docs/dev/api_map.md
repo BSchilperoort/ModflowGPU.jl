@@ -890,9 +890,13 @@ it. Underscore-prefixed helpers are omitted.
   `CentralScheme(wlow)`, `face_weight(scheme, jas, n, m, ii, q)` (weight of cell `m` in the face
   concentration), `central_weights(conn)` (host), `advection_scheme`, `_courant_term` (`adv_dt`).
   Tests: transport.
+- **transport/dispersion.jl** (T9.5; gwt-dsp.f90 with XT3D_OFF): `DispersionTensor` (input, and `d`/`dir`: the dispersion ellipse per
+  cell; for XT3D too), `dispersion_ellipse!` (`calcdispellipse`), `dispersion_normal` (`hyeff`), `Dispersion` (`coef`: DISPCOEF per
+  symmetric connection, geometry), `dispersion_coefficients!(dsp, field, csr)` (`calcdispcoef`, from `start_timestep!` when the flows
+  changed). The flux is in `transport_formulate_kernel!` and `transport_flowja_kernel!`. Tests: transport.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
-  scheme, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
+  scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
   `check_transport_spec` (what does not run yet: remove a line with the card that adds it),
   `apply_period!`, `start_timestep!(m, step, last; retry)` (`gwt_ad`: old concentrations,
   `update_flow!`, `set_active_status!`, CNC), `courant_timestep` (ATS_PERCEL), `formulate!` (matrix
@@ -1075,7 +1079,9 @@ it. Underscore-prefixed helpers are omitted.
   `core_transport_files(edits...)` (only what runs), `transport_files` (edits that must match),
   `gwtgwt_files`, `add_transport!` (a GWT model for a flow model on disk), `wetdry_transport`,
   `save_all_flows`. T9.4: `source_transport_files` (SRC6, SPC6, OBS6, DEPENDENT_VARIABLE_SCALING).
-- **transport_runs.jl** (T9.3): the cases of T9.3 and T9.4: `transport_cases()`, `transport_limit(case, preset, flow)`,
+- **dispersion_models.jl** (T9.5): `random_transport(dir; seed, grid, flow, scheme, dsp)`, a random GWF + GWT model with DSP6 on
+  DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step.
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4 and T9.5 (`SHORT_CASES`: fewer steps): `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

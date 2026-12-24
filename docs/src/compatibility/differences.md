@@ -160,7 +160,26 @@ libmf6's), but:
 
 A transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. Their flows
 are only the rounding of the flow solution (about 1e-13), so their concentration is not determined
-and can differ from MODFLOW 6's in every precision. No mass is involved.
+and can differ from MODFLOW 6's in every precision. No mass is involved while the cell is dry, but the cell rewets with
+that concentration. MODFLOW 6 depends on the rounding in the same way: with `INNER_DVCLOSE` 1e-11 instead of 1e-10, or with
+starting heads 0.1 m lower, its own concentrations after rewetting change by 1 % to 100 % in small random models, as much
+as they differ from ModflowGPU's. With MODFLOW 6's flows from files (FMI6) the concentrations agree to 1e-12 in `:double`. In
+`:single` such a cell can stop the run with a `ConvergenceError`; use `:mixed`.
+
+## Transport
+
+- **Dispersion in cells with one or two faces.** Dispersion uses the specific discharge at the cell centre, which MODFLOW 6
+  interpolates from the flows through the faces. In a cell with only one or two horizontal faces that are not along the x and
+  y axes (a corner or an isolated cell of a DISV or DISU grid) that interpolation divides by zero, apart from rounding, and
+  its result is noise. In MODFLOW 6, moving the vertices by 1e-15 of their size changes the specific discharge of such cells by 0.5 %
+  to 35 %, and concentrations by 1e-4 to 8e-2 (relative). ModflowGPU differs from it by as much, with the flow model in the same
+  simulation. The other cells, DIS grids and flows from files do not have this.
+- **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
+  Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
+  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` gives 6e-6 over 300 cells; or use `:mixed`.
+- **One row of cells in `:double`.** The iterations for a nearly steady state with advection and dispersion in one row of
+  hundreds of cells can break down (`ConvergenceError` in the first iteration), where MODFLOW 6's ILU0 solves such a
+  row almost exactly. Use `preconditioner = :amg`.
 
 ## XT3D
 

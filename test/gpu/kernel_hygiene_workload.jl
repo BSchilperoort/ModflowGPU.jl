@@ -29,6 +29,7 @@ const T = Float32
 const MODELS = joinpath(@__DIR__, "..", "models")
 include(joinpath(MODELS, "xt3d_var", "variants.jl"))  # T6.14 test cases
 include(joinpath(@__DIR__, "..", "transport_models.jl"))  # T9.3
+include(joinpath(@__DIR__, "..", "dispersion_models.jl"))  # T9.5
 
 # coupling_rde (CHD, WEL, RCHA, RIV, DRN, EVT, EVTA, STO) plus a GHB package, so every
 # boundary kind is formulated.
@@ -252,6 +253,9 @@ function workload(dir)
     files["trans.ims"] = replace(files["trans.ims"], "  OUTER_MAXIMUM 100" => "  OUTER_MAXIMUM 100\n  UNDER_RELAXATION DBD\n  UNDER_RELAXATION_THETA 0.7\n  UNDER_RELAXATION_KAPPA 0.1\n  UNDER_RELAXATION_GAMMA 0.2\n  BACKTRACKING_NUMBER 5")
     write_files(mkpath(d), files)
     M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_sources"))
+    # T9.5: dispersion on a grid with staggered connections.
+    random_transport(joinpath(dir, "transport_dispersion"); seed = 1, grid = :disu)
+    M.run(joinpath(dir, "transport_dispersion"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_dispersion"))
     # AMG (T4.3) with several levels: fused and generic finest level, CG and BiCGSTAB.
     for method in (:cg, :bicgstab), fine_degree in (0, 1)
         ims = M.ImsSpec(; linear_acceleration = method, outer_dvclose = 1.0e-5, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-4)

@@ -1,0 +1,159 @@
+# Random models with dispersion (T9.5) on DIS, DISV and DISU grids: `random_transport` writes a GWF model and
+# a GWT model with DSP6 for a seed. What they have that the autotests have not: dispersivities, conductivities and porosities
+# that differ in every cell, a grid that is not along the axes (DISV and DISU), layers of uneven thickness,
+# excluded and pass-through cells, staggered connections (DISU), cells that dry, and flows that change in every step.
+using Random: MersenneTwister, shuffle
+
+const _RT_NCOL, _RT_NROW, _RT_NLAY = 6, 5, 3
+
+_rt_array(name, v) = "  $name\n    INTERNAL\n" * join((join(p, " ") for p in Iterators.partition(vec(v), _RT_NCOL)), "\n") * "\n"
+_rt_block(name, rows) = "BEGIN $name\n" * join(rows, "\n") * "\nEND $(first(split(name)))\n"
+
+# The cells of the grid: sizes, elevations, IDOMAIN and the corners of the columns.
+function _rt_geometry(r, grid)
+    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    delr, delc = 20 .+ 60 .* rand(r, nc), 20 .+ 60 .* rand(r, nr)
+    thick = 3 .+ 6 .* rand(r, nc, nr, nl)
+    z = cat(30 .+ 3 .* rand(r, nc, nr, 1), thick; dims = 3)
+    z = cat(z[:, :, 1:1], (z[:, :, 1:1] .- sum(thick[:, :, 1:k]; dims = 3) for k in 1:nl)...; dims = 3)
+    idomain = ones(Int, nc, nr, nl)
+    for k in 1:nl, i in 1:nr, j in 2:(nc - 1)
+        x = rand(r)
+        x < 0.08 && (idomain[j, i, k] = 0)
+        x > 0.95 && k == 2 && grid !== :disu && (idomain[j, i, k] = -1)
+    end
+    θ, shift = grid === :dis ? 0.0 : 2pi * rand(r), grid === :disv ? 8.0 : 0.0
+    x, y = [0.0; cumsum(delr)], sum(delc) .- [0.0; cumsum(delc)]
+    # DISV: quadrangles, not rectangles.
+    dx, dy = (shift .* (rand(r, nc + 1, nr + 1) .- 0.5) for _ in 1:2)
+    corner = map(Iterators.product(1:(nc + 1), 1:(nr + 1))) do (a, b)
+        px, py = x[a] + dx[a, b], y[b] + dy[a, b]
+        (cos(θ) * px - sin(θ) * py, sin(θ) * px + cos(θ) * py)
+    end
+    return (; delr, delc, thick, z, idomain, θ, corner)
+end
+
+# VERTICES and CELL2D of `layers` layers.
+function _rt_cell2d(g, layers)
+    nc, nr = _RT_NCOL, _RT_NROW
+    v(a, b) = (b - 1) * (nc + 1) + a
+    vertices = ["  $(v(a, b)) $(join(g.corner[a, b], " "))" for b in 1:(nr + 1) for a in 1:(nc + 1)]
+    cells = map(Iterators.product(1:nc, 1:nr, 1:layers)) do (j, i, k)
+        ab = ((j, i), (j + 1, i), (j + 1, i + 1), (j, i + 1))
+        x, y = (sum(p -> g.corner[p...][d], ab) / 4 for d in 1:2)
+        "  $((k - 1) * nr * nc + (i - 1) * nc + j) $x $y 4 $(join((v(p...) for p in ab), " "))"
+    end
+    return _rt_block("vertices", vertices) * _rt_block("cell2d", vec(cells))
+end
+
+# The connections of the DISU grid: every pair of cells of neighbouring columns that touch is staggered (IHC 2).
+function _rt_connections(g)
+    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    node(j, i, k) = (k - 1) * nr * nc + (i - 1) * nc + j
+    deg(a) = mod(a + rad2deg(g.θ), 360)
+    rows = map(Iterators.product(1:nc, 1:nr, 1:nl)) do (j, i, k)
+        area, half = g.delr[j] * g.delc[i], 0.5 * g.thick[j, i, k]
+        row = [(node(j, i, kk), 0, half, area, 0.0) for kk in (k - 1, k + 1) if 1 <= kk <= nl]
+        for (dj, di, angle) in ((1, 0, 0.0), (-1, 0, 180.0), (0, 1, 270.0), (0, -1, 90.0)), kk in 1:nl
+            jj, ii = j + dj, i + di
+            1 <= jj <= nc && 1 <= ii <= nr || continue
+            min(g.z[j, i, k], g.z[jj, ii, kk]) - max(g.z[j, i, k + 1], g.z[jj, ii, kk + 1]) > 0.05 || continue
+            len, width = dj == 0 ? (g.delc[i], g.delr[j]) : (g.delr[j], g.delc[i])
+            push!(row, (node(jj, ii, kk), 2, 0.5 * len, width, deg(angle)))
+        end
+        [(node(j, i, k), 1, 0.0, 0.0, 0.0); sort!(row)]
+    end
+    return vec(rows)
+end
+
+function _rt_grid(g, grid)
+    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    top, botm, idomain = g.z[:, :, 1], g.z[:, :, 2:end], _rt_array("idomain", g.idomain)
+    options = "BEGIN options\nEND options\n"
+    nvert = "  NVERT $((nr + 1) * (nc + 1))"
+    grid === :dis && return options * _rt_block("dimensions", ["  NLAY $nl", "  NROW $nr", "  NCOL $nc"]) *
+        _rt_block("griddata", [_rt_array("delr", g.delr) * _rt_array("delc", g.delc) * _rt_array("top", top) * _rt_array("botm", botm) * idomain])
+    grid === :disv && return options * _rt_block("dimensions", ["  NLAY $nl", "  NCPL $(nr * nc)", nvert]) *
+        _rt_block("griddata", [_rt_array("top", top) * _rt_array("botm", botm) * idomain]) * _rt_cell2d(g, 1)
+    con = _rt_connections(g)
+    entries = reduce(vcat, con)
+    names = ("ja", "ihc", "cl12", "hwva", "angldegx")
+    return options * _rt_block("dimensions", ["  NODES $(nl * nr * nc)", "  NJA $(length(entries))", nvert]) *
+        _rt_block("griddata", [_rt_array("top", g.z[:, :, 1:nl]) * _rt_array("bot", botm) * _rt_array("area", repeat(g.delr .* g.delc', 1, 1, nl)) * idomain]) *
+        _rt_block("connectiondata", [_rt_array("iac", length.(con)) * join((_rt_array(name, getindex.(entries, d)) for (d, name) in enumerate(names)))]) *
+        _rt_cell2d(g, nl)
+end
+
+"""
+    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing) -> dir
+
+Write the model of `seed` on a `grid` (`:dis`, `:disv`, `:disu`) of 3 layers of 30 cells: a flow model `flow` (`flow`:
+`:confined`, `:convertible` or `:newton`) with constant heads that fall by 9 m and rise again, wells and recharge, and
+a transport model `trans` with ADV `scheme` (or `nothing`), DSP6 (`dsp`: the text of its file; default: random coefficients with
+XT3D_OFF), sources, a constant concentration that moves, and observations.
+"""
+function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing)
+    mkpath(dir)
+    r = MersenneTwister(seed)
+    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    g = _rt_geometry(r, grid)
+    cell(j, i, k) = grid === :dis ? "$k $i $j" : grid === :disv ? "$k $((i - 1) * nc + j)" : "$((k - 1) * nr * nc + (i - 1) * nc + j)"
+    active = [(j, i, k) for k in 1:nl for i in 1:nr for j in 2:(nc - 1) if g.idomain[j, i, k] == 1]
+    field(a) = a .* (0.2 .+ rand(r, nc, nr, nl))
+    none = "BEGIN options\nEND options\n"
+    aux(maxbound) = "BEGIN options\n  AUXILIARY c\nEND options\n" * _rt_block("dimensions", ["  MAXBOUND $maxbound"])
+    head(j, i, p) = max((31.0, 22.0, 31.0)[p] + (j == 1 ? 1.5 : -1.0) + 0.1 * i, g.z[j, i, nl + 1] + 0.5)
+    recharged = [(j, i, 1) for i in 1:nr for j in 2:(nc - 1) if all(==(1), g.idomain[j, i, :])]
+    well = active[rand(r, eachindex(active))]
+    k = 2 .* exp.(1.5 .* randn(r, nc, nr, nl))
+    dfile = "  $(uppercase(String(grid)))6 grid.$grid"
+    ims(options = "") = "BEGIN nonlinear\n  OUTER_DVCLOSE 1.0e-9\n  OUTER_MAXIMUM 500\n$(options)END nonlinear\nBEGIN linear\n  INNER_MAXIMUM 500\n" *
+        "  INNER_DVCLOSE 1.0e-10\n  INNER_RCLOSE 1.0e-10\n  LINEAR_ACCELERATION BICGSTAB\nEND linear\n"
+    dbd = "  UNDER_RELAXATION DBD\n  UNDER_RELAXATION_THETA 0.9\n  UNDER_RELAXATION_KAPPA 0.0001\n  UNDER_RELAXATION_GAMMA 0.0\n  UNDER_RELAXATION_MOMENTUM 0.0\n"
+    # A connection of two active cells for the FLOW-JA-FACE observations.
+    a = first((j, i, k) for (j, i, k) in shuffle(r, active) if j + 1 < nc && g.idomain[j + 1, i, k] == 1)
+    b = a .+ (1, 0, 0)
+    convertible = flow === :confined ? 0 : 1
+    files = Dict(
+        "grid.$grid" => _rt_grid(g, grid),
+        "mfsim.nam" => none * "BEGIN timing\n  TDIS6 sim.tdis\nEND timing\nBEGIN models\n  GWF6 flow.nam flow\n  GWT6 trans.nam trans\nEND models\n" *
+            "BEGIN exchanges\n  GWF6-GWT6 sim.gwfgwt flow trans\nEND exchanges\nBEGIN solutiongroup 1\n  IMS6 flow.ims flow\n  IMS6 trans.ims trans\nEND solutiongroup 1\n",
+        "sim.tdis" => none * _rt_block("dimensions", ["  NPER 3"]) * _rt_block("perioddata", ["  10.0 2 1.0", "  300.0 5 1.3", "  400.0 5 1.3"]),
+        "sim.gwfgwt" => none,
+        "flow.ims" => ims(flow === :newton ? dbd : ""), "trans.ims" => ims(),
+        "flow.nam" => "BEGIN options\n  SAVE_FLOWS\n$(flow === :newton ? "  NEWTON\n" : "")END options\n" * _rt_block(
+            "packages", [dfile, "  NPF6 flow.npf", "  IC6 flow.ic", "  STO6 flow.sto", "  CHD6 flow.chd chd-1", "  WEL6 flow.wel wel-1", "  RCH6 flow.rch rch-1", "  OC6 flow.oc"],
+        ),
+        "flow.npf" => "BEGIN options\n  SAVE_SPECIFIC_DISCHARGE\n  SAVE_SATURATION\nEND options\nBEGIN griddata\n  icelltype\n    CONSTANT $convertible\n" *
+            _rt_array("k", k) * _rt_array("k33", 0.1 .* k) * "END griddata\n",
+        "flow.ic" => "BEGIN griddata\n  strt\n    CONSTANT 31.0\nEND griddata\n",
+        "flow.sto" => none * "BEGIN griddata\n  iconvert\n    CONSTANT $convertible\n  ss\n    CONSTANT 1.0e-4\n  sy\n    CONSTANT 0.1\nEND griddata\n" *
+            "BEGIN period 1\n  STEADY-STATE\nEND period\nBEGIN period 2\n  TRANSIENT\nEND period\n",
+        "flow.chd" => aux(2nr) * join(_rt_block("period $p", ["  $(cell(j, i, nl)) $(head(j, i, p)) $(j == 1 ? 5.0 + i : 0.5)" for i in 1:nr for j in (1, nc)]) for p in 1:3),
+        "flow.wel" => aux(2) * _rt_block("period 1", ["  $(cell(well...)) 8.0 50.0", "  $(cell(active[end]...)) -5.0 0.0"]) * _rt_block("period 3", ["  $(cell(well...)) 20.0 80.0"]),
+        "flow.rch" => aux(length(recharged)) * _rt_block("period 1", ["  $(cell(c...)) $(1.0e-4 + 1.0e-3 * rand(r)) $(Float64(c[1]))" for c in recharged]),
+        "flow.oc" => "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n",
+        "trans.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\n" * _rt_block(
+            "packages", [
+                dfile; "  IC6 trans.ic"; "  FMI6 trans.fmi"; "  MST6 trans.mst"; isnothing(scheme) ? String[] : ["  ADV6 trans.adv"];
+                "  DSP6 trans.dsp"; "  SSM6 trans.ssm"; "  CNC6 trans.cnc cnc-1"; "  OC6 trans.oc"; "  OBS6 trans.obs"
+            ],
+        ),
+        "trans.ic" => "BEGIN griddata\n" * _rt_array("strt", field(10.0)) * "END griddata\n",
+        "trans.fmi" => "BEGIN options\n  SAVE_FLOWS\n  FLOW_IMBALANCE_CORRECTION\nEND options\n",
+        "trans.mst" => none * "BEGIN griddata\n" * _rt_array("porosity", 0.1 .+ field(0.25)) * "END griddata\n",
+        "trans.adv" => "BEGIN options\n  SCHEME $scheme\nEND options\n",
+        "trans.dsp" => something(
+            dsp, "BEGIN options\n  XT3D_OFF\nEND options\nBEGIN griddata\n" *
+                join(_rt_array(name, field(v)) for (name, v) in ("diffc" => 1.0e-2, "alh" => 20.0, "alv" => 3.0, "ath1" => 2.0, "ath2" => 0.7, "atv" => 0.05)) * "END griddata\n",
+        ),
+        "trans.ssm" => none * _rt_block("sources", ["  $p AUX c" for p in ("chd-1", "wel-1", "rch-1")]),
+        "trans.cnc" => none * _rt_block("dimensions", ["  MAXBOUND 1"]) * _rt_block("period 1", ["  $(cell(active[end - 3]...)) 100.0"]) *
+            _rt_block("period 3", ["  $(cell(active[end - 4]...)) 60.0"]),
+        "trans.oc" => "BEGIN options\n  CONCENTRATION FILEOUT trans.ucn\n  BUDGET FILEOUT trans.cbc\nEND options\n" *
+            "BEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n",
+        "trans.obs" => "BEGIN options\n  DIGITS 14\nEND options\nBEGIN continuous FILEOUT trans.obs.csv\n  c CONCENTRATION $(cell(well...))\n" *
+            "  ab FLOW-JA-FACE $(cell(a...)) $(cell(b...))\n  ba FLOW-JA-FACE $(cell(b...)) $(cell(a...))\nEND continuous\n",
+    )
+    return write_files(dir, files)
+end
