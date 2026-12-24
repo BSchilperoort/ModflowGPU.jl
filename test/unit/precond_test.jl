@@ -101,7 +101,7 @@ end
         @test is_valid_coloring(pconn.ia, pconn.ja, pc) && pc == greedy_colors(pconn.ia, pconn.ja)
         @test_throws ArgumentError KrylovSettings(; preconditioner = :ilut)
         @test KrylovSettings().preconditioner === :jacobi
-        @test PRECONDITIONERS == (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :amg)
+        @test PRECONDITIONERS == (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :ilu0, :amg)
     end
 
     rng = MersenneTwister(12)
@@ -196,6 +196,25 @@ end
                 end
             end
         end
+    end
+
+    # T9.20: ILU0 in natural order, with the levels in kernels of many levels and of one.
+    @testset "ILU0 in natural order" begin
+        for (nx, ny) in ((40, 30), (300, 2), (2, 1100))
+            nn = nx * ny
+            nbrs = [Int[j for (j, there) in ((i - nx, i > nx), (i - 1, i % nx != 1), (i + 1, i % nx != 0), (i + nx, i <= nn - nx)) if there && (nx > 2 || abs(i - j) == 1)] for i in 1:nn]  # nx = 2: pairs of cells, two wide levels
+            gia, gja, gisym = _csr_from_neighbours(nbrs)
+            levels = ModflowGPU.natural_levels(gia, gja)
+            @test levels == (nx == 2 ? [(i - 1) % 2 + 1 for i in 1:nn] : [(i - 1) % nx + (i - 1) ÷ nx + 1 for i in 1:nn])
+            a = _mmatrix(MersenneTwister(23), gia, gja, gisym; symmetric = false, negate = true, shift = 0.01)
+            r = randn(MersenneTwister(24), nn)
+            ref = _host_ilu0(_dense(gia, gja, a), collect(1:nn), r)  # a colour per cell: node order
+            for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+                @test _relerr(_apply(_setup_solver(p, _device_csr(gia, gja, gisym), a, :ilu0), p, r), ref) < (p.Ts == Float64 ? 1.0e-11 : 2.0e-4)
+            end
+        end
+        sweeps = ModflowGPU._level_sweeps(cumsum([1; 5; 1024; 1025; 2000; 3; 7]))
+        @test sweeps == [1:2, 3:3, 4:4, 5:6]
     end
 
     # T9.18: chains of cells in any node order, with a cell on its own: one application is the solution.

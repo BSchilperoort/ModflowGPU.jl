@@ -105,7 +105,7 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 # mf6 with their own solver settings, but not here with the defaults (docs/dev/precision.md).
 function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
-    st = s.sols[k].solver.settings
+    st = active_solver(s.sols[k]).settings
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
     st.krylov.preconditioner === :amg || push!(what, "preconditioner = :amg")
@@ -145,10 +145,11 @@ Keywords:
   are raised (logged);
 - `preconditioner = :auto`: the linear-solver preconditioner, replacing the ILU0, MILU0
   or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`,
-  or a direct solve on rows of cells without branches),
-  `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0` or `:amg`;
+  or a direct solve on rows of cells without branches; a time step that does not converge
+  is repeated once with another one, see [`do_time_step`](@ref)),
+  `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0` or `:amg`;
 - `precond_options = (;)`: keywords for the preconditioner: `degree` for `:chebyshev`,
-  `relax` for `:mc_sgs` and `:mc_ilu0`, the AMG options for `:amg` (developer notes,
+  `relax` for `:mc_sgs`, `:mc_ilu0` and `:ilu0`, the AMG options for `:amg` (developer notes,
   docs/dev/mf6_notes.md).
 
 Returns a [`RunResult`](@ref) with the heads, the budgets and the iteration counts. A
@@ -257,6 +258,8 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
     r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
+    f = r.failed
+    isnothing(f) || @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", r.preconditioner, f.preconditioner, f.iterations, f.inner)
     r.converged || @printf(io, "\n Solution did not converge for stress period %d and time step %d\n", step.kper, step.kstp)
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step

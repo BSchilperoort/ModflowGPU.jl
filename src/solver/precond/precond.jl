@@ -15,7 +15,7 @@
 # update kernels (`_precond` in krylov.jl) and only call `precond_setup!` for it; any other
 # preconditioner is applied with `precond_apply!` (non-fused kernels). Selection:
 # `KrylovSettings(; preconditioner, precond_options)`, from `run_simulation` / `initialize`
-# (`preconditioner = :jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:amg`), built by
+# (`preconditioner = :jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`), built by
 # `build_preconditioner` with `precond_options` as the keywords of its constructor.
 #
 # Optional hooks (defaults below): `_precond_apply_dot!` (fuse `r·z` into the last kernel
@@ -36,10 +36,11 @@ abstract type AbstractPreconditioner end
 The preconditioners `KrylovSettings(; preconditioner)` accepts: `:jacobi` (default, fused
 into the Krylov kernels), `:chebyshev` (Jacobi-preconditioned Chebyshev polynomial,
 src/solver/precond/chebyshev.jl), `:mc_sgs` and `:mc_ilu0` (multicolour symmetric
-Gauss–Seidel and ILU0, src/solver/precond/multicolor.jl), `:amg` (smoothed-aggregation
+Gauss–Seidel and ILU0, src/solver/precond/multicolor.jl), `:ilu0` (T9.20: MF6's ILU0, in natural
+order, in `Ts`; far fewer iterations on long or thin grids, but many short kernels), `:amg` (smoothed-aggregation
 algebraic multigrid, src/solver/precond/amg.jl).
 """
-const PRECONDITIONERS = (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :amg)
+const PRECONDITIONERS = (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :ilu0, :amg)
 
 """
     DEFAULT_PRECONDITIONER
@@ -153,7 +154,7 @@ The preconditioner `kind` (one of `PRECONDITIONERS`) for the CSR structure `csr`
 colour per node, `1:ncolors`) for the multicolour preconditioners (otherwise greedy).
 `options` (`precond_options` of `KrylovSettings`) are the keywords of its constructor:
 none for `:jacobi`; `degree`, `ratio`, `lanczos`, `safety` for `:chebyshev`
-(`ChebyshevPreconditioner`); `relax` for `:mc_sgs`/`:mc_ilu0`
+(`ChebyshevPreconditioner`); `relax` for `:mc_sgs`/`:mc_ilu0`/`:ilu0`
 (`MulticolorPreconditioner`); those of `AMGOptions` for `:amg`.
 """
 function build_preconditioner(kind::Symbol, backend::Backend, csr, minv; Ts::Type, Tp::Type, colors = nothing, options...)
@@ -164,6 +165,7 @@ function build_preconditioner(kind::Symbol, backend::Backend, csr, minv; Ts::Typ
     kind === :chebyshev && return ChebyshevPreconditioner(backend, csr; Ts, Tp, options...)
     kind === :mc_sgs && return MulticolorPreconditioner(backend, csr, :sgs; Ts, Tp, colors, options...)
     kind === :mc_ilu0 && return MulticolorPreconditioner(backend, csr, :ilu0; Ts, Tp, colors, options...)
+    kind === :ilu0 && return MulticolorPreconditioner(backend, csr, :ilu0; Ts, Tp = Ts, colors = natural_levels(Array(csr.ia), Array(csr.ja)), levels = true, options...)
     kind === :amg && return AMGPreconditioner(backend, Int(csr.nodes), Ts, Tp; options...)
     kind === :tridiagonal && return TridiagonalPreconditioner(backend, csr, Ts)
     throw(ArgumentError("unknown preconditioner $kind (expected one of $(PRECONDITIONERS))"))

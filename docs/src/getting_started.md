@@ -243,7 +243,7 @@ that you are most likely to need:
 | --- | --- | --- |
 | `backend` | the CPU | where the model runs: `select_backend("auto")` for the first GPU that works |
 | `precision` | `:auto` | `:double`, `:mixed` or `:single`; `:auto` is `:mixed` where the backend has Float64, else `:single` |
-| `preconditioner` | `:auto` (= `:mc_ilu0`; a direct solve for [rows of cells](gpu.md#Preconditioner)) | the preconditioner that replaces IMS's ILU0, MILU0 or ILUT: `:mc_ilu0`, `:amg`, `:jacobi`, `:mc_sgs`, `:chebyshev` |
+| `preconditioner` | `:auto` (= `:mc_ilu0`; a direct solve for [rows of cells](gpu.md#Preconditioner)) | the preconditioner that replaces IMS's ILU0, MILU0 or ILUT: `:mc_ilu0`, `:ilu0`, `:amg`, `:jacobi`, `:mc_sgs`, `:chebyshev` |
 | `precond_options` | none | settings of the preconditioner, e.g. `(; relax = 0.97)` for MILU with `:mc_ilu0` |
 | `outdir` | the input folder | where the output files go |
 | `write_output` | `true` | `false` writes no head, budget, grid or listing files (observation files of OBS6 input are still written, as MODFLOW 6 does) |
@@ -281,7 +281,7 @@ model. Change them only for a reason:
 | you want the fastest transient run and can accept heads about 1e-4 m less accurate | `precision = :single` | about 2.5 times faster than `:mixed` on a 6.6 million cell model, about 30 % less memory |
 | the GPU has no Float64 (Apple, some Intel) | the default (`:auto` gives `:single`) | `:double` and `:mixed` cannot run there |
 | you run a long steady state (spin-up) | the default `:mixed`, not `:single` | in `:single` such steady states can stop centimetres short of the solution |
-| a time step does not converge (`ConvergenceError`), especially in `:single` | `preconditioner = :amg`, or `:mixed` | AMG converges on badly conditioned steady states where `:mc_ilu0` does not |
+| a time step does not converge (`ConvergenceError`), especially in `:single` | `preconditioner = :amg`, or `:mixed` | AMG converges on badly conditioned steady states where `:mc_ilu0` does not (`:auto` tries it once per time step, for flow) |
 | the model does not fit in GPU memory | `precision = :single`, or `preconditioner = :jacobi` | see the memory table in the [GPU guide](@ref "Memory") |
 | you compare with MODFLOW 6 to the last digit | `precision = :double` | Float64 everywhere, as MODFLOW 6 |
 

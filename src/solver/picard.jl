@@ -142,8 +142,9 @@ Outcome of the outer iterations of one time step: `converged`, `iterations` (out
 iteration) and `lrch` (its reduced node, 0 when no head changed; `sln_get_dxmax`), `dvclose` and `inner_rclose` (the OUTER_DVCLOSE and INNER_RCLOSE used, after
 the Float32 floors; with DEPENDENT_VARIABLE_SCALING `hncg` and the closures are in units of the scaled
 concentrations, as in MF6), `rounding_residual` (T9.16, Float32: the residual that rounding the heads left, when the step
-converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), and `backtracking` (one `BacktrackRecord` per outer iteration with
-BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a).
+converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), `backtracking` (one `BacktrackRecord` per outer iteration with
+BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a), `preconditioner` (T9.20: the one used) and `failed` (T9.20: the result of the first try of
+this time step, with another preconditioner, when that did not converge and the step was repeated; else `nothing`).
 """
 struct OuterResult
     converged::Bool
@@ -155,6 +156,8 @@ struct OuterResult
     inner_rclose::Float64
     rounding_residual::Float64
     backtracking::Vector{BacktrackRecord}
+    preconditioner::Symbol
+    failed::Union{Nothing, OuterResult}
 end
 
 """
@@ -219,6 +222,42 @@ function PicardSolver(m::NumericalModel, settings::PicardSettings; Ts::Type = el
 end
 
 Adapt.@adapt_structure PicardSolver
+
+"""
+    with_preconditioner(ps::PicardSolver, kind) -> PicardSolver
+
+`ps` with the preconditioner `kind` (its default options); all vectors are shared, so only one of the two can be in use (T9.20).
+"""
+function with_preconditioner(ps::PicardSolver, kind::Symbol)
+    k, st = ps.krylov, ps.settings
+    pst = PicardSettings((f === :krylov ? _with(st.krylov; preconditioner = kind, precond_options = (;)) : getfield(st, f) for f in fieldnames(PicardSettings))...)
+    precond = build_preconditioner(kind, get_backend(k), k.csr, k.minv; Ts = eltype(k.x), Tp = eltype(k.minv))
+    krylov = KrylovSolver((f === :settings ? pst.krylov : f === :precond ? precond : getfield(k, f) for f in fieldnames(KrylovSolver))...)
+    return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
+end
+
+# T9.20: with `preconditioner = :auto` a time step that does not converge with preconditioner `kind` is repeated with this
+# one (`_sln_ca!`, src/stepping.jl); `nothing`: it is not. On a row the direct solve fails only where cells cut off by dry
+# cells make the matrix singular.
+fallback_preconditioner(::GwfModel, kind::Symbol) = kind === :mc_ilu0 ? :amg : kind === :tridiagonal ? :mc_ilu0 : nothing
+
+# What a try of a time step changes and `restart_timestep!` puts back, taken after `start_timestep!`.
+timestep_start(m::GwfModel, ps::PicardSolver) = (; ibound = _wets(m) ? copy(m.ibound_host) : nothing, ptc = (ps.ptc.ptcdel, ps.ptc.l2norm0))
+
+# The heads are `hold` again, as in the retry of a step with ATS6 (the head of a dry cell is not used); unlike there, the
+# cells that dried or rewetted are what they were too: MF6 has one try only.
+function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
+    copyto!(m.h, m.hold)
+    ps.ptc.ptcdel, ps.ptc.l2norm0 = start.ptc
+    empty!(m.conversions)
+    empty!(m.exgrewet)
+    if !isnothing(start.ibound) && start.ibound != m.ibound_host
+        copyto!(m.ibound_host, start.ibound)
+        copyto!(m.ibound, start.ibound)
+        _ibound_changed!(m)
+    end
+    return m
+end
 
 # What the outer iterations ask of a model (T9.3; a transport model: src/transport/model.jl).
 _matrix_csr(m::GwfModel) = m.scsr
@@ -325,9 +364,9 @@ whether the next outer iteration does a confirming solve, and see `OuterResult`)
 (the `BacktrackRecord`s of the step). T6.17: `trace`, the `InnerTrace` the inner solves
 record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_RCLOSE of a transport model
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
-`dvclose`, `rclose` and `rounding_residual` are divided by it.
+`dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`.
 
-    OuterState(ps::PicardSolver; trace = nothing)
+    OuterState(ps::PicardSolver; trace = nothing, failed = nothing)
 """
 mutable struct OuterState{K <: KrylovSolver, TR}
     krylov::K
@@ -348,14 +387,15 @@ mutable struct OuterState{K <: KrylovSolver, TR}
     rcfloor::Float64
     dscale::Float64
     const trace::TR
+    const failed::Union{Nothing, OuterResult}
 end
 
-OuterState(ps::PicardSolver; trace = nothing) = OuterState(
+OuterState(ps::PicardSolver; trace = nothing, failed = nothing) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace,
+    BacktrackRecord[], 0.0, 1.0, trace, failed,
 )
 
-OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking))
+OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed)
 
 """
     outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel, kstp) -> Bool

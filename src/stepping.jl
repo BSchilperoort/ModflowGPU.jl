@@ -192,6 +192,8 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 `outer` of the current time step, the `ims` settings, `views` (its models' indices in
 `Simulation.views`), `group` (its solution group), the exchange flows and observations
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
+T9.20: `fallback`, the outer solver with `fallback_preconditioner` (`nothing` until a time step needs it), and `fallkper`, the
+stress period in which it is in use (0: none); `active_solver(sol)` is the one in use.
 """
 mutable struct SolutionRun
     const model::NumericalModel
@@ -203,7 +205,12 @@ mutable struct SolutionRun
     const exflows::Any
     const exobs::Any
     const csv::Union{Nothing, CsvOutput}
+    const auto::Bool  # preconditioner = :auto
+    fallback::Union{Nothing, PicardSolver}
+    fallkper::Int
 end
+
+active_solver(sol::SolutionRun) = sol.fallkper > 0 ? sol.fallback::PicardSolver : sol.solver
 
 Base.show(io::IO, s::Simulation) = print(
     io, "Simulation(\"", join(s.models, "\", \""), "\", T = ", s.T, ", step ", s.istep, isnothing(s.clock) ? " of $(length(s.steps))" : " (ATS)", ", ",
@@ -372,6 +379,7 @@ function initialize(
         sols = Any[
             SolutionRun(
                 r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
+                preconditioner === :auto, nothing, 0,
             ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
@@ -541,12 +549,18 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     step = s.steps[s.istep]
     (s.retry > 0 && step.kper == 1 && step.kstp == 1 && !isnothing(sol.csv)) && csv_retry_headers!(sol.csv)
     @timed_section :start_timestep _start_timestep!(s, sol.model, step)
-    sol.outer = OuterState(sol.solver; trace = isnothing(sol.csv) ? nothing : sol.csv.trace)
-    s.outer = sol.outer
+    sol.fallkper == step.kper || (sol.fallkper = 0)
+    _start_outer!(s, sol)
     s.isol = isol
     s.stage = :prepared_solve
     _pull_mirrors!(s)
     return s
+end
+
+function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed)
+    s.outer = sol.outer
+    return nothing
 end
 
 _start_timestep!(::Simulation, m::GwfModel, step::TimeStep) = start_timestep!(m, step.delt)
@@ -573,10 +587,10 @@ function solve(s::Simulation, isol::Integer = 1)
     s.stage = :solving
     step = s.steps[s.istep]
     sol = s.sols[isol]
-    isnothing(sol.csv) && return outer_iteration!(sol.outer, sol.solver, sol.model, step.kstp)
+    isnothing(sol.csv) && return outer_iteration!(sol.outer, active_solver(sol), sol.model, step.kstp)
     # T6.17: the outer and inner CSV rows of this outer iteration.
     inner0, kiter0 = sol.outer.inner, sol.outer.kiter
-    converged = outer_iteration!(sol.outer, sol.solver, sol.model, step.kstp)
+    converged = outer_iteration!(sol.outer, active_solver(sol), sol.model, step.kstp)
     sol.outer.kiter == kiter0 || csv_outer_iteration!(sol.csv, sol.outer, step, inner0)
     return converged
 end
@@ -685,6 +699,11 @@ length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update
 retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
 libmf6.
 
+With `preconditioner = :auto` (T9.20) a solution that does not converge within OUTER_MAXIMUM is
+solved once more from the start of the step with another preconditioner (`:amg` for flow, `:ilu0`
+for transport), which stays in use until the end of the stress period. The listing file names the
+step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
+
 # Example
 ```julia
 prepare_time_step(sim)
@@ -792,13 +811,43 @@ _has_next_step(s::Simulation) = isnothing(s.clock) ? s.istep < length(s.steps) :
 _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.steps) : s.clock.endofsimulation
 
 # One `sln_ca`: the outer iterations of solution `k` (prepare_solve, solve, finalize_solve).
-function _sln_ca!(s::Simulation, k::Integer)
+#
+# T9.20: with `preconditioner = :auto` a step that does not converge within OUTER_MAXIMUM is repeated once from its start,
+# with `fallback_preconditioner`. MF6 has an ILU0 in natural order; the multicolour one that replaces it needs more
+# iterations on long or thin grids than the limits of the model allow. The other steps of the stress period then start
+# with the preconditioner that worked. Not in an adaptive period, where the step is made shorter first (`do_time_step`),
+# nor in the Picard loop of a solution group (`fallback = false`).
+function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     prepare_solve(s, k)
+    sol = s.sols[k]
+    step = s.steps[s.istep]
+    other = fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner)
+    fallback &= sol.auto && !isnothing(other) &&
+        (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
+    start = fallback ? timestep_start(sol.model, sol.solver) : nothing
+    if !_outer_iterations!(s, k) && fallback
+        failed = OuterResult(sol.outer)
+        if sol.fallkper > 0
+            sol.fallkper = 0
+        else
+            isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other))
+            sol.fallkper = step.kper
+        end
+        new = active_solver(sol).settings.krylov.preconditioner
+        @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
+        restart_timestep!(sol.model, sol.solver, start)
+        _start_outer!(s, sol, failed)
+        _outer_iterations!(s, k)
+    end
+    return finalize_solve(s, k)
+end
+
+function _outer_iterations!(s::Simulation, k::Integer)
     sol = s.sols[k]
     for _ in 1:sol.solver.settings.maxiter
         (solve(s, k) || sol.outer.diverged) && break
     end
-    return finalize_solve(s, k)
+    return sol.outer.converged
 end
 
 # T6.15: solution group `g` (SolutionGroup.f90 `sgp_ca`): its solutions one after the
@@ -829,7 +878,7 @@ function _solution_group!(s::Simulation, g::Integer)
         end
         conv = true
         for k in ks
-            conv &= _sln_ca!(s, k)
+            conv &= _sln_ca!(s, k; fallback = false)
         end
         return conv
     end
@@ -906,7 +955,7 @@ function finalize_simulation(s::Simulation; free::Bool = true)
         backend = get_backend(s.model)
         backend isa CPU || KernelAbstractions.synchronize(backend)
         for sol in s.sols
-            free_device_arrays!((sol.model, sol.solver, sol.outer, sol.exflows))
+            free_device_arrays!((sol.model, sol.solver, sol.fallback, sol.outer, sol.exflows))
         end
         free_device_arrays!((s.accs, s.check, s.outputs, s.obsonly))
         s.stage = :freed

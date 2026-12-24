@@ -18,7 +18,8 @@
 #   applied as a forward (unit lower) and a backward (upper) solve per colour
 #   (ims_base_ilu0a). For symmetric `Â`, `L·U = L·D·Lᵀ` is symmetric. A pivot that changes
 #   sign or vanishes is replaced by the unfactorised diagonal (MF6 restarts the
-#   factorisation with a larger diagonal shift DELTA instead).
+#   factorisation with a larger diagonal shift DELTA instead). In natural order (`levels`, T9.20) only a pivot that
+#   vanishes is: without relaxation MF6 keeps one that changes sign, which SCHEME CENTRAL without dispersion needs.
 # For two colours (red–black) ILU0 only modifies the diagonal of the second colour.
 #
 # Red–black ILU0 setup (T4.5): the scaled matrix is copied with one work item per entry
@@ -53,6 +54,21 @@ function greedy_colors(ia::AbstractVector{<:Integer}, ja::AbstractVector{<:Integ
         colors[i] = c
     end
     return colors
+end
+
+"""
+    natural_levels(ia, ja) -> Vector{Int32}
+
+The levels of the graph of a CSR structure in natural node order: one more than the largest level of the lower-numbered
+neighbours. As colours they make the multicolour ILU0 MF6's ILU0 (`:ilu0`): of two connected nodes the lower-numbered
+one comes first, and the nodes of a level do not depend on each other.
+"""
+function natural_levels(ia::AbstractVector{<:Integer}, ja::AbstractVector{<:Integer})
+    levels = ones(Int32, length(ia) - 1)
+    for i in eachindex(levels), ii in ia[i]:(ia[i + 1] - 1)
+        ja[ii] < i && (levels[i] = max(levels[i], levels[ja[ii]] + Int32(1)))
+    end
+    return levels
 end
 
 """
@@ -127,6 +143,10 @@ Red–black ILU0 also keeps (T4.7) `dprev` (the diagonal, in `Ts`, of the last s
 (per node: its diagonal changed in the last setup) and `key` (the `offdiag_id` of the last
 full setup, see `solve!`): while the off-diagonal entries stay the same, a setup recomputes
 only the rows whose diagonal changed and the second-colour rows next to them.
+
+`levels = true` (T9.20, the preconditioner `:ilu0`): the colours are levels (`natural_levels`), of which there are
+hundreds or thousands with few cells each. `sweeps` are the ranges of levels that go into one kernel (`_sweep!`; empty without `levels`)
+and `dptr` is `cptr` on the device.
 """
 struct MulticolorPreconditioner{VI <: AbstractVector{Int32}, VP <: AbstractVector, C <: CsrStructure, VS <: AbstractVector, VF <: AbstractVector{UInt8}} <: AbstractPreconditioner
     csr::C
@@ -145,13 +165,15 @@ struct MulticolorPreconditioner{VI <: AbstractVector{Int32}, VP <: AbstractVecto
     dprev::VS
     flag::VF
     key::Base.RefValue{Int}
+    sweeps::Vector{UnitRange{Int}}
+    dptr::VI
 end
 
 ncolors(P::MulticolorPreconditioner) = length(P.cptr) - 1
 
 function MulticolorPreconditioner(
         backend::Backend, csr::CsrStructure, kind::Symbol; Ts::Type, Tp::Type, colors = nothing,
-        relax::Real = 0.0,
+        relax::Real = 0.0, levels::Bool = false,
     )
     kind in (:sgs, :ilu0) || throw(ArgumentError("unknown multicolour preconditioner $kind (expected :sgs or :ilu0)"))
     ia = Array(csr.ia)
@@ -209,7 +231,7 @@ function MulticolorPreconditioner(
     end
     cia[n + 1] = pos
     pos == length(ja) + 1 || throw(ArgumentError("CSR rows must hold their diagonal first"))
-    rb = kind === :ilu0 && nc == 2
+    rb = kind === :ilu0 && nc == 2 && !levels
     # Red–black: every coloured row is the original row (all neighbours have the other
     # colour and keep their order), which the natural-order setup copy relies on.
     ctr = rb ? _transpose_positions(perm, iperm, cia, cja, cup, cptr[2]) : Int32[]
@@ -218,6 +240,7 @@ function MulticolorPreconditioner(
         csr, kind === :ilu0, cptr, dev(Int32.(perm)), dev(iperm), dev(cia), dev(cja), dev(cup), dev(csrc),
         KernelAbstractions.zeros(backend, Tp, length(ja)), KernelAbstractions.zeros(backend, Tp, n), Float64(relax),
         dev(ctr), KernelAbstractions.zeros(backend, Ts, rb ? n : 0), KernelAbstractions.zeros(backend, UInt8, rb ? n : 0), Ref(0),
+        levels ? _level_sweeps(cptr) : UnitRange{Int}[], dev(Int32.(levels ? cptr : Int[])),
     )
 end
 
@@ -241,8 +264,56 @@ end
 Adapt.adapt_structure(to, P::MulticolorPreconditioner) = MulticolorPreconditioner(
     adapt(to, P.csr), P.ilu, copy(P.cptr), adapt(to, P.perm), adapt(to, P.iperm), adapt(to, P.cia), adapt(to, P.cja),
     adapt(to, P.cup), adapt(to, P.csrc), adapt(to, P.vals), adapt(to, P.dinv), P.relax, adapt(to, P.ctr),
-    adapt(to, P.dprev), adapt(to, P.flag), Ref(0),
+    adapt(to, P.dprev), adapt(to, P.flag), Ref(0), copy(P.sweeps), adapt(to, P.dptr),
 )
+
+# --- the levels of `:ilu0` (T9.20)
+
+# A kernel launch per level would take most of the time (5 µs on ROCm, where a level of a cross section has 40 cells),
+# so one work group runs through many levels, with a barrier after each. A level of more cells than this has a
+# kernel of its own.
+const _LEVEL_WIDTH = 4 * _WG
+
+function _level_sweeps(cptr)
+    sweeps = UnitRange{Int}[]
+    narrow = false
+    for c in 1:(length(cptr) - 1)
+        wasnarrow, narrow = narrow, cptr[c + 1] - cptr[c] <= _LEVEL_WIDTH
+        wasnarrow && narrow ? (sweeps[end] = first(sweeps[end]):c) : push!(sweeps, c:c)
+    end
+    return sweeps
+end
+
+# `f(k, off, args...)` for the cells `off + k` of the levels `c1` to `c2` (or down to it), level after level.
+@kernel function level_kernel!(f, dptr, c1, c2, args)
+    li = @index(Local, Linear)
+    step = c2 >= c1 ? Int32(1) : -Int32(1)
+    for j in Int32(0):abs(c2 - c1)
+        c = c1 + step * j
+        off = @inbounds dptr[c] - Int32(1)
+        len = @inbounds dptr[c + Int32(1)] - dptr[c]
+        k = li
+        while k <= len
+            f(k, off, args...)
+            k += _WG
+        end
+        @synchronize
+    end
+end
+
+function _sweep!(backend, f, P::MulticolorPreconditioner, down::Bool, args...)
+    for r in (down ? Iterators.reverse(P.sweeps) : P.sweeps)
+        c = first(r)
+        len = P.cptr[c + 1] - P.cptr[c]
+        if length(r) == 1 && len > _WG
+            _map!(backend, f, len, Int32(P.cptr[c] - 1), args...)
+        else
+            c1, c2 = Int32.(down ? (last(r), c) : (c, last(r)))
+            level_kernel!(backend, _WG)(f, P.dptr, c1, c2, args; ndrange = _WG)
+        end
+    end
+    return nothing
+end
 
 # --- setup
 
@@ -278,8 +349,8 @@ end
 
 # ILU0 (IKJ) of coloured row i = off + k, after the rows of all lower colours
 # (ims_base_pcilu0: fill outside the pattern is dropped, and with MILU relaxation `relax`
-# its row sum `rs` is taken off the pivot, `tl = d − relax·rs`).
-@inline function _mc_ilu_row(k, off, vals, dinv, iperm, cia, cja, cup, relax)
+# its row sum `rs` is taken off the pivot, `tl = d − relax·rs`). `keep`: only the relaxation may not change the sign of a pivot.
+@inline function _mc_ilu_row(k, off, vals, dinv, iperm, cia, cja, cup, relax, keep::Bool = false)
     Tp = eltype(vals)
     @inbounds begin
         i = off + k
@@ -303,8 +374,9 @@ end
             end
         end
         d = vals[i0] - relax * rs
-        if d == zero(Tp) || signbit(d) != signbit(d0)
-            d = d0
+        ref = keep && vals[i0] != zero(Tp) ? vals[i0] : d0
+        if d == zero(Tp) || signbit(d) != signbit(ref)
+            d = ref
         end
         vals[i0] = d
         dinv[i] = d != zero(Tp) ? one(Tp) / d : one(Tp)
@@ -440,7 +512,7 @@ function precond_setup!(P::MulticolorPreconditioner, solver, amat)
     relax = eltype(P.vals)(P.relax)
     len(c) = P.cptr[c + 1] - P.cptr[c]
     off(c) = Int32(P.cptr[c] - 1)
-    if P.ilu && nc == 2
+    if P.ilu && nc == 2 && isempty(P.sweeps)
         csr = P.csr
         _map!(
             backend, _mc_rb_copy, Int(csr.nja), Int32(len(1)), P.vals, P.dinv, P.dprev, P.iperm, P.cia, amat, csr.ia, csr.ja,
@@ -450,7 +522,9 @@ function precond_setup!(P::MulticolorPreconditioner, solver, amat)
         return P
     end
     _map!(backend, _mc_copy_row, n, P.vals, P.dinv, P.perm, P.cia, P.cja, P.csrc, amat, solver.rowfac, solver.colfac, !P.ilu)
-    if P.ilu
+    if !isempty(P.sweeps)
+        _sweep!(backend, _mc_ilu_row, P, false, P.vals, P.dinv, P.iperm, P.cia, P.cja, P.cup, relax, true)
+    elseif P.ilu
         for c in 1:nc
             _map!(backend, _mc_ilu_row, len(c), off(c), P.vals, P.dinv, P.iperm, P.cia, P.cja, P.cup, relax)
         end
@@ -462,7 +536,7 @@ end
 # incremental setup, bitwise equal to a full one. Otherwise a full setup, which records the
 # id for the next call.
 function _precond_setup!(P::MulticolorPreconditioner, solver, amat, diag, offdiag_id)
-    rb = P.ilu && ncolors(P) == 2 && !isnothing(diag) && solver.settings.scaling === :none
+    rb = P.ilu && ncolors(P) == 2 && isempty(P.sweeps) && !isnothing(diag) && solver.settings.scaling === :none
     if !(rb && offdiag_id > 0 && P.key[] == offdiag_id)
         precond_setup!(P, solver, amat)
         P.key[] = rb ? offdiag_id : 0
@@ -555,7 +629,7 @@ end
 # Red–black ILU0: r·z fused into the two application kernels (T4.5; the partial sums are
 # grouped by colour, so the sum is rounded differently from a separate dot product).
 function _precond_apply_dot!(z, P::MulticolorPreconditioner, r, red, post, sa, ss)
-    (P.ilu && ncolors(P) == 2) || return (precond_apply!(z, P, r); false)
+    (P.ilu && ncolors(P) == 2 && isempty(P.sweeps)) || return (precond_apply!(z, P, r); false)
     backend = get_backend(z)
     len(c) = P.cptr[c + 1] - P.cptr[c]
     off(c) = Int32(P.cptr[c] - 1)
@@ -570,7 +644,10 @@ function precond_apply!(z, P::MulticolorPreconditioner, r)
     nc = ncolors(P)
     len(c) = P.cptr[c + 1] - P.cptr[c]
     off(c) = Int32(P.cptr[c] - 1)
-    if P.ilu && nc == 2
+    if !isempty(P.sweeps)
+        _sweep!(backend, _mc_forward, P, false, z, z, r, P.vals, P.dinv, P.perm, P.cia, P.cja, P.cup, false)
+        _sweep!(backend, _mc_backward_ilu, P, true, z, z, P.vals, P.dinv, P.perm, P.cia, P.cja, P.cup)
+    elseif P.ilu && nc == 2
         # Red–black: two kernels (y_1 = r; the second colour's backward step is fused).
         _map!(backend, _mc_forward, len(2), off(2), z, r, r, P.vals, P.dinv, P.perm, P.cia, P.cja, P.cup, true)
         _map!(backend, _mc_backward_ilu, len(1), off(1), z, r, P.vals, P.dinv, P.perm, P.cia, P.cja, P.cup)

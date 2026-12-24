@@ -1516,3 +1516,41 @@ In 285 and 341 it always ends with the block dry; our correction, from a residua
 Parallel cyclic reduction ends with a pivot per row, so in a singular block all are rounding, with random signs, and the cells moved in different directions. Now a pivot
 within `eps` times the largest diagonal eliminated so far (100 times that when its sign is wrong too) becomes one of that size with the sign of the diagonal, so that the
 block moves as a whole. On the 91 models of development without this rule 6 failed in `:double`, 3 of which had converged before.
+
+**Why cross sections and strips failed.** Not a breakdown: iterations run out. A red–black ILU0 passes information on by a few cells per iteration, and a grid of
+hundreds of cells between its boundaries, or of layers with a vertical conductance far above the horizontal one, needs hundreds. 9 of 10 failures are
+already in the flow model. Alternatives on the 120 models of development that mf6 solves (39 cross sections, 28 strips, 24 3-D grids, 29 plan views; own closures, OUTER_MAXIMUM 10 to 25 (flow with convertible cells
+and Newton twice that), INNER_MAXIMUM 50 to 100), models that fail:
+
+| Preconditioner | `:double` | `:mixed` | `:single` |
+| --- | --- | --- | --- |
+| MC-ILU0 (before) | 37 | 38 | 36 |
+| `:amg` (all but one of its failures in transport) | 20 | 22 | 27 |
+| line solves along the strongest direction | 23 | 23 | – |
+| line solves and MC-ILU0 | 10 | 15 | – |
+| ILU0 in natural order for all | 1 | 1 | 5 |
+| ILU0 in natural order for transport, AMG for flow after a failure | 2 | 2 | 3 |
+| **MC-ILU0; after a failure AMG for flow, ILU0 in natural order for transport** | 2 | 2 | 3 |
+
+ILU0 in natural order runs level by level (`:ilu0`; the levels of a cross section are its diagonals). On rocm an application takes 1.2 ms on 600 × 40 cells (639 levels; MC-ILU0 0.015 ms, AMG
+0.20 ms) and 25 ms on 10,000 × 100 (10,099 levels; 0.14 and 1.6 ms), so it cannot be the default. The last design leaves every model that converges as it was, bit for bit, which the owner
+asked for flow models. AMG suits the symmetric flow matrix; on advection with CENTRAL it fails, where mf6's ILU0 does not. mf6 without RELAXATION_FACTOR keeps a pivot that changes sign; `:ilu0` does
+the same (CENTRAL without dispersion needs it), `:mc_ilu0` does not.
+
+**Results** on 150 other models, of which mf6 solves 114 (failures before → now, and with `:amg` before):
+
+| | `:double` | `:mixed` | `:single` | `:amg`, `:double` |
+| --- | --- | --- | --- | --- |
+| 38 cross sections | 23 → 1 | 24 → 1 | 24 → 3 | 12 |
+| 25 strips | 12 → 0 | 12 → 0 | 11 → 1 | 5 |
+| 24 3-D grids | 6 → 0 | 5 → 0 | 5 → 0 | 2 |
+| 27 plan views | 6 → 0 | 6 → 0 | 5 → 0 | 5 |
+
+The heads (hash of the file) and the iterations of all 67, 67 and 69 models that converged before are the same. The one that is left in Float64 (section_246, Newton with nearly dry cells): mf6 itself fails
+in 5 of 9 runs with its flow closures scaled by 0.1 to 5. The same holds for the models of development that are left (mf6 fails in 6, 3 and 1 of 9).
+
+**Accepted too early.** Error in the concentration above 1e-3 and 10 times that of mf6 itself, on the new models: before 9 of 66 (`:double`), 12 of 67 and 18 of 69; now 11 of 109, 14 of 109 and 32 of 107; `:amg` 3 of 88, 2 of 86 and 10 of 83.
+The flow model causes it: with loose closures its last MC-ILU0 corrections are small while the heads are still off. Starting with AMG for flow would mend that, but changes the heads of models that converge now, so it was not done.
+
+**Cost** (rocm, `:mixed`, 1 million cells). Models that converge are as fast and take as much memory as before (ms per step, before and now: plan view 1000 × 1000 658 and 659, 200 × 200 × 25 492 and 492, the same convertible 593 and 595),
+with bitwise equal heads. With INNER_MAXIMUM 50 to 62 the same three failed in their first step (0.75, 0.75 and 1.6 s) and now take 626 to 664 ms per step, the failed tries included, with 0.2 to 0.4 GiB more memory.

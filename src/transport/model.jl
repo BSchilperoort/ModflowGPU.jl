@@ -566,6 +566,18 @@ end
 _matrix_csr(m::TransportModel) = m.csr
 _matrix_colors(m::TransportModel) = grid_colors(m.conn, m.spec.dis)
 auto_preconditioner(m::TransportModel) = isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :auto : :tridiagonal
+fallback_preconditioner(::TransportModel, kind::Symbol) = kind === :mc_ilu0 ? :ilu0 : nothing
+timestep_start(::TransportModel, ::PicardSolver) = nothing
+
+# The concentrations after `start_timestep!`: the old ones, and those of the cells that dried or rewetted in it.
+@inline function _restart_concentration(n, c, cold, status, event, cwet)
+    @inbounds status[n] == Int32(0) || (c[n] = event[n] == CELL_REWET ? cwet[n] : cold[n])
+    return nothing
+end
+function restart_timestep!(m::TransportModel, ::PicardSolver, start)
+    _map!(m.backend, _restart_concentration, length(m.c), m.c, m.cold, m.status.ibound, m.status.event, m.status.cwet)
+    return m
+end
 _dependent(m::TransportModel) = m.c
 _ibound(m::TransportModel) = m.status.ibound
 _newton(::TransportModel) = false

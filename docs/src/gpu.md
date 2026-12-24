@@ -137,10 +137,11 @@ chosen with the `preconditioner` keyword:
 | --- | --- | --- |
 | `:auto` (default) = `:mc_ilu0` | ILU0 in multicolour order | almost always: the fastest over a whole run on every benchmark model, backend and precision |
 | `:amg` | algebraic multigrid | badly conditioned steady states, models that do not converge with `:mc_ilu0` (needs about 20 % more memory) |
+| `:ilu0` | ILU0 in natural order, as in MODFLOW 6 | transport on vertical cross sections and long narrow grids; slow on a GPU, as it runs in hundreds or thousands of short passes |
 | `:jacobi` | diagonal scaling | least memory; needs many more iterations |
 | `:mc_sgs`, `:chebyshev` | multicolour Gauss–Seidel, Chebyshev polynomial | for experiments |
 
-`precond_options` passes settings to the preconditioner: `relax` for `:mc_ilu0` (the MILU
+`precond_options` passes settings to the preconditioner: `relax` for `:mc_ilu0` and `:ilu0` (the MILU
 relaxation factor, IMS RELAXATION_FACTOR, which is not taken from the IMS file), `degree`
 for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start.
 
@@ -148,6 +149,18 @@ for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start
 that are not connected), it solves the linear equations directly with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of
 iterations there, or fails, on a row of 1000 cells; the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file
 then shows `(tridiagonal)` after the acceleration method. With `precond_options`, `:auto` is always `:mc_ilu0`.
+
+With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start with another
+preconditioner: `:amg` for a flow model (`:mc_ilu0` on a row of cells), `:ilu0` for a transport model. The limits and closures of the IMS file apply
+to each try. The rest of the stress period starts with the preconditioner that was tried last. The listing file has a line for each such step:
+
+```
+ TIME STEP REPEATED WITH PRECONDITIONER amg: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS
+```
+
+If it is there in every stress period, the run is faster with that `preconditioner` from the start, provided it suits both the
+flow and the transport model (`:amg` can fail on transport with the CENTRAL scheme). A step is not repeated in a stress period with adaptive time steps
+(ATS6 makes the step shorter), with MXITER above 1, when you choose a preconditioner yourself, or when your own code calls `solve`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.
@@ -245,7 +258,8 @@ after its output is written, unless `mfsim.nam` has the CONTINUE option. If the 
 converges in MODFLOW 6:
 
 - in `:single`, try `:mixed` (on a GPU with Float64) or `preconditioner = :amg`;
-- with the default preconditioner, try `preconditioner = :amg`;
+- with the default preconditioner the step was already solved twice (see [Preconditioner](@ref)); try `preconditioner = :amg` for all
+  models, or larger limits in the IMS file;
 - if the log shows `the correction or the heads are not finite (the linear solver
   diverged)`, the linear solver failed: the same two remedies apply.
 

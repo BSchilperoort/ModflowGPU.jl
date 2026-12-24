@@ -18,9 +18,12 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
-  tridiagonal solve;
-- `:amg` (smoothed-aggregation algebraic multigrid), `:jacobi`, `:chebyshev` and
-  `:mc_sgs` (multicolour symmetric Gauss–Seidel).
+  tridiagonal solve. A time step that does not converge is solved once more with `:amg` (flow)
+  or `:ilu0` (transport), which MODFLOW 6 does not do; the listing file names such steps
+  (see the [GPU guide](../gpu.md#Preconditioner));
+- `:ilu0` (MODFLOW 6's ILU0 in natural order, slow on a GPU), `:amg` (smoothed-aggregation
+  algebraic multigrid), `:jacobi`, `:chebyshev` and `:mc_sgs` (multicolour symmetric
+  Gauss–Seidel).
 
 The IMS options that configure MODFLOW 6's preconditioner (`PRECONDITIONER_LEVELS`,
 `PRECONDITIONER_DROP_TOLERANCE`, `RELAXATION_FACTOR`, and the ones that `COMPLEXITY`
@@ -182,12 +185,15 @@ has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
   One row or column of cells does not have this: it is solved directly (3e-8).
 - **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
-  column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long and only a few cells wide,
-  and on cross sections of many thin layers, it can take more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow and end in a
-  `ConvergenceError`, in every precision. In 150 random transport models that happened, where MODFLOW 6 converged, in 10 of 60 cross
-  sections (in 4 of them already in the flow model), 2 of 30 strips of 2 to 8 rows, 2 of 30 3-D grids and none of 30 plan views (`:double`; `:single`
-  more often). Use `preconditioner = :amg`: it solved all but one of these, but failed on 7 others, all with the `CENTRAL` scheme.
-  The reverse also happens: MODFLOW 6 fails on some strips where ModflowGPU converges. One row of cells is solved directly.
+  column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long, or have many thin layers,
+  it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Such a time step is solved once more with
+  another preconditioner (see the [GPU guide](../gpu.md#Preconditioner)), so it costs more iterations than the listing file of MODFLOW 6 shows.
+  In 114 random flow and transport models that MODFLOW 6 solves within its usual limits (cross sections, strips of 2 to 8 rows, 3-D grids and plan views) 47 needed that
+  in `:double`, mostly in the flow model; one then still ended in a `ConvergenceError` (4 in `:single`), and with slightly smaller closures
+  MODFLOW 6 fails on that one too. One row of cells is solved directly.
+- **Loose closures on such grids.** A solver also stops when its corrections are smaller than the closures, and with a preconditioner that
+  passes information slowly small corrections do not mean a small error. In 9 of 66 of these models the concentrations (through the
+  heads) were more than 10 times further from the exact solution than those of MODFLOW 6. Smaller closures or `preconditioner = :amg` help.
 
 ## XT3D
 
