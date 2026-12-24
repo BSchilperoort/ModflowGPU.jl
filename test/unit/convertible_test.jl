@@ -257,6 +257,23 @@ end
             @test m.offdiag_id > id1
         end
     end
+    # A dry cell that gets a constant head takes its recharge back from the cell below (`rch_cf`), also when no cell
+    # dries or rewets in that period.
+    mktempdir() do tmp
+        dir = cp(joinpath(@__DIR__, "..", "models", "wetdry"), joinpath(tmp, "m"))
+        chd = read(joinpath(dir, "wd.chd"), String)
+        write(joinpath(dir, "wd.chd"), replace(chd, r"BEGIN period  3.*"s => "BEGIN period  2\n  1 1 1  15.0\nEND period  2\n"))
+        m = GwfModel(TEST_BACKEND, Float64, only(load_simulation(dir).models), 3)
+        rch = only(p for p in m.packages if ModflowGPU.boundary_kind(p) === :RCH)
+        ModflowGPU.apply_period!(m, 1)
+        m.ibound_host[1] = 0
+        copyto!(m.ibound, m.ibound_host)
+        ModflowGPU._ibound_changed!(m)
+        @test Array(rch.nodelist)[1:2] == [13, 2]
+        ModflowGPU.apply_period!(m, 2)
+        @test m.ibound_host[1] == -1
+        @test Array(rch.nodelist)[1:2] == [1, 2]
+    end
     # A confined model keeps the constant-conductance path (no ConvertibleNpf, no WetDry).
     mc = joinpath(@__DIR__, "..", "models", "coupling_rde")
     m = GwfModel(TEST_BACKEND, Float64, only(load_simulation(mc).models), 3)

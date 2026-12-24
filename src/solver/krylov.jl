@@ -491,7 +491,7 @@ Inner solver settings (host): `method` (`:cg` or `:bicgstab`, IMS LINEAR_ACCELER
 `:l2norm_relative`: `ims_base_testcnvg` options 0–4), `north`
 (NUMBER_ORTHOGONALIZATIONS), `scaling` (`:none`, `:diagonal`, `:l2norm`;
 SCALING_METHOD), `preconditioner` (one of `PRECONDITIONERS`: `:jacobi`, `:chebyshev`,
-`:mc_sgs`, `:mc_ilu0`, `:amg`; a ModflowGPU option, not in IMS) and `precond_options` (a
+`:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`; a ModflowGPU option, not in IMS) and `precond_options` (a
 NamedTuple of keywords for its constructor, see `build_preconditioner`).
 
 From an `ImsSpec` (with its COMPLEXITY defaults already applied by the loader), IMS's

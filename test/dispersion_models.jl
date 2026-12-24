@@ -159,12 +159,12 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
 end
 
 """
-    long_row_transport(dir; n = 1000, wide = 1) -> dir
+    long_row_transport(dir; n = 1000, layers = 1, flow_limits = (100, 5000), delr = 10.0) -> dir
 
-T9.18: a row of `n` cells (`wide` rows of cells) with nearly steady advection (CENTRAL) and dispersion, recharge of varying
-concentration and ordinary limits for the solver: OUTER_MAXIMUM 10 and INNER_MAXIMUM 50. The packages are those of `random_transport`.
+T9.18: a row of `n` cells (T9.20: a cross section of `layers` layers, 1 m thick in all) with nearly steady advection (CENTRAL) and dispersion, recharge of varying
+concentration and ordinary limits for the solver: OUTER_MAXIMUM 10 and INNER_MAXIMUM 50 for transport, `flow_limits` for flow. The packages are those of `random_transport`.
 """
-function long_row_transport(dir; n = 1000, wide = 1)
+function long_row_transport(dir; n = 1000, layers = 1, flow_limits = (100, 5000), delr = 10.0)
     mkpath(dir)
     none = "BEGIN options\nEND options\n"
     aux(maxbound) = "BEGIN options\n  AUXILIARY c\nEND options\n" * _rt_block("dimensions", ["  MAXBOUND $maxbound"])
@@ -172,21 +172,22 @@ function long_row_transport(dir; n = 1000, wide = 1)
         "  INNER_DVCLOSE $tol\n  INNER_RCLOSE $tol\n  LINEAR_ACCELERATION BICGSTAB\nEND linear\n"
     constant(names...) = "BEGIN griddata\n" * join("  $name\n    CONSTANT $v\n" for (name, v) in names) * "END griddata\n"
     files = Dict(
-        "grid.dis" => none * _rt_block("dimensions", ["  NLAY 1", "  NROW $wide", "  NCOL $n"]) * constant("delr" => 10.0, "delc" => 1.0, "top" => 1.0, "botm" => 0.0),
+        "grid.dis" => none * _rt_block("dimensions", ["  NLAY $layers", "  NROW 1", "  NCOL $n"]) *
+            replace(constant("delr" => delr, "delc" => 1.0, "top" => 1.0), "END griddata\n" => "  botm LAYERED\n" * join("    CONSTANT $(1 - k / layers)\n" for k in 1:layers) * "END griddata\n"),
         "mfsim.nam" => none * "BEGIN timing\n  TDIS6 sim.tdis\nEND timing\nBEGIN models\n  GWF6 flow.nam flow\n  GWT6 trans.nam trans\nEND models\n" *
             "BEGIN exchanges\n  GWF6-GWT6 sim.gwfgwt flow trans\nEND exchanges\nBEGIN solutiongroup 1\n  IMS6 flow.ims flow\n  IMS6 trans.ims trans\nEND solutiongroup 1\n",
         "sim.tdis" => none * _rt_block("dimensions", ["  NPER 1"]) * _rt_block("perioddata", ["  4.0e5 2 1.0"]),
         "sim.gwfgwt" => none,
-        "flow.ims" => ims(100, 5000, 1.0e-9), "trans.ims" => ims(10, 50, 1.0e-7),
+        "flow.ims" => ims(flow_limits..., 1.0e-9), "trans.ims" => ims(10, 50, 1.0e-7),
         "flow.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\n" * _rt_block(
             "packages", ["  DIS6 grid.dis", "  NPF6 flow.npf", "  IC6 flow.ic", "  STO6 flow.sto", "  CHD6 flow.chd chd-1", "  WEL6 flow.wel wel-1", "  RCH6 flow.rch rch-1"],
         ),
         "flow.npf" => "BEGIN options\n  SAVE_SPECIFIC_DISCHARGE\nEND options\n" * constant("icelltype" => 0, "k" => 10.0),
         "flow.ic" => constant("strt" => 10.0),
         "flow.sto" => none * constant("iconvert" => 0, "ss" => 1.0e-5, "sy" => 0.1) * "BEGIN period 1\n  STEADY-STATE\nEND period\n",
-        "flow.chd" => aux(wide) * _rt_block("period 1", ["  1 $i $n 10.0 0.0" for i in 1:wide]),
-        "flow.wel" => aux(wide) * _rt_block("period 1", ["  1 $i 1 0.1 1.0" for i in 1:wide]),
-        "flow.rch" => aux(n * wide) * _rt_block("period 1", ["  1 $i $j $(0.1 / n) $(1 + sin(j / 7))" for i in 1:wide for j in 1:n]),
+        "flow.chd" => aux(layers) * _rt_block("period 1", ["  $k 1 $n 10.0 0.0" for k in 1:layers]),
+        "flow.wel" => aux(layers) * _rt_block("period 1", ["  $k 1 1 $(0.1 / layers) 1.0" for k in 1:layers]),
+        "flow.rch" => aux(n) * _rt_block("period 1", ["  1 1 $j $(0.1 / n) $(1 + sin(j / 7))" for j in 1:n]),
         "trans.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\n" * _rt_block(
             "packages", ["  DIS6 grid.dis", "  IC6 trans.ic", "  MST6 trans.mst", "  ADV6 trans.adv", "  DSP6 trans.dsp", "  SSM6 trans.ssm", "  CNC6 trans.cnc cnc-1", "  OC6 trans.oc"],
         ),
@@ -195,7 +196,7 @@ function long_row_transport(dir; n = 1000, wide = 1)
         "trans.adv" => "BEGIN options\n  SCHEME CENTRAL\nEND options\n",
         "trans.dsp" => "BEGIN options\n  XT3D_OFF\nEND options\n" * constant("alh" => 100.0, "ath1" => 10.0),
         "trans.ssm" => none * _rt_block("sources", ["  $p AUX c" for p in ("chd-1", "wel-1", "rch-1")]),
-        "trans.cnc" => none * _rt_block("dimensions", ["  MAXBOUND $wide"]) * _rt_block("period 1", ["  1 $i 1 1.0" for i in 1:wide]),
+        "trans.cnc" => none * _rt_block("dimensions", ["  MAXBOUND $layers"]) * _rt_block("period 1", ["  $k 1 1 1.0" for k in 1:layers]),
         "trans.oc" => "BEGIN options\n  CONCENTRATION FILEOUT trans.ucn\n  BUDGET FILEOUT trans.cbc\nEND options\n" *
             "BEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n",
     )
