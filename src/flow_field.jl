@@ -95,9 +95,27 @@ end
 
 # A deliberate deviation from MF6 (which has no such limit), approved by the owner on 2026-12-24 (T9.19): in the flows
 # transport uses, those of a completely dry cell of an in-memory NEWTON model below this limit are 0. They are rounding of
-# the heads (up to about 1e-10 in Float64) and would set the concentration the cell rewets with. In the units of the
-# model (volume per time).
+# the heads (up to about 1e-10 in Float64) and would set the concentration the cell rewets with. The limit is this value in
+# the units of the model (volume per time), or this fraction of the largest flow between two cells of the model if that is
+# less: a model may have real flows below 1e-9.
 const DRY_CELL_FLOW_LIMIT = 1.0e-9
+
+# The largest flow between cell `n` and another cell, and the limit from the largest of the model, kept on the device.
+@inline function _largest_flow(::Type{Ta}, n, q, ia) where {Ta}
+    x = zero(Ta)
+    @inbounds for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+        x = max(x, abs(Ta(q[ii])))
+    end
+    return (x, zero(Ta), zero(Ta), zero(Ta))
+end
+
+struct _DryLimitPost{Ta}
+    limit::Ta
+end
+@inline function _post(p::_DryLimitPost, v, sa, ss)
+    @inbounds sa[1] = convert(eltype(sa), min(p.limit, p.limit * v[1]))
+    return v
+end
 
 """
     GwfFlows(m::Union{GwfModel, ModelView}; spdis = true, limit_dry = false)
@@ -109,7 +127,7 @@ solution the field holds the model's own arrays, and only the specific discharge
 a model of a multi-model solution its part is copied on the device.
 
 With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flows
-of completely dry cells below `DRY_CELL_FLOW_LIMIT` are 0 (`dry_cell_flows_kernel!`).
+of completely dry cells below the limit are 0 (`DRY_CELL_FLOW_LIMIT`, `dry_cell_flows_kernel!`).
 """
 struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
@@ -154,7 +172,10 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::
         collect(PackageFlows, packages), true,
     )
     split = part ? (; jamap = _device_copy(backend, m.part.jamap), ia = _device_copy(backend, conn.ia)) : nothing
-    limit = !limited ? nothing : part ? (; split.ia, ja = _device_copy(backend, conn.ja)) : (; mm.csr.ia, mm.csr.ja)
+    limit = if limited
+        ia, ja = part ? (split.ia, _device_copy(backend, conn.ja)) : (mm.csr.ia, mm.csr.ja)
+        (; ia, ja, value = zt(1), reducer = Reducer(backend, n, accumulation_type(backend, T)))
+    end
     return GwfFlows(field, m, sd, split, limit, fill((-1, (NaN, NaN)), length(packages)))
 end
 
@@ -185,9 +206,10 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
     end
     if !isnothing(p.limit)
         q = isnothing(p.split) ? mm.flowja : ff.flowja
-        dry_cell_flows_kernel!(backend, _WG)(
-            ff.flowja, q, p.limit.ia, p.limit.ja, ff.sat, ff.strgss, ff.strgsy, eltype(q)(DRY_CELL_FLOW_LIMIT); ndrange = length(ff.head),
-        )
+        (; ia, ja, value, reducer) = p.limit
+        post = _DryLimitPost(eltype(reducer.out)(DRY_CELL_FLOW_LIMIT))
+        _reduce_async!(reducer, backend, _largest_flow, (_MaxAbsOp(), _SumOp(), _SumOp(), _SumOp()), length(ff.head), q, ia; post, sa = value, ss = value)
+        dry_cell_flows_kernel!(backend, _WG)(ff.flowja, q, ia, ja, ff.sat, ff.strgss, ff.strgsy, value; ndrange = length(ff.head))
     end
     if !isempty(ff.dry)
         keep = any(mm.keephead) ? _device_copy(backend, Int32.(mm.keephead)) : nothing
@@ -209,9 +231,9 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
     return ff
 end
 
-# The flows `q` of the model without those below `limit` between two cells of which one is completely dry: 0 on
+# The flows `q` of the model without those below `limit[1]` between two cells of which one is completely dry: 0 on
 # both sides of the connection, and taken out of the flow residual on the diagonal (`flow_imbalance`). `out` may be `q`.
-@kernel function dry_cell_flows_kernel!(out, q, @Const(ia), @Const(ja), @Const(sat), @Const(strgss), @Const(strgsy), limit)
+@kernel function dry_cell_flows_kernel!(out, q, @Const(ia), @Const(ja), @Const(sat), @Const(strgss), @Const(strgsy), @Const(limit))
     n = @index(Global)
     T = eltype(out)
     @inbounds begin
@@ -220,7 +242,7 @@ end
         s, r = q[id], zero(T)
         for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
             x = q[ii]
-            if abs(x) < limit && (dry || _holds_no_water(sat, strgss, strgsy, ja[ii]))
+            if abs(x) < limit[1] && (dry || _holds_no_water(sat, strgss, strgsy, ja[ii]))
                 s, r = _sum_add(s, r, -x)
                 x = zero(T)
             end

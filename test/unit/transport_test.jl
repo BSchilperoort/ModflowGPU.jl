@@ -279,9 +279,10 @@ function _tm_dry_newton_pair(dir)
     return dir
 end
 
-# Give the flow model flows just below and above the limit, and check which of them transport gets.
-function _tm_check_limit(s, T)
-    limit = ModflowGPU.DRY_CELL_FLOW_LIMIT
+# Give the flow model flows just below and above the limit and one flow `largest` between two wet cells, and check which
+# of them transport gets.
+function _tm_check_limit(s, T, largest)
+    limit = ModflowGPU.DRY_CELL_FLOW_LIMIT * min(1.0, largest)
     t = last(s.sols).model
     ff, conn, view = t.field, t.conn, t.flow.m
     flow = ModflowGPU._vmodel(view)
@@ -291,9 +292,10 @@ function _tm_check_limit(s, T)
     @test 0 < count(isdry, 1:conn.nodes) < conn.nodes
     rows = [(conn.ia[n] + 1):(conn.ia[n + 1] - 1) for n in 1:conn.nodes]
     q = zeros(T, conn.nja)
+    wet = first(conn.jas[ii] for n in 1:conn.nodes for ii in rows[n] if !isdry(n) && !isdry(conn.ja[ii]))
     for n in 1:conn.nodes
         for ii in rows[n]
-            q[ii] = (conn.ja[ii] > n ? 1 : -1) * limit * (conn.jas[ii] % 3 == 0 ? 1.01 : 0.99)
+            q[ii] = (conn.ja[ii] > n ? 1 : -1) * (conn.jas[ii] == wet ? largest : limit * (conn.jas[ii] % 3 == 0 ? 1.01 : 0.99))
         end
         q[conn.ia[n]] = sum(q[rows[n]]) + n * limit
     end
@@ -307,7 +309,7 @@ function _tm_check_limit(s, T)
     @test any(zeroed(n, ii) for n in 1:conn.nodes for ii in rows[n])
     @test all(out[ii] == (zeroed(n, ii) ? 0 : q[ii]) for n in 1:conn.nodes for ii in rows[n])
     # The flow imbalance of each cell stays.
-    @test all(isapprox(out[conn.ia[n]] - sum(out[rows[n]]), n * limit; rtol = 100 * eps(T)) for n in 1:conn.nodes)
+    @test all(isapprox(out[conn.ia[n]] - sum(out[rows[n]]), n * limit; rtol = 100 * eps(T), atol = 10 * eps(T) * maximum(abs, q[rows[n]])) for n in 1:conn.nodes)
     return nothing
 end
 
@@ -318,7 +320,7 @@ test_model_selected("transport_unit") && @testset "Limit for the flows of dry NE
             for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
                 s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
                 foreach(_ -> ModflowGPU.update(s), 1:4)
-                _tm_check_limit(s, p.T)
+                foreach(largest -> _tm_check_limit(s, p.T, largest), (100.0, 1.0e-3))
                 finalize_simulation(s)
             end
         end

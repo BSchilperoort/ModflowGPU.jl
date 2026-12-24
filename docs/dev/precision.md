@@ -1154,7 +1154,7 @@ So it is not done by default; a user can set the option.
   (3 to 4 inner iterations against 3); the coefficients are computed once.
 
 **Dry cells of a NEWTON flow model in memory (T9.19).** `DRY_CELL_FLOW_LIMIT` (src/flow_field.jl), a deliberate deviation from mf6: in the flows
-of transport, those below 1e-9 of a completely dry cell are 0. Dry means that the saturation and both storage rates of the step are 0, so no
+of transport, those of a completely dry cell below `min(1e-9, 1e-9·max|q|)` are 0, with the largest flow between two cells of the model. Dry means that the saturation and both storage rates of the step are 0, so no
 water at its start or end (V_new and V_old of `mst_fc_sto`). With the saturation at the end alone all results were the same.
 - Flows of dry cells in 9 random models of about 1 to 100 m³/d (`:double`, number per decade): 1e-15 to 1e-10 rounding, none from 1e-10 to 1e-6, above that real
   flows. In mf6 the same, with about a third as many rounding flows. In `:single` the rounding is 1e-6 to 1e-3, in the range of real flows, so no limit separates them.
@@ -1178,9 +1178,9 @@ water at its start or end (V_new and V_old of `mst_fc_sto`). With the saturation
 - keating with the flow in memory (20425 of 32000 cells dry; 150 steps): largest relative difference with mf6 in all cells 1.0 before and 1.2e-5 after in
   `:double` and `:mixed`; 1.0 in `:single` both times. In cells with water 1.0e-8 / 1.8e-5 (`:single`), before and after.
 - Mass balance of transport (58 of the models, largest |in − out| / in of any step): 2.1e-14 in `:double` and 1.2e-5 in `:single`, before and after.
-- Cost on ROCm, 1.2 million cells: 1.0 (`:single`) / 1.5 ms (`:double`) per flow step, NEWTON only, and a copy of the flows in memory.
-- Limit relative to the largest flow of the model, `min(1e-9, 1e-9·max|q|)`: the same results in all 125 models, and right for models with
-  recharge below 1e-9 per cell, where the fixed limit loses its mass (differences.md). It is not used: it needs a reduction over the flows in every step.
+- Cost on ROCm, 1.2 million cells, without the reduction for the largest flow: 1.0 (`:single`) / 1.5 ms (`:double`) per flow step, NEWTON only, and a copy of the flows in memory.
+- The numbers above are from a fixed limit of 1e-9. The relative one gave the same results in all 125 models. A fixed limit loses the mass of
+  real flows below 1e-9 through dry cells: with recharge of 1e-11 to 6e-10 m³/s per cell on cells of 1 to 5 cm the concentration was 0 instead of 1.
 
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water

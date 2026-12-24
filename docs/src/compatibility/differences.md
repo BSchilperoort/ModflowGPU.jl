@@ -165,8 +165,9 @@ libmf6's), but:
 This is a deliberate difference: MODFLOW 6 has no such limit.
 
 - **What:** a transport model that runs with its flow model in the same simulation takes a flow between two cells as 0 when
-  it is smaller than 1e-9 and one of the two cells is completely dry: no water at the start and at the end of the time step.
-  Both sides of the connection get the same value. The limit is in the units of the model (volume per time, for example m³/d).
+  it is below a limit and one of the two cells is completely dry: no water at the start and at the end of the time step.
+  Both sides of the connection get the same value. The limit is one billionth (1e-9) of the largest flow between two cells of the flow model in
+  that time step, and at most 1e-9 in the units of the model (volume per time, for example m³/d).
 - **When:** only for flow models with `NEWTON` in memory. It does not apply to flows read through FMI6, to models without
   `NEWTON`, or between two cells that hold water at some time in the step (such as a partly saturated cell or one that drains). The flow model, its budget and its output files do not
   change, and neither do the flows of stress packages, storage and the specific discharge.
@@ -178,12 +179,6 @@ This is a deliberate difference: MODFLOW 6 has no such limit.
   most models still differ by more than 1 % in some cell. MODFLOW 6 differs from itself as much: with a tighter
   `INNER_DVCLOSE`, or starting heads 0.1 m lower, 14 % and 22 % of the models are within 1e-6. In a few models (4 of 125) ModflowGPU had the same
   rounding as MODFLOW 6 and no longer agrees with it.
-
-!!! warning "Models with very small flows"
-    The limit does not know the size of the flows of your model. Where water passes *through* completely dry cells at less than 1e-9 per cell,
-    for example recharge in m³/s on cells of a few centimetres, the limit cuts it off and its mass is lost: the concentrations are wrong and the
-    transport budget in the listing file shows a discrepancy of up to 200 %. Use other units (days instead of seconds), or
-    run the flow model first and read its flows through FMI6.
 
 In `:single` the limit does little: the rounding of Float32 heads gives dry cells flows of 1e-6 to 1e-3, which cannot be told from real ones. Their
 concentrations differ from those of MODFLOW 6, and such a cell can still stop the run with a `ConvergenceError`, mostly with `SCHEME CENTRAL`; use `:mixed`.
