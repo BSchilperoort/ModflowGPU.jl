@@ -26,12 +26,13 @@ const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|sr
             for_each_precision(; presets) do p
                 mktempdir() do tmp
                     r = run_transport_case(case, flow, p.preset; outdir = joinpath(tmp, "ours"))
-                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), observations $(r.obs), listing $(r.listing); " *
+                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), sorbate $(r.sorbate), observations $(r.obs), listing $(r.listing); " *
                         "outer, inner iterations $(r.iterations), mf6 $(r.mf6)"
                     @test r.converged
                     limit = transport_limit(case, p.preset, flow)
                     @test r.conc < limit
                     @test r.budget < limit
+                    @test r.sorbate < limit
                     @test r.obs < max(limit, observation_rounding(case))
                     @test r.listing < max(limit, 1.0e-5)
                     if !(TEST_BACKEND isa CPU) && p.preset !== :mixed && occursin(_TRANSPORT_CPU, case)

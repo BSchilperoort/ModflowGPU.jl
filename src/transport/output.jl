@@ -21,7 +21,7 @@ model_flowja(m::TransportModel) = Float64.(Array(m.flowja))
     write_budget(o::ModelOutput, m::TransportModel, step)
 
 The mass flows of the time step in the budget file, in MF6's order (`gwt_ot_flow`):
-STORAGE-AQUEOUS (an array over the user nodes) with MST SAVE_FLOWS, FLOW-JA-FACE with SAVE_FLOWS
+STORAGE-AQUEOUS, DECAY-AQUEOUS, STORAGE-SORBED and DECAY-SORBED (arrays over the user nodes) with MST SAVE_FLOWS, FLOW-JA-FACE with SAVE_FLOWS
 of the model, FLOW-CORRECTION with FMI SAVE_FLOWS, the list SOURCE-SINK MIX of the records of
 every flow package with SSM SAVE_FLOWS (`id2` the number of the record in its package) and the
 lists of the boundary packages. SAVE_FLOWS of the model holds for every package.
@@ -41,7 +41,10 @@ function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows
         io, o.layout, text, BudgetList(id1, id2, q, aux); kw..., modelnam1 = name, paknam1 = name, modelnam2 = name,
         paknam2 = uppercase(package), auxtxt,
     )
-    (spec.save_flows || spec.mst.save_flows) && cell_array("STORAGE-AQUEOUS", m.storage)
+    if spec.save_flows || spec.mst.save_flows
+        cell_array("STORAGE-AQUEOUS", m.storage)
+        foreach(((_, rate, name),) -> cell_array(name, rate), _reaction_terms(m.reactions, m, 0))
+    end
     spec.save_flows && write_budget_array(io, "FLOW-JA-FACE", model_flowja(m); kw..., dims = (Int(conn.nja), 1, 1))
     isempty(m.correction) || !(spec.save_flows || spec.fmi.save_flows) || cell_array("FLOW-CORRECTION", m.correction)
     if !isnothing(spec.ssm) && (spec.save_flows || spec.ssm.save_flows)
@@ -67,4 +70,14 @@ function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows
         )
     end
     return nothing
+end
+
+# `gwt_ot_dv`: with the concentrations also those of the sorbed mass (`mst_ot_dv`).
+function write_heads(o::ModelOutput, m::TransportModel, step::TimeStep, heads::Vector{Float64})
+    if !isnothing(o.sorbate)
+        # Without sorption MF6 has one value, 0.
+        s = isnothing(m.reactions) || isnothing(m.reactions.iso) ? zeros(length(heads)) : sorbed_concentrations(m)
+        write_head_record(o.sorbate, o.layout, s; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = m.conn.nodeuser, text = "         SORBATE")
+    end
+    return invoke(write_heads, Tuple{ModelOutput, Any, TimeStep, Vector{Float64}}, o, m, step, heads)
 end

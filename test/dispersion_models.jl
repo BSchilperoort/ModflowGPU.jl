@@ -85,14 +85,14 @@ function _rt_grid(g, grid)
 end
 
 """
-    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing) -> dir
+    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing) -> dir
 
 Write the model of `seed` on a `grid` (`:dis`, `:disv`, `:disu`) of 3 layers of 30 cells: a flow model `flow` (`flow`:
 `:confined`, `:convertible` or `:newton`) with constant heads that fall by 9 m and rise again, wells and recharge, and
 a transport model `trans` with ADV `scheme` (or `nothing`), DSP6 (`dsp`: the text of its file; default: random coefficients with
-XT3D_OFF), sources, a constant concentration that moves, and observations.
+XT3D_OFF), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations.
 """
-function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing)
+function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing)
     mkpath(dir)
     r = MersenneTwister(seed)
     nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
@@ -141,7 +141,7 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
         ),
         "trans.ic" => "BEGIN griddata\n" * _rt_array("strt", field(10.0)) * "END griddata\n",
         "trans.fmi" => "BEGIN options\n  SAVE_FLOWS\n  FLOW_IMBALANCE_CORRECTION\nEND options\n",
-        "trans.mst" => none * "BEGIN griddata\n" * _rt_array("porosity", 0.1 .+ field(0.25)) * "END griddata\n",
+        "trans.mst" => something(mst, none * "BEGIN griddata\n" * _rt_array("porosity", 0.1 .+ field(0.25)) * "END griddata\n"),
         "trans.adv" => "BEGIN options\n  SCHEME $scheme\nEND options\n",
         "trans.dsp" => something(
             dsp, "BEGIN options\n  XT3D_OFF\nEND options\nBEGIN griddata\n" *
@@ -156,6 +156,35 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
             "  ab FLOW-JA-FACE $(cell(a...)) $(cell(b...))\n  ba FLOW-JA-FACE $(cell(b...)) $(cell(a...))\nEND continuous\n",
     )
     return write_files(dir, files)
+end
+
+"""
+    reaction_mst(; seed, sorption = "", decay = "", factor = 1.0, n = 90) -> String
+
+T9.8: the text of an MST6 file for `n` cells with random parameters: `sorption` (`LINEAR`, `FREUNDLICH`, `LANGMUIR` or none), `decay` (`FIRST_ORDER_DECAY`,
+`ZERO_ORDER_DECAY` or none), SAVE_FLOWS and SORBATE. The zero-order rates (times `factor`) take all mass from many cells and are production in
+others; some cells have no sorption (DISTCOEF 0; not with FREUNDLICH, for which mf6 then stops with a floating-point exception). With
+FREUNDLICH some exponents are above 1.
+"""
+function reaction_mst(; seed, sorption = "", decay = "", factor = 1.0, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
+    r = MersenneTwister(seed)
+    field(lo, hi) = lo .+ (hi - lo) .* rand(r, n)
+    zero_order = decay == "ZERO_ORDER_DECAY"
+    rate(scale) = zero_order ? scale .* factor .* (rand(r, n) .- 0.3) : 0.02 .* scale .* factor .* rand(r, n)
+    lines = ["  SAVE_FLOWS"]
+    isempty(decay) || push!(lines, "  $decay")
+    isempty(sorption) || append!(lines, ["  SORPTION $sorption", "  SORBATE FILEOUT trans.csrb"])
+    arrays = _rt_array("porosity", field(0.1, 0.35))
+    isempty(decay) || (arrays *= _rt_array("decay", rate(0.3)))
+    if !isempty(sorption)
+        kd = field(0.02, 0.4)
+        sp2 = sorption == "FREUNDLICH" ? field(0.4, 0.95) : field(0.5, 5.0)
+        sorption == "FREUNDLICH" && (sp2[1:9:n] .+= 1.2)
+        sorption == "FREUNDLICH" || (kd[5:18:n] .= 0.0)
+        arrays *= _rt_array("bulk_density", field(1.3, 1.9)) * _rt_array("distcoef", kd) * _rt_array("sp2", sp2)
+        isempty(decay) || (arrays *= _rt_array("decay_sorbed", rate(0.05)))
+    end
+    return _rt_block("options", lines) * "BEGIN griddata\n" * arrays * "END griddata\n"
 end
 
 """

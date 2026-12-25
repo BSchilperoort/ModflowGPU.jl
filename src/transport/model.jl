@@ -1,6 +1,6 @@
 # One transport model on a device (T9.3): storage, advection, dispersion (T9.5), constant concentrations and the
 # sources and sinks of the flow packages, in the flux form of PLAN.md section 3.8. Ports
-# gwt.f90 (`gwt_ad`, `gwt_fc`, `gwt_cq`), gwt-mst.f90 (`mst_fc_sto`, `mst_cq_sto`), tsp-adv.f90
+# gwt.f90 (`gwt_ad`, `gwt_fc`, `gwt_cq`), gwt-mst.f90 (`mst_fc_sto`, `mst_cq_sto`; decay and sorption: mst.jl), tsp-adv.f90
 # (`adv_fc`, `adv_cq`), tsp-ssm.f90 (`ssm_term`, `ssm_fc`, `ssm_cq`), tsp-fmi.f90 (`fmi_fc`,
 # `fmi_cq`), gwt-cnc.f90 and gwt-src.f90.
 #
@@ -20,7 +20,7 @@
 #
 # MF6's `V_old/Δt·c_old − V_new/Δt·c` with V_old = V_new + (strgss + strgsy)·Δt (`gwfsatold`).
 #
-# A new process is one more node term (`node_term`: sorption, decay, SRC, IST, energy storage)
+# A new process is one more node term (`node_term`: sorption and decay (mst.jl), SRC, IST, energy storage)
 # or, between cells, one more term in the loop over the connections of
 # `transport_formulate_kernel!` and in `transport_flowja_kernel!`.
 
@@ -54,7 +54,7 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
   `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `dsp` (`Dispersion`, or
   `nothing` without DSP6), `pore` (mobile
-  pore volumes at full saturation), the concentrations `c` and
+  pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
   FLOW_IMBALANCE_CORRECTION);
@@ -74,6 +74,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const scheme::Any
     const dsp::Any
     const pore::V
+    const reactions::Any
     const packages::Vector{BoundaryPackage}
     const srctop::Vector{Union{Nothing, HighestSaturated}}
     const sources::Vector{SsmPackage}
@@ -122,7 +123,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
         advection_scheme(backend, T, spec.adv, conn), isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
-        _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])),
+        _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, [_flow_message(spec, flow, producer)],
     )
@@ -166,17 +167,12 @@ end
     check_transport_spec(spec::GwtSpec)
 
 Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
-input is ignored: XT3D for dispersion (T9.6), TVD and UTVD (T9.7), decay, sorption and SORBATE
-(T9.8) and IST6 (T9.9).
+input is ignored: XT3D for dispersion (T9.6), TVD and UTVD (T9.7) and IST6 (T9.9).
 """
 function check_transport_spec(spec::GwtSpec)
     no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
     isnothing(spec.dsp) || spec.dsp.xt3d === :off || no(spec.dsp.file, "DSP6 package with XT3D (MF6 uses it unless the option XT3D_OFF is set)")
     isnothing(spec.adv) || spec.adv.scheme in (:upstream, :central) || no(spec.adv.file, "ADV6 SCHEME $(uppercase(String(spec.adv.scheme)))")
-    mst = spec.mst
-    mst.sorption === :none || no(mst.file, "MST6 option SORPTION")
-    mst.decay_order == 0 || no(mst.file, "MST6 decay")
-    isempty(mst.sorbate_file) || no(mst.file, "MST6 option SORBATE")
     isempty(spec.ist) || no(first(spec.ist).file, "IST6 package")
     return nothing
 end
@@ -276,10 +272,12 @@ simulation.
 """
 function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::Bool = false)
     m.delt = step.delt
+    _restart_reactions!(m.reactions)
     advance_concentration_kernel!(m.backend, _WG)(m.c, m.cold, m.status.ibound, retry; ndrange = Int(m.conn.nodes))
     isnothing(m.flow) || update_flow!(m.flow, step, last)
     changed = set_active_status!(m.status, m.c, m.field, m.csr.ia, m.csr.ja)
     changed && _status_messages!(m)
+    check_isotherm(m)
     # MF6 computes the coefficients in every step; they are the same while the flows are.
     (changed || (m.field.updated && !isnothing(m.flow))) && (m.offdiag = false)
     # `dsp_ad`. Without a flow model the field never changes: once.
@@ -467,10 +465,10 @@ end
 _storage_term(m::TransportModel{T}) where {T} = StorageTerm(m.pore, m.field.sat, m.field.strgss, m.field.strgsy, T(1.0 / m.delt))
 
 # The terms of `gwt_fc` that depend on the cell alone.
-function _node_terms(m::TransportModel{T}) where {T}
+function _node_terms(m::TransportModel{T}, iteration::Integer) where {T}
     correction = isempty(m.correction) ? () : (CorrectionTerm(m.field.flowja, m.csr.ia, T(m.eqnsclfac)),)
     loads = (LoadTerm(p.bound, p.nodeptr, p.noderec) for p in m.packages if boundary_kind(p) === :SRC && p.nbound > 0)
-    return (_storage_term(m), correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads...)
+    return (_storage_term(m), map(first, _reaction_terms(m.reactions, m, iteration))..., correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads...)
 end
 
 @inline _add_node_terms(::Tuple{}, n, c, cold, d, s, r, sc) = (d, s, r, sc)
@@ -546,7 +544,8 @@ The matrix of `gwt_fc` and `sln_ls` in `m.sys` and the residual `m.res = b − A
 concentrations in flux form (header of this file), in one kernel. `scale` gets per cell the sum
 of the magnitudes `|a_nm·c_m|` and of the parts of the terms: `eps(T)` times it bounds the
 effect of rounding the concentrations. The off-diagonal entries are written only when the flows
-or IBOUND changed.
+or IBOUND changed. With zero-order decay each call is an outer iteration: it limits the rates once more, from those of the call before
+(`zero_order_decay`).
 """
 function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool = false, scale = nothing, jac::Bool = false) where {T}
     offdiag = !m.offdiag
@@ -554,7 +553,7 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     csr = m.csr
     transport_formulate_kernel!(m.backend, _WG)(
         m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
-        _node_terms(m), T(m.eqnsclfac), symmetric, offdiag, T(1.0e-15); ndrange = Int(csr.nodes),
+        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag, T(1.0e-15); ndrange = Int(csr.nodes),
     )
     m.offdiag = true
     return m
@@ -575,6 +574,7 @@ timestep_start(::TransportModel, ::PicardSolver) = nothing
     return nothing
 end
 function restart_timestep!(m::TransportModel, ::PicardSolver, start)
+    _restart_reactions!(m.reactions)
     _map!(m.backend, _restart_concentration, length(m.c), m.c, m.cold, m.status.ibound, m.status.event, m.status.cwet)
     # A cell can rewet in the step in which it gets a constant concentration.
     for pkg in m.packages
@@ -583,6 +583,13 @@ function restart_timestep!(m::TransportModel, ::PicardSolver, start)
     return m
 end
 _dependent(m::TransportModel) = m.c
+# With backtracking MF6 formulates once more for the solve (`sln_buildsystem` in `sln_calc_fc` after `sln_backtracking`), which limits
+# the zero-order decay rates again. In the first outer iteration that changes nothing.
+function _backtracking!(state::OuterState, ps::PicardSolver, m::TransportModel, it::Integer, scale)
+    invoke(_backtracking!, Tuple{OuterState, PicardSolver, NumericalModel, Integer, Any}, state, ps, m, it, scale)
+    it > 1 && _limits_decay(m.reactions) && formulate!(m; symmetric = ps.settings.symmetric, scale)
+    return nothing
+end
 _ibound(m::TransportModel) = m.status.ibound
 _newton(::TransportModel) = false
 _drains(::TransportModel) = false
@@ -640,7 +647,7 @@ end
     calc_flows!(m::TransportModel) -> m
 
 The mass rates of the step from the final concentrations (`gwt_cq`): `flowja` over the
-connections (`adv_cq`, `dsp_cq`) with the residual of each cell on the diagonal, and the rates of storage,
+connections (`adv_cq`, `dsp_cq`) with the residual of each cell on the diagonal, and the rates of storage, decay and sorption,
 the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages and the constant concentrations.
 """
 function calc_flows!(m::TransportModel{T}) where {T}
@@ -648,6 +655,9 @@ function calc_flows!(m::TransportModel{T}) where {T}
     n = Int(csr.nodes)
     transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
     node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound; ndrange = n)
+    for (term, rate, _) in _reaction_terms(m.reactions, m, 0)
+        node_rate_kernel!(b, _WG)(rate, m.flowja, csr.ia, term, m.c, m.cold, ibound; ndrange = n)
+    end
     for s in m.sources
         f = s.flows
         length(s.rate) == length(f.q) || (s.rate = KernelAbstractions.zeros(b, T, length(f.q)))
@@ -678,6 +688,7 @@ _budget_rates(p::BoundaryPackage) = (p.simvals, nothing)
 function _budget_terms(m::TransportModel)
     n = Int(m.conn.nodes)
     t = Any[("STORAGE-AQUEOUS", "MST", n, m.storage, nothing)]
+    append!(t, [(name, "MST", n, rate, nothing) for (_, rate, name) in _reaction_terms(m.reactions, m, 0)])
     append!(t, [(s.flows.text, "SSM_$(s.flows.name)", s.flows.nbound, s.rate, nothing) for s in m.sources])
     isempty(m.correction) || push!(t, ("FLOW-CORRECTION", "", n, m.correction, nothing))
     append!(t, [(String(strip(budget_text(p))), uppercase(p.spec.name), p.nbound, _budget_rates(p)...) for p in m.packages])
