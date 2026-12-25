@@ -180,19 +180,49 @@ test_model_selected("transport_unit") && @testset "A long row of cells against m
     end
 end
 
-# T9.20: with a red-black ILU0 neither model converges on this cross section within its limits, in any preset. The first
-# step is repeated with another preconditioner, the second one starts with it.
+# T9.20, T9.21: with a red-black ILU0 neither model converges on this cross section within its limits, in any preset. Another
+# preconditioner takes over in the first solve, and the second step starts with it.
 test_model_selected("transport_unit") && @testset "A vertical cross section against mf6" begin
     limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
     make(dir) = long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
     _tm_against_mf6(make, "trans"; limits) do p, r, dir, out
-        for (k, name, kind, first, inner) in ((1, "flow", :amg, 10, 50), (2, "trans", :ilu0, 10, 50))
+        for (k, name, kind) in ((1, "flow", :amg), (2, "trans", :ilu0))
             a, b = (x.outer for x in r.steps[k:2:end])
-            @test (a.preconditioner, a.failed.preconditioner, a.failed.converged, a.failed.iterations) == (kind, :mc_ilu0, false, first)
-            @test (b.preconditioner, b.failed) == (kind, nothing)
-            @test a.iterations <= first
-            @test count("TIME STEP REPEATED WITH PRECONDITIONER $kind: NO CONVERGENCE WITH mc_ilu0 IN $first CALLS", read(joinpath(out, "$name.lst"), String)) == 1
+            @test (a.first_preconditioner, a.preconditioner, a.switched, a.failed) == (:mc_ilu0, kind, 1, nothing)
+            @test (b.first_preconditioner, b.preconditioner, b.switched, b.failed) == (kind, kind, 0, nothing)
+            @test max(a.iterations, b.iterations) <= 10
+            lst = read(joinpath(out, "$name.lst"), String)
+            @test count("PRECONDITIONER CHANGED FROM mc_ilu0 TO $kind IN CALL 1:", lst) == 1
+            @test count("INNER SOLVES GO ON TO 0.05 TIMES THE INNER CLOSURES", lst) == 1
         end
+        # The same with a loop over `solve` of your own, as in ModflowCoupling.
+        function final_values(step!; closures = nothing)
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, closures)
+            while !ModflowGPU._simulation_ended(s)
+                step!(s)
+            end
+            @test all(x -> x.outer.converged, s.results)
+            values = [Float64.(vec(Array(ModflowGPU.dependent_values(sol.model)))) for sol in s.sols]
+            finalize_simulation(s)
+            return values
+        end
+        x = final_values(ModflowGPU.update)
+        own = final_values() do s
+            ModflowGPU.prepare_time_step(s)
+            for k in 1:2
+                ModflowGPU.prepare_solve(s, k)
+                while !ModflowGPU.solve(s, k) && s.sols[k].outer.kiter < 10
+                end
+                ModflowGPU.finalize_solve(s, k)
+            end
+            ModflowGPU.finalize_time_step(s)
+        end
+        @test isequal(x, own)
+        # T9.21: loose closures. MF6's own errors with them are 2e-4 m and 6e-3; ours were 1 to 11 m and 0.06 to 0.55.
+        closures = (; outer_dvclose = 1.0e-2, inner_dvclose = 1.0e-3, inner_rclose = 1.0e-2, outer_maximum = 100, inner_maximum = 500)
+        dh, dc = (maximum(abs, a .- b) for (a, b) in zip(final_values(ModflowGPU.update; closures), x))
+        @info "loose closures, :$(p.preset)" heads = dh concentrations = dc
+        @test dh < 1.0e-3 && dc < 1.0e-2
         p.preset === :double || return
         # Only the default is replaced.
         e = try
@@ -436,7 +466,8 @@ test_model_selected("transport_unit") && @testset "Flows below dry NEWTON cells"
         for (name, make) in makes
             dir = make(joinpath(tmp, name))
             for_each_precision() do p
-                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+                # Not the default: its heads are so close to the exact ones that no rounding flows are left (T9.21).
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0)
                 taken, kept = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s)), 1:(name == "disu" ? 2 : 8))
                 @info "flows below dry cells, $name, :$(p.preset)" taken kept
                 p.T === Float64 && @test taken > 0  # in :single the heads can be equal

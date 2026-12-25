@@ -265,9 +265,17 @@ its parity test and results row. All rows also need T9.3.
 - After T9.19, random drying models with an in-memory Newton flow model that end in a ConvergenceError in `:single`: UPSTREAM 94 of 174
   with recharge of 1e-9 or 1e-12 of the usual one and 4 of 160 with more; CENTRAL 118 of 291. `:mixed` has none in transport.
   Float32 heads cannot resolve such small recharge.
+- From T9.21: `:single` transport on a loosely solved flow field. One model (reference not confirmed) went from 0.97 to 28 off in
+  concentration, where mf6 is 0.92 off.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
-**T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
+**T9.23 AMG from the start of a stress period when the previous one needed it (S).** Depends: T9.21.
+- From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
+  (100 to 150 ms on 3-D models of 1M cells). Start with AMG when the previous period switched in its first solve.
+- Time it on the synthetic global model too: there only the first step needs AMG, and it must not get slower.
+- Done when: no new failures or models that are off in a sweep that includes REWET, coupled models and ATS.
+
+**T9.21 Accuracy of flow with loose closures (M; done 2026-12-25).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
 digits of flow models that converge now change: "We always want the results to be as close to mf6 as possible."
 - From the review of T9.20, 208 models, `:double`: 22 have an error above 1e-3 and more than 10 times that of mf6 against a
   tight reference, on every grid shape except rows, also with the SIMPLE and MODERATE defaults (0.0043 m against 4.4e-5; 0.016 against
@@ -396,6 +404,8 @@ digits of flow models that converge now change: "We always want the results to b
   FLOW-CORRECTION term to the `transport` test group; only `flow_field` checks that rate now.
 - From T9.20: a step that does not converge is repeated only by `do_time_step`. The ModflowCoupling patches loop over `solve`
   themselves, so they get no repeat: let the patch call `do_time_step`. Look at ATS periods and MXITER > 1 as well.
+- From T9.21: such loops, ATS periods and MXITER > 1 do get the switch to AMG within a solve, but not the extra tries of a
+  failed step. 3 of 146 random REWET models needed those, so test coupled runs with REWET that converged before T9.21.
 - Done when: the round trip and the address tests pass.
 
 **T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11.

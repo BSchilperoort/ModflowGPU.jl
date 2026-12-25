@@ -774,6 +774,9 @@ it. Underscore-prefixed helpers are omitted.
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
   T9.20: repeating a time step with another preconditioner: `fallback_preconditioner(model, kind)`, `with_preconditioner(ps, kind)` (shares the vectors),
   `timestep_start` / `restart_timestep!` (also in transport/model.jl), `OuterResult.preconditioner` / `.failed`; used by `_sln_ca!` (stepping.jl).
+  T9.21 (`preconditioner = :auto` only): `KrylovSettings.goal::InnerGoal` (precond/precond.jl: `REPLACED_ILU0_GOAL`, `inner_goal`; tested by `_goal_testcnvg` in krylov.jl, status `:accepted`),
+  how far inner solves go on after the closures; `_inner_solve!`, another preconditioner takes over within a solve (`AUTO_ITERATIONS`, `AUTO_AMG_OPTIONS`, `OuterState.other` / `.second`,
+  `OuterResult.switched` / `.first_preconditioner`), kept for the stress period by `finalize_solve`. Tests: krylov, transport ("A vertical cross section").
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
   update, `PicardSolver.ptc`; `FLOAT32_CLOSURES.dvclose_head_cap` (the head-resolution

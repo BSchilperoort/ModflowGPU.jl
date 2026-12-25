@@ -193,6 +193,15 @@ end
             solve!(δ, solver, to_test_device(T.(a2)), b)
             @test stats.skipped == 1 && stats.updates == 1
             @test _amg_apply(solver, v) == z1
+            # T9.21: a solve that fails with the coarse levels that `update_tol` kept and then with updated ones: the
+            # next one builds the hierarchy again.
+            solver = KrylovSolver(TEST_BACKEND, csr, _amg_settings(:cg, T; update_tol = 1.0e6); Ts = p.Ts, Tp = p.Tp)
+            solve!(δ, solver, to_test_device(T.(a1)), b)
+            stats = amg_stats(solver)
+            short = ModflowGPU._with_settings(solver, ModflowGPU._with(solver.settings; maxiter = 1))
+            r3 = solve!(δ, short, to_test_device(T.(a2)), b)
+            @test !r3.converged && (stats.skipped, stats.updates, stats.builds) == (1, 1, 1)
+            @test solve!(δ, solver, to_test_device(T.(a2)), b).converged && stats.builds == 2
         end
 
         @testset "options: Jacobi smoother, plain aggregation, single level" begin
