@@ -49,7 +49,7 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - host: `spec`, `conn` (the grid, reduced as in the flow model), `kper`, `delt`, `messages`
   (the listing lines since the last output: the origin of the flows, dried and rewetted cells),
   `offdiag` (whether the off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`),
-  `dispersion_stale` (no coefficients in `dsp` yet);
+  `dispersion_stale` (no coefficients in `dsp` yet), `dry` (the dry cells of `scheme.gdry`: UTVD in Float32);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
 - device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
@@ -92,6 +92,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     offdiag::Bool
     offdiag_id::Int
     dispersion_stale::Bool
+    const dry::Vector{Bool}
     const messages::Vector{String}
 end
 
@@ -128,7 +129,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
         scheme, isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
         _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
-        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, [_flow_message(spec, flow, producer)],
+        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )
 end
 
@@ -554,8 +555,8 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     offdiag = !m.offdiag
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     csr = m.csr
-    # The second upstream cells change with the flows and IBOUND, as the off-diagonal entries do.
-    offdiag && _second_upstream!(m)
+    # What a limiter takes from the flows and IBOUND changes when the off-diagonal entries do.
+    offdiag && _update_scheme!(m, m.scheme)
     set_field!(m.scheme, csr, m.c)
     transport_formulate_kernel!(m.backend, _WG)(
         m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
@@ -565,17 +566,31 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     return m
 end
 
+_update_scheme!(m::TransportModel{T}, scheme) where {T} = nothing
+
 # With flows from files the second upstream cell of TVD follows their Float64 values also in Float32, on the host: in a uniform
 # flow the inflows of a cell differ by 1e-10 or less, and which one is larger makes a difference of 0.1 in the concentrations.
-function _second_upstream!(m::TransportModel)
-    p, s, csr = m.flow, m.scheme, m.csr
-    (s isa TvdScheme && p isa FmiFlows && !isempty(p.flowja64)) || return second_upstream!(s, csr, m.field.flowja, m.status.ibound)
-    conn = m.conn
-    host = TvdScheme(conn.cl1 .+ conn.cl2, zeros(Int32, conn.nodes), zeros(conn.nodes))
-    second_upstream!(host, conn, p.flowja64, Array(m.status.ibound))
-    copyto!(s.up, host.up)
-    copyto!(s.uplen, eltype(m).(host.uplen))
-    return s
+function _update_scheme!(m::TransportModel{T}, s::TvdScheme) where {T}
+    p, conn = m.flow, m.conn
+    if !(p isa FmiFlows) || isempty(p.flowja64)
+        second_upstream!(s, m.csr, m.field.flowja, m.status.ibound)
+    else
+        host = TvdScheme(conn.cl1 .+ conn.cl2, zeros(Int32, conn.nodes), zeros(conn.nodes))
+        second_upstream!(host, conn, p.flowja64, Array(m.status.ibound))
+        copyto!(s.up, host.up)
+        copyto!(s.uplen, T.(host.uplen))
+    end
+    return nothing
+end
+
+# UTVD in Float32: the part of the dry cells in the gradients, when other cells are dry.
+_update_scheme!(m::TransportModel{Float64}, s::UtvdScheme{V}) where {V} = nothing
+function _update_scheme!(m::TransportModel{T}, s::UtvdScheme) where {T}
+    dry = Array(m.c) .== DHDRY(T)
+    dry == m.dry && return nothing
+    copyto!(m.dry, dry)
+    copyto!(s.gdry, T.(dry_gradients!(zeros(size(s.gdry)), m.conn, connection_vectors(m.conn), m.dry)))
+    return nothing
 end
 
 # What the outer iterations (src/solver/picard.jl) ask of a model: this one has no Newton

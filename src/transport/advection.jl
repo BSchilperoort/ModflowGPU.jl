@@ -40,10 +40,13 @@ upstream cell. The grid, made on the host in Float64: per entry of `ja` the weig
 cell and `wlow`, `cl1 / (cl1 + cl2)`. Of the concentrations (`set_field!`, MF6's `set_field` in every `adv_fc` and `adv_cq`): the
 gradients `grad` `(3, nodes)` (CachedGradient.f90) and `lo` and `hi`, the smallest and largest concentration of a
 cell and its neighbours (LocalCellExtrema.f90). As in MF6 these take the 1e30 of dry neighbours too.
+`gdry` `(2, njas)`, not in Float64 (0 × 0): the part of the dry neighbours of the lower- (row 1) and the higher-numbered cell in
+the difference `∇c·d`, from the host (`dry_gradients!`); `grad` is then that of the other neighbours.
 """
 struct UtvdScheme{V, M}
     R::M
     d::M
+    gdry::M
     wlow::V
     grad::M
     lo::V
@@ -100,6 +103,10 @@ end
         abs(b) < oftype(b, 100 * eps(Float64)) && return z  # DSAME
         j = jas[ii]
         g = s.grad[1, iup] * s.d[1, j] + s.grad[2, iup] * s.d[2, j] + s.grad[3, iup] * s.d[3, j]
+        if size(s.gdry, 2) > 0
+            gd = s.gdry[iup < idn ? 1 : 2, j]
+            g = isnan(gd) ? z : g + gd
+        end
         iup > idn && (g = -g)
         # The virtual concentration (Darwish) within the extrema, minus `cup`.
         v = b - (g + g)
@@ -149,7 +156,7 @@ function second_upstream!(s::TvdScheme, csr, flowja, ibound)
     return s
 end
 
-@kernel function gradient_kernel!(grad, lo, hi, @Const(R), @Const(ia), @Const(ja), @Const(c))
+@kernel function gradient_kernel!(grad, lo, hi, dry, @Const(R), @Const(ia), @Const(ja), @Const(c))
     n = @index(Global)
     T = eltype(lo)
     @inbounds begin
@@ -157,7 +164,7 @@ end
         gx, gy, gz, a, b = zero(T), zero(T), zero(T), cn, cn
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
             cm = c[ja[ii]]
-            dc = cm - cn
+            dc = cm == dry ? zero(T) : cm - cn
             gx += R[1, ii] * dc
             gy += R[2, ii] * dc
             gz += R[3, ii] * dc
@@ -175,9 +182,12 @@ What a scheme computes once per outer iteration from the concentrations `c`: the
 """
 set_field!(scheme, csr, c) = scheme
 function set_field!(s::UtvdScheme, csr, c)
-    gradient_kernel!(get_backend(c), _WG)(s.grad, s.lo, s.hi, s.R, csr.ia, csr.ja, c; ndrange = length(c))
+    gradient_kernel!(get_backend(c), _WG)(s.grad, s.lo, s.hi, _separate_dry(s, eltype(c)), s.R, csr.ia, csr.ja, c; ndrange = length(c))
     return s
 end
+# The concentration whose cells `gradient_kernel!` leaves out: none in Float64 (NaN equals nothing).
+_separate_dry(::UtvdScheme, ::Type{Float64}) = NaN
+_separate_dry(::UtvdScheme, ::Type{T}) where {T} = DHDRY(T)
 
 """
     central_weights(conn::Connectivity) -> Vector{Float64}
@@ -210,7 +220,8 @@ function advection_scheme(backend::Backend, ::Type{T}, adv::Union{Nothing, AdvSp
         # `connection_vector` of a DISU grid.
         conn.njas > 0 && isempty(conn.xc) && throw(MF6InputError(adv.file, 0, "Cannot calculate unit vector components for DISU grid if VERTEX data are not specified"))
         d = connection_vectors(conn)
-        return UtvdScheme(dev(gradient_weights(conn, d)), dev(d), dev(conn.cl1 ./ (conn.cl1 .+ conn.cl2)), z(3, n), z(n), z(n))
+        gdry = T === Float64 ? z(0, 0) : z(2, Int(conn.njas))
+        return UtvdScheme(dev(gradient_weights(conn, d)), dev(d), gdry, dev(conn.cl1 ./ (conn.cl1 .+ conn.cl2)), z(3, n), z(n), z(n))
     end
     return UpstreamScheme()
 end

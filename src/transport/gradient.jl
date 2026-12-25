@@ -280,13 +280,14 @@ function gradient_weights(conn::Connectivity, d::Matrix{Float64})
     Threads.@threads for cells in _chunks(n)
         w = _SvdWork(kmax)
         for i in cells
-            _cell_gradient_weights!(R, w, conn, d, i)
+            _cell_gradient_weights!(R, Int(conn.ia[i]), w, conn, d, i)
         end
     end
     return R
 end
 
-function _cell_gradient_weights!(R, w::_SvdWork, conn::Connectivity, d, n)
+# Those of cell `n`, in the columns of `R` after `ro`.
+function _cell_gradient_weights!(R, ro, w::_SvdWork, conn::Connectivity, d, n)
     o = Int(conn.ia[n])
     m = Int(conn.ia[n + 1]) - 1 - o
     m > 0 || return R
@@ -298,13 +299,52 @@ function _cell_gradient_weights!(R, w::_SvdWork, conn::Connectivity, d, n)
         len = sqrt(x * x + y * y + z * z)
         w.S[k, 1], w.S[k, 2], w.S[k, 3] = x / len, y / len, z / len
     end
-    _pinv!(R, o, w, m)
+    _pinv!(R, ro, w, m)
     @inbounds for k in 1:m
         j = conn.jas[o + k]
         r = 1.0 / sqrt(d[1, j]^2 + d[2, j]^2 + d[3, j]^2)
         for i in 1:3
-            R[i, o + k] *= r
+            R[i, ro + k] *= r
         end
     end
     return R
+end
+
+"""
+    dry_gradients!(gdry, conn::Connectivity, d, dry) -> gdry
+
+What the dry neighbours (`dry`, a `Bool` per cell; concentration −1e30) of a cell `n` add to `∇c·d` over each of its
+connections: `gdry[1, j]` for the lower-numbered cell of connection `j`, `gdry[2, j]` for the other one; 0 without dry neighbours.
+
+Where the weights of the dry neighbours cancel, their rounding times 1e30 remains, and in MF6 its sign decides which
+limit the virtual concentration of UTVD takes. Float32 rounds otherwise, so this part is computed as MF6 does: Float64, on the host.
+NaN where terms of more than 1e19 cancel to exactly 0: in MF6 the other neighbours are then lost in the rounding, and `∇c·d` is 0.
+"""
+function dry_gradients!(gdry::Matrix{Float64}, conn::Connectivity, d::Matrix{Float64}, dry::AbstractVector{Bool})
+    fill!(gdry, 0.0)
+    n = Int(conn.nodes)
+    kmax = maximum(i -> Int(conn.ia[i + 1] - conn.ia[i]) - 1, 1:n; init = 0)
+    Threads.@threads for cells in _chunks(n)
+        w, R = _SvdWork(kmax), zeros(3, kmax)
+        for i in cells
+            nb = (conn.ia[i] + 1):(conn.ia[i + 1] - 1)
+            (dry[i] || !any(ii -> dry[conn.ja[ii]], nb)) && continue
+            _cell_gradient_weights!(R, 0, w, conn, d, i)
+            gx, gy, gz = 0.0, 0.0, 0.0
+            for (k, ii) in enumerate(nb)
+                dry[conn.ja[ii]] || continue
+                gx += R[1, k] * HDRY
+                gy += R[2, k] * HDRY
+                gz += R[3, k] * HDRY
+            end
+            for ii in nb
+                j = conn.jas[ii]
+                tx, ty, tz = gx * d[1, j], gy * d[2, j], gz * d[3, j]
+                g = tx + ty + tz
+                lost = g == 0.0 && max(abs(tx), abs(ty), abs(tz)) > 1.0e19
+                gdry[i < conn.ja[ii] ? 1 : 2, j] = lost ? NaN : clamp(g, -1.0e35, 1.0e35)  # finite in Float32
+            end
+        end
+    end
+    return gdry
 end

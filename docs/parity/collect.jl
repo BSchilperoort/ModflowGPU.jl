@@ -134,12 +134,12 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3, T9.4, T9.5, T9.8; `keating` with all its steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3, T9.4, T9.5, T9.7, T9.8; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
     rows = Dict{String, Any}[]
-    for (case, flows) in first(MODULES).transport_cases(), flow in flows
+    for (case, flows) in first(MODULES).transport_cases(; full = true), flow in flows
         row = Dict{String, Any}("name" => replace(case, "autotest-" => ""), "flow" => string(flow), "passed" => true, "results" => Dict{String, Any}())
         for (b, mod) in zip(BACKENDS, MODULES)
             res = Dict{String, Any}()

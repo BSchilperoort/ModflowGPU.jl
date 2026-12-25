@@ -51,25 +51,28 @@ const HIGH_ORDER_CASES = [
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
 _from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]|ex-gwt-moc3d", case)
 # The flows change in every step, and `_use_flow_files!` saves the first.
-_in_memory(case) = occursin(r"mst0[13]__", case)
+_in_memory(case) = occursin(r"mst0[13]__|stallman", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
 # - p02c: 500 of the 1500 steps (T9.8: also p02a, p02b and, 50 of 150, mst05: at the end the rates of mf6 are what its closures leave). Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
 #   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
 #   run with tighter closures; at step 1000 nothing of its concentrations is right.
-# - keating: 150 of the 3000 steps; all of them in a milestone run and in the parity table.
+# - keating: 150 of the 3000 steps, stallman: 60 of the 600 periods (its reference run has no listing file); all of them in a milestone run and in the parity table.
 const SHORT_CASES = Dict(
     ("ex-gwt-mt3dms-p02$x" => (r"1340\.0+ +1340" => "340.0 340") for x in "abc")...,
     ("autotest-mst05__mst05$x" => (r"1340\.0+ +134 " => "340.0 34 ") for x in "ab")...,
     "ex-gwt-keating" => (r"29270\.0+ +2927" => "770.0 77"),
+    "ex-gwt-stallman" => (r"NPER +600(\s+END dimensions\s+BEGIN perioddata\n(?:.*\n){60})(?:.*\n)*?END" => s"NPER 60\1END"),
 )
 # Nonlinear sorption: with the closures of the reference runs (1e-9 and 1e-10) the concentrations of mf6 are 4e-7 to 8e-7 and its
 # budgets 6e-7 to 8e-6 from those with 100 times smaller ones, with which ours agree to 3e-8 and 3e-7. mf6 does not converge with 1000 times smaller ones.
-_is_tighter(case) = occursin(r"mst05__|mt3dms-p02[ab]$", case)
+# The same for the limiter and the linear sorption of stallman: concentrations 7e-7 and listing budgets 1.5e-5 from those with 100 times smaller ones, with which
+# ours agree to 3e-8 and 1e-8.
+_is_tighter(case) = occursin(r"mst05__|mt3dms-p02[ab]$|stallman$", case)
 function _tighten!(dir)
     smaller(s) = (m = match(r"(\S+)\s+(\S+)", s); "$(m[1]) $(0.01 * parse(Float64, m[2]))")
-    return _edit(s -> replace(s, r"(OUTER_DVCLOSE|INNER_DVCLOSE|INNER_RCLOSE)\s+\S+"i => smaller), only(filter(endswith(".ims"), readdir(dir; join = true))))
+    return _edit(s -> replace(s, r"(OUTER_DVCLOSE|INNER_DVCLOSE|INNER_RCLOSE)\s+\S+"i => smaller), only(filter(f -> endswith(f, ".ims") && basename(f) != "flow.ims", readdir(dir; join = true))))
 end
-_is_short(case; full = milestone_run()) = haskey(SHORT_CASES, case) && !(full && case == "ex-gwt-keating")
+_is_short(case; full = milestone_run()) = haskey(SHORT_CASES, case) && !(full && case in ("ex-gwt-keating", "ex-gwt-stallman"))
 # One cell whose recharge (ssm02) or well (mst03, with an empty cell at the end) carries no mass: the terms of the listing budget are rounding (1e-11).
 _zero_budget(case) = endswith(case, r"__(ssm02|mst03)")
 const ADV_SCHEMES = [
@@ -77,20 +80,25 @@ const ADV_SCHEMES = [
         for s in ("upstream", "central")
 ]
 const HIGH_ORDER_SCHEMES = [replace(c, r"_(upstream|central)$" => s) for c in ADV_SCHEMES[1:2:end] for s in ("_tvd", "_utvd")]
-# The CENTRAL scheme is unstable on the Voronoi grid: a difference grows by a factor of about 45 in
-# 20 time steps, in mf6 too (concentrations up to 5e9 for the square wave, for which there is no
-# reference run). These cases run for the first 40 s of 300 s, about 40 steps, against mf6 run here.
-_is_unstable(case) = occursin(r"voronoi.*central", case)
-const STABLE_TIME = 40.0
+# In the suite: one per scheme and grid; the others, and three long ones, in a milestone run and in the parity table.
+_is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-wave_tvd|structured_square-wave_utvd|voronoi_square-wave_tvd|triangle_sin2-wave_utvd", case) :
+    case in ("ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06")
+# The end time and the number of steps in the TDIS file, instead of 300 s and 60 (ATS makes about 340), for cases in which a
+# difference grows in time, in mf6 too; against mf6 run here.
+# - CENTRAL on the Voronoi grid is unstable: a factor of about 45 in 20 time steps (concentrations up to 5e9 for the square
+#   wave, for which there is no reference run).
+# - TVD and UTVD on the triangles, and UTVD of the step wave on the Voronoi grid: the limiters switch behind the front. mf6 with
+#   RELATIVE_RCLOSE and mf6 without are 4.6e-5 apart at 300 s (sin2-wave, UTVD), as ours is, and 2e-7 or less in the first 100 s.
+stable_time(case) = occursin(r"voronoi.*central", case) ? (40.0, 8) : occursin(r"schemes__(triangle.*tvd|voronoi_step.*utvd)", case) ? (100.0, 20) : nothing
 
 "The cases of T9.3, T9.4, T9.5, T9.7 and T9.8 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
-transport_cases() = [
+transport_cases(; full = milestone_run()) = filter(((c, _),) -> full || !_is_milestone(c), [
     [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
     [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
     [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
     [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
-    [(c, (:memory,)) for c in REACTION_CASES if _in_memory(c)]
-]
+    [(c, (:memory,)) for c in [HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
+])
 
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
 # model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
@@ -142,9 +150,11 @@ function transport_rundir(f, case, flow::Symbol)
         if startswith(case, "ex-gwt-adv-schemes")
             sub = only(filter(startswith("gwt_"), readdir(run)))
             flow === :fmi || error("$case reads its flows from files")
-            if _is_unstable(case)
+            if !isnothing(stable_time(case))
                 dir = joinpath(run, sub)
-                _edit(s -> replace(s, r"300\.0+ +60" => "$STABLE_TIME 8"), joinpath(dir, "ex-gwt-adv-schemes.tdis"))
+                _edit(s -> replace(s, r"300\.0+ +60" => join(stable_time(case), " ")), joinpath(dir, "ex-gwt-adv-schemes.tdis"))
+                # With an absolute INNER_RCLOSE of 1e-10 mf6 takes 1000 inner iterations each time, over a minute in all.
+                occursin("tvd", case) && _edit(s -> replace(s, r"(INNER_RCLOSE +\S+)" => s"\1 RELATIVE_RCLOSE"), only(filter(endswith(".ims"), readdir(dir; join = true))))
                 foreach(rm, filter(endswith(r"\.(ucn|cbc|lst)"), readdir(dir; join = true)))
                 _run_mf6(dir)
                 src = run
@@ -168,9 +178,14 @@ function transport_rundir(f, case, flow::Symbol)
         else
             nam, name = _transport_model_entry(run)
             if _is_adapted(case)
-                haskey(SHORT_CASES, case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
+                _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
                 _is_tighter(case) && _tighten!(run)
                 _adapt!(run, nam)
+                src = run
+            elseif case == "ex-gwt-stallman"
+                _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, "flow.tdis"))
+                _tighten!(run)
+                _run_mf6(run)
                 src = run
             end
             flow === :fmi && occursin(r"^\s*gwf6\s"im, read(joinpath(run, "mfsim.nam"), String)) && _use_flow_files!(run, nam, name)
