@@ -39,7 +39,7 @@ const REACTION_CASES = [
     "ex-gwt-mt3dms-p01c"; "ex-gwt-mt3dms-p01d"; "ex-gwt-mt3dms-p02a"; "ex-gwt-mt3dms-p02b"; "ex-gwt-mt3dsupp631"
 ]
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
-_from_files(case) = occursin(r"p02[abc]$|keating$|supp631$|moc3d-p01|hecht|dsp05|mst0[4-8]", case)
+_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]", case)
 # The flows change in every step, and `_use_flow_files!` saves the first.
 _in_memory(case) = occursin(r"mst0[13]__", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
@@ -54,7 +54,7 @@ const SHORT_CASES = Dict(
 )
 # Nonlinear sorption: with the closures of the reference runs (1e-9 and 1e-10) the concentrations of mf6 are 4e-7 to 8e-7 and its
 # budgets 6e-7 to 8e-6 from those with 100 times smaller ones, with which ours agree to 3e-8 and 3e-7. mf6 does not converge with 1000 times smaller ones.
-_is_tighter(case) = occursin(r"mst05__|p02[ab]$", case)
+_is_tighter(case) = occursin(r"mst05__|mt3dms-p02[ab]$", case)
 function _tighten!(dir)
     smaller(s) = (m = match(r"(\S+)\s+(\S+)", s); "$(m[1]) $(0.01 * parse(Float64, m[2]))")
     return _edit(s -> replace(s, r"(OUTER_DVCLOSE|INNER_DVCLOSE|INNER_RCLOSE)\s+\S+"i => smaller), only(filter(endswith(".ims"), readdir(dir; join = true))))
@@ -147,7 +147,7 @@ function transport_rundir(f, case, flow::Symbol)
             _is_tighter(case) && _tighten!(joinpath(run, sub))
             if _is_short(case)
                 # p02c has a record of the flows for every step: mf6 wants as many in this period.
-                for (d, file) in (occursin(r"p02[abc]$", case) ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
+                for (d, file) in (occursin(r"mt3dms-p02[abc]$", case) ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
                     _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, d, file))
                     _run_mf6(joinpath(run, d))
                 end
