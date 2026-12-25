@@ -1658,7 +1658,7 @@ The 5 in `:single` are concentrations with explicit, tight closures in Float32 t
 | 25 × 200 × 200, confined | 135 (155), 0.55 | 187 (744), 0.82 | 3.3e-4, 8.4e-8 |
 | cross section 100 × 10,000 | 3.9 (8.7), 0.45 | 43 (353), 0.64 | 2.9e-2, 5.9e-9 |
 | plan view, convertible | 96 (1296), 0.69 | 72 (734), 0.86 | 1.5e-3, 1.6e-4 |
-| 25 × 200 × 200, convertible | 53 (485), 0.80 | 90 (938), 1.07 | 7.3e-4, 1.6e-7 |
+| 25 × 200 × 200, convertible | 53 (485), 0.80 | 90 to 111 (938 to 973), 1.07 | 7.3e-4, 1.6e-7 |
 | 25 × 200 × 200, Newton | 207 (358), 0.83 | 220 (1016), 1.10 | 4.9e-3, 3.8e-6 |
 | 10 × 200 × 200 with transport | 93 (297), 0.57 | 108 (401), 0.67 | 2.5e-3, 2.2e-10 |
 | plan views of 100, 1000, 10,000 cells, confined | 0.7, 1.0, 1.3 | 1.0, 2.0, 3.6 | |
@@ -1670,7 +1670,7 @@ The 5 in `:single` are concentrations with explicit, tight closures in Float32 t
 | the same, monthly | 2.6 / 3.9 / 8.2 | 2.8 / 3.9 / 8.1 | |
 
 On the Indus the distance to mf6 is the same (7e-11 m monthly and 3.5e-11 m daily with tight closures); with production closures that to our own tight monthly heads goes from 8.2e-6 to 4.9e-7 m (mf6: 1.9 m).
-The memory grows only where AMG takes over, because both preconditioners are kept. `:double` and `:single` behave alike (plan view 112 → 84 and 72 → 44 ms, convertible 3-D 54 → 93 and 41 → 78 ms, global 67.3 → 67.4 and 48.3 → 48.0 ms). The cross section was
+The memory grows only where AMG takes over, because both preconditioners are kept. `:double` and `:single` behave alike (plan view 112 → 84 and 72 → 44 ms, convertible 3-D 54 → 93 and 41 → 99 ms, global 67.3 → 67.4 and 48.3 → 48.0 ms). The cross section was
 fast because every solve stopped after one iteration, as in mf6, with heads 3 cm off.
 
 **Rewetting in `:single`.** With AMG after 100 iterations one cell of ex-gwf-nwt-p02b did not rewet (up to 0.1 ft off). In the exact solution the head of the cell below is 2.2e-5 ft above the threshold of 25.5 ft in the first outer
