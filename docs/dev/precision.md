@@ -1679,3 +1679,7 @@ also with closures of 1e-4. So in `:single` AMG takes over in models whose cells
 
 **Tests whose results moved.** ifmod_rewet in `:single`: the largest flow difference is
 1.07e-4 of the inflow (9.2e-5 before) with the same heads; in `:double` the heads went from 5.9e-9 to 2.2e-10 m from mf6.
+
+**Parity table** (45 flow examples, 76 transport cases, CPU and rocm, no failures). Largest head difference of the flow examples: ex-gwf-maw-p03c went from 1.7e-9 to 1.1e-9 in `:double` and `:mixed`, the others stay
+the same within a factor 1.5 or below 1e-9. Transport: only triangle_square-wave_central moved (5.4e-8 → 8.6e-8). Inner iterations of the flow examples: `:double` 130,000 → 52,000, `:mixed` 128,000 → 52,000, `:single` 139,000 → 138,000
+(ex-gwf-whirl 78 → 933); transport 88,000 → 95,000.
