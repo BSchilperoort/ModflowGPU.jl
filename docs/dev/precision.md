@@ -1588,3 +1588,91 @@ The flow model causes it: with loose closures its last MC-ILU0 corrections are s
 
 **Cost** (rocm, `:mixed`, 1 million cells). Models that converge are as fast and take as much memory as before (ms per step, before and now: plan view 1000 × 1000 658 and 659, 200 × 200 × 25 492 and 492, the same convertible 593 and 595),
 with bitwise equal heads. With INNER_MAXIMUM 50 to 62 the same three failed in their first step (0.75, 0.75 and 1.6 s) and now take 626 to 664 ms per step, the failed tries included, with 0.2 to 0.4 GiB more memory.
+
+## Accuracy of flow with loose closures (T9.21)
+
+**The problem.** The tests of IMS measure the change in one iteration. MC-ILU0 converges more slowly than mf6's ILU0 in natural order, so the same change leaves a larger error.
+"Off" below: heads or concentrations more than 1e-3 off and more than 10 times as far off as those of mf6 with the same input, against mf6 with tight closures (OUTER_DVCLOSE 1e-9).
+
+**Models.** Random models (plan views, cross sections, strips of 2 to 8 rows, 3-D grids, DISV, DISU; confined, convertible, Newton; a third with transport; COMPLEXITY SIMPLE, MODERATE, COMPLEX or
+explicit closures of 1e-2 to 1e-9 with each RCLOSE option; 120 to 6400 cells) that mf6 solves with both sets of closures: 415 to choose the design, 314 others for the result.
+
+**What makes the difference** (415 models, `:double`; the models that are off, and all inner iterations of the flow models / 1000):
+
+| | Off | Iterations |
+| --- | --- | --- |
+| Before | 46 | 330 |
+| AMG or ILU0 takes over after 100 iterations, closures of IMS | 34 | 93 |
+| The same, with inner closures × 0.1 | 4 | 121 |
+| × 0.05 | 3 | 122 |
+| × 0.03 (a tenth of the first residual in transport) | 2 | 127 |
+| × 0.01 (same) | 2 | 133 |
+| **× 0.05, and a tenth of the first residual** | 1 | 157 |
+| closures of IMS, and a tenth of the first residual | 2 | 157 |
+| closures of IMS, and a hundredth of the first residual | 0 | 180 |
+
+On the first 165 of them, tighter closures alone (without another preconditioner) left 10 (× 0.3), 5 (× 0.1, 1.4 times the iterations) and 2 (× 0.03 and × 0.01, 1.6 and 1.8 times). A criterion from the measured rate of convergence left 16 to 18 of 24.
+AMG for all flow models left 2 and ILU0 in natural order 2 (and 1 failed). The outer closure is not the cause: the corrections of the outer iterations are small because the inner solves stop early.
+
+So two things go wrong. A solve that stops too early leaves a smooth error; and with loose closures it can stop after one iteration that changes little, where one iteration of mf6's
+ILU0 nearly solves the system (the reduction of the residual). And where INNER_MAXIMUM ends the solves, every correction is small, whatever the error.
+
+**The design**, with `preconditioner = :auto`:
+
+1. `InnerGoal`: inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE (and the relative criteria) and a tenth of the first residual. In Float32 INNER_DVCLOSE is not lowered below what it can resolve, and the confirming solve (T9.16) is unchanged. IMS's closures still decide
+   whether a solve has converged: one that meets them but not the goal at INNER_MAXIMUM counts (`:accepted`), so a goal out of reach is not a failure.
+2. When a flow solve has not reached its goal after 100 iterations (or INNER_MAXIMUM), AMG solves the same system and stays for the rest of the stress period. For transport ILU0 in natural order does, but only when the closures of IMS are not
+   met within INNER_MAXIMUM, because it is slow on a GPU. When neither gets there, the one with the smaller residual counts. As this is within one solve it also works in a loop over `solve` (ModflowCoupling), with ATS6 and with MXITER.
+3. The repeated step of T9.20 stays, for what is left (in the 314 models: 24 in `:double` before, 0 now).
+4. AMG keeps its coarse levels until the row sums of the matrix have changed by half (`AUTO_AMG_OPTIONS`): updating them takes 160 ms on 1 million cells in 3-D, a solve 50 ms.
+
+AMG from the start for confined flow was not taken: on the synthetic global model and the Indus-like one it is 4 to 11 times slower per step, and there MC-ILU0 needs few iterations. MF6's ILU0 (`:ilu0`) and the tridiagonal solve
+have no goal.
+
+**A preconditioner that the user chose** keeps the closures of IMS and gives the same bits as before. With the goal, explicit `:mc_ilu0` was off in 0 of the 314 models instead of 30, but 13 did not converge instead of 11: 4 new ones, 2 solved. With the goal the corrections stay
+large until OUTER_MAXIMUM; three of the 4 had "converged" 0.3 to 5.6 m off, one within 3e-5 m.
+
+**Results** on the 314 other models, before → now. The ratio is our largest error over that of mf6 (heads and concentrations apart).
+
+| | `:double` | `:mixed` | `:single` |
+| --- | --- | --- | --- |
+| Off | 32 → 0 | 30 → 0 | 38 → 5 |
+| – 101 confined | 12 → 0 | 11 → 0 | 15 → 0 |
+| – 109 convertible | 14 → 0 | 13 → 0 | 14 → 4 |
+| – 104 Newton | 6 → 0 | 6 → 0 | 9 → 1 |
+| – 91 with transport | 9 → 0 | 8 → 0 | 12 → 5 |
+| No convergence | 0 → 0 | 0 → 0 | 1 → 1 (the same model) |
+| Ratio, median | 1.7 → 0.03 | 1.8 → 0.03 | 2.4 → 0.07 |
+| Ratio, 90 % of the models | 13 → 0.5 | 13 → 0.5 | 120 → 25 |
+| Ratio, worst | 22,000 → 4 | 22,000 → 4 | 310,000 → 14,000 |
+| Inner iterations, flow / 1000 | 201 → 120 | 210 → 120 | 214 → 118 |
+| Inner iterations, transport / 1000 | 17 → 19 | 16 → 18 | 16 → 20 |
+
+The 5 in `:single` are concentrations with explicit, tight closures in Float32 transport: 4 were off by as much before; the other went from 7.5e-4 to 1.1e-3. One model of the 415 is left in `:double` (1.0e-3 m against 6.8e-5 m).
+
+**Cost** (rocm, ms per step after the first (the first step), peak memory in GiB, and the largest error in the heads):
+
+| `:mixed` | Before | Now | Error of mf6, now |
+| --- | --- | --- | --- |
+| plan view 1000 × 1000, confined | 96 (603), 0.50 | 67 (472), 0.66 | 2.2e-3, 1.7e-7 |
+| 25 × 200 × 200, confined | 135 (155), 0.55 | 187 (744), 0.82 | 3.3e-4, 8.4e-8 |
+| cross section 100 × 10,000 | 3.9 (8.7), 0.45 | 43 (353), 0.64 | 2.9e-2, 5.9e-9 |
+| plan view, convertible | 96 (1296), 0.69 | 72 (734), 0.86 | 1.5e-3, 1.6e-4 |
+| 25 × 200 × 200, convertible | 53 (485), 0.80 | 90 (938), 1.07 | 7.3e-4, 1.6e-7 |
+| 25 × 200 × 200, Newton | 207 (358), 0.83 | 220 (1016), 1.10 | 4.9e-3, 3.8e-6 |
+| 10 × 200 × 200 with transport | 93 (297), 0.57 | 108 (401), 0.67 | 2.5e-3, 2.2e-10 |
+| plan views of 100, 1000, 10,000 cells, confined | 0.7, 1.0, 1.3 | 1.0, 2.0, 3.6 | |
+| the same, convertible | 1.4, 2.0, 2.3 | 2.0, 3.0, 3.1 | |
+| synthetic global model, 6.6 million cells, production closures | 60.3 (1028), 4.01 | 60.4 (1343), 4.01 | |
+| the same, tight closures | 203 (2655), 4.01 | 218 (3155), 4.01 | |
+| synthetic Indus-like model, production / tight | 0.6 (20) / 2.7 (83) | 0.7 (25) / 3.0 (122) | |
+| Indus in ModflowCoupling, daily, production / OUTER_DVCLOSE 0.01 / tight (median) | 1.2 / 2.0 / 4.3 | 1.2 / 2.0 / 4.2 | |
+| the same, monthly | 2.6 / 3.9 / 8.2 | 2.8 / 3.9 / 8.1 | |
+
+On the Indus the distance to mf6 is the same (7e-11 m monthly and 3.5e-11 m daily with tight closures); with production closures that to our own tight monthly heads goes from 8.2e-6 to 4.9e-7 m (mf6: 1.9 m).
+The memory grows only where AMG takes over, because both preconditioners are kept. `:double` and `:single` behave alike (plan view 112 → 84 and 72 → 44 ms, convertible 3-D 54 → 93 and 41 → 78 ms, global 67.3 → 67.4 and 48.3 → 48.0 ms). The cross section was
+fast because every solve stopped after one iteration, as in mf6, with heads 3 cm off.
+
+**Tests whose results moved.** ex-gwf-nwt-p02b in `:single`: AMG takes over in the first solve and one cell does not rewet (up to 0.1 ft off). In the exact solution the head of the cell below is 2.2e-5 ft above the threshold of 25.5 ft in the first outer
+iteration, and each preconditioner leaves it 1.9e-5 to 2.3e-5 ft too low in Float32: exactly at the threshold with MC-ILU0, one rounding step below with AMG and Jacobi (which failed on it before too). That test uses `:mc_ilu0` in `:single`; `:mixed` and `:double` convert the same cells as mf6. ifmod_rewet in `:single`: the largest flow difference is
+1.07e-4 of the inflow (9.2e-5 before) with the same heads; in `:double` the heads went from 5.9e-9 to 2.2e-10 m from mf6.

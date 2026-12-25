@@ -165,8 +165,9 @@ than MODFLOW 6:
 
   From then on both preconditioners stay in memory: 0.15 to 0.3 GiB more per million cells.
 
-On the synthetic global model this makes a daily step 0 to 7 % and the first steady state 15 to 30 % slower. Models of 1 million cells that switch took 0.7 to 1.9 times as long per step
-as with `:mc_ilu0` and the closures of IMS alone, which gives less accurate heads. A preconditioner that you choose yourself is never replaced, and its inner solves stop at the closures of IMS.
+On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 1.7 times as long per step
+as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm off, 11 times (43 ms). The heads are more than 10 times closer to the exact ones.
+A preconditioner that you choose yourself is never replaced, and its inner solves stop at the closures of IMS.
 
 With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start with the other
 preconditioner: `:amg` for a flow model (`:mc_ilu0` on a row of cells), `:ilu0` for a transport model. The limits and closures of the IMS file apply
