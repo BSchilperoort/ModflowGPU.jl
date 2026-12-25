@@ -169,8 +169,8 @@ This is a deliberate difference: MODFLOW 6 uses these flows as they are.
 
 - **What:** a transport model that runs with its flow model in the same simulation takes the flow from a completely dry cell to the cell below as 0
   when no water enters that cell, nor the dry cells above it. Water enters by any flow from a stress package, from a cell at the side, from a
-  cell above that is not completely dry, or through an exchange with another flow model, however small. Completely dry means
-  no water at the start and at the end of the time step.
+  cell above that is not completely dry, or through an exchange with another flow model, however small; a constant-head cell always counts
+  as getting water. Completely dry means no water at the start and at the end of the time step.
 - **When:** only for flow models with `NEWTON` in memory, not for flows read through FMI6. The flow model, its budget and its output files do not
   change.
 - **Why:** by the water balance of the dry cells such a flow is 0. The computed flow, often about 1e-13, is only rounding or what the solver
