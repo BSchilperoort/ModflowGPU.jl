@@ -169,7 +169,7 @@ end
 test_model_selected("transport_reactions") && @testset "Freundlich parameters mf6 stops at" begin
     mst(kf, a) = "BEGIN options\n  SORPTION FREUNDLICH\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\n  bulk_density\n    CONSTANT 1.6\n" *
         "  distcoef\n    CONSTANT $kf\n  sp2\n    CONSTANT $a\nEND griddata\n"
-    for (kf, a) in ((0.0, 0.7), (0.1, 1.0), (20.0, 1.0), (0.1, 0.0), (-0.1, 0.7), (0.1, 1.001), (0.001, 1.013))
+    for (kf, a) in ((0.0, 0.7), (0.1, 1.0), (20.0, 1.0), (0.1, 0.0), (-0.1, 0.7), (0.1, 1.001), (0.001, 1.013), (3000.0, 0.99196))
         files = merge(_tm_files(), Dict("trans.mst" => mst(kf, a)))
         e = _tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false))
         @test e isa MF6InputError && occursin("DISTCOEF $kf and SP2 $a in cell (1,1,1)", e.msg)
