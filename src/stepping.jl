@@ -638,7 +638,7 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
     end
     sol.fallkper > 0 || (sol.fallback = sol.outer.second)  # also when it was built and not used: AMG has a costly set-up
     # The next steps of the stress period start with the preconditioner that took over.
-    sol.outer.switched > 0 && (sol.fallkper = sol.fallkper > 0 ? 0 : step.kper)
+    sol.fallkper = sol.outer.krylov.settings.preconditioner === sol.solver.settings.krylov.preconditioner ? 0 : step.kper
     r = StepResult(step, OuterResult(sol.outer))
     push!(s.results, r)
     s.stepres[isol] = r

@@ -267,7 +267,10 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
     f = r.failed
     isnothing(f) || @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", r.preconditioner, f.preconditioner, f.iterations, f.inner)
-    r.switched > 0 && @printf(io, " PRECONDITIONER CHANGED FROM %s TO %s IN CALL %d: AN INNER SOLVE NEEDED TOO MANY ITERATIONS\n", r.first_preconditioner, r.preconditioner, r.switched)
+    if r.switched > 0
+        from = r.first_preconditioner === r.preconditioner ? "BACK" : "FROM $(r.first_preconditioner)"
+        @printf(io, " PRECONDITIONER CHANGED %s TO %s IN CALL %d: AN INNER SOLVE NEEDED TOO MANY ITERATIONS\n", from, r.preconditioner, r.switched)
+    end
     r.converged || @printf(io, "\n Solution did not converge for stress period %d and time step %d\n", step.kper, step.kstp)
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step

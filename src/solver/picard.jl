@@ -145,7 +145,7 @@ concentrations, as in MF6), `rounding_residual` (T9.16, Float32: the residual th
 converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), `backtracking` (one `BacktrackRecord` per outer iteration with
 BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a), `preconditioner` (T9.20: the one used) and `failed` (T9.20: the result of the first try of
 this time step, with another preconditioner, when that did not converge and the step was repeated; else `nothing`), and `switched`
-(T9.21: the outer iteration in which `preconditioner` replaced `first_preconditioner`, because an inner solve did not get there; else 0).
+(T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0).
 """
 struct OuterResult
     converged::Bool
@@ -384,7 +384,7 @@ whether the next outer iteration does a confirming solve, and see `OuterResult`)
 record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_RCLOSE of a transport model
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
-(`nothing`: none, or it was tried in this step), `second`, the outer solver with it (built when first needed), `first`, the
+(`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`).
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
@@ -587,26 +587,33 @@ end
 # The inner solve of outer iteration `state.kiter`. T9.21: when it does not get to its goal and `state.other` names another
 # preconditioner, the same system is solved with that one, which stays in use for the rest of the time step (longer:
 # `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can dry cells.
+# Once per step the first may take over again: AMG is slow on some Newton matrices (ex-gwf-nwt-p03b).
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
     (confirm || isnothing(state.other)) && return solve_with(krylov)
     k = krylov.settings
-    limit = min(k.maxiter, _switch_iterations(m, k.preconditioner))
+    limit = min(k.maxiter, _switch_iterations(m))
     res = solve_with(limit == k.maxiter ? krylov : _with_settings(krylov, _with(k; maxiter = limit)))
     (res.status in (:converged, :criterion) || !isfinite(res.l2norm0)) && return res
-    # The closures of IMS are met within INNER_MAXIMUM: good enough where the other preconditioner is slow (`:ilu0`).
-    res.status === :accepted && state.other === :ilu0 && return res
-    isnothing(state.second) && (state.second = with_preconditioner(ps, state.other))
-    state.other = nothing
-    k2 = state.second.settings.krylov
-    with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
+    # The closures of IMS are met: good enough, except where AMG can do better.
+    res.status === :accepted && state.other !== :amg && return res
+    if state.other === state.first
+        new = ps
+    else
+        isnothing(state.second) && (state.second = with_preconditioner(ps, state.other))
+        new = state.second
+    end
+    state.other = state.other === :amg && state.switched == 0 ? state.first : nothing
+    k2 = new.settings.krylov
+    with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
     iterations, l2norm = res.iterations, res.l2norm
-    res = solve_with(_with_settings(state.second.krylov, with_second(k)))
+    res = solve_with(_with_settings(new.krylov, with_new(k)))
     if res.converged || res.status === :criterion || res.l2norm < l2norm
-        state.krylov = _with_settings(state.second.krylov, with_second(state.krylov.settings))
+        state.krylov = _with_settings(new.krylov, with_new(state.krylov.settings))
         state.switched = state.kiter
     else
         # Neither gets there and the first came closer: its correction, as without a second one.
+        state.other = nothing
         iterations += res.iterations
         res = solve_with(krylov)
     end
@@ -614,8 +621,8 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
 end
 
 # After how many inner iterations another preconditioner may take over.
-_switch_iterations(::NumericalModel, kind::Symbol) = typemax(Int)
-_switch_iterations(::GwfModel, kind::Symbol) = kind === :mc_ilu0 ? AUTO_ITERATIONS : typemax(Int)
+_switch_iterations(::NumericalModel) = typemax(Int)
+_switch_iterations(::GwfModel) = AUTO_ITERATIONS
 
 # sln_backtracking at the start of outer iteration `it`, after the formulation at the
 # current heads. Every MF6 `sln_buildsystem` runs `npf_cf` and so the wetting and drying
