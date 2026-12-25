@@ -252,6 +252,8 @@ end
             lst = read(joinpath(out, "rde.lst"), String)
             @test occursin("FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP 1 OF STRESS PERIOD 1", lst)
             @test length(read_listing_budgets(joinpath(out, "rde.lst"))) == 1
+            # T9.21: with AMG, then with each of the two alone and the closures of IMS.
+            @test [m[1] for m in eachmatch(r"TIME STEP REPEATED WITH PRECONDITIONER (\w+):", lst)] == ["amg", "mc_ilu0", "amg"]
             @test isfile(joinpath(out, "rde.hds"))
         end
         simc = ModflowGPU.SimulationSpec(; (f => getfield(sim, f) for f in fieldnames(typeof(sim)))..., continue_on_nonconvergence = true)

@@ -169,9 +169,10 @@ On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm off, 11 times (43 ms). The heads are more than 10 times closer to the exact ones.
 A preconditioner that you choose yourself is never replaced, and its inner solves stop at the closures of IMS.
 
-With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start with the other
+With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved again from its start with the other
 preconditioner: `:amg` for a flow model (`:mc_ilu0` on a row of cells), `:ilu0` for a transport model. The limits and closures of the IMS file apply
-to each try. The rest of the stress period starts with the preconditioner that was tried last. The listing file has a line for each such step:
+to each try. If that fails too, the step is tried with each of the two alone and inner solves that stop at the closures of IMS (cells that
+dry and rewet sometimes settle only then). The rest of the stress period starts with the preconditioner that was tried last. The listing file has a line for each repetition:
 
 ```
  TIME STEP REPEATED WITH PRECONDITIONER amg: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS

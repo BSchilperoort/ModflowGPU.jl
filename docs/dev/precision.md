@@ -1624,7 +1624,10 @@ ILU0 nearly solves the system (the reduction of the residual). And where INNER_M
 2. When a flow solve has not reached its goal after 100 iterations (or INNER_MAXIMUM), AMG solves the same system and stays for the rest of the stress period. For transport ILU0 in natural order does, but only when the closures of IMS are not
    met within INNER_MAXIMUM, because it is slow on a GPU. When neither gets there, the one with the smaller residual counts. When AMG in turn does not meet the closures of IMS in 100 iterations, MC-ILU0 takes over for the rest of the step (ex-gwf-nwt-p03b, Newton: 60,000 inner iterations with AMG kept, 13,100 now, 11,500 before). As this is within one solve it also works in a loop over `solve` (ModflowCoupling), with ATS6 and with MXITER.
 3. The repeated step of T9.20 stays, for what is left (in the 314 models: 24 in `:double` before, 0 now).
+   Review: if that fails too, each preconditioner is tried alone with the closures of IMS, as before T9.21. In 146 random models with REWET (coupled models, cross sections,
+   channels, triangles) 3 that converged before did not without this and point 4's rebuild: with accurate corrections cells can go on drying and rewetting.
 4. AMG keeps its coarse levels until the row sums of the matrix have changed by half (`AUTO_AMG_OPTIONS`): updating them takes 160 ms on 1 million cells in 3-D, a solve 50 ms.
+   When a solve also fails with updated levels, the next one builds the whole hierarchy again: aggregates from before cells dried or rewetted were kept, and with INNER_MAXIMUM 30 no solve converged.
 
 AMG from the start for confined flow was not taken: on the synthetic global model and the Indus-like one it is 4 to 11 times slower per step, and there MC-ILU0 needs few iterations. MF6's ILU0 (`:ilu0`) and the tridiagonal solve
 have no goal.

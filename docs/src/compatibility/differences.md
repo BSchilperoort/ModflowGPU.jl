@@ -19,7 +19,7 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
   tridiagonal solve. Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
-  (transport) takes over, and a time step that does not converge is solved once more with it.
+  (transport) takes over, and a time step that does not converge is solved again with it.
   MODFLOW 6 does not do that; the listing file names such steps
   (see the [GPU guide](../gpu.md#Preconditioner));
 - `:ilu0` (MODFLOW 6's ILU0 in natural order, slow on a GPU), `:amg` (smoothed-aggregation

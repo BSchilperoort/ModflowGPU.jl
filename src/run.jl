@@ -107,9 +107,14 @@ function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
     st = active_solver(s.sols[k]).settings
     r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
-    tried = isnothing(r) ? Symbol[] : unique(isnothing(r.failed) ? [r.first_preconditioner, r.preconditioner] : [r.failed.first_preconditioner, r.failed.preconditioner, r.first_preconditioner, r.preconditioner])
-    # Back to the first: the other one was tried in between (`_inner_solve!`, only from AMG).
-    isnothing(r) || (r.switched > 0 && r.first_preconditioner === r.preconditioner && !(:amg in tried) && push!(tried, :amg))
+    tried = Symbol[]
+    while !isnothing(r)
+        # Back to the first: AMG was tried in between (`_inner_solve!`).
+        back = r.switched > 0 && r.first_preconditioner === r.preconditioner
+        prepend!(tried, back ? (r.preconditioner, :amg) : (r.first_preconditioner, r.preconditioner))
+        r = r.failed
+    end
+    unique!(tried)
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
     (st.krylov.preconditioner === :amg || :amg in tried) || push!(what, "preconditioner = :amg")
@@ -267,8 +272,13 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
     r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
-    f = r.failed
-    isnothing(f) || @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", r.preconditioner, f.preconditioner, f.iterations, f.inner)
+    tries = [r]
+    while !isnothing(first(tries).failed)
+        pushfirst!(tries, first(tries).failed)
+    end
+    for (f, q) in zip(tries, @view tries[2:end])
+        @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", q.preconditioner, f.preconditioner, f.iterations, f.inner)
+    end
     if r.switched > 0
         from = r.first_preconditioner === r.preconditioner ? "BACK" : "FROM $(r.first_preconditioner)"
         @printf(io, " PRECONDITIONER CHANGED %s TO %s IN CALL %d: AN INNER SOLVE NEEDED TOO MANY ITERATIONS\n", from, r.preconditioner, r.switched)
