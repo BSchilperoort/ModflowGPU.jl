@@ -59,7 +59,44 @@ const DEFAULT_PRECONDITIONER = :mc_ilu0
 """
 resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER : kind
 
-closure_factor(kind::Symbol) = kind in (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0) ? T921[].f : kind === :amg ? T921[].fa : 1.0
+"""
+    InnerGoal(factor = 1.0, reduction = 1.0, dvmin = 0.0)
+
+How far an inner solve goes on after it has met INNER_DVCLOSE and INNER_RCLOSE (T9.21): to `factor` times both closures (and the
+relative criteria of the RCLOSE options), and to `reduction` times the first residual norm. INNER_DVCLOSE is not
+lowered below `dvmin`, what Float32 can resolve. The tests of IMS measure the change in one iteration. With a preconditioner that converges more slowly than
+MF6's ILU0 the same change leaves a larger error, so the same closures give less accurate results
+(docs/dev/precision.md). Whether a solve has *converged* is still decided by the closures of IMS: a solve that meets
+those but not the goal within INNER_MAXIMUM has converged. The defaults are MF6's test.
+"""
+struct InnerGoal{T <: AbstractFloat}
+    factor::T
+    reduction::T
+    dvmin::T
+end
+InnerGoal(factor = 1.0, reduction = 1.0, dvmin = 0.0) = InnerGoal{Float64}(factor, reduction, dvmin)
+_convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.reduction, g.dvmin)
+
+"""
+    inner_goal(kind::Symbol; transport = false) -> InnerGoal
+
+The `InnerGoal` of the inner solves with preconditioner `kind`, also when the user chose it (T9.21): a tenth of the inner closures.
+MF6's own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`) need none. For a transport model a solve also reduces the
+first residual tenfold: one iteration of MF6's ILU0 nearly solves an advective system, and a loose closure can stop
+every solve after one.
+"""
+function inner_goal(kind::Symbol; transport::Bool = false)
+    kind in (:ilu0, :tridiagonal) && return InnerGoal()
+    return InnerGoal(0.1, transport ? 0.1 : 1.0)
+end
+
+"""
+    AUTO_ITERATIONS
+
+With `preconditioner = :auto` a flow solve that has not reached its goal after this many inner iterations (or INNER_MAXIMUM, if smaller) is
+done with `:amg` instead (T9.21). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
+"""
+const AUTO_ITERATIONS = 100
 
 """
     auto_preconditioner(m::NumericalModel) -> Symbol

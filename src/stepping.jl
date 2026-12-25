@@ -558,12 +558,13 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
 end
 
 function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
-    second = nothing
-    if sol.auto && sol.fallkper == 0 && T921[].second
-        other = fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner)
-        isnothing(other) || (second = () -> (isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other)); sol.fallback))
+    # T9.21: the other of the two preconditioners of `:auto` takes over in a step when an inner solve needs it.
+    other = sol.auto ? fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner) : nothing
+    second = sol.fallback
+    if sol.fallkper > 0
+        other, second = sol.solver.settings.krylov.preconditioner, sol.solver
     end
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, second)
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
     s.outer = sol.outer
     return nothing
 end
@@ -633,6 +634,15 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
             b = @timed_section :budget model_budget!(s.accs[k], s.views[k], step, sol.exflows)
             push!(s.budgets, b)
             s.stepbud[k] = b
+        end
+    end
+    if sol.outer.switched > 0
+        # The next steps of the stress period start with the preconditioner that took over.
+        if sol.fallkper > 0
+            sol.fallkper = 0
+        else
+            sol.fallback = sol.outer.second
+            sol.fallkper = step.kper
         end
     end
     r = StepResult(step, OuterResult(sol.outer))
@@ -832,6 +842,7 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     start = fallback ? timestep_start(sol.model, sol.solver) : nothing
     if !_outer_iterations!(s, k) && fallback
         failed = OuterResult(sol.outer)
+        isnothing(sol.fallback) && sol.outer.switched > 0 && (sol.fallback = sol.outer.second)
         if sol.fallkper > 0
             sol.fallkper = 0
         else
