@@ -269,11 +269,14 @@ its parity test and results row. All rows also need T9.3.
   concentration, where mf6 is 0.92 off.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
-**T9.23 AMG from the start of a stress period when the previous one needed it (S).** Depends: T9.21.
+**T9.23 When to change and keep the preconditioner (S).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
   (100 to 150 ms on 3-D models of 1M cells). Start with AMG when the previous period switched in its first solve.
 - Time it on the synthetic global model too: there only the first step needs AMG, and it must not get slower.
-- Done when: no new failures or models that are off in a sweep that includes REWET, coupled models and ATS.
+- From the review of T9.8: a transport step that fails on the nonlinearity (Freundlich, zero-order decay), while its linear solves
+  converge, is repeated with other preconditioners, and `:ilu0` then stays for the stress period: 6.8 instead of 0.64 s per step on 1M cells.
+  Do not repeat such a step where that cannot help, or at least do not keep `:ilu0`.
+- Done when: no new failures or models that are off in a sweep that includes REWET, coupled models, ATS and nonlinear sorption.
 
 **T9.21 Accuracy of flow with loose closures (M; done 2026-12-25).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
 digits of flow models that converge now change: "We always want the results to be as close to mf6 as possible."
@@ -333,6 +336,7 @@ digits of flow models that converge now change: "We always want the results to b
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.
 - XT3D is MF6's default for dispersion. The 2-D and 3-D examples mostly use it.
 - From T9.5: run `dsp01b`, `dsp02a`, `dsp03b`, `dsp04b`, `dsp05`, `ssm01` and `ssm01_gp` with XT3D as well.
+- From T9.8: add `mt3dms-p10`; see also T9.7 for what the later of the two cards adds.
 - From T9.18: on a DISU row along x with ANGLDEGX 180, mf6 computes qy as rounding / sin(pi) (87 where qx is 0.01), so the
   dispersion is noise: ours differs by up to 0.1 in concentration, and `:single` does not converge. Match it if
   possible, else document it.
@@ -351,6 +355,8 @@ digits of flow models that converge now change: "We always want the results to b
 
 **T9.7 TVD and UTVD (M).** Depends: T9.3.
 - From T9.5: run `ssm01` and `ssm01_gp` with their TVD scheme.
+- From T9.8: add `moc3d-p01c`, `p01d` and `ex-gwt-stallman`. The later of T9.6 and T9.7 also adds `hecht-mendez-b` and `-c` and runs `mst05` and
+  `moc3d01_zod` as they are (now with XT3D_OFF and UPSTREAM).
 - Read: `InterpolationScheme/TVDScheme.f90`, `UTVDScheme.f90`,
   `Gradient/LeastSquaresGradient.f90`, `CachedGradient.f90`.
 - Deliver: SCHEME TVD and UTVD, with the high-order part on the right-hand side as in MF6.
@@ -361,7 +367,7 @@ digits of flow models that converge now change: "We always want the results to b
 - From T9.4: run `ssm01fmi` with TVD as in the autotest (it ran with UPSTREAM).
 - Done when: all 36 `adv-schemes` runs pass on structured, triangle and Voronoi meshes.
 
-**T9.8 Decay and sorption (M).** Depends: T9.3.
+**T9.8 Decay and sorption (M; done 2026-12-26).** Depends: T9.3.
 - Read: `gwt-mst.f90` (`mst_fc_dcy`, `mst_fc_srb`, `mst_fc_dcy_srb`, `get_zero_order_decay`),
   `Model/TransportModel/Isotherm/`.
 - Deliver: first-order and zero-order decay (a negative zero-order rate is production, which
@@ -376,7 +382,9 @@ digits of flow models that converge now change: "We always want the results to b
 - Read: `gwt-ist.f90` (`ist_fc`, `ist_cq`, `get_ddterm`, `get_hcofrhs`).
 - Deliver: one or more IST packages, with their own sorption and decay, the CIM file and the
   separate IST budget.
-- Use cases: `mt3dms-p02d`–`p02f`, `mt3dsupp632a`–`c`; autotests `ist01`–`ist03`.
+- Use cases: `mt3dms-p02d`–`p02f`, `mt3dsupp632a`–`c`; autotests `ist01`–`ist03`, `moc3d01_zod` c and d.
+- From T9.8: reuse the isotherms and `zero_order_decay` of `src/transport/mst.jl`. Show with a model that the factor 10 of `_evaluation_size`
+  is needed, or remove it. In Newton models with drying cells, compare through FMI flows.
 - Done when: they meet section 4.2 for both domains.
 
 **T9.10 GWT–GWT exchanges (L).** Depends: T9.6, T9.7, T9.8.
