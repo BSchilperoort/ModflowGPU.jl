@@ -163,30 +163,25 @@ libmf6's), but:
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
 
-### [Rounding flows of dry cells are 0 for transport](@id dry-cell-flows)
+### [Flows below dry cells that get no water are 0 for transport](@id dry-cell-flows)
 
-This is a deliberate difference: MODFLOW 6 uses these flows.
+This is a deliberate difference: MODFLOW 6 uses these flows as they are.
 
-- **What:** a transport model that runs with its flow model in the same simulation takes the flow between two cells as 0 when it is
-  only rounding: the upper cell is completely dry (no water at the start and at the end of the time step), the
-  flow is not larger than the error in the water balance of that cell and the dry cells above it, and the heads of the two cells are equal apart from
-  rounding (a relative difference of 1.5e-11, or 5e-7 in `:single`). There is no limit in the units of the flow, so very small real flows are kept.
+- **What:** a transport model that runs with its flow model in the same simulation takes the flow from a completely dry cell to the cell below as 0
+  when no water enters that cell, nor the dry cells above it. Water enters by any flow from a stress package, from a cell at the side, from a
+  cell above that is not completely dry, or through an exchange with another flow model, however small. Completely dry means
+  no water at the start and at the end of the time step.
 - **When:** only for flow models with `NEWTON` in memory, not for flows read through FMI6. The flow model, its budget and its output files do not
-  change, and neither do the flows of stress packages, storage and the specific discharge.
-- **Why:** a transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. The head of a dry cell that gets no water
-  is that of the cell below, apart from rounding. A flow of about 1e-13 from this rounding replaces the concentration of the dry
-  cell, which counts when the cell rewets. MODFLOW 6 has such flows too, in fewer cells. Where they are 0, a dry cell keeps its concentration.
-- **Effect:** in 669 small random models with cells that dry and rewet, 37 % agree in `:double` within 1e-6 (relative) with
-  MODFLOW 6 when that uses its own flows with the same rule; without the rule it was 4 %. Against MODFLOW 6 as it is, it is 10 % instead of 4 %, and
-  most models still differ by more than 1 % in some cell. MODFLOW 6 differs from itself in the same way: with a ten times smaller
-  `INNER_DVCLOSE`, 30 % of the models are within 1e-6. In 4 of the 669 ModflowGPU had the same rounding as MODFLOW 6 and no longer agrees with it.
-- **Real flows** through dry cells, such as recharge on its way to a deep water table, are kept: in these models all of them in `:double` and `:mixed`.
-  In `:single` 0.9 % were set to 0. Each of them was smaller than the rounding of the Float32 heads,
-  and wrong by about half or more without this rule; use `:mixed` when such small flows matter.
+  change.
+- **Why:** by the water balance of the dry cells such a flow is 0. The computed flow, often about 1e-13, is only rounding or what the solver
+  leaves. A transport model keeps the dry cells of a `NEWTON` model active, as MODFLOW 6 does, so this flow would replace the concentration of
+  the dry cell, which counts when the cell rewets. MODFLOW 6 has such flows too, but not the same ones.
+- **Effect:** a dry cell that gets no water keeps its concentration. Results are more often equal to those of MODFLOW 6, but its own
+  rounding flows remain a difference: the concentration of cells that dry and rewet can differ. No real flow is lost.
+- **Not covered:** the flows of a dry cell with several cells below it (DISU) are kept, rounding included.
 
-With loose closures of the flow model (such as the defaults of IMS6, `OUTER_DVCLOSE` 1e-2) its solver leaves larger errors in the flows of dry cells, in
-both programs. They cannot be told from real flows and are kept. In `:single` a dry cell can still stop the run with a `ConvergenceError`,
-mostly with `SCHEME CENTRAL`; use `:mixed`.
+In `:single` a very small recharge (about 1e-9 of the other flows) through dry cells is smaller than the rounding of the heads. Its flow is
+then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The same error can occur with `SCHEME CENTRAL`.
 
 ## Transport
 

@@ -1153,42 +1153,34 @@ So it is not done by default; a user can set the option.
   discharge 0.62 / 1.34 ms per step with changing flow. Steady flow from files: a transport step takes 7.2 / 10.5 ms with DSP6 and 5.6 / 8.4 ms without
   (3 to 4 inner iterations against 3); the coefficients are computed once.
 
-**Dry cells of a NEWTON flow model in memory (T9.19).** In the flows of transport, rounding flows of completely dry cells are 0
-(`dry_head_tolerance`, `limit_dry_flows!` in src/flow_field.jl): a deliberate deviation from mf6; the owner chose "whatever matches
-MF6 the best". Dry means that the saturation and both storage rates of the step are 0 (V_new and V_old of `mst_fc_sto`). The flow q of a vertical connection below a dry cell n, to cell m, is 0 when
-1. `|q| ≤ Σ |imbalance|` over n and the dry cells above it (the diagonal of FLOW-JA-FACE), and
-2. `|h'_m − h'_n + Δr| ≤ tol·(|h'_n| + |h'_m| + |Δr|)`, `tol = 4 eps(T) + 2^16 eps(Float64)`: 1.5e-11 and 4.8e-7 (Float32).
+**Dry cells of a NEWTON flow model in memory (T9.19).** For transport, the flow below a completely dry cell is 0 when no water enters that cell
+or the dry cells above it (`dry_cell_flows!` in src/flow_field.jl): a deliberate deviation from mf6; the owner chose "whatever matches MF6
+the best". Dry: the saturation and both storage rates of the step are 0 (V_new and V_old of `mst_fc_sto`).
 
-- Why: q is `condsat·d` with the head difference d (a dry cell has no flow to its sides: upstream saturation 0). Rounding of the terms of d gives
-  a few `eps·(|h'_n| + |h'_m| + |Δr|)`; the conductance drops out. The solver leaves more: with closures of 1e-10 in Float64 up to 4e5 eps in d. So a bound on d alone
-  keeps noise or takes real flows of a few hundred eps. The imbalances contain both errors: where no water enters the dry cells from outside, their sum is exactly q; water that passes
-  through leaves imbalances far below its flow.
-- The sum over a column of dry cells takes log2 of its height in passes (pointer jumping). With the imbalance of the own cell only, or that after one more sweep, keating
-  (up to 80 layers) kept 12,777 of 15,419 rounding flows, and its dry cells were as wrong as before.
-- Without condition 2 real flows are lost when the flow model has loose closures: with the defaults of IMS6 (DVCLOSE 1e-2 / 1e-3, RCLOSE 0.1) 48 of 4,132, up to 2 % of the
-  largest flow; mf6 has them, with an error of 50 % (median). Any `tol` from 4 to 2^20 eps lost none in Float64; in Float32 more than 4 eps lost more.
-- "Real flows" below: what must pass below a dry cell by the balance of the dry cells above it (packages and flow from the sides).
+- The flow is 0 by the water balance of the dry cells; what is computed is rounding and what the solver leaves. There is no tolerance: any
+  flow into the dry cells other than 0 keeps the flows below. The flow between dry cells side by side is exactly 0 (upstream saturation 0).
+- Package flows are taken from the records: the diagonal of FLOW-JA-FACE loses a small recharge by rounding, in `:single` above all.
+- A dry cell with several cells below (DISU): water can really go up through it from one and down to another (0.3 m³/d in the test), so its flows are kept, with their rounding.
+- History: a limit of 1e-9, one relative to the largest flow, and one from the flow imbalances with a tolerance for the heads ("limits") each took real recharge out.
 
-669 random models that dry and rewet, with seeds that were not used to choose the rule (DIS, DISV, DISU; 2 to 12 layers; UPSTREAM and CENTRAL; rates × 1e-5 to 1e8; recharge × 1e-6 and 1e-9; heads at
-3000 m; conductivities over many decades; closures from 1e-10 to IMS6's defaults; small flows alone and beside 0.1 to 1e4 m³/s). Within 1e-6 (relative; `:single` 1e-4) of mf6 / of mf6 with its own flows after the same rule, through FMI6:
+625 random models that dry and rewet (`test/dispersion_models.jl` with NEWTON, and cross sections on DIS, DISV and DISU with 2 to 12 layers, several cells above and below, IDOMAIN 0 and -1,
+RCH, WEL, GHB, RIV, DRN, EVT, HFB; recharge × 1 to 1e-12; closures from 1e-10 to IMS6's defaults and DVCLOSE 0.1; with and without FLOW_IMBALANCE_CORRECTION).
+Within 1e-6 (relative; `:single` 1e-4) of mf6 as it is / of mf6 with its own flows after the same rule, through FMI6:
 
-| Rule | `:double` | `:mixed` | `:single` | Real flows set to 0, `:double` | `:single` |
-| --- | --- | --- | --- | --- | --- |
-| none | 24 / 24 | 26 / 26 | 29 / 29 | 0 | 0 |
-| flows from absolute Float64 heads, as mf6 | 31 / 31 | 28 / 28 | 13 / 13 | 0 | 0 |
-| flow below min(1e-9, 1e-9 of the largest) | 35 / 145 | 36 / 145 | 25 / 43 | 1,308 of 35,150 (50 models) | 1,152 of 31,852 |
-| condition 2 alone with 16 eps | 37 / 86 | 36 / 85 | 67 / 133 | 0 (with 256 eps: 7) | 992 |
-| the present one, and below min(1e-9, 1e-9 of the largest) | 43 / 149 | 44 / 149 | 29 / 31 | 0 | 0 |
-| **the present one** | **64 / 247** | **63 / 246** | **68 / 183** | **0** | **296** |
+| Rule | `:double` | `:mixed` | `:single` | Real flows set to 0, `:double` | `:single` | ConvergenceErrors, `:single` |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 2 / 4 | 2 / 4 | 3 / 5 | 0 | 0 | 221 |
+| limits from the imbalances and heads | 21 / 131 | 21 / 131 | 17 / 59 | 1,294 of 43,339 | 6,522 of 37,708 | 121 |
+| **no water enters** | **24 / 149** | **24 / 149** | **17 / 58** | **0** of 43,435 | **0** of 35,057 | **216** |
 
-- mf6 with INNER_DVCLOSE / 10 is within 1e-6 of itself in 199 of 657.
-- The 296 in `:single` (283 with recharge × 1e-6 or 1e-9) are below the rounding of Float32: without the rule each was wrong by more than 50 % (median: 84 times the flow).
-- Worse against mf6: 4 of 669 in `:double` and `:mixed` (2 layers), where our rounding flows were those of mf6; 2 in `:single`. None against mf6 with the same rule.
-- ConvergenceErrors in `:single`: 120 without the rule, 96 with it (38 gone, 14 new), most of them with CENTRAL.
-- Rounding flows that are left: 2,388 of 9,533 in `:double`, nearly all with loose closures (DVCLOSE 1e-5 and larger), where mf6 has them too.
-- keating with the flow in memory, 150 steps, 20,424 of 32,000 cells dry, largest relative difference with mf6 in all cells: 1.3e-8 in `:double` and `:mixed` (without the rule 1.0, with min(1e-9, 1e-9 of the largest) 1.2e-5); in wet cells 1.0e-8 with each of them (`:mixed`: 1.1e-8). In `:single` 2.5e-3 in all cells (without the rule 1.0) and 1.8e-5 in wet cells.
-- ROCm, 169 of the models: bitwise the results of the CPU.
-- Cost on ROCm, 1.2 million cells in 30 layers, half of them dry: 1.7 ms (`:single`) and 2.1 ms (`:double`) per flow step; NEWTON only. In memory a copy of the flows, four vectors over the cells and one over the connections.
+- Real flows and rounding are told apart by a separate version of the rule on the host; of 13,032 rounding flows none is left (`:double`; none in `:single`), but for dry cells with several cells below.
+- mf6 with and without the rule are within 1e-6 of each other in 84 of 625.
+- The ConvergenceErrors that remain in `:single` with UPSTREAM are nearly all with recharge × 1e-9 and 1e-12 (94 of 174 models; 4 of 160 with more). That recharge is below the rounding of Float32
+  heads, so the flows through the dry cells are noise of both signs. The limits removed them with the recharge (12 of 174). With CENTRAL: 118 of 291.
+- One model leaves the 1e-6 of mf6 (`:double`, `:mixed`) that the limits gave: DISU, rounding below dry cells with two cells below. None leaves it against no rule.
+- Balance of the transport model (models that do not blow up, `:double`, against no rule; largest percent discrepancy over 20 % better / worse): 2 / 0 of 435 with FLOW_IMBALANCE_CORRECTION, 10 / 1 of 145 without; `:single` 3 / 2 of 305 and 9 / 0 of 64.
+- keating with the flow in memory, 150 steps, 20,424 of 32,000 cells dry, largest relative difference with mf6 in all cells: 1.3e-8 (`:double`, `:mixed`) and 2.5e-3 (`:single`), without the rule 1.0; in wet cells 1.1e-8 and 1.8e-5.
+- Cost on ROCm, 1.2 million cells in 30 layers, half of them dry: 1.1 ms (`:single`) and 1.8 ms (`:double`) per flow step; NEWTON only. In memory a copy of the flows, four integers per cell and one per connection.
 
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water

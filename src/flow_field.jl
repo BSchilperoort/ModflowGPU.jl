@@ -94,18 +94,20 @@ end
 # ---------------------------------------------------------------------------------------
 
 # A deliberate deviation from MF6 (which has no such rule), T9.19. The owner's decision (2026-12-24): what matches MF6 best.
-# The flow from a completely dry cell of an in-memory NEWTON model to the cell below is rounding when no water enters the dry cells
-# above, and would set the concentration the cell rewets with. For transport such a flow is 0 when both hold:
-#
-# 1. It is not larger than the sum of the flow imbalances (the diagonal of FLOW-JA-FACE) of its dry cell and the dry cells above
-#    it. Without water from outside, that sum is exactly the flow. Water that passes through leaves imbalances far
-#    below its flow. No unit or size of flow is involved.
-# 2. The heads differ by no more than `dry_head_tolerance(T)·(|h'_n| + |h'_m| + |Δr|)`, the terms of `connection_terms`: 4 eps(T)
-#    for the rounding of the offset heads, and 2^16 eps(Float64) (1.5e-11) for the last digits a Float64 solution leaves. With loose
-#    closures of the flow model the imbalance can exceed a real flow; the head difference of that flow is far above this.
-#
-# A dry cell has no flow to its sides except from a cell with water (upstream saturation). Measurements: docs/dev/precision.md.
-dry_head_tolerance(::Type{T}) where {T} = T(4 * Float64(eps(T)) + 2^16 * eps(Float64))
+# The flow from a completely dry cell of an in-memory NEWTON model to the cell below is only rounding, or what the solver
+# leaves, when no water enters that cell or the dry cells above it: by their water balance it is 0. It would set the
+# concentration the cell rewets with, so for transport it is 0 (`dry_cell_flows!`). There is no tolerance: any flow into
+# the dry cells other than 0 keeps the flows below. Measurements: docs/dev/precision.md.
+
+# The cell below each cell: 0 if there is none, -1 if there are several (DISU). A cell is above those with a higher number, as in MF6.
+function _cells_below(conn::Connectivity)
+    below = zeros(Int32, conn.nodes)
+    for n in 1:conn.nodes, ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+        m = conn.ja[ii]
+        m > n && conn.ihc[conn.jas[ii]] == 0 && (below[n] = below[n] == 0 ? m : Int32(-1))
+    end
+    return below
+end
 
 # The number of cells in the longest chain of vertical connections (a cell is above those with a higher number, as in MF6).
 function _vertical_depth(conn::Connectivity)
@@ -126,8 +128,8 @@ solution the field holds the model's own arrays, and only the specific discharge
 `spdis`; `check_spdis`), the dry cells and changed auxiliary values are computed or copied. For
 a model of a multi-model solution its part is copied on the device.
 
-With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flows of
-completely dry cells that are only rounding are 0 (`dry_head_tolerance`, `limit_dry_flows!`).
+With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flow below a
+completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`).
 """
 struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
@@ -173,9 +175,9 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::
     )
     split = part ? (; jamap = _device_copy(backend, m.part.jamap), ia = _device_copy(backend, conn.ia)) : nothing
     limit = if limited && part
-        _dry_limit(backend, T, conn, split.ia, _device_copy(backend, conn.ja), _device_copy(backend, conn.jas), _device_copy(backend, T.(_vsetup(m).Δr)))
+        _dry_limit(backend, conn, split.ia, _device_copy(backend, conn.ja), _device_copy(backend, conn.jas))
     elseif limited
-        _dry_limit(backend, T, conn, mm.csr.ia, mm.csr.ja, mm.csr.jas, mm.npf.Δr)
+        _dry_limit(backend, conn, mm.csr.ia, mm.csr.ja, mm.csr.jas)
     end
     return GwfFlows(field, m, sd, split, limit, fill((-1, (NaN, NaN)), length(packages)))
 end
@@ -198,15 +200,14 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
     backend = mm.backend
     if !isnothing(p.split)
         obs_gather!(ff.flowja, mm.flowja, p.split.jamap, 0)
+        chd_residual_kernel!(backend, _WG)(ff.flowja, p.split.ia, mm.csr.ia, mm.exgentry, mm.flowja, mm.ibound, Int32(off); ndrange = length(ff.head))
         part!(a, b) = isempty(a) || copyto!(a, 1, b, off + 1, length(a))
         part!(ff.head, mm.h)
         isnothing(mm.npf.cv) || part!(ff.sat, mm.npf.cv.sat)
         isempty(ff.strgss) || part!(ff.strgss, mm.sto.strgss)
         isempty(ff.strgsy) || part!(ff.strgsy, mm.sto.strgsy)
     end
-    isnothing(p.limit) || limit_dry_flows!(ff.flowja, isnothing(p.split) ? mm.flowja : ff.flowja, p.limit, ff.head, ff.sat, ff.strgss, ff.strgsy)
-    # After the dry cells: they need the whole imbalance.
-    isnothing(p.split) || chd_residual_kernel!(backend, _WG)(ff.flowja, p.split.ia, mm.csr.ia, mm.exgentry, mm.flowja, mm.ibound, Int32(off); ndrange = length(ff.head))
+    isnothing(p.limit) || dry_cell_flows!(p)
     if !isempty(ff.dry)
         keep = any(mm.keephead) ? _device_copy(backend, Int32.(mm.keephead)) : nothing
         dry_cells_kernel!(backend, _WG)(ff.dry, mm.ibound, keep, Int32(off); ndrange = length(ff.dry))
@@ -227,83 +228,100 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
     return ff
 end
 
-# What `limit_dry_flows!` needs of the grid, and its work arrays. Each pass of `dry_chain_pass_kernel!` doubles the number of cells in the sum.
-function _dry_limit(backend, ::Type{T}, conn::Connectivity, ia, ja, jas, Δr) where {T}
-    z(S) = KernelAbstractions.zeros(backend, S, Int(conn.nodes))
+# What `dry_cell_flows!` needs of the grid, and its work arrays. Each pass of `dry_column_kernel!` doubles the number of cells it covers.
+function _dry_limit(backend, conn::Connectivity, ia, ja, jas)
+    z() = KernelAbstractions.zeros(backend, Int32, Int(conn.nodes))
     passes = ceil(Int, log2(_vertical_depth(conn)))
-    return (; ia, ja, jas, Δr, ihc = _device_copy(backend, conn.ihc), passes, bounds = (z(T), z(T)), above = (z(Int32), z(Int32)))
+    return (; ia, ja, jas, ihc = _device_copy(backend, conn.ihc), below = _device_copy(backend, _cells_below(conn)), passes, water = z(), next = (z(), z()))
 end
 
-# The flows `q` in `out`, without those of completely dry cells that are rounding (`dry_head_tolerance`).
-function limit_dry_flows!(out, q, limit, h, sat, strgss, strgsy)
-    (; ia, ja, jas, Δr, ihc, passes) = limit
-    backend, n = get_backend(out), length(h)
-    (bound, bound2), (above, above2) = limit.bounds, limit.above
-    dry_chain_kernel!(backend, _WG)(bound, above, q, ia, ja, jas, ihc, sat, strgss, strgsy; ndrange = n)
-    for _ in 1:passes
-        dry_chain_pass_kernel!(backend, _WG)(bound2, above2, bound, above; ndrange = n)
-        bound, bound2, above, above2 = bound2, bound, above2, above
+# The flows of the model in `p.field.flowja`, with 0 below each completely dry cell that no water enters, nor the dry cells above it.
+# Water enters a cell by a flow other than 0 from a stress package, from its sides, from a cell above that is not
+# completely dry, or through a GWF-GWF exchange; a constant-head cell can give water too. The flows of a dry cell with several cells below
+# (DISU) are kept. The package flows come from their records: the diagonal of FLOW-JA-FACE loses small ones by rounding.
+function dry_cell_flows!(p::GwfFlows)
+    ff, m, limit = p.field, p.m, p.limit
+    mm = _vmodel(m)
+    (; ia, ja, jas, ihc, below, water) = limit
+    backend, n, off = mm.backend, length(ff.head), Int32(_voffset(m))
+    q = isnothing(p.split) ? mm.flowja : ff.flowja
+    next, next2 = limit.next
+    water_enters_kernel!(backend, _WG)(water, next, q, ia, ja, jas, ihc, below, ff.sat, ff.strgss, ff.strgsy, mm.ibound, off; ndrange = n)
+    for (pf, ip) in zip(ff.packages, _vpackages(m))
+        mm.packages[ip].nbound > 0 && package_water_kernel!(backend, _WG)(water, pf.nodeptr, pf.noderec, pf.q; ndrange = n)
     end
-    dry_cell_flows_kernel!(backend, _WG)(out, q, bound, ia, ja, jas, ihc, Δr, h, dry_head_tolerance(eltype(q)); ndrange = n)
-    return out
+    isnothing(p.split) || exchange_water_kernel!(backend, _WG)(water, mm.csr.ia, mm.exgentry, mm.flowja, off; ndrange = n)
+    for _ in 1:limit.passes
+        dry_column_kernel!(backend, _WG)(water, next2, next; ndrange = n)
+        next, next2 = next2, next
+    end
+    dry_cell_flows_kernel!(backend, _WG)(ff.flowja, q, water, ia, ja, jas, ihc; ndrange = n)
+    return ff.flowja
 end
 
-# `bound`: the largest flow that rounding can give below each completely dry cell: the sum of `|q[diagonal]|` over the cell and the dry
-# cells above it; 0 for the other cells. `dry_chain_kernel!`: the term of the cell itself and the number of the dry cell above (0: none), then
-# passes in which each cell adds the sum of the cell it points to and points to where that one points (pointer jumping).
-# Of several dry cells above (DISU), the chain goes on in that with the largest flow; the others count with their own term.
-@kernel function dry_chain_kernel!(bound, above, @Const(q), @Const(ia), @Const(ja), @Const(jas), @Const(ihc), @Const(sat), @Const(strgss), @Const(strgsy))
-    n = @index(Global)
-    T = eltype(bound)
+# `water`: 1 for the cells whose flow to the cell below stays: those that are not completely dry, and those that water enters
+# (packages and exchanges: the next two kernels). `next`: the cell below if that is completely dry too, else 0.
+@kernel function water_enters_kernel!(water, next, @Const(q), @Const(ia), @Const(ja), @Const(jas), @Const(ihc), @Const(below), @Const(sat), @Const(strgss), @Const(strgsy), @Const(ibound), off::Int32)
+    i = @index(Global)
     @inbounds begin
-        s, big, chosen, up = zero(T), zero(T), zero(T), Int32(0)
+        n = Int32(i)
+        w, to = true, Int32(0)
         if _holds_no_water(sat, strgss, strgsy, n)
-            s = abs(q[ia[n]])
+            w = ibound[n + off] < Int32(0)
             for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+                q[ii] == zero(eltype(q)) && continue
                 m = ja[ii]
-                x = abs(q[ii])
-                (m < n && ihc[jas[ii]] == Int32(0) && x > zero(T) && _holds_no_water(sat, strgss, strgsy, m)) || continue
-                own = min(x, abs(q[ia[m]]))
-                if x > big
-                    s += chosen
-                    big, chosen, up = x, own, m
-                else
-                    s += own
-                end
+                upper, lower = min(n, m), max(n, m)
+                # Only the flow from a dry cell to its one cell below is no water from outside.
+                w |= ihc[jas[ii]] != Int32(0) || below[upper] != lower || !_holds_no_water(sat, strgss, strgsy, upper)
             end
+            b = below[n]
+            b > Int32(0) && _holds_no_water(sat, strgss, strgsy, b) && (to = b)
         end
-        bound[n] = s
-        above[n] = up
+        water[n] = Int32(w)
+        next[n] = to
     end
 end
 
-@kernel function dry_chain_pass_kernel!(bound2, above2, @Const(bound), @Const(above))
+@kernel function package_water_kernel!(water, @Const(nodeptr), @Const(noderec), @Const(q))
+    n = @index(Global)
+    @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
+        q[noderec[k]] != zero(eltype(q)) && (water[n] = Int32(1))
+    end
+end
+
+@kernel function exchange_water_kernel!(water, @Const(gia), exgentry, @Const(gflowja), off::Int32)
+    n = @index(Global)
+    @inbounds for ii in (gia[n + off] + Int32(1)):(gia[n + off + Int32(1)] - Int32(1))
+        _is_exchange(exgentry, ii) && gflowja[ii] != zero(eltype(gflowja)) && (water[n] = Int32(1))
+    end
+end
+
+# One pass down the columns (pointer jumping): each cell with water marks the cell it points to, and then points to where that one points.
+# Several cells may write to one cell (DISU), but all write 1.
+@kernel function dry_column_kernel!(water, next2, @Const(next))
     n = @index(Global)
     @inbounds begin
-        m = above[n]
-        bound2[n] = m == Int32(0) ? bound[n] : bound[n] + bound[m]
-        above2[n] = m == Int32(0) ? m : above[m]
+        b = next[n]
+        b > Int32(0) && water[n] != Int32(0) && (water[b] = Int32(1))
+        next2[n] = b > Int32(0) ? next[b] : Int32(0)
     end
 end
 
-# The flows `q` without the rounding below completely dry cells (`bound` of `dry_chain_kernel!`; see `dry_head_tolerance`): 0 on both
-# sides of the connection, and taken out of the flow residual on the diagonal (`flow_imbalance`). `out` may be `q`: a row
-# reads only its own flows. Both rows decide the same: their flows are exactly opposite, and the test is symmetric. 1.01: for the rounding of the sum.
-@kernel function dry_cell_flows_kernel!(out, q, @Const(bound), @Const(ia), @Const(ja), @Const(jas), @Const(ihc), @Const(Δr), @Const(h), tol)
-    n = @index(Global)
+# The flows `q` with 0 below the cells without `water`, on both sides of the connection, and taken out of the flow residual on the
+# diagonal (`flow_imbalance`). `out` may be `q`: a row reads only its own flows.
+@kernel function dry_cell_flows_kernel!(out, q, @Const(water), @Const(ia), @Const(ja), @Const(jas), @Const(ihc))
+    i = @index(Global)
     T = eltype(out)
     @inbounds begin
+        n = Int32(i)
         id = ia[n]
         s, r = q[id], zero(T)
         for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
             x = q[ii]
-            m = ja[ii]
-            if x != zero(T) && abs(x) <= T(1.01) * bound[min(n, m)] && ihc[jas[ii]] == Int32(0)
-                dr = m > n ? Δr[jas[ii]] : -Δr[jas[ii]]
-                if abs(h[m] - h[n] + dr) <= tol * (abs(h[n]) + abs(h[m]) + abs(dr))
-                    s, r = _sum_add(s, r, -x)
-                    x = zero(T)
-                end
+            if x != zero(T) && ihc[jas[ii]] == Int32(0) && water[min(n, ja[ii])] == Int32(0)
+                s, r = _sum_add(s, r, -x)
+                x = zero(T)
             end
             out[ii] = x
         end

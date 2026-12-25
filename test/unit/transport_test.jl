@@ -337,45 +337,110 @@ test_model_selected("transport_unit") && @testset "Dry cells of a NEWTON model a
     end
 end
 
-# The same model after another flow model in one solution (a `ModelView`).
+# The same model after another flow model in one solution (a `ModelView`). An exchange connects a cell that dries to a wet cell of the other.
 function _tm_dry_newton_pair(dir)
     _tm_dry_newton(dir, 15.7)
     f(name) = joinpath(dir, name)
     cp(f("nwt.dis"), f("other.dis"))
     write(f("other.nam"), replace(_drop_lines(read(f("nwt.nam"), String), "OC6"), "nwt.dis" => "other.dis"))
-    _edit(s -> replace(s, "BEGIN models\n" => "BEGIN models\n  GWF6  other.nam  other\n", "nwt.ims  nwt" => "nwt.ims  other  nwt"), f("mfsim.nam"))
+    write(f("pair.gwfgwf"), "BEGIN options\n  AUXILIARY ANGLDEGX CDIST\n  NEWTON\nEND options\n" * _rt_block("dimensions", ["  NEXG 1"]) * _rt_block("exchangedata", ["  2 2 8  1 2 12  1  50.0 50.0 1.0e-3 0.0 100.0"]))
+    _edit(f("mfsim.nam")) do s
+        s = replace(s, "BEGIN models\n" => "BEGIN models\n  GWF6  other.nam  other\n", "nwt.ims  nwt" => "nwt.ims  other  nwt")
+        replace(s, "BEGIN exchanges\n" => "BEGIN exchanges\n  GWF6-GWF6  pair.gwfgwf  other  nwt\n")
+    end
     return dir
 end
 
-# The flows transport gets from the flow model after a step: without the vertical flows of dry cells that are rounding (in
-# this model below `small`; water from a wet cell beside a dry one passes through it with more than 0.1 m³/d).
-function _tm_check_dry_flows(s, T)
-    t = last(s.sols).model
-    ff, conn, view = t.field, t.conn, t.flow.m
-    place = view isa ModflowGPU.ModelView ? view.part.jamap : 1:Int(conn.nja)
-    q, out = Array(ModflowGPU._vmodel(view).flowja)[place], Array(ff.flowja)
-    isdry = (Array(ff.sat) .== 0) .& (Array(ff.strgss) .+ Array(ff.strgsy) .== 0)
-    small = T === Float32 ? 1.0e-2 : 1.0e-6
-    row = [n for n in 1:conn.nodes for _ in conn.ia[n]:(conn.ia[n + 1] - 1)]
-    off = [ii != conn.ia[n] for (ii, n) in enumerate(row)]
-    below = [off[ii] && conn.ihc[conn.jas[ii]] == 0 && (isdry[row[ii]] || isdry[conn.ja[ii]]) for ii in eachindex(q)]
-    rounding = below .& (abs.(q) .< small)
-    @test out[off] == ifelse.(rounding, zero(T), q)[off]
-    # The flow imbalance of each cell stays (storage and packages are in the diagonal).
-    rows = [conn.ia[n]:(conn.ia[n + 1] - 1) for n in 1:conn.nodes]
-    rest(x, r) = x[first(r)] - sum(x[r[2:end]])
-    @test all(r -> isapprox(rest(out, r), rest(q, r); atol = 20 * eps(T) * maximum(abs, q[r[2:end]])), rows)
-    return count(!iszero, q[rounding])
+# Columns of 3 dry cells on a layer with the water table, in `nodes` cells (DISU). Below cell 1 are two cells, below cells 4 and 5 one, and below
+# cells 6 and 7 one. A recharge of 1e-11 m³/d falls on cells 3 and 4, and none on the others.
+function _tm_dry_disu(dir)
+    layer1 = [(0, 20), (20, 30), (30, 40), (40, 50), (50, 60), (60, 70), (70, 80)]
+    others = [(0, 10), (10, 20), (20, 30), (30, 40), (40, 60), (60, 80)]
+    cells = [(k, a, b) for k in 1:4 for (a, b) in (k == 1 ? layer1 : others)]
+    n = length(cells)
+    con = map(enumerate(cells)) do (i, (k, a, b))
+        [
+            (i, 1, 0.0, 0.0); [
+                abs(l - k) == 1 ? (m, 0, 0.5, 10.0 * (min(b, d) - max(a, c))) : (m, 1, 0.5 * (b - a), 10.0) for (m, (l, c, d)) in enumerate(cells)
+                    if (abs(l - k) == 1 && min(b, d) > max(a, c)) || (l == k == 4 && (a == d || b == c))
+            ]
+        ]
+    end
+    entries = reduce(vcat, con)
+    long_row_transport(dir; n = 4)
+    f(name) = joinpath(dir, name)
+    edges = sort!(unique!([v for (_, a, b) in cells for v in (a, b)]))
+    write(
+        f("grid.disu"), "BEGIN options\nEND options\n" * _rt_block("dimensions", ["  NODES $n", "  NJA $(length(entries))"]) *
+            _rt_block("griddata", [_rt_array("top", [5.0 - k for (k, _, _) in cells]) * _rt_array("bot", [4.0 - k for (k, _, _) in cells]) * _rt_array("area", [10.0 * (b - a) for (_, a, b) in cells])]) *
+            _rt_block("connectiondata", [_rt_array("iac", length.(con)) * join(_rt_array(name, getindex.(entries, d)) for (d, name) in enumerate(("ja", "ihc", "cl12", "hwva")))]),
+    )
+    package(name, records) = write(f("flow.$name"), "BEGIN options\n  AUXILIARY c\nEND options\n" * _rt_block("dimensions", ["  MAXBOUND $(length(records))"]) * _rt_block("period 1", records))
+    package("chd", ["  $(n - 5) 0.7 1.0", "  $n 0.4 0.0"])
+    package("rch", ["  3 1.0e-13 1.0", "  4 1.0e-13 1.0"])
+    _edit(s -> replace(_drop_lines(s, r"WEL6|STO6"), "SAVE_FLOWS\n" => "SAVE_FLOWS\n  NEWTON\n", "DIS6 grid.dis" => "DISU6 grid.disu"), f("flow.nam"))
+    _edit(s -> replace(s, "  SAVE_SPECIFIC_DISCHARGE\n" => "", "CONSTANT 0\n" => "CONSTANT 1\n"), f("flow.npf"))
+    _edit(s -> replace(s, "10.0" => "0.6"), f("flow.ic"))
+    _edit(s -> replace(_drop_lines(s, r"DSP6|CNC6"), "DIS6 grid.dis" => "DISU6 grid.disu"), f("trans.nam"))
+    _edit(s -> _drop_lines(s, r"wel-1"), f("trans.ssm"))
+    return dir
 end
 
-test_model_selected("transport_unit") && @testset "Rounding flows of dry NEWTON cells" begin
+# The flows transport gets from the flow model after a step: 0 below the dry cells that no water enters, nor the dry cells above them.
+# Returns how many flows other than 0 are taken out, and how many below dry cells stay.
+function _tm_check_dry_flows(s)
+    t = last(s.sols).model
+    ff, conn, view = t.field, t.conn, t.flow.m
+    m, off = ModflowGPU._vmodel(view), Int(ModflowGPU._voffset(view))
+    q, out = Array(m.flowja), Array(ff.flowja)
+    gia, exchange = Array(m.csr.ia), isnothing(m.exgentry) ? falses(length(q)) : Array(m.exgentry)
+    leaks(n) = any(ii -> exchange[ii] && q[ii] != 0, (gia[n + off] + 1):(gia[n + off + 1] - 1))
+    water = [leaks(n) for n in 1:conn.nodes]
+    view isa ModflowGPU.ModelView && (q = q[view.part.jamap])
+    dry = (Array(ff.sat) .== 0) .& (isempty(ff.strgss) ? true : Array(ff.strgss) .+ Array(ff.strgsy) .== 0)
+    water .|= .!dry .| (Array(m.ibound)[off .+ (1:conn.nodes)] .< 0)
+    for ip in ModflowGPU._vpackages(view)
+        pkg = m.packages[ip]
+        nodes, rates = Array(pkg.nodelist)[1:pkg.nbound], Array(pkg.simvals)[1:pkg.nbound]
+        water[nodes[rates .!= 0] .- off] .= true
+    end
+    row(n) = (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+    vertical(ii) = conn.ihc[conn.jas[ii]] == 0
+    below = [[ii for ii in row(n) if vertical(ii) && conn.ja[ii] > n] for n in 1:conn.nodes]
+    # From the top down: the cells above have lower numbers.
+    for n in 1:conn.nodes, ii in row(n)
+        k = conn.ja[ii]
+        water[n] |= !vertical(ii) ? q[ii] != 0 : k > n ? false : dry[k] && length(below[k]) == 1 ? water[k] : q[ii] != 0
+    end
+    expected, taken, kept = copy(q), 0, 0
+    for n in findall(dry), ii in below[n]
+        if !water[n] && length(below[n]) == 1
+            back = only(k for k in row(conn.ja[ii]) if conn.ja[k] == n)
+            taken += q[ii] != 0
+            expected[ii] = expected[back] = 0
+        else
+            kept += q[ii] != 0
+        end
+    end
+    connections = [ii for n in 1:conn.nodes for ii in row(n)]
+    @test out[connections] == expected[connections]
+    # The flow imbalance of each cell stays (storage and packages are in the diagonal).
+    rest(x, n) = x[conn.ia[n]] - sum(x[row(n)])
+    @test all(n -> isapprox(rest(out, n), rest(q, n); atol = 20 * eps(eltype(q)) * maximum(abs, q[row(n)])), 1:conn.nodes)
+    return [taken, kept]
+end
+
+test_model_selected("transport_unit") && @testset "Flows below dry NEWTON cells" begin
     mktempdir() do tmp
-        for (name, make) in ("one" => dir -> _tm_dry_newton(dir, 15.7), "pair" => _tm_dry_newton_pair)
+        makes = ("one" => dir -> _tm_dry_newton(dir, 15.7), "pair" => _tm_dry_newton_pair, "disu" => _tm_dry_disu)
+        for (name, make) in makes
             dir = make(joinpath(tmp, name))
-            for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            for_each_precision() do p
                 s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
-                rounding = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s, p.T)), 1:8)
-                p.T === Float64 && @test rounding > 0  # in :single the heads are equal in this model
+                taken, kept = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s)), 1:(name == "disu" ? 2 : 8))
+                @info "flows below dry cells, $name, :$(p.preset)" taken kept
+                p.T === Float64 && @test taken > 0  # in :single the heads can be equal
+                name == "disu" && @test kept > 0
                 finalize_simulation(s)
             end
         end
@@ -384,40 +449,37 @@ test_model_selected("transport_unit") && @testset "Rounding flows of dry NEWTON 
         @test last(s.sols).model.field.flowja === first(s.sols).model.flowja
         finalize_simulation(s)
     end
-    # A column of `d` dry cells above two wet ones. `down[i]`: the flow from cell i to i + 1; `source`: into cell 1; `dh`: the head
-    # difference between cells 1 and 2.
-    dev(x) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(x), length(x)), x)
-    function column(T, down, source, dh)
-        n = length(down) + 1
-        rows = [filter(m -> 1 <= m <= n, [i, i - 1, i + 1]) for i in 1:n]
-        ia, ja = Int32[1; 1 .+ cumsum(length.(rows))], Int32.(reduce(vcat, rows))
-        jas = Int32[m == i ? 0 : min(i, m) for i in 1:n for m in rows[i]]
-        q = T[m == i ? 0 : m > i ? -down[i] : down[m] for i in 1:n for m in rows[i]]
-        for i in 1:n
-            q[ia[i]] = sum(q[ia[i]:(ia[i + 1] - 1)]) + (i == 1 ? source : 0)
-        end
-        limit = (;
-            ia = dev(ia), ja = dev(ja), jas = dev(jas), Δr = dev(zeros(T, n - 1)), ihc = dev(zeros(Int32, n - 1)), passes = ceil(Int, log2(n)),
-            bounds = (dev(zeros(T, n)), dev(zeros(T, n))), above = (dev(zeros(Int32, n)), dev(zeros(Int32, n))),
-        )
-        out = dev(zeros(T, length(q)))
-        h = T[i == 1 ? 10 : 10 - dh for i in 1:n]
-        ModflowGPU.limit_dry_flows!(out, dev(q), limit, dev(h), dev(T[i > n - 2 for i in 1:n]), dev(zeros(T, n)), dev(zeros(T, 0)))
-        o = Array(out)
-        flow = [o[ia[i + 1] + 1] for i in 1:(n - 1)]
-        @test all(-o[ia[i + 1] - 1] == flow[i] for i in 1:(n - 1))
-        @test all(isapprox(o[ia[i]] - sum(o[(ia[i] + 1):(ia[i + 1] - 1)]), i == 1 ? source : 0; atol = 10 * eps(T) * maximum(abs, down)) for i in 1:n)
-        return flow
-    end
-    for_each_precision() do p
-        for unit in (1, 1.0e-12, 1.0e12), d in (3, 40)
-            e = 1.0e-3 * unit
-            # Rounding that starts in cell 1 and passes through all dry cells, whose own imbalance is 0 but for the last.
-            @test column(p.T, [fill(e, d - 1); 2e; unit], 0, 0) == p.T[zeros(d); unit]
-            # Real flow: it enters cell 1 from outside and leaves an imbalance of 1 %.
-            @test column(p.T, [fill(e, d); unit], 1.01e, 0) == p.T[fill(e, d); unit]
-            # An imbalance larger than the flow, as with loose closures: kept where the heads differ by more than rounding.
-            @test column(p.T, [fill(e, d); unit], 3e, 0.01) == p.T[e; zeros(d - 1); unit]
+end
+
+# T9.20: a transport step on these flows that is repeated with the second preconditioner gives the bits of one that starts with it.
+test_model_selected("transport_unit") && @testset "Repeating a transport step with dry NEWTON cells" begin
+    mktempdir() do tmp
+        dir = _tm_dry_newton(joinpath(tmp, "m"), 15.7)
+        for_each_precision() do p
+            sims = [initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false) for _ in 1:2]
+            for step in 1:8
+                foreach(ModflowGPU.prepare_time_step, sims)
+                for (i, s) in enumerate(sims)
+                    ModflowGPU._sln_ca!(s, 1)
+                    sol = s.sols[2]
+                    step == 1 && (sol.fallback = ModflowGPU.with_preconditioner(sol.solver, :ilu0))
+                    period = s.steps[s.istep].kper
+                    sol.fallkper = i == 1 ? period : 0
+                    ModflowGPU.prepare_solve(s, 2)
+                    if i == 2
+                        start = ModflowGPU.timestep_start(sol.model, sol.solver)
+                        ModflowGPU.solve(s, 2)
+                        sol.fallkper = period
+                        ModflowGPU.restart_timestep!(sol.model, sol.solver, start)
+                        ModflowGPU._start_outer!(s, sol)
+                    end
+                    @test ModflowGPU._outer_iterations!(s, 2)
+                    ModflowGPU.finalize_solve(s, 2)
+                end
+                @test isequal((Array(s.sols[2].model.c) for s in sims)...)
+                foreach(ModflowGPU.finalize_time_step, sims)
+            end
+            foreach(finalize_simulation, sims)
         end
     end
 end
