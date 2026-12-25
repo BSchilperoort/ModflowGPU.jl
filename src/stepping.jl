@@ -558,7 +558,13 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
 end
 
 function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed)
+    # T9.21: the other of the two preconditioners of `:auto` takes over in a step when an inner solve needs it.
+    other = sol.auto ? fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner) : nothing
+    second = sol.fallback
+    if sol.fallkper > 0
+        other, second = sol.solver.settings.krylov.preconditioner, sol.solver
+    end
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
     s.outer = sol.outer
     return nothing
 end
@@ -630,6 +636,9 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
             s.stepbud[k] = b
         end
     end
+    sol.fallkper > 0 || (sol.fallback = sol.outer.second)  # also when it was built and not used: AMG has a costly set-up
+    # The next steps of the stress period start with the preconditioner that took over.
+    sol.fallkper = sol.outer.krylov.settings.preconditioner === sol.solver.settings.krylov.preconditioner ? 0 : step.kper
     r = StepResult(step, OuterResult(sol.outer))
     push!(s.results, r)
     s.stepres[isol] = r
@@ -699,9 +708,13 @@ length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update
 retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
 libmf6.
 
-With `preconditioner = :auto` (T9.20) a solution that does not converge within OUTER_MAXIMUM is
-solved once more from the start of the step with another preconditioner (`:amg` for flow, `:ilu0`
-for transport), which stays in use until the end of the stress period. The listing file names the
+With `preconditioner = :auto` (T9.21) another preconditioner takes over, for the rest of the stress
+period, when an inner solve needs too many iterations: `:amg` for flow (after 100 iterations or
+INNER_MAXIMUM), `:ilu0` for transport (at INNER_MAXIMUM). This also holds in adaptive periods, with
+MXITER above 1 and in a loop over `solve` of your own. And (T9.20) a solution that does not converge within OUTER_MAXIMUM is
+solved again from the start of the step with another preconditioner (the same
+two), which stays in use until the end of the stress period; if that fails too, with each of them and inner solves that
+stop at the closures of IMS. The listing file names the
 step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
 
 # Example
@@ -827,6 +840,7 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     start = fallback ? timestep_start(sol.model, sol.solver) : nothing
     if !_outer_iterations!(s, k) && fallback
         failed = OuterResult(sol.outer)
+        sol.fallkper > 0 || (sol.fallback = sol.outer.second)
         if sol.fallkper > 0
             sol.fallkper = 0
         else
@@ -837,7 +851,19 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
         @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
         restart_timestep!(sol.model, sol.solver, start)
         _start_outer!(s, sol, failed)
-        _outer_iterations!(s, k)
+        converged = _outer_iterations!(s, k)
+        # T9.21: then as before the `InnerGoal`, each preconditioner alone with the closures of IMS. Cells that dry and
+        # rewet can go on doing that with accurate corrections and settle with those of MF6's test.
+        for kind in (sol.solver.settings.krylov.preconditioner, other)
+            (converged || kind === :tridiagonal) && continue
+            failed = OuterResult(sol.outer)
+            sol.fallkper = kind === other ? step.kper : 0
+            restart_timestep!(sol.model, sol.solver, start)
+            _start_outer!(s, sol, failed)
+            sol.outer.other = nothing
+            sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal()))
+            converged = _outer_iterations!(s, k)
+        end
     end
     return finalize_solve(s, k)
 end

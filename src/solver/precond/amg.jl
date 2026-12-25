@@ -973,6 +973,10 @@ function _precond_record!(P::AMGPreconditioner, result)
     elseif result.iterations > max(st.rebuild_factor * P.base_iters, P.base_iters + st.rebuild_min)
         # Degraded: update the coarse levels if the last setup skipped it, else rebuild.
         P.skipped ? (P.force_update = true) : (P.rebuild = true)
+    elseif st.update_tol > 0 && !P.skipped && result.status in (:maxiter, :stagnation)
+        # T9.21: updated and still no convergence. The aggregates may be those from before cells dried or rewetted, and
+        # with a small INNER_MAXIMUM the test above never sees that.
+        P.rebuild = true
     end
     return nothing
 end

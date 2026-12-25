@@ -281,7 +281,7 @@ model. Change them only for a reason:
 | you want the fastest transient run and can accept heads about 1e-4 m less accurate | `precision = :single` | about 2.5 times faster than `:mixed` on a 6.6 million cell model, about 30 % less memory |
 | the GPU has no Float64 (Apple, some Intel) | the default (`:auto` gives `:single`) | `:double` and `:mixed` cannot run there |
 | you run a long steady state (spin-up) | the default `:mixed`, not `:single` | in `:single` such steady states can stop centimetres short of the solution |
-| a time step does not converge (`ConvergenceError`), especially in `:single` | `preconditioner = :amg`, or `:mixed` | AMG converges on badly conditioned steady states where `:mc_ilu0` does not (`:auto` tries it once per time step, for flow) |
+| a time step does not converge (`ConvergenceError`), especially in `:single` | `preconditioner = :amg`, or `:mixed` | AMG converges on badly conditioned steady states where `:mc_ilu0` does not (`:auto` switches to it by itself for flow, but not in every case) |
 | the model does not fit in GPU memory | `precision = :single`, or `preconditioner = :jacobi` | see the memory table in the [GPU guide](@ref "Memory") |
 | you compare with MODFLOW 6 to the last digit | `precision = :double` | Float64 everywhere, as MODFLOW 6 |
 

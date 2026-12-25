@@ -48,7 +48,8 @@ const PRECONDITIONERS = (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :ilu0, :amg)
 What `preconditioner = :auto` (the default of `run_simulation`, `initialize` and
 `KrylovSettings(ims)`) selects: `:mc_ilu0`, the fastest preconditioner in the T4.4
 benchmark on every model, precision and backend (steady state and transient steps;
-docs/dev/precision.md).
+docs/dev/precision.md). T9.21: with `:auto` its inner solves go on to `REPLACED_ILU0_GOAL`, and another preconditioner takes over
+when they need too many iterations (`AUTO_ITERATIONS`).
 """
 const DEFAULT_PRECONDITIONER = :mc_ilu0
 
@@ -58,6 +59,48 @@ const DEFAULT_PRECONDITIONER = :mc_ilu0
 `kind`, or [`DEFAULT_PRECONDITIONER`](@ref) for `:auto`.
 """
 resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER : kind
+
+"""
+    InnerGoal(factor = 1.0, reduction = Inf, dvmin = 0.0)
+
+How far an inner solve goes on after it has met INNER_DVCLOSE and INNER_RCLOSE (T9.21): until it meets `factor` times both closures and
+the relative criteria of the RCLOSE options, and the L2 norm of the residual is at most `reduction` times the first one. INNER_DVCLOSE is not lowered below
+`dvmin`, what the precision can resolve. The tests of IMS measure the change in one iteration. With a preconditioner that converges more
+slowly than MF6's ILU0 the same change leaves a larger error, so the same closures give less accurate results
+(docs/dev/precision.md). Whether a solve has *converged* is still decided by the closures of IMS: a solve that meets
+those but not its goal within INNER_MAXIMUM has converged. The defaults are MF6's test.
+"""
+struct InnerGoal{T <: AbstractFloat}
+    factor::T
+    reduction::T
+    dvmin::T
+end
+InnerGoal(factor = 1.0, reduction = Inf, dvmin = 0.0) = InnerGoal{Float64}(factor, reduction, dvmin)
+_convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.reduction, g.dvmin)
+
+"""
+    REPLACED_ILU0_GOAL
+
+The `InnerGoal` with which `preconditioner = :auto` replaces MF6's ILU0 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
+alone let a solve stop after one iteration that changes little; MF6's ILU0 often nearly solves the system in it.
+"""
+const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
+
+"""
+    inner_goal(kind::Symbol) -> InnerGoal
+
+The `InnerGoal` of the inner solves with `preconditioner = :auto` while it uses `kind`: `REPLACED_ILU0_GOAL`, and MF6's
+test for its own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
+"""
+inner_goal(kind::Symbol) = kind in (:ilu0, :tridiagonal) ? InnerGoal() : REPLACED_ILU0_GOAL
+
+"""
+    AUTO_ITERATIONS
+
+With `preconditioner = :auto` a flow solve that has not reached its goal after this many inner iterations (or INNER_MAXIMUM, if smaller) is
+done with `:amg` instead, and back when that takes as many (T9.21; `_switch_iterations`). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
+"""
+const AUTO_ITERATIONS = 100
 
 """
     auto_preconditioner(m::NumericalModel) -> Symbol

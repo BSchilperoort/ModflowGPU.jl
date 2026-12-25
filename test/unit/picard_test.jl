@@ -243,7 +243,8 @@ end
             # T9.16: the message names settings to try.
             msg = sprint(showerror, err)
             @test occursin("precision = :mixed", msg) == (p.T === Float32) && occursin("larger INNER_MAXIMUM", msg)
-            @test !occursin("preconditioner = :amg", msg)  # T9.20: the step was repeated with it
+            # T9.20: the step was repeated with AMG.
+            @test !occursin("preconditioner = :amg", msg) && occursin("Tried with the preconditioners mc_ilu0 and amg.", msg)
             @test_throws "preconditioner = :amg" ModflowGPU.run(
                 sim; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0, closures = (; outer_maximum = 1),
             )
@@ -251,6 +252,8 @@ end
             lst = read(joinpath(out, "rde.lst"), String)
             @test occursin("FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP 1 OF STRESS PERIOD 1", lst)
             @test length(read_listing_budgets(joinpath(out, "rde.lst"))) == 1
+            # T9.21: with AMG, then with each of the two alone and the closures of IMS.
+            @test [m[1] for m in eachmatch(r"TIME STEP REPEATED WITH PRECONDITIONER (\w+):", lst)] == ["amg", "mc_ilu0", "amg"]
             @test isfile(joinpath(out, "rde.hds"))
         end
         simc = ModflowGPU.SimulationSpec(; (f => getfield(sim, f) for f in fieldnames(typeof(sim)))..., continue_on_nonconvergence = true)

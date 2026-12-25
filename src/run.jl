@@ -106,13 +106,23 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
     st = active_solver(s.sols[k]).settings
+    r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
+    tried = Symbol[]
+    while !isnothing(r)
+        # Back to the first: AMG was tried in between (`_inner_solve!`).
+        back = r.switched > 0 && r.first_preconditioner === r.preconditioner
+        prepend!(tried, back ? (r.preconditioner, :amg) : (r.first_preconditioner, r.preconditioner))
+        r = r.failed
+    end
+    unique!(tried)
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
-    st.krylov.preconditioner === :amg || push!(what, "preconditioner = :amg")
+    (st.krylov.preconditioner === :amg || :amg in tried) || push!(what, "preconditioner = :amg")
     # The perched flow is in the row of the cell below only: the matrix is not symmetric.
     st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
     push!(what, "a larger INNER_MAXIMUM or OUTER_MAXIMUM")
-    return "What may help: " * join(what, ", ")
+    both = length(tried) > 1 ? "Tried with the preconditioners $(join(tried, " and ")). " : ""
+    return both * "What may help: " * join(what, ", ")
 end
 
 """
@@ -145,8 +155,9 @@ Keywords:
   are raised (logged);
 - `preconditioner = :auto`: the linear-solver preconditioner, replacing the ILU0, MILU0
   or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`,
-  or a direct solve on rows of cells without branches; a time step that does not converge
-  is repeated once with another one, see [`do_time_step`](@ref)),
+  or a direct solve on rows of cells without branches; inner solves go on to 0.05 times the
+  closures, and `:amg` (flow) or `:ilu0` (transport) takes over where they need too many
+  iterations or a time step does not converge, see [`do_time_step`](@ref)),
   `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0` or `:amg`;
 - `precond_options = (;)`: keywords for the preconditioner: `degree` for `:chebyshev`,
   `relax` for `:mc_sgs`, `:mc_ilu0` and `:ilu0`, the AMG options for `:amg` (developer notes,
@@ -245,6 +256,9 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     k = st.krylov
     @printf(io, " OUTER_DVCLOSE = %.4e, OUTER_MAXIMUM = %d, UNDER_RELAXATION = %s\n", st.dvclose, st.maxiter, uppercase(String(st.ims.under_relaxation)))
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
+    if k.goal.factor < 1
+        @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
+    end
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
     T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).
@@ -258,8 +272,17 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
     r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
-    f = r.failed
-    isnothing(f) || @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", r.preconditioner, f.preconditioner, f.iterations, f.inner)
+    tries = [r]
+    while !isnothing(first(tries).failed)
+        pushfirst!(tries, first(tries).failed)
+    end
+    for (f, q) in zip(tries, @view tries[2:end])
+        @printf(io, " TIME STEP REPEATED WITH PRECONDITIONER %s: NO CONVERGENCE WITH %s IN %d CALLS AND %d ITERATIONS\n", q.preconditioner, f.preconditioner, f.iterations, f.inner)
+    end
+    if r.switched > 0
+        from = r.first_preconditioner === r.preconditioner ? "BACK" : "FROM $(r.first_preconditioner)"
+        @printf(io, " PRECONDITIONER CHANGED %s TO %s IN CALL %d: AN INNER SOLVE NEEDED TOO MANY ITERATIONS\n", from, r.preconditioner, r.switched)
+    end
     r.converged || @printf(io, "\n Solution did not converge for stress period %d and time step %d\n", step.kper, step.kstp)
     oc_selected(oc, :save, "BUDGET", step) && write_budget(out, m, step; exflows)
     # Heads are copied from the device only when OC saves or prints them (T5.2: a step

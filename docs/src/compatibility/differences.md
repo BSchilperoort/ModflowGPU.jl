@@ -18,8 +18,9 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
-  tridiagonal solve. A time step that does not converge is solved once more with `:amg` (flow)
-  or `:ilu0` (transport), which MODFLOW 6 does not do; the listing file names such steps
+  tridiagonal solve. Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
+  (transport) takes over, and a time step that does not converge is solved again with it.
+  MODFLOW 6 does not do that; the listing file names such steps
   (see the [GPU guide](../gpu.md#Preconditioner));
 - `:ilu0` (MODFLOW 6's ILU0 in natural order, slow on a GPU), `:amg` (smoothed-aggregation
   algebraic multigrid), `:jacobi`, `:chebyshev` and `:mc_sgs` (multicolour symmetric
@@ -37,10 +38,17 @@ MODFLOW 6 they only change the order of the ILU factorisation, so the number of
 iterations, not the converged heads.
 
 The convergence tests of IMS (`INNER_DVCLOSE`, `INNER_RCLOSE` with its `STRICT`,
-`L2NORM_RCLOSE` and `RELATIVE_RCLOSE` variants, `OUTER_DVCLOSE`) are the same, so the
-converged heads agree, but **the number of inner iterations differs**. The red–black
+`L2NORM_RCLOSE` and `RELATIVE_RCLOSE` variants, `OUTER_DVCLOSE`) decide whether a solve has
+converged, as in MODFLOW 6, but **the number of inner iterations differs**. The red–black
 ILU0 is a weaker preconditioner than MODFLOW 6's ILU0 in natural order and usually needs
 more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
+
+**Inner solves go on a little longer.** The tests of IMS look at the change in one iteration. With a weaker
+preconditioner the same change leaves a larger error, so with the same closures the heads would be less
+accurate than those of MODFLOW 6. With `preconditioner = :auto` an inner solve therefore goes on until it meets 0.05 times `INNER_DVCLOSE` and
+`INNER_RCLOSE` and has reduced the residual ten times. A solve that meets only the closures of IMS within
+`INNER_MAXIMUM` has still converged. The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. With a preconditioner that you choose yourself, inner solves stop
+at the closures of IMS.
 
 ### Other differences in the linear solve
 
@@ -197,14 +205,12 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   One row or column of cells does not have this: it is solved directly (3e-8).
 - **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
   column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long, or have many thin layers,
-  it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Such a time step is solved once more with
-  another preconditioner (see the [GPU guide](../gpu.md#Preconditioner)), so it costs more iterations than the listing file of MODFLOW 6 shows.
-  In 114 random flow and transport models that MODFLOW 6 solves within its usual limits (cross sections, strips of 2 to 8 rows, 3-D grids and plan views) 47 needed that
-  in `:double`, mostly in the flow model; one then still ended in a `ConvergenceError` (4 in `:single`), and with slightly smaller closures
-  MODFLOW 6 fails on that one too. One row of cells is solved directly.
-- **Loose closures.** A solver also stops when its corrections are smaller than the closures, and with a preconditioner that
-  passes information slowly small corrections do not mean a small error. In 22 of 208 other random
-  models, plan views too, heads or concentrations were more than 1e-3 off and more than 10 times further from the exact solution than those of MODFLOW 6. Smaller closures or `preconditioner = :amg` help.
+  it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Another preconditioner then takes over
+  (see the [GPU guide](../gpu.md#Preconditioner)), so it costs more iterations than the listing file of MODFLOW 6 shows. One row of cells is solved directly.
+- **Loose closures.** With loose closures neither program is exact, and the heads and concentrations of the two differ by the sum of their errors.
+  In 314 random flow and transport models that MODFLOW 6 solves, none in `:double` and `:mixed` was more than 1e-3 off and more than 10 times further from the exact solution than MODFLOW 6;
+  half of them were at least 30 times closer to it. In `:single` 5 were, all in the concentrations, and one did not converge. With a preconditioner
+  that you choose yourself more models are off (30 of 314 with `:mc_ilu0`, none with `:amg`), and more do not converge (11 with `:mc_ilu0`).
 
 ## XT3D
 
