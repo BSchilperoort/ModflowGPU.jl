@@ -600,13 +600,13 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     state.other = nothing
     k2 = state.second.settings.krylov
     with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
-    iterations = res.iterations
+    iterations, l2norm = res.iterations, res.l2norm
     res = solve_with(_with_settings(state.second.krylov, with_second(k)))
-    if res.converged || res.status === :criterion
+    if res.converged || res.status === :criterion || res.l2norm < l2norm
         state.krylov = _with_settings(state.second.krylov, with_second(state.krylov.settings))
         state.switched = state.kiter
     else
-        # Neither gets there: the correction of the first, as without a second one.
+        # Neither gets there and the first came closer: its correction, as without a second one.
         iterations += res.iterations
         res = solve_with(krylov)
     end

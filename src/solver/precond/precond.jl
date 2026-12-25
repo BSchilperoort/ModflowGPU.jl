@@ -48,7 +48,8 @@ const PRECONDITIONERS = (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :ilu0, :amg)
 What `preconditioner = :auto` (the default of `run_simulation`, `initialize` and
 `KrylovSettings(ims)`) selects: `:mc_ilu0`, the fastest preconditioner in the T4.4
 benchmark on every model, precision and backend (steady state and transient steps;
-docs/dev/precision.md).
+docs/dev/precision.md). T9.21: with `:auto` its inner solves go on to `REPLACED_ILU0_GOAL`, and another preconditioner takes over
+when they need too many iterations (`AUTO_ITERATIONS`).
 """
 const DEFAULT_PRECONDITIONER = :mc_ilu0
 

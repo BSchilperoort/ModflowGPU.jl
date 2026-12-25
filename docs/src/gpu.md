@@ -135,7 +135,8 @@ chosen with the `preconditioner` keyword:
 
 | `preconditioner` | What it is | When to use it |
 | --- | --- | --- |
-| `:auto` (default) = `:mc_ilu0` | ILU0 in multicolour order | almost always: the fastest over a whole run on every benchmark model, backend and precision |
+| `:auto` (default) | `:mc_ilu0`, and `:amg` or `:ilu0` where a solve needs too many iterations (see below) | almost always |
+| `:mc_ilu0` | ILU0 in multicolour order | the fastest over a whole run on every benchmark model, backend and precision |
 | `:amg` | algebraic multigrid | badly conditioned steady states, models that do not converge with `:mc_ilu0` (needs about 20 % more memory) |
 | `:ilu0` | ILU0 in natural order, as in MODFLOW 6 | transport on vertical cross sections and long narrow grids; slow on a GPU, as it runs in hundreds or thousands of short passes |
 | `:jacobi` | diagonal scaling | least memory; needs many more iterations |
@@ -148,9 +149,26 @@ for `:chebyshev`, and the AMG settings for `:amg`. The defaults are a good start
 `:auto` makes one exception. Where no cell has more than two neighbours (one row, column or chain of cells, or several of them
 that are not connected), it solves the linear equations directly with a parallel tridiagonal solver. `:mc_ilu0` needs hundreds of
 iterations there, or fails, on a row of 1000 cells; the direct solve needs one or two, as MODFLOW 6's ILU0 does. The listing file
-then shows `(tridiagonal)` after the acceleration method. With `precond_options`, `:auto` is always `:mc_ilu0`.
+then shows `(tridiagonal)` after the acceleration method. With `precond_options`, `:auto` does not do that and starts with `:mc_ilu0`.
 
-With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start with another
+`:auto` also makes up for the slower convergence of `:mc_ilu0`, with which the closures of IMS alone would give less accurate results
+than MODFLOW 6:
+
+- Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
+  converged is still decided by the closures of IMS.
+- When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model `:ilu0` does, when the closures of IMS are not met within INNER_MAXIMUM.
+  The rest of the stress period uses that preconditioner. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
+
+```
+ PRECONDITIONER CHANGED FROM mc_ilu0 TO amg IN CALL 1: AN INNER SOLVE NEEDED TOO MANY ITERATIONS
+```
+
+  From then on both preconditioners stay in memory: 0.15 to 0.3 GiB more per million cells.
+
+On the synthetic global model this makes a daily step 0 to 7 % and the first steady state 15 to 30 % slower. Models of 1 million cells that switch took 0.7 to 1.9 times as long per step
+as with `:mc_ilu0` and the closures of IMS alone, which gives less accurate heads. A preconditioner that you choose yourself is never replaced, and its inner solves stop at the closures of IMS.
+
+With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start with the other
 preconditioner: `:amg` for a flow model (`:mc_ilu0` on a row of cells), `:ilu0` for a transport model. The limits and closures of the IMS file apply
 to each try. The rest of the stress period starts with the preconditioner that was tried last. The listing file has a line for each such step:
 
@@ -158,7 +176,7 @@ to each try. The rest of the stress period starts with the preconditioner that w
  TIME STEP REPEATED WITH PRECONDITIONER amg: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS
 ```
 
-If it is there in every stress period, the run is faster with that `preconditioner` from the start, provided it suits both the
+If one of these lines is there in every stress period, the run is faster with that `preconditioner` from the start, provided it suits both the
 flow and the transport model (`:amg` can fail on transport with the CENTRAL scheme). A step is not repeated in a stress period with adaptive time steps
 (ATS6 makes the step shorter), with MXITER above 1, when you choose a preconditioner yourself, or when your own code calls `solve`.
 

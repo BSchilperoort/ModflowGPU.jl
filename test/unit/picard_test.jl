@@ -243,7 +243,8 @@ end
             # T9.16: the message names settings to try.
             msg = sprint(showerror, err)
             @test occursin("precision = :mixed", msg) == (p.T === Float32) && occursin("larger INNER_MAXIMUM", msg)
-            @test !occursin("preconditioner = :amg", msg)  # T9.20: the step was repeated with it
+            # T9.20: the step was repeated with AMG.
+            @test !occursin("preconditioner = :amg", msg) && occursin("Tried with the preconditioners mc_ilu0 and amg.", msg)
             @test_throws "preconditioner = :amg" ModflowGPU.run(
                 sim; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0, closures = (; outer_maximum = 1),
             )

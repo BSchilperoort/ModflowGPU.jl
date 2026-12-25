@@ -248,8 +248,9 @@ end
                     # ifmod_newton, par_newton (and their T6.19 variants): the `:single` budgets
                     # differ by up to 1.1e-4 × total in (1.4e-4 in par_newton_mixed; heads
                     # 1e-4 m apart, conductances of 1e4 m²/d), as for the reference model alone
-                    # in its own simulation (docs/dev/precision.md).
-                    sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto") ? 2.0e-4 : 1.0e-4
+                    # in its own simulation (docs/dev/precision.md). T9.21: ifmod_rewet 1.07e-4 (9.2e-5 before,
+                    # with the same head difference of 7.7e-6 m; in `:double` it went from 5.9e-9 to 2.2e-10 m).
+                    sbt = name in ("ifmod_newton", "par_newton", "ifmod_newton_mixed", "par_newton_mixed", "ifmod_newton_mixed_sto", "ifmod_rewet") ? 2.0e-4 : 1.0e-4
                     # T6.21: the 2000-day try of period 2 fails (as MF6, in both presets) and
                     # the right model's first cell (merged node 11), dried in it, keeps its
                     # head; `gwf_gwf_fn` uses that head next to the exchange (with HDRY, the
