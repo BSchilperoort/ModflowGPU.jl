@@ -60,37 +60,38 @@ const DEFAULT_PRECONDITIONER = :mc_ilu0
 resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER : kind
 
 """
-    InnerGoal(factor = 1.0, dvmin = 0.0)
+    InnerGoal(factor = 1.0, reduction = Inf, dvmin = 0.0)
 
-How far an inner solve goes on after it has met INNER_DVCLOSE and INNER_RCLOSE (T9.21): to `factor` times both closures and the
-relative criteria of the RCLOSE options, with INNER_DVCLOSE not below `dvmin`, what the precision can resolve. The tests of
-IMS measure the change in one iteration. With a preconditioner that converges more slowly than MF6's ILU0 the same change leaves a
-larger error, so the same closures give less accurate results (docs/dev/precision.md). Whether a solve has *converged* is still
-decided by the closures of IMS: a solve that meets those but not its goal within INNER_MAXIMUM has converged. The defaults
-are MF6's test.
+How far an inner solve goes on after it has met INNER_DVCLOSE and INNER_RCLOSE (T9.21): until it meets `factor` times both closures and
+the relative criteria of the RCLOSE options, and the L2 norm of the residual is at most `reduction` times the first one. INNER_DVCLOSE is not lowered below
+`dvmin`, what the precision can resolve. The tests of IMS measure the change in one iteration. With a preconditioner that converges more
+slowly than MF6's ILU0 the same change leaves a larger error, so the same closures give less accurate results
+(docs/dev/precision.md). Whether a solve has *converged* is still decided by the closures of IMS: a solve that meets
+those but not its goal within INNER_MAXIMUM has converged. The defaults are MF6's test.
 """
 struct InnerGoal{T <: AbstractFloat}
     factor::T
+    reduction::T
     dvmin::T
 end
-InnerGoal(factor = 1.0, dvmin = 0.0) = InnerGoal{Float64}(factor, dvmin)
-_convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.dvmin)
+InnerGoal(factor = 1.0, reduction = Inf, dvmin = 0.0) = InnerGoal{Float64}(factor, reduction, dvmin)
+_convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.reduction, g.dvmin)
 
 """
-    INNER_FACTOR
+    REPLACED_ILU0_GOAL
 
-The `factor` of the `InnerGoal` of the preconditioners that replace MF6's ILU0 (T9.21). In 415 random models 34 were off (an error above
-1e-3 and 10 times MF6's) with 1, 4 with 0.1, 2 with 0.05, 0.03 and 0.01.
+The `InnerGoal` of the preconditioners that replace MF6's ILU0 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
+alone let a solve stop after one iteration that changes little; MF6's ILU0 often nearly solves the system in it.
 """
-const INNER_FACTOR = 0.05
+const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
 
 """
     inner_goal(kind::Symbol) -> InnerGoal
 
-The `InnerGoal` of the inner solves with preconditioner `kind`, also when the user chose it: `INNER_FACTOR`, and 1 for
-MF6's own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
+The `InnerGoal` of the inner solves with preconditioner `kind`, also when the user chose it: `REPLACED_ILU0_GOAL`, and MF6's
+test for its own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
 """
-inner_goal(kind::Symbol) = InnerGoal(kind in (:ilu0, :tridiagonal) ? 1.0 : INNER_FACTOR)
+inner_goal(kind::Symbol) = kind in (:ilu0, :tridiagonal) ? InnerGoal() : REPLACED_ILU0_GOAL
 
 """
     AUTO_ITERATIONS

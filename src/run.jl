@@ -249,7 +249,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     @printf(io, " OUTER_DVCLOSE = %.4e, OUTER_MAXIMUM = %d, UNDER_RELAXATION = %s\n", st.dvclose, st.maxiter, uppercase(String(st.ims.under_relaxation)))
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
     if k.goal.factor < 1
-        @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor)
+        @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
     end
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
     T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")

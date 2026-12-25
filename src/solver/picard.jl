@@ -519,7 +519,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         krylov = _with_settings(krylov, _with(krylov.settings; icnvgopt = 3, dvclose = 0.0, rclose = Float64(eps(T)), goal = InnerGoal()))
     elseif krylov.settings.goal.factor < 1
         dvmin = max(dvfloor, T === Float32 && !st.relative ? FLOAT32_CLOSURES.inner_dvclose : 0.0)
-        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, dvmin)))
+        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, krylov.settings.goal.reduction, dvmin)))
     end
     tol = nothing
     if rowtol && (confirm || st.krylov.icnvgopt != 3)
@@ -599,7 +599,7 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     isnothing(state.second) && (state.second = with_preconditioner(ps, state.other))
     state.other = nothing
     k2 = state.second.settings.krylov
-    with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, s.goal.dvmin))
+    with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
     iterations = res.iterations
     res = solve_with(_with_settings(state.second.krylov, with_second(k)))
     if res.converged || res.status === :criterion
