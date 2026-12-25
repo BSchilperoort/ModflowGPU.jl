@@ -127,6 +127,10 @@ of a cell with 1e-4 of its volume saturated follows the rounding of the head. `o
 concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. `ssm01fmi`
 runs with `XT3D_OFF` and the `UPSTREAM` scheme, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its
 1500 steps: clean water then flushes the column, and its last concentrations are below what the solver of the reference run resolves.
+`mst05` and `moc3d01_zod` have the default XT3D dispersion or the `TVD` scheme, so they run with `XT3D_OFF` and `UPSTREAM`, against MODFLOW 6 with the same input.
+The columns with nonlinear sorption, `mst05`, `mt3dms-p02a` and `p02b`, run with a third of their steps and 100 times smaller
+closures, in both programs: with those of the reference runs the concentrations of MODFLOW 6 itself are up to 8e-7 and its budgets up to 8e-6 from the result with smaller ones.
+`mst01` and `mst03` have changing flows in the same simulation and run only with our own flow model.
 The autotests with observations also compare those.
 
 ```@eval

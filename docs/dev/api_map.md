@@ -905,6 +905,12 @@ it. Underscore-prefixed helpers are omitted.
   cell; for XT3D too), `dispersion_ellipse!` (`calcdispellipse`), `dispersion_normal` (`hyeff`), `Dispersion` (`coef`: DISPCOEF per
   symmetric connection, geometry), `dispersion_coefficients!(dsp, field, csr)` (`calcdispcoef`, from `start_timestep!` when the flows
   changed). The flux is in `transport_formulate_kernel!` and `transport_flowja_kernel!`. Tests: transport.
+- **transport/mst.jl** (T9.8; gwt-mst.f90 decay and sorption, Isotherm/): `LinearIsotherm`, `LangmuirIsotherm`, `FreundlichIsotherm` with
+  `sorbed`, `sorbed_derivative`, `sorbed_change`; the cell terms `SorptionTerm`, `DecayTerm`, `SorbedDecayTerm`, `ZeroOrderDecayTerm`,
+  `ZeroOrderSorbedDecayTerm`; `zero_order_decay` (`get_zero_order_decay`); `MobileReactions` (`m.reactions`, `nothing` without decay and
+  sorption: arrays, the limited rates of the last iteration, budget rates), `_reaction_terms(r, m, iteration)` (0: the budget),
+  `_next_iteration!` (limits the zero-order rates once per formulation; `_backtracking!` of a transport model formulates twice as MF6 does),
+  `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport_reactions, transport (parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
   scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
@@ -914,11 +920,12 @@ it. Underscore-prefixed helpers are omitted.
   and flux-form residual in one kernel), `calc_flows!` (`gwt_cq`), `model_budget!` (`gwt_bd`),
   `_budget_terms` (the budget terms in MF6's order), `dependent_values`, `dependent_name`.
   Terms of a cell: `node_term(term, n, c, cold) -> (hcof, rate, size)` with `StorageTerm`,
-  `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), `LoadTerm` (T9.4, SRC), listed in `_node_terms(m)`; a new
+  `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), `LoadTerm` (T9.4, SRC), listed in `_node_terms(m, iteration)` in MF6's order (T9.8: with those of mst.jl); a new
   process is a new term there. The accessors of the outer loop (`_matrix_csr`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, ...) are here for a transport model, in solver/picard.jl for GWF.
   Tests: transport (unit and parity), kernel_hygiene.
-- **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS,
+- **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS, T9.8 DECAY-AQUEOUS, STORAGE-SORBED,
+  DECAY-SORBED; the SORBATE file is written with the concentrations),
   SSM lists `SSM_<package>`, FLOW-CORRECTION, CNC) and the listing lines of a transport model. Tests: transport.
 - **transport/spc.jl** (T9.4; TspSpc.f90): `SpcInput`, the concentrations of an SPC6 file during a run (host
   values, one device array per flow record): `spc_rp!`, `spc_ad!` (time series), `spc_sync!` (`get_value`),
@@ -1092,8 +1099,9 @@ it. Underscore-prefixed helpers are omitted.
   `save_all_flows`. T9.4: `source_transport_files` (SRC6, SPC6, OBS6, DEPENDENT_VARIABLE_SCALING).
 - **dispersion_models.jl** (T9.5): `random_transport(dir; seed, grid, flow, scheme, dsp)`, a random GWF + GWT model with DSP6 on
   DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
+  T9.8: `random_transport(...; mst)` with `reaction_mst(; seed, sorption, decay, factor, n)`, `age_transport(dir; porosity)`;
   `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4 and T9.5 (`SHORT_CASES`: fewer steps): `transport_cases()`, `transport_limit(case, preset, flow)`,
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5 and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; `_adapt!`: UPSTREAM and XT3D_OFF, mf6 run again; `_tighten!`: smaller closures): `transport_cases()`, `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

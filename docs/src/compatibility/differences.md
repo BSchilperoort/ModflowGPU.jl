@@ -206,6 +206,13 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   passes information slowly small corrections do not mean a small error. In 22 of 208 other random
   models, plan views too, heads or concentrations were more than 1e-3 off and more than 10 times further from the exact solution than those of MODFLOW 6. Smaller closures or `preconditioner = :amg` help.
 
+- **[Zero-order decay near zero concentration](@id zero-order-limit).** MODFLOW 6 limits the rate of zero-order decay so that the concentration does not become
+  negative. The limited rate follows from the concentrations of all outer iterations of the step, so where the limit is active the converged result depends on
+  the path of the iterations, not only on the closures. That path can depend on rounding: the limit leaves concentrations of zero apart from rounding (about 1e-16), and
+  a sink takes no mass from a cell whose concentration is negative. ModflowGPU has the same limit and the same rules, also with backtracking, and mostly
+  follows the same path, but its rounding differs. In a few of the random test models concentrations then differ by up to 1.4e-2 (relative), and ModflowGPU
+  gives one or the other result with the same flows from memory or from files.
+
 ## XT3D
 
 The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15), but:

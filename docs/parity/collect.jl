@@ -134,7 +134,7 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3, T9.4, T9.5; `keating` with all its steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3, T9.4, T9.5, T9.8; `keating` with all its steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
