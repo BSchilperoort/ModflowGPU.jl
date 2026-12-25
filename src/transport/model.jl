@@ -119,11 +119,13 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     volume = conn.area .* (conn.top .- conn.bot)
     c = _device_copy(backend, T.(spec.ic.strt[conn.nodeuser]))
     correct = !isnothing(spec.fmi) && spec.fmi.flow_imbalance_correction
+    scheme = advection_scheme(backend, T, spec.adv, conn)
+    scheme isa TvdScheme && T !== Float64 && producer isa FmiFlows && resize!(producer.flowja64, conn.nja)
     sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec, pf, z(0), backend, T, conn) for pf in field.packages]
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
-        advection_scheme(backend, T, spec.adv, conn), isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
+        scheme, isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
         _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, [_flow_message(spec, flow, producer)],
@@ -553,7 +555,7 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     csr = m.csr
     # The second upstream cells change with the flows and IBOUND, as the off-diagonal entries do.
-    offdiag && second_upstream!(m.scheme, csr, m.field.flowja, m.status.ibound)
+    offdiag && _second_upstream!(m)
     set_field!(m.scheme, csr, m.c)
     transport_formulate_kernel!(m.backend, _WG)(
         m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
@@ -561,6 +563,19 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     )
     m.offdiag = true
     return m
+end
+
+# With flows from files the second upstream cell of TVD follows their Float64 values also in Float32, on the host: in a uniform
+# flow the inflows of a cell differ by 1e-10 or less, and which one is larger makes a difference of 0.1 in the concentrations.
+function _second_upstream!(m::TransportModel)
+    p, s, csr = m.flow, m.scheme, m.csr
+    (s isa TvdScheme && p isa FmiFlows && !isempty(p.flowja64)) || return second_upstream!(s, csr, m.field.flowja, m.status.ibound)
+    conn = m.conn
+    host = TvdScheme(conn.cl1 .+ conn.cl2, zeros(Int32, conn.nodes), zeros(conn.nodes))
+    second_upstream!(host, conn, p.flowja64, Array(m.status.ibound))
+    copyto!(s.up, host.up)
+    copyto!(s.uplen, eltype(m).(host.uplen))
+    return s
 end
 
 # What the outer iterations (src/solver/picard.jl) ask of a model: this one has no Newton

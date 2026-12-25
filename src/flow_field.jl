@@ -387,7 +387,8 @@ and GWFGRID; `source_packagedata`, `initialize_gwfterms_from_bfr`, `read_grid`).
 file names are relative to `simdir`. `component` (`:GWT`, `:GWE` or `:PRT`) decides on the other
 flow types. The constructor reads the headers of the files; `update_flow!(p, step, last)`
 reads the data of one time step, or keeps the flows, by MF6's rules (`_reads_next`). Without
-`spdis` the DATA-SPDIS records are not read (MF6 requires them all the same).
+`spdis` the DATA-SPDIS records are not read (MF6 requires them all the same). `flowja64` holds FLOW-JA-FACE as in the
+file, on the host, once it has the length `nja` (T9.7: the TVD scheme in Float32); empty otherwise.
 """
 mutable struct FmiFlows{F <: FlowField, C}
     const field::F
@@ -397,6 +398,7 @@ mutable struct FmiFlows{F <: FlowField, C}
     const nterms::Int
     ibudget::Int
     ihead::Int
+    const flowja64::Vector{Float64}
 end
 
 # tsp-fmi.f90 `initialize_gwfterms_from_bfr`; PRT has the same text in capitals
@@ -459,7 +461,7 @@ function FmiFlows(
             field.flowja, field.sat, field.head, field.r, zi(conn.nodes), field.spdis, field.strgss, field.strgsy, field.packages, true,
         )
     end
-    return FmiFlows(field, conn, budget, heads, nterms, 0, 0)
+    return FmiFlows(field, conn, budget, heads, nterms, 0, 0, Float64[])
 end
 
 # `read_grid`: the GWFGRID file must have the grid of this model (only compared when both
@@ -551,7 +553,9 @@ function _read_flow_array!(p::FmiFlows, io::IO, r::BudgetRecord, t)
         # The IMETH 6 records are GWF-GWF exchanges: MF6 does not use them.
         r.imeth == 1 || return nothing
         r.n == conn.nja || throw(MF6InputError(p.budget.path, 0, "FLOW-JA-FACE has $(r.n) values, this model has $(conn.nja) connections: the models do not have the same discretization."))
-        copyto!(ff.flowja, T.(_read_budget(io, r)))
+        q = _read_budget(io, r)
+        isempty(p.flowja64) || copyto!(p.flowja64, q)
+        copyto!(ff.flowja, T.(q))
     elseif t in ("STO-SS", "STO-SY")
         (r.imeth == 1 && r.n == conn.nodesuser) || throw(MF6InputError(p.budget.path, 0, "$t has $(r.n) values, this model has $(conn.nodesuser) user nodes: the models do not have the same discretization."))
         q = _read_budget(io, r)

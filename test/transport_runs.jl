@@ -1,4 +1,4 @@
-# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5, T9.8; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5, T9.7, T9.8; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
 # (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
@@ -20,7 +20,7 @@ const SOURCE_AUTOTESTS = [
             "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
         )
 ]
-# These have XT3D (T9.6) or the TVD scheme (T9.7): with XT3D_OFF and UPSTREAM, against mf6 run here.
+# These have XT3D (T9.6): with XT3D_OFF, against mf6 run here (mst05, without it, is shorter).
 _is_adapted(case) = occursin(r"autotest-(ssm01fmi|mst05|moc3d01_zod)__", case)
 # T9.5: DSP6 with XT3D_OFF.
 const DISPERSION_CASES = [
@@ -38,8 +38,18 @@ const REACTION_CASES = [
     ]
     "ex-gwt-mt3dms-p01c"; "ex-gwt-mt3dms-p01d"; "ex-gwt-mt3dms-p02a"; "ex-gwt-mt3dms-p02b"; "ex-gwt-mt3dsupp631"
 ]
+# T9.7: the TVD (c) and UTVD (d) schemes; `HIGH_ORDER_SCHEMES` below has those of adv-schemes.
+const HIGH_ORDER_CASES = [
+    [
+        "autotest-$g" for g in (
+                "adv01__adv01c", "adv01__adv01d", "adv02__adv02c", "adv02__adv02d", "adv03__adv03c", "adv03__adv03d", "adv04__adv04c", "adv04__adv04d",
+                "adv05__adv05a", "adv05__adv05b", "adv05__adv05c", "adv05__adv05d",
+            )
+    ]
+    "ex-gwt-moc3d-p01a"; "ex-gwt-moc3d-p01b"; "ex-gwt-moc3d-p01c"; "ex-gwt-moc3d-p01d"; "ex-gwt-moc3d-p02"; "ex-gwt-mt3dms-p06"; "ex-gwt-stallman"
+]
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
-_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]", case)
+_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]|ex-gwt-moc3d", case)
 # The flows change in every step, and `_use_flow_files!` saves the first.
 _in_memory(case) = occursin(r"mst0[13]__", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
@@ -66,18 +76,19 @@ const ADV_SCHEMES = [
     "ex-gwt-adv-schemes__$(g)_$(w)_$s" for g in ("structured", "triangle", "voronoi") for w in ("sin2-wave", "square-wave", "step-wave")
         for s in ("upstream", "central")
 ]
+const HIGH_ORDER_SCHEMES = [replace(c, r"_(upstream|central)$" => s) for c in ADV_SCHEMES[1:2:end] for s in ("_tvd", "_utvd")]
 # The CENTRAL scheme is unstable on the Voronoi grid: a difference grows by a factor of about 45 in
 # 20 time steps, in mf6 too (concentrations up to 5e9 for the square wave, for which there is no
 # reference run). These cases run for the first 40 s of 300 s, about 40 steps, against mf6 run here.
 _is_unstable(case) = occursin(r"voronoi.*central", case)
 const STABLE_TIME = 40.0
 
-"The cases of T9.3, T9.4, T9.5 and T9.8 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
+"The cases of T9.3, T9.4, T9.5, T9.7 and T9.8 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases() = [
     [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
     [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
-    [(c, (:fmi,)) for c in ADV_SCHEMES]
-    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; REACTION_CASES] if !_in_memory(c)]
+    [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
+    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
     [(c, (:memory,)) for c in REACTION_CASES if _in_memory(c)]
 ]
 
@@ -100,7 +111,8 @@ transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single),
 # The digits mf6 prints in the observation file.
 observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
 
-transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, "tight")
+# With an absolute INNER_RCLOSE of 1e-10 mf6 does not converge in these two (closures.toml).
+transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, occursin(r"mt3dms-p06$|ssm01fmi", case) ? "tight-relative" : "tight")
 
 _edit(f, path) = write(path, f(read(path, String)))
 _drop_lines(txt, pattern) = join(filter(l -> !occursin(pattern, l), split(txt, '\n')), '\n')
@@ -167,11 +179,10 @@ function transport_rundir(f, case, flow::Symbol)
     end
 end
 
-# XT3D_OFF and UPSTREAM in the transport model of name file `nam`, and mf6 again.
+# XT3D_OFF in the transport model of name file `nam`, and mf6 again.
 function _adapt!(dir, nam)
-    dsp, adv = joinpath(dir, replace(nam, ".nam" => ".dsp")), joinpath(dir, replace(nam, ".nam" => ".adv"))
+    dsp = joinpath(dir, replace(nam, ".nam" => ".dsp"))
     isfile(dsp) && _edit(s -> occursin("XT3D_OFF", s) ? s : replace(s, r"(BEGIN options\s*\n)"i => s"\1  XT3D_OFF\n"; count = 1), dsp)
-    isfile(adv) && _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), adv)
     return _run_mf6(dir)
 end
 
