@@ -1,4 +1,4 @@
-# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5, T9.8; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
 # (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
@@ -20,27 +20,48 @@ const SOURCE_AUTOTESTS = [
             "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
         )
 ]
-# These have XT3D (T9.6) and the TVD scheme (T9.7): with XT3D_OFF and UPSTREAM, against mf6 run here.
-_is_adapted(case) = occursin(r"autotest-ssm01fmi__", case)
+# These have XT3D (T9.6) or the TVD scheme (T9.7): with XT3D_OFF and UPSTREAM, against mf6 run here.
+_is_adapted(case) = occursin(r"autotest-(ssm01fmi|mst05|moc3d01_zod)__", case)
 # T9.5: DSP6 with XT3D_OFF.
 const DISPERSION_CASES = [
     "autotest-dsp01__dsp01a", "autotest-dsp02__dsp02b", "autotest-dsp03__dsp03a", "autotest-dsp04__dsp04a", "autotest-dsp05_noadv__dsp05a_noadv",
     "ex-gwt-mt3dms-p01b", "ex-gwt-mt3dms-p03", "ex-gwt-mt3dms-p02c", "ex-gwt-keating",
 ]
-# The flow and the transport model are simulations of their own; dsp05 has no flow at all.
-_from_files(case) = occursin(r"p02c$|keating$|dsp05", case)
+# T9.8: MST6 with decay and sorption. `moc3d01zodc` and `d` have IST6 (T9.9).
+const REACTION_CASES = [
+    [
+        "autotest-$g" for g in (
+                "mst01__mst01", "mst02__mst02a", "mst02__mst02b", "mst03__mst03", "mst04_noadv__mst04_noadv", "mst05__mst05a", "mst05__mst05b",
+                "mst06_noadv__mst06_noadv", "mst07_1storder__mst07_1stord", "mst08__mst08a", "mst08__mst08b", "mst08__mst08c",
+                "moc3d01_zod__moc3d01zoda", "moc3d01_zod__moc3d01zodb",
+            )
+    ]
+    "ex-gwt-mt3dms-p01c"; "ex-gwt-mt3dms-p01d"; "ex-gwt-mt3dms-p02a"; "ex-gwt-mt3dms-p02b"; "ex-gwt-mt3dsupp631"
+]
+# The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
+_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]", case)
+# The flows change in every step, and `_use_flow_files!` saves the first.
+_in_memory(case) = occursin(r"mst0[13]__", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
-# - p02c: 500 of the 1500 steps. Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
+# - p02c: 500 of the 1500 steps (T9.8: also p02a, p02b and, 50 of 150, mst05: at the end the rates of mf6 are what its closures leave). Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
 #   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
 #   run with tighter closures; at step 1000 nothing of its concentrations is right.
 # - keating: 150 of the 3000 steps; all of them in a milestone run and in the parity table.
 const SHORT_CASES = Dict(
-    "ex-gwt-mt3dms-p02c" => (r"1340\.0+ +1340" => "340.0 340"),
+    ("ex-gwt-mt3dms-p02$x" => (r"1340\.0+ +1340" => "340.0 340") for x in "abc")...,
+    ("autotest-mst05__mst05$x" => (r"1340\.0+ +134 " => "340.0 34 ") for x in "ab")...,
     "ex-gwt-keating" => (r"29270\.0+ +2927" => "770.0 77"),
 )
+# Nonlinear sorption: with the closures of the reference runs (1e-9 and 1e-10) the concentrations of mf6 are 4e-7 to 8e-7 and its
+# budgets 6e-7 to 8e-6 from those with 100 times smaller ones, with which ours agree to 3e-8 and 3e-7. mf6 does not converge with 1000 times smaller ones.
+_is_tighter(case) = occursin(r"mst05__|mt3dms-p02[ab]$", case)
+function _tighten!(dir)
+    smaller(s) = (m = match(r"(\S+)\s+(\S+)", s); "$(m[1]) $(0.01 * parse(Float64, m[2]))")
+    return _edit(s -> replace(s, r"(OUTER_DVCLOSE|INNER_DVCLOSE|INNER_RCLOSE)\s+\S+"i => smaller), only(filter(endswith(".ims"), readdir(dir; join = true))))
+end
 _is_short(case; full = milestone_run()) = haskey(SHORT_CASES, case) && !(full && case == "ex-gwt-keating")
-# One cell whose recharge carries no mass: the terms of the listing budget are rounding (1e-11).
-_zero_budget(case) = endswith(case, "__ssm02")
+# One cell whose recharge (ssm02) or well (mst03, with an empty cell at the end) carries no mass: the terms of the listing budget are rounding (1e-11).
+_zero_budget(case) = endswith(case, r"__(ssm02|mst03)")
 const ADV_SCHEMES = [
     "ex-gwt-adv-schemes__$(g)_$(w)_$s" for g in ("structured", "triangle", "voronoi") for w in ("sin2-wave", "square-wave", "step-wave")
         for s in ("upstream", "central")
@@ -51,12 +72,13 @@ const ADV_SCHEMES = [
 _is_unstable(case) = occursin(r"voronoi.*central", case)
 const STABLE_TIME = 40.0
 
-"The cases of T9.3, T9.4 and T9.5 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
+"The cases of T9.3, T9.4, T9.5 and T9.8 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases() = [
     [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
     [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
     [(c, (:fmi,)) for c in ADV_SCHEMES]
-    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in DISPERSION_CASES]
+    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; REACTION_CASES] if !_in_memory(c)]
+    [(c, (:memory,)) for c in REACTION_CASES if _in_memory(c)]
 ]
 
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
@@ -118,9 +140,14 @@ function transport_rundir(f, case, flow::Symbol)
         elseif isdir(joinpath(run, "mf6gwt"))
             flow === :fmi || error("$case reads its flows from files")
             sub = "mf6gwt"
+            if _is_adapted(case)
+                _adapt!(joinpath(run, sub), "trans.nam")
+                src = run
+            end
+            _is_tighter(case) && _tighten!(joinpath(run, sub))
             if _is_short(case)
                 # p02c has a record of the flows for every step: mf6 wants as many in this period.
-                for (d, file) in (endswith(case, "p02c") ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
+                for (d, file) in (occursin(r"mt3dms-p02[abc]$", case) ? ["mf6gwf" => "flow.tdis", sub => "trans.tdis"] : [sub => "trans.tdis"])
                     _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, d, file))
                     _run_mf6(joinpath(run, d))
                 end
@@ -129,15 +156,23 @@ function transport_rundir(f, case, flow::Symbol)
         else
             nam, name = _transport_model_entry(run)
             if _is_adapted(case)
-                _edit(s -> replace(s, r"(BEGIN options\s*\n)"i => s"\1  XT3D_OFF\n"; count = 1), joinpath(run, replace(nam, ".nam" => ".dsp")))
-                _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), joinpath(run, replace(nam, ".nam" => ".adv")))
-                _run_mf6(run)
+                haskey(SHORT_CASES, case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
+                _is_tighter(case) && _tighten!(run)
+                _adapt!(run, nam)
                 src = run
             end
             flow === :fmi && occursin(r"^\s*gwf6\s"im, read(joinpath(run, "mfsim.nam"), String)) && _use_flow_files!(run, nam, name)
         end
         f(joinpath(run, sub), joinpath(src, sub))
     end
+end
+
+# XT3D_OFF and UPSTREAM in the transport model of name file `nam`, and mf6 again.
+function _adapt!(dir, nam)
+    dsp, adv = joinpath(dir, replace(nam, ".nam" => ".dsp")), joinpath(dir, replace(nam, ".nam" => ".adv"))
+    isfile(dsp) && _edit(s -> occursin("XT3D_OFF", s) ? s : replace(s, r"(BEGIN options\s*\n)"i => s"\1  XT3D_OFF\n"; count = 1), dsp)
+    isfile(adv) && _edit(s -> replace(s, r"SCHEME +TVD"i => "SCHEME UPSTREAM"), adv)
+    return _run_mf6(dir)
 end
 
 function _run_mf6(dir)
@@ -186,7 +221,7 @@ end
     run_transport_case(case, flow, precision; backend, keywords...) -> NamedTuple
 
 Run `case` and compare with MF6: `conc` and `budget` (the largest differences of the
-concentration and budget files), `obs` (of the observation files), `listing` (of the listing budgets; digits as printed), and the outer and
+concentration and budget files), `sorbate` (of the SORBATE file, 0 without one), `obs` (of the observation files), `listing` (of the listing budgets; digits as printed), and the outer and
 inner iterations of the transport solution of ours and of mf6. `outdir`: where to write
 (default: a temporary directory).
 """
@@ -205,6 +240,7 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         dif(f, p; k...) = isempty(p) ? 0.0 : f(file(p), p; k...)
         return (;
             r.converged, conc = dif(dependent_file_difference, m.head_file; time_rtol), budget = dif(budget_file_difference, m.budget_file),
+            sorbate = maximum(f -> dependent_file_difference(joinpath(ref, f), joinpath(out, f); time_rtol), filter(endswith(".csrb"), readdir(ref)); init = 0.0),
             obs = maximum(f -> observation_file_difference(file(f), f), r.obs_files; init = 0.0), listing = _zero_budget(case) ? 0.0 : dif(listing_budget_difference, m.listing_file), iterations = its, steps = length(mine),
             mf6 = mf6_solution_iterations(ref), flows = nsol == 1 ? 0.0 :
                 dif(dependent_file_difference, first(r.models).head_file; scale = :range, time_rtol),

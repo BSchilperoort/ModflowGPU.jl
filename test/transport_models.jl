@@ -533,10 +533,10 @@ function wetdry_transport(dir; kw...)
 end
 
 # Add a GWT model `t` to the simulation of the one flow model `flow` in `dir`, a DIS grid: IC `strt` (a
-# list of values per layer), MST (with linear sorption for `sorption`), ADV, SSM without sources, the flow
+# list of values per layer), MST (with linear sorption for `sorption`, or the text `mst`), ADV, SSM without sources, the flow
 # correction, and everything saved, also of the flow model. `ims`: the IMS file to copy, or
 # `nothing` for that of TRANSPORT_SIM.
-function add_transport!(dir, flow, tdis; strt, ims = nothing, sorption = true, scheme = "UPSTREAM")
+function add_transport!(dir, flow, tdis; strt, ims = nothing, sorption = true, scheme = "UPSTREAM", mst = nothing)
     save_all_flows(dir)
     for (f, t) in (
             "mfsim.nam" => """
@@ -560,7 +560,7 @@ function add_transport!(dir, flow, tdis; strt, ims = nothing, sorption = true, s
             "t.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\nBEGIN packages\n  DIS6 $flow.dis\n  IC6 t.ic\n  FMI6 t.fmi\n  MST6 t.mst\n  ADV6 t.adv\n  SSM6 t.ssm\n  OC6 t.oc\nEND packages\n",
             "t.ic" => "BEGIN griddata\n  strt LAYERED\n$(join(("    INTERNAL\n      $(join(x, " "))\n" for x in strt)))END griddata\n",
             "t.fmi" => "BEGIN options\n  SAVE_FLOWS\n  FLOW_IMBALANCE_CORRECTION\nEND options\n",
-            "t.mst" => "BEGIN options\n  SAVE_FLOWS\n$(sorption ? "  SORPTION LINEAR\n" : "")END options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\n" *
+            "t.mst" => !isnothing(mst) ? mst : "BEGIN options\n  SAVE_FLOWS\n$(sorption ? "  SORPTION LINEAR\n" : "")END options\nBEGIN griddata\n  porosity\n    CONSTANT 0.2\n" *
                 (sorption ? "  bulk_density\n    CONSTANT 2.0\n  distcoef\n    CONSTANT 0.1\n" : "") * "END griddata\n",
             "t.adv" => "BEGIN options\n  SCHEME $scheme\nEND options\n",
             "t.ssm" => "BEGIN options\nEND options\nBEGIN sources\nEND sources\n",

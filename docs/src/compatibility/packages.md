@@ -107,7 +107,7 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
 
 ## Transport models
 
-A GWT model runs with storage (MST6), advection (ADV6 with the `UPSTREAM` and `CENTRAL`
+A GWT model runs with storage, sorption and decay (MST6), advection (ADV6 with the `UPSTREAM` and `CENTRAL`
 schemes), sources and sinks (SSM6), constant concentrations (CNC6), mass loading (SRC6), observations
 (OBS6) and output control (OC6).
 Its flows come from
@@ -127,6 +127,11 @@ As in MODFLOW 6:
   MODFLOW 6's defaults) on DIS, DISV and DISU grids. The option `XT3D_OFF` is required for now: without it
   MODFLOW 6 uses XT3D for dispersion, which ModflowGPU does not have yet. With flows from files, the flow model must save
   its specific discharge (`SAVE_SPECIFIC_DISCHARGE` in NPF6);
+- `MST6` has first-order and zero-order decay, linear, Freundlich and Langmuir sorption, decay of the sorbed mass (`DECAY_SORBED`)
+  and the file of sorbed concentrations (`SORBATE`). A negative zero-order rate produces mass: a rate of minus the porosity, in water that
+  enters with concentration zero, gives the age of the groundwater. Zero-order decay stops at zero concentration, with the limit of
+  MODFLOW 6 (see [Differences](@ref zero-order-limit) for what that means for the results). A Freundlich isotherm needs `DISTCOEF` and `SP2` other than 0 and
+  `SP2` other than 1 in active cells: MODFLOW 6 crashes on those (use `LINEAR` for an exponent of 1), ModflowGPU gives an error;
 - a source of a flow package has the concentration of its auxiliary variable (`AUX`, `AUXMIXED`
   in the `SOURCES` block of SSM6) or of an SPC6 file (`FILEINPUT` block, also with `MIXED`), and
   zero without one. SPC6 files are lists by record number, with time series, or arrays for RCH and
@@ -148,8 +153,7 @@ In the stepping API and BMI a transport model has the addresses `"<model>/X"` (c
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), the `TVD` and `UTVD` schemes, sorption, decay and
-`SORBATE` of MST6, IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), the `TVD` and `UTVD` schemes, IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -426,7 +430,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): dispersion with XT3D, TVD, sorption, decay, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): dispersion with XT3D, TVD, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

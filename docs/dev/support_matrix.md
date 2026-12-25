@@ -79,7 +79,7 @@ when the run starts (*engine*: `check_transport_spec`, `simulation_solutions`), 
 | OC6 | CONCENTRATION, BUDGET, BUDGETCSV FILEOUT, PRINT_FORMAT; SAVE / PRINT as in GWF | – |
 | ADV6 | SCHEME UPSTREAM, CENTRAL, TVD, UTVD; ATS_PERCEL | *engine*: TVD, UTVD (T9.7) |
 | DSP6 | XT3D_OFF, XT3D_RHS, EXPORT_ARRAY_ASCII; DIFFC, ALH, ALV, ATH1, ATH2, ATV | EXPORT_ARRAY_NETCDF; *engine*: the package (T9.5, T9.6) |
-| MST6, IST6 | every option and array (sorption, decay, SORBATE; IST: BUDGET, BUDGETCSV, CIM), EXPORT_ARRAY_ASCII | EXPORT_ARRAY_NETCDF; *engine*: sorption, decay, SORBATE (T9.8), IST6 (T9.9) |
+| MST6, IST6 | every option and array (sorption, decay, SORBATE; IST: BUDGET, BUDGETCSV, CIM), EXPORT_ARRAY_ASCII | EXPORT_ARRAY_NETCDF; *engine*: IST6 (T9.9) |
 | SSM6, SPC6 | PRINT_FLOWS, SAVE_FLOWS; SOURCES (AUX, AUXMIXED), FILEINPUT (SPC6 [MIXED]); SPC6 lists with TS6, arrays with TAS6 | – |
 | FMI6 | SAVE_FLOWS, FLOW_IMBALANCE_CORRECTION; PACKAGEDATA: GWFBUDGET, GWFHEAD, GWFGRID, read step by step (T9.2) | GWFMOVER (T12.9) |
 | CNC6, SRC6 | the list options of the GWF packages, with TS6 and OBS6; SRC HIGHEST_SATURATED | – |

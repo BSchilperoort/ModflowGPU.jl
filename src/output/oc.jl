@@ -41,7 +41,7 @@ names no file), `listing` (`IO`), the `layout` (`OutputLayout`), the paths and `
 observation files (`ObservationOutput`, T6.7; `nothing` without OBS6 input). T6.9: the
 binary grid file is written when the output is opened (`dis_ar` → `write_grb`, unless
 NOGRB; `grb_path`, `""` without one). T6.10: `spdis`, the device geometry of DATA-SPDIS
-(`SpdisDevice`, built at the first write; `nothing` before or on the host path).
+(`SpdisDevice`, built at the first write; `nothing` before or on the host path). T9.8: `sorbate`, the file of MST6 SORBATE, or `nothing`.
 
     ModelOutput(m, simdir, outdir)
 `m`: a `GwfModel`, a `ModelView` (T6.6: one per model of a multi-model solution) or a
@@ -58,6 +58,7 @@ struct ModelOutput
     obs::Union{Nothing, ObservationOutput}
     grb_path::String
     spdis::Base.RefValue{Any}
+    sorbate::Union{Nothing, IO}
 end
 
 # The input file `file` of a spec (relative to `simdir`), for errors; `nothing` when the
@@ -95,7 +96,8 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
     # T6.9: the binary grid file (DiscretizationBase.f90 `dis_ar`: GRB6 FILEOUT, else the
     # DIS input file name + ".grb").
     gp = ""
-    head = budget = nothing
+    sp = flow || isempty(spec.mst.sorbate_file) ? "" : _output_path(simdir, outdir, spec.mst.sorbate_file; binary = true, at = _input_name(simdir, spec.mst.file))
+    head = budget = sorbate = nothing
     try  # T6.10: on an error, close what is open
         if flow && !spec.dis.nogrb
             dis = spec.dis
@@ -106,12 +108,14 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
         end
         head = isempty(hp) ? nothing : open(hp, "w")
         budget = isempty(bp) ? nothing : open(bp, "w")
+        sorbate = isempty(sp) ? nothing : open(sp, "w")
         listing = open(lp, "w")
-        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing))
+        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing), sorbate)
     catch
         isnothing(obs) || close(obs)
         isnothing(head) || close(head)
         isnothing(budget) || close(budget)
+        isnothing(sorbate) || close(sorbate)
         rethrow()
     end
 end
@@ -142,6 +146,7 @@ end
 function Base.close(o::ModelOutput)
     isnothing(o.head) || close(o.head)
     isnothing(o.budget) || close(o.budget)
+    isnothing(o.sorbate) || close(o.sorbate)
     close(o.listing)
     isnothing(o.obs) || close(o.obs)
     return nothing

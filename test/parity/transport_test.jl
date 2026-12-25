@@ -10,9 +10,9 @@ using ModflowGPU: initialize, open_head_file, read_head, finalize_simulation, pr
     finalize_solve, finalize_time_step
 
 # `:mixed` differs from `:double` in the preconditioner only.
-const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b"
+const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b"
 # Compared with the CPU backend on a GPU.
-const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b"
+const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
@@ -26,12 +26,13 @@ const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|sr
             for_each_precision(; presets) do p
                 mktempdir() do tmp
                     r = run_transport_case(case, flow, p.preset; outdir = joinpath(tmp, "ours"))
-                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), observations $(r.obs), listing $(r.listing); " *
+                    @info "$case, flow $flow, :$(p.preset): concentration $(r.conc), budget $(r.budget), sorbate $(r.sorbate), observations $(r.obs), listing $(r.listing); " *
                         "outer, inner iterations $(r.iterations), mf6 $(r.mf6)"
                     @test r.converged
                     limit = transport_limit(case, p.preset, flow)
                     @test r.conc < limit
                     @test r.budget < limit
+                    @test r.sorbate < limit
                     @test r.obs < max(limit, observation_rounding(case))
                     @test r.listing < max(limit, 1.0e-5)
                     if !(TEST_BACKEND isa CPU) && p.preset !== :mixed && occursin(_TRANSPORT_CPU, case)
