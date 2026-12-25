@@ -163,14 +163,25 @@ libmf6's), but:
   20 m below the starting heads: in Float32 those saturated thicknesses carry only 2–3
   significant digits.
 
-A transport model keeps the dry cells of a `NEWTON` flow model active, as MODFLOW 6 does. Their flows
-are only the rounding of the flow solution (about 1e-13), so their concentration is not determined
-and can differ from MODFLOW 6's in every precision. No mass is involved while the cell is dry, but the cell rewets with
-that concentration. MODFLOW 6 depends on the rounding in the same way: with `INNER_DVCLOSE` 1e-11 instead of 1e-10, or with
-starting heads 0.1 m lower, its own concentrations after rewetting change by 1 % to 20 % (at times more) in many small random models.
-ModflowGPU's differ from them by as much, but in more models: it computes with heads relative to each cell, and
-has such rounding flows more often. With MODFLOW 6's flows from files (FMI6) the concentrations agree to 1e-12 in `:double`. In
-`:single` such a cell can stop the run with a `ConvergenceError`; use `:mixed`.
+### [Flows below dry cells that get no water are 0 for transport](@id dry-cell-flows)
+
+This is a deliberate difference: MODFLOW 6 uses these flows as they are.
+
+- **What:** a transport model that runs with its flow model in the same simulation takes the flow from a completely dry cell to the cell below as 0
+  when no water enters that cell, nor the dry cells above it. Water enters by any flow from a stress package, from a cell at the side, from a
+  cell above that is not completely dry, or through an exchange with another flow model, however small; a constant-head cell always counts
+  as getting water. Completely dry means no water at the start and at the end of the time step.
+- **When:** only for flow models with `NEWTON` in memory, not for flows read through FMI6. The flow model, its budget and its output files do not
+  change.
+- **Why:** by the water balance of the dry cells such a flow is 0. The computed flow, often about 1e-13, is only rounding or what the solver
+  leaves. A transport model keeps the dry cells of a `NEWTON` model active, as MODFLOW 6 does, so this flow would replace the concentration of
+  the dry cell, which counts when the cell rewets. MODFLOW 6 has such flows too, but not the same ones.
+- **Effect:** a dry cell that gets no water keeps its concentration. Results are more often equal to those of MODFLOW 6, but its own
+  rounding flows remain a difference: the concentration of cells that dry and rewet can differ. No real flow is lost.
+- **Not covered:** the flows of a dry cell with several cells below it (DISU) are kept, rounding included.
+
+In `:single` a very small recharge (about 1e-9 of the other flows) through dry cells is smaller than the rounding of the heads. Its flow is
+then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The same error can occur with `SCHEME CENTRAL`.
 
 ## Transport
 

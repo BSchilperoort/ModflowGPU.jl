@@ -222,9 +222,9 @@ function workload(dir)
     end
     # T9.2: the flow field of models in memory (specific discharge with convertible cells,
     # NEWTON, exchanges; dry cells; the parts of a merged model), and the transport kernels.
-    for name in ("wetdry", "newton", joinpath("multimodel", "rewet_exchange"))
+    for name in ("wetdry", "newton", joinpath("multimodel", "rewet_exchange"), joinpath("multimodel", "ifmod_newton"))
         s = M.initialize(joinpath(dir, basename(name)); backend = BACKEND, precision = :single, write_output = false)
-        flows = [M.GwfFlows(v) for v in s.views]
+        flows = [M.GwfFlows(v; limit_dry = true) for v in s.views]  # T9.19: the flows of dry NEWTON cells
         M.update(s)
         for (v, p) in zip(s.views, flows)
             ff = M.update_flow!(p)

@@ -93,24 +93,54 @@ end
 # Producer 1: the GWF model in memory
 # ---------------------------------------------------------------------------------------
 
+# A deliberate deviation from MF6 (which has no such rule), T9.19. The owner's decision (2026-12-24): what matches MF6 best.
+# The flow from a completely dry cell of an in-memory NEWTON model to the cell below is only rounding, or what the solver
+# leaves, when no water enters that cell or the dry cells above it: by their water balance it is 0. It would set the
+# concentration the cell rewets with, so for transport it is 0 (`dry_cell_flows!`). There is no tolerance: any flow into
+# the dry cells other than 0 keeps the flows below. Measurements: docs/dev/precision.md.
+
+# The cell below each cell: 0 if there is none, -1 if there are several (DISU). A cell is above those with a higher number, as in MF6.
+function _cells_below(conn::Connectivity)
+    below = zeros(Int32, conn.nodes)
+    for n in 1:conn.nodes, ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+        m = conn.ja[ii]
+        m > n && conn.ihc[conn.jas[ii]] == 0 && (below[n] = below[n] == 0 ? m : Int32(-1))
+    end
+    return below
+end
+
+# The number of cells in the longest chain of vertical connections (a cell is above those with a higher number, as in MF6).
+function _vertical_depth(conn::Connectivity)
+    depth = ones(Int32, conn.nodes)
+    for n in 1:conn.nodes, ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+        m = conn.ja[ii]
+        m < n && conn.ihc[conn.jas[ii]] == 0 && (depth[n] = max(depth[n], depth[m] + Int32(1)))
+    end
+    return Int(maximum(depth; init = Int32(1)))
+end
+
 """
-    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true)
+    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true, limit_dry = false)
 
 The producer of the `FlowField` (`.field`) of a GWF model in memory. `update_flow!(p)` after
 the `finalize_solve` of its solution brings it up to date. For a model alone in its
 solution the field holds the model's own arrays, and only the specific discharge (with
 `spdis`; `check_spdis`), the dry cells and changed auxiliary values are computed or copied. For
 a model of a multi-model solution its part is copied on the device.
+
+With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flow below a
+completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`).
 """
-struct GwfFlows{F <: FlowField, G, S, X}
+struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
     m::G
     sd::S
     split::X
+    limit::L
     auxfor::Vector{Tuple{Int, NTuple{2, Float64}}}
 end
 
-function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
+function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::Bool = false)
     mm = _vmodel(m)
     spec, conn = _vspec(m), _vconn(m)
     T = eltype(mm)
@@ -134,8 +164,9 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
             KernelAbstractions.zeros(backend, T, length(pkg.spec.auxnames), length(pkg.nodelist)),
         )
     end
+    limited = limit_dry && spec.newton && !isnothing(cv)
     field = FlowField(
-        part ? zt(Int(conn.nja)) : mm.flowja,
+        part || limited ? zt(Int(conn.nja)) : mm.flowja,
         isnothing(cv) ? _device_copy(backend, T.(cell_saturation(m))) : own(cv.sat),
         own(mm.h), _vsetup(m).r, KernelAbstractions.zeros(backend, Int32, isnothing(mm.wd) ? 0 : n),
         spdis ? sd.out : KernelAbstractions.zeros(backend, T, 3, 0),
@@ -143,7 +174,12 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true)
         collect(PackageFlows, packages), true,
     )
     split = part ? (; jamap = _device_copy(backend, m.part.jamap), ia = _device_copy(backend, conn.ia)) : nothing
-    return GwfFlows(field, m, sd, split, fill((-1, (NaN, NaN)), length(packages)))
+    limit = if limited && part
+        _dry_limit(backend, conn, split.ia, _device_copy(backend, conn.ja), _device_copy(backend, conn.jas))
+    elseif limited
+        _dry_limit(backend, conn, mm.csr.ia, mm.csr.ja, mm.csr.jas)
+    end
+    return GwfFlows(field, m, sd, split, limit, fill((-1, (NaN, NaN)), length(packages)))
 end
 
 """
@@ -171,6 +207,7 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         isempty(ff.strgss) || part!(ff.strgss, mm.sto.strgss)
         isempty(ff.strgsy) || part!(ff.strgsy, mm.sto.strgsy)
     end
+    isnothing(p.limit) || dry_cell_flows!(p)
     if !isempty(ff.dry)
         keep = any(mm.keephead) ? _device_copy(backend, Int32.(mm.keephead)) : nothing
         dry_cells_kernel!(backend, _WG)(ff.dry, mm.ibound, keep, Int32(off); ndrange = length(ff.dry))
@@ -189,6 +226,115 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         end
     end
     return ff
+end
+
+# What `dry_cell_flows!` needs of the grid, and its work arrays. Each pass of `dry_column_kernel!` doubles the number of cells it covers.
+function _dry_limit(backend, conn::Connectivity, ia, ja, jas)
+    z() = KernelAbstractions.zeros(backend, Int32, Int(conn.nodes))
+    passes = ceil(Int, log2(_vertical_depth(conn)))
+    return (; ia, ja, jas, ihc = _device_copy(backend, conn.ihc), below = _device_copy(backend, _cells_below(conn)), passes, water = z(), next = (z(), z()))
+end
+
+# The flows of the model in `p.field.flowja`, with 0 below each completely dry cell that no water enters, nor the dry cells above it.
+# Water enters a cell by a flow other than 0 from a stress package, from its sides, from a cell above that is not
+# completely dry, or through a GWF-GWF exchange; a constant-head cell can give water too. The flows of a dry cell with several cells below
+# (DISU) are kept. The package flows come from their records: the diagonal of FLOW-JA-FACE loses small ones by rounding.
+function dry_cell_flows!(p::GwfFlows)
+    ff, m, limit = p.field, p.m, p.limit
+    mm = _vmodel(m)
+    (; ia, ja, jas, ihc, below, water) = limit
+    backend, n, off = mm.backend, length(ff.head), Int32(_voffset(m))
+    q = isnothing(p.split) ? mm.flowja : ff.flowja
+    next, next2 = limit.next
+    water_enters_kernel!(backend, _WG)(water, next, q, ia, ja, jas, ihc, below, ff.sat, ff.strgss, ff.strgsy, mm.ibound, off; ndrange = n)
+    for (pf, ip) in zip(ff.packages, _vpackages(m))
+        mm.packages[ip].nbound > 0 && package_water_kernel!(backend, _WG)(water, pf.nodeptr, pf.noderec, pf.q; ndrange = n)
+    end
+    isnothing(p.split) || exchange_water_kernel!(backend, _WG)(water, mm.csr.ia, mm.exgentry, mm.flowja, off; ndrange = n)
+    for _ in 1:limit.passes
+        dry_column_kernel!(backend, _WG)(water, next2, next; ndrange = n)
+        next, next2 = next2, next
+    end
+    dry_cell_flows_kernel!(backend, _WG)(ff.flowja, q, water, ia, ja, jas, ihc; ndrange = n)
+    return ff.flowja
+end
+
+# `water`: 1 for the cells whose flow to the cell below stays: those that are not completely dry, and those that water enters
+# (packages and exchanges: the next two kernels). `next`: the cell below if that is completely dry too, else 0.
+@kernel function water_enters_kernel!(water, next, @Const(q), @Const(ia), @Const(ja), @Const(jas), @Const(ihc), @Const(below), @Const(sat), @Const(strgss), @Const(strgsy), @Const(ibound), off::Int32)
+    i = @index(Global)
+    @inbounds begin
+        n = Int32(i)
+        w, to = true, Int32(0)
+        if _holds_no_water(sat, strgss, strgsy, n)
+            w = ibound[n + off] < Int32(0)
+            for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+                q[ii] == zero(eltype(q)) && continue
+                m = ja[ii]
+                upper, lower = min(n, m), max(n, m)
+                # Only the flow from a dry cell to its one cell below is no water from outside.
+                w |= ihc[jas[ii]] != Int32(0) || below[upper] != lower || !_holds_no_water(sat, strgss, strgsy, upper)
+            end
+            b = below[n]
+            b > Int32(0) && _holds_no_water(sat, strgss, strgsy, b) && (to = b)
+        end
+        water[n] = Int32(w)
+        next[n] = to
+    end
+end
+
+@kernel function package_water_kernel!(water, @Const(nodeptr), @Const(noderec), @Const(q))
+    n = @index(Global)
+    @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
+        q[noderec[k]] != zero(eltype(q)) && (water[n] = Int32(1))
+    end
+end
+
+@kernel function exchange_water_kernel!(water, @Const(gia), exgentry, @Const(gflowja), off::Int32)
+    n = @index(Global)
+    @inbounds for ii in (gia[n + off] + Int32(1)):(gia[n + off + Int32(1)] - Int32(1))
+        _is_exchange(exgentry, ii) && gflowja[ii] != zero(eltype(gflowja)) && (water[n] = Int32(1))
+    end
+end
+
+# One pass down the columns (pointer jumping): each cell with water marks the cell it points to, and then points to where that one points.
+# Several cells may write to one cell (DISU), but all write 1.
+@kernel function dry_column_kernel!(water, next2, @Const(next))
+    n = @index(Global)
+    @inbounds begin
+        b = next[n]
+        b > Int32(0) && water[n] != Int32(0) && (water[b] = Int32(1))
+        next2[n] = b > Int32(0) ? next[b] : Int32(0)
+    end
+end
+
+# The flows `q` with 0 below the cells without `water`, on both sides of the connection, and taken out of the flow residual on the
+# diagonal (`flow_imbalance`). `out` may be `q`: a row reads only its own flows.
+@kernel function dry_cell_flows_kernel!(out, q, @Const(water), @Const(ia), @Const(ja), @Const(jas), @Const(ihc))
+    i = @index(Global)
+    T = eltype(out)
+    @inbounds begin
+        n = Int32(i)
+        id = ia[n]
+        s, r = q[id], zero(T)
+        for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
+            x = q[ii]
+            if x != zero(T) && ihc[jas[ii]] == Int32(0) && water[min(n, ja[ii])] == Int32(0)
+                s, r = _sum_add(s, r, -x)
+                x = zero(T)
+            end
+            out[ii] = x
+        end
+        out[id] = s + r
+    end
+end
+
+# Whether cell `n` is dry during the whole step. Transport has the water volumes V_new = V·sat and
+# V_old = V_new + (strgss + strgsy)·Δt (gwt-mst.f90 `mst_fc_sto`): both must be 0. A cell that drains in this step
+# (sat 0, storage not 0) still sends its water and mass to its neighbours.
+@inline function _holds_no_water(sat, strgss, strgsy, n)
+    z = zero(eltype(sat))
+    return @inbounds sat[n] == z && _or_zero(strgss, n) == z && _or_zero(strgsy, n) == z
 end
 
 # The diagonal of a constant-head cell without the flows of its exchange connections, as

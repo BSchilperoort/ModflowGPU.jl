@@ -1153,6 +1153,35 @@ So it is not done by default; a user can set the option.
   discharge 0.62 / 1.34 ms per step with changing flow. Steady flow from files: a transport step takes 7.2 / 10.5 ms with DSP6 and 5.6 / 8.4 ms without
   (3 to 4 inner iterations against 3); the coefficients are computed once.
 
+**Dry cells of a NEWTON flow model in memory (T9.19).** For transport, the flow below a completely dry cell is 0 when no water enters that cell
+or the dry cells above it (`dry_cell_flows!` in src/flow_field.jl): a deliberate deviation from mf6; the owner chose "whatever matches MF6
+the best". Dry: the saturation and both storage rates of the step are 0 (V_new and V_old of `mst_fc_sto`).
+
+- The flow is 0 by the water balance of the dry cells; what is computed is rounding and what the solver leaves. There is no tolerance: any
+  flow into the dry cells other than 0 keeps the flows below. The flow between dry cells side by side is exactly 0 (upstream saturation 0).
+- Package flows are taken from the records: the diagonal of FLOW-JA-FACE loses a small recharge by rounding, in `:single` above all.
+- A dry cell with several cells below (DISU): water can really go up through it from one and down to another (0.3 m³/d in the test), so its flows are kept, with their rounding.
+- History: a limit of 1e-9, one relative to the largest flow, and one from the flow imbalances with a tolerance for the heads ("limits") each took real recharge out.
+
+625 random models that dry and rewet (`test/dispersion_models.jl` with NEWTON, and cross sections on DIS, DISV and DISU with 2 to 12 layers, several cells above and below, IDOMAIN 0 and -1,
+RCH, WEL, GHB, RIV, DRN, EVT, HFB; recharge × 1 to 1e-12; closures from 1e-10 to IMS6's defaults and DVCLOSE 0.1; with and without FLOW_IMBALANCE_CORRECTION).
+Within 1e-6 (relative; `:single` 1e-4) of mf6 as it is / of mf6 with its own flows after the same rule, through FMI6:
+
+| Rule | `:double` | `:mixed` | `:single` | Real flows set to 0, `:double` | `:single` | ConvergenceErrors, `:single` |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 2 / 4 | 2 / 4 | 3 / 5 | 0 | 0 | 221 |
+| limits from the imbalances and heads | 21 / 131 | 21 / 131 | 17 / 59 | 1,294 of 43,339 | 6,522 of 37,708 | 121 |
+| **no water enters** | **24 / 149** | **24 / 149** | **17 / 58** | **0** of 43,435 | **0** of 35,057 | **216** |
+
+- Real flows and rounding are told apart by a separate version of the rule on the host; of 13,032 rounding flows none is left (`:double`; none in `:single`), but for dry cells with several cells below.
+- mf6 with and without the rule are within 1e-6 of each other in 84 of 625.
+- The ConvergenceErrors that remain in `:single` with UPSTREAM are nearly all with recharge × 1e-9 and 1e-12 (94 of 174 models; 4 of 160 with more). That recharge is below the rounding of Float32
+  heads, so the flows through the dry cells are noise of both signs. The limits removed them with the recharge (12 of 174). With CENTRAL: 118 of 291.
+- One model leaves the 1e-6 of mf6 (`:double`, `:mixed`) that the limits gave: DISU, rounding below dry cells with two cells below. None leaves it against no rule.
+- Balance of the transport model (models that do not blow up, `:double`, against no rule; largest percent discrepancy over 20 % better / worse): 2 / 0 of 435 with FLOW_IMBALANCE_CORRECTION, 10 / 1 of 145 without; `:single` 3 / 2 of 305 and 9 / 0 of 64.
+- keating with the flow in memory, 150 steps, 20,424 of 32,000 cells dry, largest relative difference with mf6 in all cells: 1.3e-8 (`:double`, `:mixed`) and 2.5e-3 (`:single`), without the rule 1.0; in wet cells 1.1e-8 and 1.8e-5.
+- Cost on ROCm, 1.2 million cells in 30 layers, half of them dry: 1.1 ms (`:single`) and 1.8 ms (`:double`) per flow step; NEWTON only. In memory a copy of the flows, four integers per cell and one per connection.
+
 **Unstable cases.** CENTRAL on the Voronoi grid amplifies any difference by about 45 per 20 steps,
 in mf6 too: ours − mf6 is 1.8e-10 at step 20 and 4e-5 at step 100. The growing mode sits in clean water
 (cell 2594 of sin2). mf6's solver leaves about 1e-20 there and ours the closure, 1e-10, so the same growth
