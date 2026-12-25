@@ -951,7 +951,7 @@ function precond_setup!(P::AMGPreconditioner, solver, amat)
     end
     P.fresh = false
     change = _matrix_change!(P, amat, csr)
-    if P.force_update || change > P.options.update_tol
+    if P.force_update || change > max(UTOL[], P.options.update_tol)
         P.skipped = false
         P.force_update = false
         _update!(P, op)

@@ -558,7 +558,12 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
 end
 
 function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed)
+    second = nothing
+    if sol.auto && sol.fallkper == 0 && T921[].second
+        other = fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner)
+        isnothing(other) || (second = () -> (isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other)); sol.fallback))
+    end
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, second)
     s.outer = sol.outer
     return nothing
 end

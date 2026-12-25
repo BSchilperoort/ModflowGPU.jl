@@ -59,6 +59,8 @@ const DEFAULT_PRECONDITIONER = :mc_ilu0
 """
 resolve_preconditioner(kind::Symbol) = kind === :auto ? DEFAULT_PRECONDITIONER : kind
 
+closure_factor(kind::Symbol) = kind in (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0) ? T921[].f : kind === :amg ? T921[].fa : 1.0
+
 """
     auto_preconditioner(m::NumericalModel) -> Symbol
 
