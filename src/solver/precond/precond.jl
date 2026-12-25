@@ -98,7 +98,7 @@ inner_goal(kind::Symbol) = kind in (:ilu0, :tridiagonal) ? InnerGoal() : REPLACE
     AUTO_ITERATIONS
 
 With `preconditioner = :auto` a flow solve that has not reached its goal after this many inner iterations (or INNER_MAXIMUM, if smaller) is
-done with `:amg` instead (T9.21). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
+done with `:amg` instead, and back when that takes as many (T9.21; `_switch_iterations`). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
 """
 const AUTO_ITERATIONS = 100
 

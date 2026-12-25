@@ -622,7 +622,9 @@ end
 
 # After how many inner iterations another preconditioner may take over.
 _switch_iterations(::NumericalModel) = typemax(Int)
-_switch_iterations(::GwfModel) = AUTO_ITERATIONS
+# Float32 with cells that dry or rewet: not before INNER_MAXIMUM. Which cells convert depends on every iterate, and a head at the threshold on its
+# rounding (ex-gwf-nwt-p02b: with AMG one cell does not rewet, docs/dev/precision.md), so the preconditioner stays while it converges.
+_switch_iterations(m::GwfModel{T}) where {T} = T === Float32 && !isnothing(m.wd) ? typemax(Int) : AUTO_ITERATIONS
 
 # sln_backtracking at the start of outer iteration `it`, after the formulation at the
 # current heads. Every MF6 `sln_buildsystem` runs `npf_cf` and so the wetting and drying

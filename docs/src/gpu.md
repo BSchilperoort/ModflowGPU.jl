@@ -157,7 +157,7 @@ than MODFLOW 6:
 - Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
 - When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model `:ilu0` does, when the closures of IMS are not met within INNER_MAXIMUM.
-  The rest of the stress period uses that preconditioner. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
+  The rest of the stress period uses that preconditioner, unless it turns out slower. In `:single`, models with cells that can dry or rewet change only at INNER_MAXIMUM. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 
 ```
  PRECONDITIONER CHANGED FROM mc_ilu0 TO amg IN CALL 1: AN INNER SOLVE NEEDED TOO MANY ITERATIONS

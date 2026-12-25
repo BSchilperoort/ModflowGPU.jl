@@ -1622,7 +1622,7 @@ ILU0 nearly solves the system (the reduction of the residual). And where INNER_M
 1. `InnerGoal`: inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE (and the relative criteria) and a tenth of the first residual. In Float32 INNER_DVCLOSE is not lowered below what it can resolve, and the confirming solve (T9.16) is unchanged. IMS's closures still decide
    whether a solve has converged: one that meets them but not the goal at INNER_MAXIMUM counts (`:accepted`), so a goal out of reach is not a failure.
 2. When a flow solve has not reached its goal after 100 iterations (or INNER_MAXIMUM), AMG solves the same system and stays for the rest of the stress period. For transport ILU0 in natural order does, but only when the closures of IMS are not
-   met within INNER_MAXIMUM, because it is slow on a GPU. When neither gets there, the one with the smaller residual counts. As this is within one solve it also works in a loop over `solve` (ModflowCoupling), with ATS6 and with MXITER.
+   met within INNER_MAXIMUM, because it is slow on a GPU. When neither gets there, the one with the smaller residual counts. When AMG in turn does not meet the closures of IMS in 100 iterations, MC-ILU0 takes over for the rest of the step (ex-gwf-nwt-p03b, Newton: 60,000 inner iterations with AMG kept, 13,100 now, 11,500 before). As this is within one solve it also works in a loop over `solve` (ModflowCoupling), with ATS6 and with MXITER.
 3. The repeated step of T9.20 stays, for what is left (in the 314 models: 24 in `:double` before, 0 now).
 4. AMG keeps its coarse levels until the row sums of the matrix have changed by half (`AUTO_AMG_OPTIONS`): updating them takes 160 ms on 1 million cells in 3-D, a solve 50 ms.
 
@@ -1643,9 +1643,9 @@ large until OUTER_MAXIMUM; three of the 4 had "converged" 0.3 to 5.6 m off, one 
 | – 91 with transport | 9 → 0 | 8 → 0 | 12 → 5 |
 | No convergence | 0 → 0 | 0 → 0 | 1 → 1 (the same model) |
 | Ratio, median | 1.7 → 0.03 | 1.8 → 0.03 | 2.4 → 0.07 |
-| Ratio, 90 % of the models | 13 → 0.5 | 13 → 0.5 | 120 → 25 |
+| Ratio, 90 % of the models | 13 → 0.5 | 13 → 0.5 | 120 → 26 |
 | Ratio, worst | 22,000 → 4 | 22,000 → 4 | 310,000 → 14,000 |
-| Inner iterations, flow / 1000 | 201 → 120 | 210 → 120 | 214 → 118 |
+| Inner iterations, flow / 1000 | 201 → 120 | 210 → 120 | 214 → 130 |
 | Inner iterations, transport / 1000 | 17 → 19 | 16 → 18 | 16 → 20 |
 
 The 5 in `:single` are concentrations with explicit, tight closures in Float32 transport: 4 were off by as much before; the other went from 7.5e-4 to 1.1e-3. One model of the 415 is left in `:double` (1.0e-3 m against 6.8e-5 m).
@@ -1673,6 +1673,9 @@ On the Indus the distance to mf6 is the same (7e-11 m monthly and 3.5e-11 m dail
 The memory grows only where AMG takes over, because both preconditioners are kept. `:double` and `:single` behave alike (plan view 112 → 84 and 72 → 44 ms, convertible 3-D 54 → 93 and 41 → 78 ms, global 67.3 → 67.4 and 48.3 → 48.0 ms). The cross section was
 fast because every solve stopped after one iteration, as in mf6, with heads 3 cm off.
 
-**Tests whose results moved.** ex-gwf-nwt-p02b in `:single`: AMG takes over in the first solve and one cell does not rewet (up to 0.1 ft off). In the exact solution the head of the cell below is 2.2e-5 ft above the threshold of 25.5 ft in the first outer
-iteration, and each preconditioner leaves it 1.9e-5 to 2.3e-5 ft too low in Float32: exactly at the threshold with MC-ILU0, one rounding step below with AMG and Jacobi (which failed on it before too). That test uses `:mc_ilu0` in `:single`; `:mixed` and `:double` convert the same cells as mf6. ifmod_rewet in `:single`: the largest flow difference is
+**Rewetting in `:single`.** With AMG after 100 iterations one cell of ex-gwf-nwt-p02b did not rewet (up to 0.1 ft off). In the exact solution the head of the cell below is 2.2e-5 ft above the threshold of 25.5 ft in the first outer
+iteration, and each preconditioner leaves it 1.9e-5 to 2.3e-5 ft too low in Float32: exactly at the threshold with MC-ILU0, one rounding step below with AMG and Jacobi (explicit `:amg` failed on it before too). `:mixed` and `:double` convert the same cells as mf6 with every preconditioner,
+also with closures of 1e-4. So in `:single` AMG takes over in models whose cells can dry or rewet only at INNER_MAXIMUM.
+
+**Tests whose results moved.** ifmod_rewet in `:single`: the largest flow difference is
 1.07e-4 of the inflow (9.2e-5 before) with the same heads; in `:double` the heads went from 5.9e-9 to 2.2e-10 m from mf6.
