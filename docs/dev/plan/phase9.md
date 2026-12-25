@@ -213,7 +213,7 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the long rows converge in every preset, with a small test; new parity numbers where results
   changed; both full suites pass.
 
-**T9.19 Rounding flows of dry Newton cells (S).** Depends: T9.5. Approved by the owner on 2026-12-24.
+**T9.19 Rounding flows of dry Newton cells (S; done 2026-12-25, with the structural rule below).** Depends: T9.5.
 - With an in-memory Newton flow model, the flow between a dry cell and the cell below is exactly 0 in mf6 when their
   heads are bitwise equal, and about 1e-13 with our offset heads. That flow sets the concentration of the dry cell, which
   counts after rewetting. mf6 has the same noise, but less often (0.5-4 % of dry cell-steps, ours 4-14 %).
@@ -262,8 +262,9 @@ its parity test and results row. All rows also need T9.3.
   large models are not slower; both full suites pass.
 
 **T9.22 `:single`: ConvergenceErrors of transport in dry Newton cells (S).** Depends: T9.19, T9.21.
-- From T9.19: with SCHEME CENTRAL and an in-memory Newton flow model 88 of 286 random drying models end in a ConvergenceError in
-  `:single`, with the largest error in a dry cell; `:mixed` has none in transport. The rounding flows of Float32 (1e-6 to 1e-3) are not the only cause.
+- After T9.19, random drying models with an in-memory Newton flow model that end in a ConvergenceError in `:single`: UPSTREAM 94 of 174
+  with recharge of 1e-9 or 1e-12 of the usual one and 4 of 160 with more; CENTRAL 118 of 291. `:mixed` has none in transport.
+  Float32 heads cannot resolve such small recharge.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
 **T9.21 Accuracy of flow with loose closures (M).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
