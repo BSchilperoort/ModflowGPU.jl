@@ -80,7 +80,7 @@ _convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.redu
 """
     REPLACED_ILU0_GOAL
 
-The `InnerGoal` of the preconditioners that replace MF6's ILU0 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
+The `InnerGoal` with which `preconditioner = :auto` replaces MF6's ILU0 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
 alone let a solve stop after one iteration that changes little; MF6's ILU0 often nearly solves the system in it.
 """
 const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
@@ -88,7 +88,7 @@ const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
 """
     inner_goal(kind::Symbol) -> InnerGoal
 
-The `InnerGoal` of the inner solves with preconditioner `kind`, also when the user chose it: `REPLACED_ILU0_GOAL`, and MF6's
+The `InnerGoal` of the inner solves with `preconditioner = :auto` while it uses `kind`: `REPLACED_ILU0_GOAL`, and MF6's
 test for its own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
 """
 inner_goal(kind::Symbol) = kind in (:ilu0, :tridiagonal) ? InnerGoal() : REPLACED_ILU0_GOAL

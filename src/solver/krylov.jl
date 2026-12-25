@@ -495,7 +495,7 @@ Inner solver settings (host): `method` (`:cg` or `:bicgstab`, IMS LINEAR_ACCELER
 SCALING_METHOD), `preconditioner` (one of `PRECONDITIONERS`: `:jacobi`, `:chebyshev`,
 `:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`; a ModflowGPU option, not in IMS) and `precond_options` (a
 NamedTuple of keywords for its constructor, see `build_preconditioner`), and `goal` (T9.21, `InnerGoal`: how far
-a solve goes on after it has met the closures; from an `ImsSpec` that of the preconditioner, `inner_goal`).
+a solve goes on after it has met the closures; from an `ImsSpec` `inner_goal` for `:auto`, else MF6's test).
 
 From an `ImsSpec` (with its COMPLEXITY defaults already applied by the loader), IMS's
 preconditioner (`resolve_ipc`: ILU0, MILU0 when RELAXATION_FACTOR > 0, ILUT/MILUT when
@@ -573,6 +573,8 @@ _log_id(msg::AbstractString) = Symbol(msg)
 
 function KrylovSettings(ims::ImsSpec; preconditioner::Symbol = :auto, precond_options::NamedTuple = (;))
     pc = ims_preconditioner(ims.preconditioner_levels, ims.relaxation_factor)
+    # T9.21: a preconditioner that the user chose gets MF6's test: with a tighter goal some solves run out of iterations.
+    goal = preconditioner === :auto ? inner_goal(resolve_preconditioner(:auto)) : InnerGoal()
     if preconditioner === :auto
         preconditioner = resolve_preconditioner(preconditioner)
         msg = "IMS preconditioner $(uppercase(String(pc))) is replaced by $preconditioner (multicolour ILU0: red–black on DIS grids, greedy colouring on DISV and DISU and with XT3D; the default, see the `preconditioner` option)"
@@ -597,7 +599,7 @@ function KrylovSettings(ims::ImsSpec; preconditioner::Symbol = :auto, precond_op
     return KrylovSettings(;
         method = ims.linear_acceleration, maxiter = ims.inner_maximum, dvclose = ims.inner_dvclose,
         rclose = ims.inner_rclose, rclose_option = ims.rclose_option, north = ims.number_orthogonalizations,
-        scaling = ims.scaling_method, preconditioner, precond_options, goal = inner_goal(preconditioner),
+        scaling = ims.scaling_method, preconditioner, precond_options, goal,
     )
 end
 

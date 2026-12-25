@@ -130,7 +130,7 @@ function PicardSettings(
         # 0, 1, 2 and the absolute part of 4).
         floor_factor = T === Float32 ? f.inner_rclose_factor : k.icnvgopt != 3 ? 1.0 : 0.0
     end
-    krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc, goal = inner_goal(k.preconditioner))
+    krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc)
     return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, head_factor, floor_factor, relative, scaled)
 end
 
