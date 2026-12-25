@@ -608,7 +608,8 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
     iterations, l2norm = res.iterations, res.l2norm
     res = solve_with(_with_settings(new.krylov, with_new(k)))
-    if res.converged || res.status === :criterion || res.l2norm < l2norm
+    # (`l2norm` may be NaN: the first broke down.)
+    if res.converged || res.status === :criterion || (isfinite(res.l2norm) && !(res.l2norm >= l2norm))
         state.krylov = _with_settings(new.krylov, with_new(state.krylov.settings))
         state.switched = state.kiter
     else

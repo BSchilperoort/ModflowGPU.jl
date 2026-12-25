@@ -108,6 +108,8 @@ function _convergence_hint(s::Simulation)
     st = active_solver(s.sols[k]).settings
     r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
     tried = isnothing(r) ? Symbol[] : unique(isnothing(r.failed) ? [r.first_preconditioner, r.preconditioner] : [r.failed.first_preconditioner, r.failed.preconditioner, r.first_preconditioner, r.preconditioner])
+    # Back to the first: the other one was tried in between (`_inner_solve!`, only from AMG).
+    isnothing(r) || (r.switched > 0 && r.first_preconditioner === r.preconditioner && !(:amg in tried) && push!(tried, :amg))
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
     (st.krylov.preconditioner === :amg || :amg in tried) || push!(what, "preconditioner = :amg")
