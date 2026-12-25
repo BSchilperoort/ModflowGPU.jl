@@ -10,9 +10,9 @@ using ModflowGPU: initialize, open_head_file, read_head, finalize_simulation, pr
     finalize_solve, finalize_time_step
 
 # `:mixed` differs from `:double` in the preconditioner only.
-const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b"
+const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b"
 # Compared with the CPU backend on a GPU.
-const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b"
+const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()

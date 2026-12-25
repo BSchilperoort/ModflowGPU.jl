@@ -124,7 +124,8 @@ end
     @inbounds return s.a[n] * s.kf[n] * exp((s.a[n] - one(c)) * _log_offset(c, s.eps[n], s.leps[n]))
 end
 @inline function sorbed_change(s::FreundlichIsotherm, n, c::T, cold::T) where {T}
-    (c > zero(c) && cold > zero(c)) || return sorbed(s, n, c) - sorbed(s, n, cold)
+    # Two values that differ much lose nothing in the difference.
+    (c > zero(c) && cold > zero(c) && T(2) * abs(c - cold) < cold + @inbounds(s.eps[n])) || return sorbed(s, n, c) - sorbed(s, n, cold)
     @inbounds begin
         a, e = s.a[n], s.eps[n]
         (_lost_in_offset(c, e) && _lost_in_offset(cold, e)) && return zero(c)

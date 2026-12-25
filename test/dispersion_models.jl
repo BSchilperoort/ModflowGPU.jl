@@ -159,6 +159,25 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
 end
 
 """
+    age_transport(dir; porosity, keywords...) -> dir
+
+T9.8: the cross section of `long_row_transport` with groundwater age as the concentration (days): zero-order decay of -1 in every cell, all
+water enters with age 0, no dispersion, UPSTREAM, and 20 time steps to a steady state.
+"""
+function age_transport(dir; porosity, kw...)
+    long_row_transport(dir; kw...)
+    _edit(s -> replace(s, "4.0e5 2 1.0" => "2.0e4 20 1.2"), joinpath(dir, "sim.tdis"))
+    _edit(s -> _drop_lines(s, r"^  (CNC6|DSP6)"), joinpath(dir, "trans.nam"))
+    _edit(s -> replace(s, "CENTRAL" => "UPSTREAM"), joinpath(dir, "trans.adv"))
+    write(joinpath(dir, "trans.ssm"), "BEGIN options\nEND options\nBEGIN sources\nEND sources\n")
+    write(
+        joinpath(dir, "trans.mst"),
+        "BEGIN options\n  ZERO_ORDER_DECAY\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT $porosity\n  decay\n    CONSTANT -1.0\nEND griddata\n",
+    )
+    return dir
+end
+
+"""
     reaction_mst(; seed, sorption = "", decay = "", factor = 1.0, n = 90) -> String
 
 T9.8: the text of an MST6 file for `n` cells with random parameters: `sorption` (`LINEAR`, `FREUNDLICH`, `LANGMUIR` or none), `decay` (`FIRST_ORDER_DECAY`,

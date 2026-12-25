@@ -256,6 +256,12 @@ function workload(dir)
     # T9.5: dispersion on a grid with staggered connections.
     random_transport(joinpath(dir, "transport_dispersion"); seed = 1, grid = :disu)
     M.run(joinpath(dir, "transport_dispersion"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_dispersion"))
+    # T9.8: decay and sorption: the isotherms and both orders of decay, and the SORBATE file.
+    for (sorption, decay) in (("LINEAR", "ZERO_ORDER_DECAY"), ("FREUNDLICH", "ZERO_ORDER_DECAY"), ("LANGMUIR", "FIRST_ORDER_DECAY"))
+        d = joinpath(dir, "transport_$sorption")
+        random_transport(d; seed = 1, grid = :dis, mst = reaction_mst(; seed = 1, sorption, decay, factor = 0.1))
+        M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_$sorption"))
+    end
     # T9.18: the direct solve of a row of cells.
     long_row_transport(joinpath(dir, "transport_row"); n = 20)
     M.run(joinpath(dir, "transport_row"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_row"))

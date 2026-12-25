@@ -793,10 +793,6 @@ end
 
 test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
     nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
-    mst(line) = "trans.mst" => ("  SAVE_FLOWS" => "  $line\n  SAVE_FLOWS")
-    grid(txt) = "trans.mst" => ("END griddata" => "$txt\nEND griddata")
-    decay = grid("  decay\n    CONSTANT 0.01")
-    sorbed = grid("  bulk_density\n    CONSTANT 1.6\n  distcoef\n    CONSTANT 0.1")
     ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
     extra(names...) = Dict(k => TRANSPORT_SIM[k] for k in names)
     cases = [
@@ -804,9 +800,6 @@ test_model_selected("transport_unit") && @testset "Unsupported parts of transpor
         ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => "XT3D_RHS"))),
         ("ADV6 SCHEME TVD", ["trans.adv" => ("CENTRAL" => "TVD")], extra()),
         ("ADV6 SCHEME UTVD", ["trans.adv" => ("CENTRAL" => "UTVD")], extra()),
-        ("MST6 option SORPTION", [mst("SORPTION LINEAR"), sorbed], extra()),
-        ("MST6 decay", [mst("FIRST_ORDER_DECAY"), decay], extra()),
-        ("MST6 decay", [mst("ZERO_ORDER_DECAY"), decay], extra()),
         ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
     ]
     for (what, edits, files) in cases
