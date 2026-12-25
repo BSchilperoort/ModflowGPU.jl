@@ -219,6 +219,10 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   follows the same path, but its rounding differs. In a few of the random test models concentrations then differ by up to 1.4e-2 (relative), and ModflowGPU
   gives one or the other result with the same flows from memory or from files.
 
+- **Freundlich sorption in `:single`.** The outer iterations of MODFLOW 6 do not always damp a small error where the concentration nearly reaches zero: in 1 of 43 random
+  models with a Freundlich isotherm it grew by about 30 % per iteration. MODFLOW 6 and `:mixed` converged first, as the error starts at 1e-16; in `:single` it
+  starts at 1e-7, and the run stopped with a `ConvergenceError`. Use `:mixed` there.
+
 ## XT3D
 
 The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15), but:

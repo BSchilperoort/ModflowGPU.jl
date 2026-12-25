@@ -913,7 +913,7 @@ it. Underscore-prefixed helpers are omitted.
   `ZeroOrderSorbedDecayTerm`; `zero_order_decay` (`get_zero_order_decay`); `MobileReactions` (`m.reactions`, `nothing` without decay and
   sorption: arrays, the limited rates of the last iteration, budget rates), `_reaction_terms(r, m, iteration)` (0: the budget),
   `_next_iteration!` (limits the zero-order rates once per formulation; `_backtracking!` of a transport model formulates twice as MF6 does),
-  `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport_reactions, transport (parity), kernel_hygiene.
+  `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport (unit/reactions_test.jl, parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
   scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).

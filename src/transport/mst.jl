@@ -33,7 +33,7 @@ Freundlich isotherm `S = Kf·(c + ε)^a − Kf·ε^a`, 0 for `c <= 0`, with `ε 
 derivative at 0 at 10 (FreundlichIsotherm.f90). `eps` is ε (from the host in Float64) and `leps` its logarithm.
 
 Float64 evaluates MF6's expressions as they stand, because their rounding shows: with `a` a little above 1, ε is so large that
-`c + ε` is ε and `S` is 0. Float32 has forms without cancellation, and the same 0.
+`c + ε` is ε and `S` is 0. Float32 takes the change from the larger concentration, without cancellation, and has the same 0.
 """
 struct FreundlichIsotherm{V}
     kf::V
@@ -106,32 +106,36 @@ end
 end
 @inline sorbed_change(s::FreundlichIsotherm, n, c::Float64, cold::Float64) = sorbed(s, n, c) - sorbed(s, n, cold)
 
-# log(c + ε), also where ε is outside the range of Float32.
-@inline _log_offset(c, e, le) = c > e ? log(c) + log1p(e / c) : le + log1p(c / e)
+# `1 - exp(-x)` for `x >= 0` without Float64: Julia's `expm1` for Float32 computes in Float64 where the GPU package has none of its own (AMDGPU).
+@inline _one_minus_exp(x) = (t = tanh(x / 2); 2 * t / (one(t) + t))
+# (c + ε)^a. `exp(a·log(c + ε))` has `|a·log(c + ε)|` times the rounding of `^`, several times what the outer iterations accept: only where ε is so large that `^` can overflow.
+@inline _pow_offset(c, a, e, le) = e < oftype(c, 1.0f12) ? (c + e)^a : exp(a * (le + log1p(c / e)))
 # c + ε is ε in Float64: MF6's S is 0.
 @inline _lost_in_offset(c::T, e) where {T} = c <= e * T(1.110223f-16)
-
-@inline function sorbed(s::FreundlichIsotherm, n, c::T) where {T}
-    c > zero(c) || return zero(c)
+# S(hi) − S(lo) = Kf·(hi + ε)^a·(1 − ((lo + ε)/(hi + ε))^a) for hi >= lo >= 0.
+@inline function _freundlich_difference(s::FreundlichIsotherm, n, hi, lo)
     @inbounds begin
-        a, e = s.a[n], s.eps[n]
-        _lost_in_offset(c, e) && return zero(c)
-        return -s.kf[n] * exp(a * _log_offset(c, e, s.leps[n])) * expm1(-a * log1p(c / e))
+        kf, a, e = s.kf[n], s.a[n], s.eps[n]
+        _lost_in_offset(hi, e) && return zero(hi)
+        x = (hi - lo) / (hi + e)
+        l = 2 * x < one(x) ? -log1p(-x) : -log((lo + e) / (hi + e))
+        return kf * _pow_offset(hi, a, e, s.leps[n]) * _one_minus_exp(a * l)
     end
 end
+
+@inline sorbed(s::FreundlichIsotherm, n, c::T) where {T} = c > zero(c) ? _freundlich_difference(s, n, c, zero(c)) : zero(c)
 @inline function sorbed_derivative(s::FreundlichIsotherm, n, c::T) where {T}
     c > zero(c) || return zero(c)
-    @inbounds return s.a[n] * s.kf[n] * exp((s.a[n] - one(c)) * _log_offset(c, s.eps[n], s.leps[n]))
+    @inbounds return s.a[n] * s.kf[n] * _pow_offset(c, s.a[n] - one(c), s.eps[n], s.leps[n])
 end
 @inline function sorbed_change(s::FreundlichIsotherm, n, c::T, cold::T) where {T}
-    # Two values that differ much lose nothing in the difference.
-    (c > zero(c) && cold > zero(c) && T(2) * abs(c - cold) < cold + @inbounds(s.eps[n])) || return sorbed(s, n, c) - sorbed(s, n, cold)
-    @inbounds begin
-        a, e = s.a[n], s.eps[n]
-        (_lost_in_offset(c, e) && _lost_in_offset(cold, e)) && return zero(c)
-        return s.kf[n] * exp(a * _log_offset(cold, e, s.leps[n])) * expm1(a * log1p((c - cold) / (cold + e)))
-    end
+    c, cold = max(c, zero(c)), max(cold, zero(cold))
+    return c >= cold ? _freundlich_difference(s, n, c, cold) : -_freundlich_difference(s, n, cold, c)
 end
+
+# What the rounding of the evaluation adds to the `size` of a term with S(c) (1/`inner_rclose_factor` times S: it is of the order of `eps·S`).
+@inline _evaluation_size(iso, sc::T) where {T} = zero(T)
+@inline _evaluation_size(::FreundlichIsotherm, sc::Float32) = 10 * abs(sc)
 
 # ---------------------------------------------------------------------------------------
 # Terms
@@ -155,7 +159,8 @@ Adapt.@adapt_structure SorptionTerm
     d = sorbed_derivative(t.iso, n, c)
     ds = sorbed_change(t.iso, n, c, cold)
     old = sorbed(t.iso, n, cold)
-    return -w * d, -w * ds + q * old, w * (d * abs(c) + abs(ds) + abs(old)) + abs(q * old)
+    size = d * abs(c) + abs(ds) + abs(old)
+    return -w * d, -w * ds + q * old, w * (size + _evaluation_size(t.iso, abs(ds) + abs(old))) + abs(q * old)
 end
 
 "First-order decay of the dissolved mass (`mst_fc_dcy`): nothing where the concentration is not positive."
@@ -189,7 +194,7 @@ Adapt.@adapt_structure SorbedDecayTerm
 @inline function node_term(t::SorbedDecayTerm, n, c, cold)
     c > zero(c) || return zero(c), zero(c), zero(c)
     r = @inbounds t.decay[n] * t.bulk[n] * t.sat[n] * sorbed(t.iso, n, c)
-    return _sorbed_decay_hcof(t.iso, t, n, r), -r, abs(r)
+    return _sorbed_decay_hcof(t.iso, t, n, r), -r, abs(r) + _evaluation_size(t.iso, r)
 end
 @inline _sorbed_decay_hcof(iso, t, n, r) = zero(r)
 @inline _sorbed_decay_hcof(iso::LinearIsotherm, t, n, r) = @inbounds -t.decay[n] * t.bulk[n] * t.sat[n] * iso.kd[n]
