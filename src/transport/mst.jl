@@ -306,13 +306,13 @@ function MobileReactions(backend::Backend, ::Type{T}, mst::MstSpec, conn::Connec
 end
 
 # MF6 is compiled to stop at a division by zero, an overflow or an invalid operation.
-_valid_freundlich(kf, a) = a * kf != 0 && a != 1 && isfinite(freundlich_offset(kf, a))
+_valid_freundlich(kf, a) = a * kf != 0 && a != 1 && (e = freundlich_offset(kf, a); isfinite(e) && isfinite(e^a))
 
 """
     check_isotherm(m::TransportModel)
 
 An `MF6InputError` when an active cell has a DISTCOEF and SP2 for which MF6 stops with a floating-point exception (and no message) in ε of
-the Freundlich isotherm: a product of zero, SP2 = 1, or an ε that is not a finite number.
+the Freundlich isotherm: a product of zero, SP2 = 1, or an ε that is, with its power SP2, not a finite number.
 """
 function check_isotherm(m)
     (isnothing(m.reactions) || isempty(m.reactions.invalid)) && return nothing

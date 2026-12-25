@@ -214,14 +214,21 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 
 - **[Zero-order decay near zero concentration](@id zero-order-limit).** MODFLOW 6 limits the rate of zero-order decay so that the concentration does not become
   negative. The limited rate follows from the concentrations of all outer iterations of the step, so where the limit is active the converged result depends on
-  the path of the iterations, not only on the closures. That path can depend on rounding: the limit leaves concentrations of zero apart from rounding (about 1e-16), and
-  a sink takes no mass from a cell whose concentration is negative. ModflowGPU has the same limit and the same rules, also with backtracking, and mostly
-  follows the same path, but its rounding differs. In a few of the random test models concentrations then differ by up to 1.4e-2 (relative) in
-  `:double`, and up to 9e-2 in `:single`. MODFLOW 6 changes by the same 1.4e-2 on that model when its closures are 2 times larger or 3 times smaller.
+  the path of the iterations, not only on the closures. That path can depend on rounding: the limit leaves concentrations of zero apart from rounding (about 1e-15), and
+  their sign decides whether a sink takes mass from the cell and whether a Langmuir or Freundlich isotherm has a slope there. ModflowGPU has the same limit and
+  the same rules, also with backtracking, and mostly follows the same path, but its rounding differs. In 22 of 227 random test models with zero-order decay, run with the flows of
+  MODFLOW 6, results differed by more than 1e-6 (relative) in `:double`: concentrations by up to 2.1e-2, sorbed concentrations by up to 0.17. Two more stopped with a
+  `ConvergenceError`. MODFLOW 6 does the same: with initial concentrations changed by 1e-15, or slightly larger or smaller closures, its own results change by up to 0.14 on
+  these models, or it does not converge. In `:single` concentrations differed by up to 9e-2.
 
-- **Freundlich sorption in `:single`.** The outer iterations of MODFLOW 6 do not always damp a small error where the concentration nearly reaches zero: in 1 of 43 random
-  models with a Freundlich isotherm it grew by about 30 % per iteration. MODFLOW 6 and `:mixed` converged first, as the error starts at 1e-16; in `:single` it
-  starts at 1e-7, and the run stopped with a `ConvergenceError`. Use `:mixed` there.
+- **Nonlinear sorption in `:single`.** The outer iterations of MODFLOW 6 do not always converge where the concentration nearly reaches zero, and whether they do can depend
+  on differences of the size of the closures or of rounding, which are larger in `:single`. Some random models with a Freundlich isotherm, or with a Langmuir isotherm and zero-order decay, then stop
+  with a `ConvergenceError`: an error grows in each iteration, or the concentration of a cell jumps between two values. MODFLOW 6 stops in the same way on such Langmuir models with
+  closures as large as those of `:single`. Use `:mixed` there.
+
+- **Freundlich sorption with `SP2` above 1 in `:single`.** With a small `DISTCOEF` the offset in the formula of MODFLOW 6 is then so large that the sorbed mass is
+  mostly rounding in Float64. `:double` and `:mixed` have the same rounding; `:single` computes the formula more accurately. In a model where little else
+  happens the budget term `STORAGE-SORBED` differed by up to 1.7 % of the total, and concentrations by 3e-5.
 
 ## XT3D
 
