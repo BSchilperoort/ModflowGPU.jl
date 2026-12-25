@@ -130,7 +130,7 @@ function PicardSettings(
         # 0, 1, 2 and the absolute part of 4).
         floor_factor = T === Float32 ? f.inner_rclose_factor : k.icnvgopt != 3 ? 1.0 : 0.0
     end
-    krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc, goal = inner_goal(k.preconditioner; transport = relative))
+    krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc, goal = inner_goal(k.preconditioner))
     return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, head_factor, floor_factor, relative, scaled)
 end
 
@@ -242,7 +242,7 @@ const AUTO_AMG_OPTIONS = (; update_tol = 0.5)
 """
 function with_preconditioner(ps::PicardSolver, kind::Symbol)
     k, st = ps.krylov, ps.settings
-    pst = PicardSettings((f === :krylov ? _with(st.krylov; preconditioner = kind, precond_options = (;), goal = inner_goal(kind; transport = st.relative)) : getfield(st, f) for f in fieldnames(PicardSettings))...)
+    pst = PicardSettings((f === :krylov ? _with(st.krylov; preconditioner = kind, precond_options = (;), goal = inner_goal(kind)) : getfield(st, f) for f in fieldnames(PicardSettings))...)
     precond = build_preconditioner(kind, get_backend(k), k.csr, k.minv; Ts = eltype(k.x), Tp = eltype(k.minv), (kind === :amg ? AUTO_AMG_OPTIONS : (;))...)
     krylov = KrylovSolver((f === :settings ? pst.krylov : f === :precond ? precond : getfield(k, f) for f in fieldnames(KrylovSolver))...)
     return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
@@ -519,8 +519,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         krylov = _with_settings(krylov, _with(krylov.settings; icnvgopt = 3, dvclose = 0.0, rclose = Float64(eps(T)), goal = InnerGoal()))
     elseif krylov.settings.goal.factor < 1
         dvmin = max(dvfloor, T === Float32 && !st.relative ? FLOAT32_CLOSURES.inner_dvclose : 0.0)
-        g = krylov.settings.goal
-        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(g.factor, g.reduction, dvmin)))
+        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, dvmin)))
     end
     tol = nothing
     if rowtol && (confirm || st.krylov.icnvgopt != 3)
@@ -600,7 +599,7 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     isnothing(state.second) && (state.second = with_preconditioner(ps, state.other))
     state.other = nothing
     k2 = state.second.settings.krylov
-    with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
+    with_second(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, s.goal.dvmin))
     iterations = res.iterations
     res = solve_with(_with_settings(state.second.krylov, with_second(k)))
     if res.converged || res.status === :criterion

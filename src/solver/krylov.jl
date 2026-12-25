@@ -286,7 +286,7 @@ end
         l2 = sqrt(v[3])
         rc = _tested_residual(p.icnvgopt, v[2], l2, p.rowtol)
         ic = ims_testcnvg(p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose)
-        ic, _ = _goal_testcnvg(p.goal, ic, false, p.icnvgopt, 1, v[1], rc, l2, p.l2norm0, p.epfact, p.dvclose, p.rclose)
+        ic, _ = _goal_testcnvg(p.goal, ic, false, p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose)
         stop = ic != 0 || (p.rowtol ? l2 : rc) == zero(rc) ? one(eltype(sa)) : zero(eltype(sa))
         sa[4] = stop
         return (v[1], v[2], v[3], stop)
@@ -644,13 +644,11 @@ end
 # T9.21: the test of `st.goal` after an iteration in which the closures of IMS gave `icnvg` (`ims_testcnvg`). `met`: whether
 # they were met (with STRICT in the first iteration, else in this one). Returns `(icnvg, met)`: whether to stop, and
 # `met`, with which a solve that ends before its goal has still converged as in MF6.
-@inline function _goal_testcnvg(goal, icnvg, met, icnvgopt, iiter, dvmax, rmax, l2norm, rmax0, epfact, dvclose, rclose)
-    goal.factor < 1 || goal.reduction < 1 || return icnvg, false
+@inline function _goal_testcnvg(goal, icnvg, met, icnvgopt, iiter, dvmax, rmax, rmax0, epfact, dvclose, rclose)
+    goal.factor < 1 || return icnvg, false
     met = icnvg == 1 || (icnvgopt == 1 && met)
     f = goal.factor
     icnvg = ims_testcnvg(icnvgopt, iiter, dvmax, rmax, rmax0, f * epfact, min(dvclose, max(f * dvclose, goal.dvmin)), f * rclose)
-    # `rmax == 0`: with row tolerances (`tol` of `solve!`) every row is within its rounding.
-    rmax != 0 && l2norm > goal.reduction * rmax0 && (icnvg = 0)
     return icnvg, met
 end
 
@@ -1367,7 +1365,7 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         l2norm = sqrt(l2sq)
         rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
         icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
-        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm, l2norm0, epfact, st.dvclose, rclose)
+        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
         _is_close(rho, rho0) && break
@@ -1491,7 +1489,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         end
         rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
         icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
-        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm, l2norm0, epfact, st.dvclose, rclose)
+        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
         if guard
