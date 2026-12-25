@@ -216,8 +216,8 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   negative. The limited rate follows from the concentrations of all outer iterations of the step, so where the limit is active the converged result depends on
   the path of the iterations, not only on the closures. That path can depend on rounding: the limit leaves concentrations of zero apart from rounding (about 1e-16), and
   a sink takes no mass from a cell whose concentration is negative. ModflowGPU has the same limit and the same rules, also with backtracking, and mostly
-  follows the same path, but its rounding differs. In a few of the random test models concentrations then differ by up to 1.4e-2 (relative), and ModflowGPU
-  gives one or the other result with the same flows from memory or from files.
+  follows the same path, but its rounding differs. In a few of the random test models concentrations then differ by up to 1.4e-2 (relative) in
+  `:double`, and up to 9e-2 in `:single`. MODFLOW 6 changes by the same 1.4e-2 on that model when its closures are 2 times larger or 3 times smaller.
 
 - **Freundlich sorption in `:single`.** The outer iterations of MODFLOW 6 do not always damp a small error where the concentration nearly reaches zero: in 1 of 43 random
   models with a Freundlich isotherm it grew by about 30 % per iteration. MODFLOW 6 and `:mixed` converged first, as the error starts at 1e-16; in `:single` it

@@ -21,7 +21,7 @@ const SOURCE_AUTOTESTS = [
         )
 ]
 # These have XT3D (T9.6) or the TVD scheme (T9.7): with XT3D_OFF and UPSTREAM, against mf6 run here.
-_is_adapted(case) = occursin(r"autotest-(ssm01fmi|mst05|moc3d01_zod)__|ex-gwt-(moc3d-p01|stallman|mt3dms-p10|hecht)", case)
+_is_adapted(case) = occursin(r"autotest-(ssm01fmi|mst05|moc3d01_zod)__", case)
 # T9.5: DSP6 with XT3D_OFF.
 const DISPERSION_CASES = [
     "autotest-dsp01__dsp01a", "autotest-dsp02__dsp02b", "autotest-dsp03__dsp03a", "autotest-dsp04__dsp04a", "autotest-dsp05_noadv__dsp05a_noadv",
