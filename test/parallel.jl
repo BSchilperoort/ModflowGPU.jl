@@ -43,7 +43,7 @@ const GROUP_SPLITS = Dict(
         "disu" => "disu_noverts_no,disu_noverts_left,disu_noverts_right,disu_noverts_all,disu_xt3d_all",
     ],
     "flow_field" => ["unit" => "flow_field_unit"],
-    "transport" => ["unit" => "transport_unit,transport_residual", "reactions" => "transport_reactions"],
+    "transport" => ["unit" => "transport_unit,transport_residual", "reactions" => "transport_reactions", "high_order" => "transport_high_order"],
     "kernel_hygiene" => ["float32acc" => "float32acc"],
 )
 
@@ -55,7 +55,7 @@ const UNIT_SECONDS = Dict(
     "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
     "xt3d_var[rest]" => 170.0, "xt3d_var[newton]" => 170.0, "xt3d_var[gnc]" => 55.0, "assembly" => 150.0,
     "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
-    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0,
+    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 60.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0, "transport[high_order]" => 40.0,
     "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
     "arraygrid" => 45.0, "bmi" => 40.0, "npf" => 60.0, "transport_input" => 40.0, "picard" => 40.0, "stepping" => 40.0, "exchange" => 35.0,
     "riv_drn_evt" => 30.0, "run[fast1]" => 150.0, "run[fast2]" => 130.0, "transport[fast]" => 110.0,

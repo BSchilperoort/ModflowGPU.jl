@@ -92,13 +92,15 @@ _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-w
 stable_time(case) = occursin(r"voronoi.*central", case) ? (40.0, 8) : occursin(r"schemes__(triangle.*tvd|voronoi_step.*utvd)", case) ? (100.0, 20) : nothing
 
 "The cases of T9.3, T9.4, T9.5, T9.7 and T9.8 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
-transport_cases(; full = milestone_run()) = filter(((c, _),) -> full || !_is_milestone(c), [
-    [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
-    [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
-    [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
-    [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
-    [(c, (:memory,)) for c in [HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
-])
+transport_cases(; full = milestone_run()) = filter(
+    ((c, _),) -> full || !_is_milestone(c), [
+        [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
+        [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
+        [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
+        [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
+        [(c, (:memory,)) for c in [HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
+    ]
+)
 
 # Largest relative differences allowed: concentration and budget. In `:single` with the flow
 # model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about

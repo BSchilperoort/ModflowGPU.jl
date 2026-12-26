@@ -221,6 +221,19 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   `ConvergenceError`. MODFLOW 6 does the same: with initial concentrations changed by 1e-15, or slightly larger or smaller closures, its own results change by up to 0.14 on
   these models, or it does not converge. In `:single` concentrations differed by up to 9e-2.
 
+- **[Outer iterations of `TVD` and `UTVD`](@id limiter-iterations).** The limited part of the flux is computed from the last concentrations, on the right-hand side, so the outer iterations
+  converge slowly, and with tight closures they may not converge: the limiter then jumps between two states. MODFLOW 6 has the same iterations and stops in the same way.
+  Of 180 random models with closures of 1e-9 (DIS, DISV and DISU, with drying cells, sorption and decay) MODFLOW 6 did not solve 72; ModflowGPU in `:double` solved one of
+  those. Most of them do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use a smaller time step, or `UPSTREAM`.
+  In `:single` some models stop with a `ConvergenceError` that `:double` solves (12 of 126): the iterations end in a cycle of about 5 units in the last digit of the
+  largest concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. An `OUTER_DVCLOSE` of at least 1e-6 of the largest concentration helps in most cases.
+- **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
+  give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
+  ModflowGPU with its own flow model finds 1e-12 of the other flows: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
+  model differs from itself by up to 3.9e-4 in the same way. The same holds where two inflows are equal but for rounding, as in a uniform flow at 45° to the grid.
+  With the flows of MODFLOW 6 from files the difference is below 1e-9.
+- **`UTVD` next to dry cells.** MODFLOW 6 does not leave dry cells, with their concentration of 1e30, out of the gradients. Rounding times 1e30 then decides which limit the
+  concentration takes. ModflowGPU does the same, with the rounding of the MODFLOW 6 executable for Linux, so results are equal (to 1e-9 with its flows); another build of MODFLOW 6 can give others.
 - **Nonlinear sorption in `:single`.** The outer iterations of MODFLOW 6 do not always converge where the concentration nearly reaches zero, and whether they do can depend
   on differences of the size of the closures or of rounding, which are larger in `:single`. Some random models with a Freundlich isotherm, or with a Langmuir isotherm and zero-order decay, then stop
   with a `ConvergenceError`: an error grows in each iteration, or the concentration of a cell jumps between two values. MODFLOW 6 stops in the same way on such Langmuir models with
