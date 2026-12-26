@@ -133,10 +133,6 @@ end
     return c >= cold ? _freundlich_difference(s, n, c, cold) : -_freundlich_difference(s, n, cold, c)
 end
 
-# What the rounding of the evaluation adds to the `size` of a term with S(c) (1/`inner_rclose_factor` times S: it is of the order of `eps·S`).
-@inline _evaluation_size(iso, sc::T) where {T} = zero(T)
-@inline _evaluation_size(::FreundlichIsotherm, sc::Float32) = 10 * abs(sc)
-
 # ---------------------------------------------------------------------------------------
 # Terms
 # ---------------------------------------------------------------------------------------
@@ -159,8 +155,7 @@ Adapt.@adapt_structure SorptionTerm
     d = sorbed_derivative(t.iso, n, c)
     ds = sorbed_change(t.iso, n, c, cold)
     old = sorbed(t.iso, n, cold)
-    size = d * abs(c) + abs(ds) + abs(old)
-    return -w * d, -w * ds + q * old, w * (size + _evaluation_size(t.iso, abs(ds) + abs(old))) + abs(q * old)
+    return -w * d, -w * ds + q * old, w * (d * abs(c) + abs(ds) + abs(old)) + abs(q * old)
 end
 
 "First-order decay of the dissolved mass (`mst_fc_dcy`): nothing where the concentration is not positive."
@@ -194,7 +189,7 @@ Adapt.@adapt_structure SorbedDecayTerm
 @inline function node_term(t::SorbedDecayTerm, n, c, cold)
     c > zero(c) || return zero(c), zero(c), zero(c)
     r = @inbounds t.decay[n] * t.bulk[n] * t.sat[n] * sorbed(t.iso, n, c)
-    return _sorbed_decay_hcof(t.iso, t, n, r), -r, abs(r) + _evaluation_size(t.iso, r)
+    return _sorbed_decay_hcof(t.iso, t, n, r), -r, abs(r)
 end
 @inline _sorbed_decay_hcof(iso, t, n, r) = zero(r)
 @inline _sorbed_decay_hcof(iso::LinearIsotherm, t, n, r) = @inbounds -t.decay[n] * t.bulk[n] * t.sat[n] * iso.kd[n]

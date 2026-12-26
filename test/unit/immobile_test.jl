@@ -124,7 +124,7 @@ test_model_selected("transport_immobile") && @testset "Listing with an immobile 
         @test any(contains("STORAGE-AQUEOUS"), table(ours)) && any(contains("MOBILE-DOMAIN"), table(ours))
         @test table(theirs) == table(ours)
         exports(d) = filter(endswith(".txt"), readdir(d))
-        @test length(exports(out)) == 4 && exports(dir) == exports(out) && all(f -> read(joinpath(dir, f)) == read(joinpath(out, f)), exports(out))
+        @test length(exports(out)) == 12 && exports(dir) == exports(out) && all(f -> read(joinpath(dir, f)) == read(joinpath(out, f)), exports(out))
         b = last(r.budgets)
         @test only(b.immobile).model == "IST-1"
         @test only(filter(t -> t.name == "IMMOBILE DOMAIN", b.terms)).rate_in ≈ only(filter(t -> t.name == "MOBILE-DOMAIN", only(b.immobile).terms)).rate_out
