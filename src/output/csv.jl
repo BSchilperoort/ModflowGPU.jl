@@ -31,7 +31,8 @@ _csv_row(io::IO, items...) = (join(io, items, ","); println(io))
 The CSV files of a simulation (T6.17): IMS `CSV_OUTER_OUTPUT` / `CSV_INNER_OUTPUT` of the
 solution (`outer`, `inner`, with the `InnerTrace` the inner solves fill), OC `BUDGETCSV`
 of each model (`budget`, by model view) and WEL `AUTO_FLOW_REDUCE_CSV` (`afr`: view,
-package index, file). `paths` lists the files in the order they were opened. Internal;
+package index, file); T9.9: IST6 `BUDGETCSV` (`immobile`: view, package
+index, file). `paths` lists the files in the order they were opened. Internal;
 built by `initialize` when the input asks for any of them (in every run, as MF6 writes
 them, also without `write_output`).
 """
@@ -43,6 +44,7 @@ mutable struct CsvOutput
     const budget::Vector{Union{Nothing, IOStream}}
     const budget_header::Vector{Bool}
     const afr::Vector{Tuple{Int, Int, IOStream}}
+    const immobile::Vector{Tuple{Int, Int, IOStream}}
     const paths::Vector{String}
     # per model view: MF6's model number, its rows in the solution and its user nodes
     const ids::Vector{Int}
@@ -66,7 +68,7 @@ function has_csv_output(sim::SimulationSpec)
     return any(_has_model_csv, sim.models) || any(_has_model_csv, sim.transport)
 end
 
-_has_model_csv(spec::AbstractTransportSpec) = !isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)
+_has_model_csv(spec::AbstractTransportSpec) = (!isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)) || any(i -> !isempty(i.budgetcsv_file), spec.ist)
 _has_model_csv(spec::GwfSpec) = (!isnothing(spec.oc) && !isempty(spec.oc.budgetcsv_file)) || any(b -> !isempty(b.afrcsv_file), spec.boundaries)
 
 """
@@ -111,9 +113,14 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::Pic
         trace = isnothing(inner) ? nothing : InnerTrace(m.backend, ranges, eltype(ps.krylov.sa))
         budget = Union{Nothing, IOStream}[]
         afr = Tuple{Int, Int, IOStream}[]
+        immobile = Tuple{Int, Int, IOStream}[]
         for (k, v) in enumerate(views)
             oc = _vspec(v).oc
             push!(budget, (isnothing(oc) || isempty(oc.budgetcsv_file)) ? nothing : open_csv(oc.budgetcsv_file, oc.file))
+            spec = _vspec(v)
+            for (i, ist) in enumerate(spec isa AbstractTransportSpec ? spec.ist : IstSpec[])
+                isempty(ist.budgetcsv_file) || push!(immobile, (k, i, open_csv(ist.budgetcsv_file, ist.file)))
+            end
             for ip in _vpackages(v)
                 pkg = m.packages[ip]
                 (boundary_kind(pkg) === :WEL && !isempty(pkg.spec.afrcsv_file)) || continue
@@ -123,7 +130,7 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::Pic
             end
         end
         foreach(flush, ios)
-        return CsvOutput(outer, inner, trace, bcgs, budget, fill(false, length(views)), afr, paths, ids, ranges, nodeuser, names, 0)
+        return CsvOutput(outer, inner, trace, bcgs, budget, fill(false, length(views)), afr, immobile, paths, ids, ranges, nodeuser, names, 0)
     catch
         foreach(close, ios)
         rethrow()
@@ -167,6 +174,7 @@ function Base.close(c::CsvOutput)
         isnothing(io) || close(io)
     end
     foreach(a -> close(a[3]), c.afr)
+    foreach(a -> close(a[3]), c.immobile)
     return nothing
 end
 
@@ -232,16 +240,17 @@ function csv_outer_iteration!(c::CsvOutput, state::OuterState, step::TimeStep, i
 end
 
 """
-    write_budget_csv(io, b::ModelBudget, totim; header = false)
+    write_budget_csv(io, b::ModelBudget, totim; header = false, labeled = true)
 
 One row of the budget CSV (Budget.f90 `writecsv`; with `header`, `write_csv_header`
-first): the time, the rates in, the rates out, their totals and the percent difference.
+first; the names of the packages in it when `labeled`): the time, the rates in, the rates out, their totals and the percent difference.
 """
-function write_budget_csv(io::IO, b::ModelBudget, totim::Float64; header::Bool = false)
+function write_budget_csv(io::IO, b::ModelBudget, totim::Float64; header::Bool = false, labeled::Bool = true)
     if header
         print(io, "time,")
-        foreach(t -> print(io, t.name, "(", t.package, ")_IN,"), b.terms)
-        foreach(t -> print(io, t.name, "(", t.package, ")_OUT,"), b.terms)
+        label(t) = labeled ? "$(t.name)($(t.package))" : t.name
+        foreach(t -> print(io, label(t), "_IN,"), b.terms)
+        foreach(t -> print(io, label(t), "_OUT,"), b.terms)
         println(io, "TOTAL_IN,TOTAL_OUT,PERCENT_DIFFERENCE")
     end
     totrin = totrout = 0.0
@@ -294,6 +303,9 @@ The CSV output at the end of a time step: the budget CSV rows of the models (`bu
 the step's `ModelBudget` of each model view) and the WEL AUTO_FLOW_REDUCE_CSV rows.
 """
 function csv_time_step!(c::CsvOutput, m::NumericalModel, budgets::AbstractVector{ModelBudget}, step::TimeStep)
+    for (k, i, io) in c.immobile
+        write_budget_csv(io, budgets[k].immobile[i], step.totim; header = position(io) == 0, labeled = false)
+    end
     for (k, io) in enumerate(c.budget)
         isnothing(io) && continue
         write_budget_csv(io, budgets[k], step.totim; header = !c.budget_header[k])

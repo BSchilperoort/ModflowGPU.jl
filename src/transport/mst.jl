@@ -314,12 +314,15 @@ _valid_freundlich(kf, a) = a * kf != 0 && a != 1 && (e = freundlich_offset(kf, a
 An `MF6InputError` when an active cell has a DISTCOEF and SP2 for which MF6 stops with a floating-point exception (and no message) in ε of
 the Freundlich isotherm: a product of zero, SP2 = 1, or an ε for which ε, ε^SP2 or DISTCOEF·ε^SP2 is not a finite number.
 """
-function check_isotherm(m)
-    (isnothing(m.reactions) || isempty(m.reactions.invalid)) && return nothing
+check_isotherm(m) = isnothing(m.reactions) ? nothing : _check_freundlich(m, m.reactions.invalid, m.spec.mst)
+
+# `mst`: the MST or IST package with the cells `invalid`.
+function _check_freundlich(m, invalid::Vector{Int}, mst)
+    isempty(invalid) && return nothing
     ibound = Array(m.status.ibound)
-    k = findfirst(n -> ibound[n] > 0, m.reactions.invalid)
+    k = findfirst(n -> ibound[n] > 0, invalid)
     isnothing(k) && return nothing
-    mst, u = m.spec.mst, m.conn.nodeuser[m.reactions.invalid[k]]
+    u = m.conn.nodeuser[invalid[k]]
     throw(
         MF6InputError(
             mst.file, 0, "the Freundlich isotherm cannot be evaluated with DISTCOEF $(mst.distcoef[u]) and SP2 $(mst.sp2[u]) in cell $(_shape_string(cellid(grid_dims(m.spec.dis), u))): " *
@@ -362,11 +365,15 @@ end
 
 """
     sorbed_concentrations(m::TransportModel) -> Vector{Float64}
+    sorbed_concentrations(m::TransportModel, iso, c) -> Vector{Float64}
 
 The sorbed concentration per reduced node on the host (`mst_calc_csrb`): 0 in dry cells and, as in MF6, in cells with a constant concentration.
+With the isotherm `iso` and the concentrations `c`: of an immobile domain (`ist_calc_csrb`); 0 without sorption (`iso` is `nothing`).
 """
-function sorbed_concentrations(m)
-    out = similar(m.c)
-    _map!(m.backend, _sorbed_concentration, length(out), out, m.reactions.iso, m.c, m.status.ibound)
+sorbed_concentrations(m) = sorbed_concentrations(m, isnothing(m.reactions) ? nothing : m.reactions.iso, m.c)
+sorbed_concentrations(m, ::Nothing, c) = zeros(length(c))
+function sorbed_concentrations(m, iso, c)
+    out = similar(c)
+    _map!(m.backend, _sorbed_concentration, length(out), out, iso, c, m.status.ibound)
     return Float64.(Array(out))
 end

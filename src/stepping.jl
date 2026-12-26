@@ -338,9 +338,7 @@ function initialize(
     # T6.16: with ATS6 the steps are set one at a time (`TdisClock`).
     clock = isnothing(sim.tdis.ats) ? nothing : TdisClock(sim.tdis)
     steps = isnothing(clock) ? time_steps(sim.tdis) : TimeStep[]
-    # T9.3: what the engine cannot run is found before anything is built; the flow models are
-    # built first, as a transport model takes the flows of one (GWF6-GWT6 exchange).
-    foreach(check_transport_spec, sim.transport)
+    # T9.3: the flow models are built first, as a transport model takes the flows of one (GWF6-GWT6 exchange).
     istransport(sol) = first(sol.models) isa AbstractTransportSpec
     models = Vector{Any}(nothing, length(solspecs))
     multis = [length(sol.models) > 1 || !isempty(sol.exchanges) for sol in solspecs]

@@ -42,6 +42,7 @@ observation files (`ObservationOutput`, T6.7; `nothing` without OBS6 input). T6.
 binary grid file is written when the output is opened (`dis_ar` → `write_grb`, unless
 NOGRB; `grb_path`, `""` without one). T6.10: `spdis`, the device geometry of DATA-SPDIS
 (`SpdisDevice`, built at the first write; `nothing` before or on the host path). T9.8: `sorbate`, the file of MST6 SORBATE, or `nothing`.
+T9.9: `immobile`, per IST6 package its files `cim` and `sorbate` (or `nothing`).
 
     ModelOutput(m, simdir, outdir)
 `m`: a `GwfModel`, a `ModelView` (T6.6: one per model of a multi-model solution) or a
@@ -59,6 +60,7 @@ struct ModelOutput
     grb_path::String
     spdis::Base.RefValue{Any}
     sorbate::Union{Nothing, IO}
+    immobile::Vector{NamedTuple{(:cim, :sorbate), NTuple{2, Union{Nothing, IO}}}}
 end
 
 # The input file `file` of a spec (relative to `simdir`), for errors; `nothing` when the
@@ -97,7 +99,11 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
     # DIS input file name + ".grb").
     gp = ""
     sp = flow || isempty(spec.mst.sorbate_file) ? "" : _output_path(simdir, outdir, spec.mst.sorbate_file; binary = true, at = _input_name(simdir, spec.mst.file))
+    ists = flow ? IstSpec[] : spec.ist
+    ist_path(i, name) = isempty(name) ? "" : _output_path(simdir, outdir, name; binary = true, at = _input_name(simdir, i.file))
+    ist_paths = [(ist_path(i, i.cim_file), ist_path(i, i.sorbate_file), ist_path(i, i.budget_file)) for i in ists]
     head = budget = sorbate = nothing
+    immobile = NamedTuple{(:cim, :sorbate), NTuple{2, Union{Nothing, IO}}}[]
     try  # T6.10: on an error, close what is open
         if flow && !spec.dis.nogrb
             dis = spec.dis
@@ -109,13 +115,20 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
         head = isempty(hp) ? nothing : open(hp, "w")
         budget = isempty(bp) ? nothing : open(bp, "w")
         sorbate = isempty(sp) ? nothing : open(sp, "w")
+        for (cim, srb, bud) in ist_paths
+            isempty(bud) || close(open(bud, "w"))  # MF6 opens the file of BUDGET FILEOUT and writes nothing to it
+            push!(immobile, (; cim = nothing, sorbate = nothing))
+            isempty(cim) || (immobile[end] = (; cim = open(cim, "w"), sorbate = nothing))
+            isempty(srb) || (immobile[end] = (; immobile[end].cim, sorbate = open(srb, "w")))
+        end
         listing = open(lp, "w")
-        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing), sorbate)
+        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing), sorbate, immobile)
     catch
         isnothing(obs) || close(obs)
         isnothing(head) || close(head)
         isnothing(budget) || close(budget)
         isnothing(sorbate) || close(sorbate)
+        foreach(io -> isnothing(io) || close(io), Iterators.flatten(immobile))
         rethrow()
     end
 end
@@ -147,6 +160,7 @@ function Base.close(o::ModelOutput)
     isnothing(o.head) || close(o.head)
     isnothing(o.budget) || close(o.budget)
     isnothing(o.sorbate) || close(o.sorbate)
+    foreach(io -> isnothing(io) || close(io), Iterators.flatten(o.immobile))
     close(o.listing)
     isnothing(o.obs) || close(o.obs)
     return nothing
@@ -330,17 +344,16 @@ function write_conversions(io::IO, v::ModelView, kstp::Integer, kper::Integer)
 end
 
 """
-    write_head_listing(io, m::GwfModel, step, heads)
+    write_head_listing(io, m::GwfModel, step, heads, name = dependent_name(spec))
 
 PRINT HEAD (T9.3: or CONCENTRATION): the values by layer in the listing file (10 values per line, `%12.4E`;
-OC HEAD PRINT_FORMAT is not applied).
+OC HEAD PRINT_FORMAT is not applied). `name`: the variable in the header of each layer.
 """
-function write_head_listing(io::IO, m, step::TimeStep, heads::Vector{Float64})
+function write_head_listing(io::IO, m, step::TimeStep, heads::Vector{Float64}, name::AbstractString = dependent_name(_vspec(m)))
     layout = OutputLayout(_vspec(m).dis)
     v = head_output_values(layout, heads; nodeuser = _vconn(m).nodeuser)
     nlay = layout.kind === :disu ? 1 : layout.nlay
     per = length(v) ÷ nlay
-    name = dependent_name(_vspec(m))
     for k in 1:nlay
         @printf(io, "\n  %s IN LAYER %3d AT END OF TIME STEP %3d IN STRESS PERIOD %4d\n", name, k, step.kstp, step.kper)
         vals = view(v, ((k - 1) * per + 1):(k * per))

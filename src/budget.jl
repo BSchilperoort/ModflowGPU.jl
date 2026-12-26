@@ -140,7 +140,8 @@ MF6's order (STO-SS, STO-SY when ICONVERT is used, then the stress packages; in 
 multi-model solution then the GWF-GWF exchange terms `FLOW-JA-FACE` and `FLOW-JA-FACE-CHD`,
 package name the exchange's, e.g. `GWF-GWF_1`) and `model`, the model's name. Computed on
 the device in every time step, also when no budget is printed or saved; found in
-`RunResult.budgets` and `Simulation.budgets` (one per model and time step).
+`RunResult.budgets` and `Simulation.budgets` (one per model and time step). `immobile`: of a
+transport model the budget of each immobile domain (IST6), a `ModelBudget` with the name of the package as `model`.
 
 [`percent_discrepancy(b)`](@ref percent_discrepancy) and
 [`cum_percent_discrepancy(b)`](@ref cum_percent_discrepancy) give MF6's percent
@@ -158,9 +159,10 @@ struct ModelBudget
     kper::Int
     terms::Vector{BudgetTerm}
     model::String
+    immobile::Vector{ModelBudget}
 end
 
-ModelBudget(kstp, kper, terms) = ModelBudget(kstp, kper, terms, "")
+ModelBudget(kstp, kper, terms, model = "") = ModelBudget(kstp, kper, terms, model, ModelBudget[])
 
 total_rate_in(b::ModelBudget) = sum(t -> t.rate_in, b.terms; init = 0.0)
 total_rate_out(b::ModelBudget) = sum(t -> t.rate_out, b.terms; init = 0.0)

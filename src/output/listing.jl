@@ -239,20 +239,20 @@ _fortran_nonfinite(v, width) = lpad(isnan(v) ? "NaN" : v > 0 ? "Infinity" : "-In
 _percent_value(v::Float64) = isfinite(v) ? @sprintf("%14.2f", v) : _fortran_nonfinite(v, 14)
 
 """
-    write_listing_budget(io, kstp, kper, terms; title = "VOLUME", zone = "ENTIRE MODEL", unit = "L**3")
+    write_listing_budget(io, kstp, kper, terms; title = "VOLUME", zone = "ENTIRE MODEL", unit = "L**3", labeled = true)
 
 Write one budget table in the layout of MF6's `budget_ot` (Budget.f90, labeled form, as
-GWF prints it; read back by [`read_listing_budgets`](@ref)). `terms` is a collection of
+GWF prints it, or without package names; read back by [`read_listing_budgets`](@ref)). `terms` is a collection of
 `(name, package, cum_in, cum_out, rate_in, rate_out)` tuples (Float64 values). T9.3: `title` and
 `unit` of a transport model are `MASS` and `M`.
 """
-function write_listing_budget(io::IO, kstp::Integer, kper::Integer, terms; title::AbstractString = "VOLUME", zone::AbstractString = "ENTIRE MODEL", unit::AbstractString = "L**3")
+function write_listing_budget(io::IO, kstp::Integer, kper::Integer, terms; title::AbstractString = "VOLUME", zone::AbstractString = "ENTIRE MODEL", unit::AbstractString = "L**3", labeled::Bool = true)
     big1, big2 = 9.99999e11, 9.99999e10
-    @printf(io, "\n\n  %s BUDGET FOR %s AT END OF TIME STEP%5d, STRESS PERIOD%4d\n  %s\n", title, zone, kstp, kper, "-"^99)
-    print(io, "\n     CUMULATIVE ", title, "      ", unit, "       RATES FOR THIS TIME STEP      ", unit, "/T          PACKAGE NAME    \n")
-    print(io, "     ------------------                 ------------------------                     ----------------\n\n")
+    @printf(io, "\n\n  %s BUDGET FOR %s AT END OF TIME STEP%5d, STRESS PERIOD%4d\n  %s\n", title, zone, kstp, kper, "-"^(labeled ? 99 : 78))
+    print(io, "\n     CUMULATIVE ", title, "      ", unit, "       RATES FOR THIS TIME STEP      ", unit, labeled ? "/T          PACKAGE NAME    \n" : "/T\n")
+    print(io, "     ------------------                 ------------------------", labeled ? "                     ----------------\n\n" : "\n\n")
     print(io, " "^11, "IN:", " "^38, "IN:\n", " "^11, "---", " "^38, "---\n")
-    line(name, a, b, pkg) = print(io, "    ", lpad(name, 16), " =", _budget_value(a, big1), " "^6, lpad(name, 16), " =", _budget_value(b, big1), " "^5, rpad(pkg, 16), "\n")
+    line(name, a, b, pkg) = print(io, "    ", lpad(name, 16), " =", _budget_value(a, big1), " "^6, lpad(name, 16), " =", _budget_value(b, big1), labeled ? " "^5 * rpad(pkg, 16) : "", "\n")
     for t in terms
         line(t[1], t[3], t[5], t[2])
     end
