@@ -676,7 +676,8 @@ it. Underscore-prefixed helpers are omitted.
   method, `_mc_rb_diag`, `_mc_rb_refactor`; fields `dprev`, `flag`, `key`): only rows whose
   diagonal changed and their second-colour neighbours are refactored, bitwise equal to a
   full setup. T9.20: `:ilu0`, natural order: `natural_levels` as the colours, `levels = true`; `level_kernel!` runs many levels in one work
-  group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. Tests: krylov.
+  group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. T9.6: with more than two colours or levels the factors are kept while
+  `offdiag_id` and the diagonal are the same (`_mc_new_diagonal`). Tests: krylov.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
   `:auto`); T9.20: `e`, the size of the terms whose rounding is in a pivot, tells which pivots are rounding (singular blocks between dry
@@ -878,7 +879,7 @@ it. Underscore-prefixed helpers are omitted.
   `_spdis_coefficients!`, shared with the host version; areas; per-node `den`; built at
   the first write and kept in `ModelOutput.spdis`), `spdis_kernel!`, `specific_discharge!`;
   `write_spdis(...; cache)`. Tests: disv_disu (device vs host), run (vs MF6).
-  T9.6: `SpdisDevice(m; rounding = true)` (from `GwfFlows`, for transport with XT3D dispersion only): MF6's rounding in cells where the interpolation is singular
+  T9.6: `_spdis_as_mf6!`: MF6's rounding in cells where the interpolation is singular, host and device
   (`_spdis_singular!`, `_rounded_normal`). Tests: transport (unit/xt3d_dispersion_test.jl).
   T9.2: `SpdisDevice(m)` for any `GwfModel` or `ModelView`: the kind of every face
   (`_spdis_face`, `_FACE_*`; `_face_area` is the device `thksatnm`), exchange connections as

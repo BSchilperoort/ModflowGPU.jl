@@ -193,16 +193,15 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 
 ## Transport
 
-- **Dispersion in cells with one or two faces.** Dispersion uses the specific discharge at the cell centre, which MODFLOW 6
-  interpolates from the flows through the faces. In a cell with only one horizontal face that is not along the x or y axis, or
+- **Specific discharge in cells with one or two faces.** MODFLOW 6 interpolates the specific discharge at the cell centre (`DATA-SPDIS`; dispersion uses it)
+  from the flows through the faces. In a cell with only one horizontal face that is not along the x or y axis, or
   with two whose normals point into the same or opposite quadrants (such as opposite sides, or some corners of triangles, on a
   DISV or DISU grid), that interpolation divides by zero, apart from rounding, and its result is noise. In MODFLOW 6, moving
   the vertices by 1e-15 of their size changes the specific discharge of such cells by 0.5 % to 35 % or more, and concentrations by up to 5e-2 (relative).
-  With the flow model in the same simulation:
-  - with XT3D (the default), ModflowGPU follows the rounding of the MODFLOW 6 executable for Linux in these cells, so results are equal (concentrations to 2e-7 or better in `:double` for
-    72 random models without dry `NEWTON` cells); another build of MODFLOW 6 can give others. The `DATA-SPDIS` record that our flow model writes has our own rounding, so a transport model that reads it from the file differs;
-  - with `XT3D_OFF`, ModflowGPU differs from MODFLOW 6 by as much as MODFLOW 6 does from itself (1e-4 to 8e-2).
-  The other cells, DIS grids and flows from files do not have this.
+  ModflowGPU follows the rounding of the MODFLOW 6 6.8.2 executable for Linux in these cells. In 2606 of them, in random models, the result was the same in 99 %; the others,
+  in which a sine, cosine or arctangent of that executable was probably rounded otherwise, differ by up to 100 %. With the flow model in the same simulation the concentrations of 152 models with such cells and
+  `XT3D_OFF` were within 1e-6 of MODFLOW 6 in `:double`, except in two (3e-2), and with XT3D those of 72 within 2e-7. This rests on the operations its compiler chose: the
+  executables for Windows and macOS, or your own build, can give other results in these cells. The other cells, DIS grids and flows from files do not have this.
 - **XT3D dispersion in `:single` on irregular grids.** Where the neighbours of a cell lie nearly in line but not quite, as in a strip one cell wide of a distorted DISV grid, XT3D gives
   the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
   random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its

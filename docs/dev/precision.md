@@ -1738,8 +1738,8 @@ With steps of 500 days the limiter of TVD stalls from step 20 on (200 outer iter
 a direction with one strong neighbour. Differences of coordinates in Float32 (1e-7) give other weights, not less accurate ones. So in `:single` the geometry is computed in `DoubleSingle` (two Float32, 48 bits), and only
 the tensor and what is multiplied by it in Float32. The coefficients then differ from those of `:double` by 1e-7 to 1e-5 of the largest.
 
-**Cells with one or two horizontal faces, flow model in memory.** `calc_spdis` divides by `1 − axy·ayx`, which is 0 but for rounding in a cell with one face (not along x or y) or with faces whose normals are in line or in
-two opposite quadrants. The result is one rounding error divided by another. All other cells agree with mf6 to 1e-11. It is reproducible: of 114 such cells of random models (`random_transport`, 12 seeds of DISU and DISV) this many equal mf6's to 1e-9 with
+**Cells with one or two horizontal faces.** `calc_spdis` divides by `1 − axy·ayx`, which is 0 but for rounding in a cell with one face (not along x or y) or with faces whose normals are in line or in
+two opposite quadrants. The result is one rounding error divided by another. All other cells agree with mf6 to 1e-9 (random models, 1e-11 in most). It is reproducible: of 114 such cells of random models (`random_transport`, 12 seeds of DISU and DISV) this many equal mf6's to 1e-9 with
 
 | | DISU (46) | DISV (68) |
 | --- | --- | --- |
@@ -1749,8 +1749,20 @@ two opposite quadrants. The result is one rounding error divided by another. All
 | and a correctly rounded `atan2` for the normals of DISV | 45 | 67 |
 | and sums in two lanes (odd and even connections); 186 DISU cells with three to five faces in 150 seeds | 186 of 186 (144 without) | |
 
-`_spdis_singular!` does this for the cells with a determinant below 1e-6, for transport with XT3D only. Concentrations (`:double`, flow model in memory) went from 1e-2 or less to 1e-10 or less in most, 1.3e-7 in the worst of 72 models without NEWTON. A DISU row with
-ANGLDEGX 180 (`reversed_row_transport`), where every cell is such a cell, went to 1.5e-13. With XT3D_OFF nothing changed: there the difference with mf6 is still up to 1.4e-2 (0.05 on DISU), and the same code would remove it.
+`_spdis_as_mf6!` does this for the cells with a determinant below 1e-6, since the review of T9.6 for every use of the specific discharge: dispersion with and without XT3D, and the saved DATA-SPDIS. Over 175 other random
+models (strips, triangles, many excluded cells; 2606 such cells) 2577 equal mf6's (1607 before). The other 29 have one or two faces; the functions of ifort's library are not always correctly rounded, and which one is off was not found out.
+What this rests on: the division and the two lanes are the choices of one compiler for one executable (mf6 6.8.2 for Linux); correctly rounded functions are the neutral choice, and no value was fitted to mf6. Repeat the count when the mf6 version changes.
+
+Concentrations, `:double`, flow model in memory, against mf6 (relative):
+
+| | Models | Before | After |
+| --- | --- | --- | --- |
+| XT3D (`random_transport`, without NEWTON) | 72 | 1e-2 or less | 1e-10 or less in most, 1.3e-7 at most |
+| XT3D_OFF, DISV and DISU, strips, triangles and many excluded cells (budgets too) | 152 | median 2.2e-4, largest 0.38; 143 above 1e-10, 83 above 1e-4 | median 5.6e-12, largest 0.027; 10 above 1e-10, 2 above 1e-4 |
+| the same in `:single` | 152 | 84 above 1e-4 | 4 above 1e-4 |
+| a DISU row with ANGLDEGX 180 (`reversed_row_transport`), where every cell is such a cell | 1 | 0.1 | 1.5e-13 |
+
+`:mixed` is as `:double`. None of the 152 models is further from mf6 than before (by more than a factor 2 and above 1e-10; `:single` 1e-5).
 mf6 against itself with the vertices moved by 1e-15: up to 4.9e-2. mf6's transport with our flows from files: 2e-13 or less from ours.
 
 **Random models** (`random_transport`, 90 cells, mf6 6.8.2; largest concentration / budget difference):
@@ -1789,3 +1801,6 @@ The Float32 coefficients are not the cause: `:double` with the coefficients roun
 
 Half of the step with XT3D is the factorisation of the MC-ILU0 preconditioner with 12 colours (266,513 cells, `:mixed`, measured with a synchronisation around each part: 42 of 84 ms; applying it 10, SpMV 9, coefficients
 and flows of the step 13, matrix and residual 7). Jacobi needs 15 inner iterations instead of 6, but the step takes 47 ms instead of 84.
+Since the review of T9.6 the factors are kept when the matrix and the scaling are those of the previous setup: the second outer iteration of a linear step no longer factorises. The table is from before that. Again, with steady flow in memory,
+266,800 cells, whole step (flow model too): `:mixed` 86 to 65 ms, `:single` 69 to 48 ms, and with XT3D_OFF 8.1 and 5.9 ms as before; the concentrations are bitwise the same. Steady flow costs as much as transient flow, because the
+flows, and so the coefficients and the matrix, are updated in every step; with flows from files that do not change, and a constant step length, the first factors serve all steps.
