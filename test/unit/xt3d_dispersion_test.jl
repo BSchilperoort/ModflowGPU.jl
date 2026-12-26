@@ -51,12 +51,21 @@ test_model_selected("transport_xt3d") && @testset "XT3D dispersion on a $grid gr
 end
 
 # The specific discharge of a cell with one or two faces is the ratio of two rounding errors (seed 1: concentrations 1e-2 off with other
-# rounding); in the row that is so in every cell.
-test_model_selected("transport_xt3d") && @testset "XT3D dispersion with the flow model in memory" begin
+# rounding); in the row that is so in every cell. The one that is saved with the flows is the same.
+function _xt3d_same_spdis(p, r, dir, out)
+    ours, mf6 = (open_budget_file(joinpath(d, "flow.cbc")) for d in (out, dir))
+    records = ModflowGPU.find_budget_records(mf6; text = "DATA-SPDIS")
+    @test !isempty(records)
+    for i in (first(records), last(records))
+        a, b = read_budget(ours, i).aux, read_budget(mf6, i).aux
+        @test maximum(abs, a .- b) < (p.preset === :single ? 1.0e-4 : 1.0e-9) * maximum(abs, b)
+    end
+end
+test_model_selected("transport_xt3d") && @testset "dispersion with the flow model in memory, DSP6 option '$xt3d'" for xt3d in ("", "XT3D_OFF")
     limits = (:double => (1.0e-8, 1.0e-8), :mixed => (1.0e-8, 1.0e-8), :single => (1.0e-3, 1.0e-3))
-    _tm_against_mf6((_...) -> nothing, dir -> random_transport(dir; seed = 1, grid = :disv, flow = :confined, xt3d = ""), "trans"; limits)
-    _tm_against_mf6((_...) -> nothing, dir -> random_transport(dir; seed = 6, grid = :disu, flow = :confined, xt3d = ""), "trans"; limits = limits[[1, 3]])
-    _tm_against_mf6(reversed_row_transport, "trans"; limits = limits[[1, 3]]) do p, r, dir, out
+    _tm_against_mf6(_xt3d_same_spdis, dir -> random_transport(dir; seed = 1, grid = :disv, flow = :confined, xt3d), "trans"; limits = xt3d == "" ? limits : limits[[1, 3]])
+    _tm_against_mf6(_xt3d_same_spdis, dir -> random_transport(dir; seed = 6, grid = :disu, flow = :confined, xt3d), "trans"; limits = limits[[1, 3]])
+    _tm_against_mf6(dir -> reversed_row_transport(dir; xt3d), "trans"; limits = limits[[1, 3]]) do p, r, dir, out
         # No cell has neighbours in two directions: the matrix of the row, solved directly.
         @test occursin("BICGSTAB (tridiagonal)", read(joinpath(out, "trans.lst"), String))
     end
