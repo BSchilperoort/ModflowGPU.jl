@@ -117,6 +117,11 @@ function _convergence_hint(s::Simulation)
     unique!(tried)
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
+    # T9.23: another linear solver does not help.
+    if !isnothing(s.stepres[k]) && _nonlinear_failure(s.sols[k].model, s.stepres[k].outer)
+        append!(what, ["shorter time steps", "a larger OUTER_DVCLOSE or OUTER_MAXIMUM"])
+        return "All linear solves converged, but not the outer iterations of the limiter (TVD, UTVD), the sorption, the zero-order decay or XT3D_RHS. What may help: " * join(what, ", ")
+    end
     (st.krylov.preconditioner === :amg || :amg in tried) || push!(what, "preconditioner = :amg")
     # The perched flow is in the row of the cell below only: the matrix is not symmetric.
     st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")

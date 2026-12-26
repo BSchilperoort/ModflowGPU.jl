@@ -68,6 +68,16 @@ const FLOAT32_CLOSURES = (;
 )
 
 """
+    LIMITER_CYCLE
+
+T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
+iterations (or at OUTER_MAXIMUM), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
+concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
+(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this.
+"""
+const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
+
+"""
     PicardSettings
 
 Outer-iteration settings of one solution (host, Float64): `dvclose` (OUTER_DVCLOSE),
@@ -145,7 +155,8 @@ concentrations, as in MF6), `rounding_residual` (T9.16, Float32: the residual th
 converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), `backtracking` (one `BacktrackRecord` per outer iteration with
 BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a), `preconditioner` (T9.20: the one used) and `failed` (T9.20: the result of the first try of
 this time step, with another preconditioner, when that did not converge and the step was repeated; else `nothing`), and `switched`
-(T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0).
+(T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0), and
+`unsolved` (T9.23: how many outer iterations had an inner solve that did not meet the closures of IMS or the reduction of the relative RCLOSE options).
 """
 struct OuterResult
     converged::Bool
@@ -161,6 +172,7 @@ struct OuterResult
     failed::Union{Nothing, OuterResult}
     switched::Int
     first_preconditioner::Symbol
+    unsolved::Int
 end
 
 """
@@ -297,6 +309,11 @@ _wets(m::GwfModel) = !isnothing(m.wd)
 _scale_changes(m::GwfModel) = !isnothing(m.npf.cv) || !isnothing(m.xt3d)
 _dxmax_function(::GwfModel) = _dxmax_term
 
+# T9.23: whether the residual has a limited flux of the last iteration (TVD, UTVD), and whether it has that or another nonlinear term of a
+# transport model (sorption isotherms, zero-order decay, XT3D_RHS).
+_limits_flux(::NumericalModel) = false
+_lags(::NumericalModel) = false
+
 # The largest |x|, and x[1] (`dependent_scale`).
 @inline _dscale_term(::Type{Ta}, i, x) where {Ta} = @inbounds (Ta(x[i]), i == 1 ? Ta(x[i]) : zero(Ta), zero(Ta), zero(Ta))
 
@@ -385,7 +402,8 @@ record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
 (`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
-preconditioner at the start, and `switched` (see `OuterResult`).
+preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
+`smallest`, the smallest `|hncg|` of the step so far, and `since`, the number of outer iterations after it (`LIMITER_CYCLE`).
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
 """
@@ -413,14 +431,17 @@ mutable struct OuterState{TR}
     second::Union{Nothing, PicardSolver}
     const first::Symbol
     switched::Int
+    unsolved::Int
+    smallest::Float64
+    since::Int
 end
 
 OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0,
 )
 
-OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed, s.switched, s.first)
+OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed, s.switched, s.first, s.unsolved)
 
 """
     outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel, kstp) -> Bool
@@ -535,11 +556,16 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, confirm, kw)
     end
     state.inner += res.iterations
+    state.unsolved += !(res.converged || res.status === :criterion)
     hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
     state.dvfloor = min(st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
+    state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
+    if T === Float32 && _limits_flux(m) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter)
+        state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
+    end
     if !isfinite(hncg) || !isfinite(hmax)
         # The linear solve diverged (NaN or Inf): the step cannot converge.
         @warn "Outer iteration $it: the correction or the heads are not finite (the linear solver diverged); stopping the outer iterations of this time step"
