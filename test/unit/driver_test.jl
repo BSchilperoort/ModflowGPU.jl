@@ -83,7 +83,7 @@ const _DRV_CASES = [
     isempty(examples) && append!(examples, keys(TOML.parsefile(joinpath(@__DIR__, "..", "..", "validation", "examples.toml"))["examples"]))
     known = Dict(
         "run" => [examples; collect(RUN_PARITY_TEST_MODELS); "rad_disu_confined"; "capture_saved"],
-        "transport" => [first.(transport_cases()); "transport_unit"; "transport_reactions"; "transport_high_order"; "transport_residual"],
+        "transport" => [first.(transport_cases()); "transport_unit"; "transport_reactions"; "transport_high_order"; "transport_xt3d"; "transport_residual"],
     )
     files = Dict(TEST_GROUPS)
     for entries in values(TEST_TIERS), entry in entries

@@ -346,6 +346,34 @@ end
         end
     end
 
+    # T9.6: more than two colours: no setup while neither the diagonal nor `offdiag_id` changes.
+    @testset "the factors of $kind are kept" for kind in (:mc_ilu0, :ilu0)
+        conn = build_connectivity(_synthetic_coupling_dis())
+        gcsr = CsrStructure(TEST_BACKEND, conn)
+        gia, nn = Int.(conn.ia), Int(conn.nodes)
+        a1 = _mmatrix(MersenneTwister(19), gia, Int.(conn.ja), Int.(conn.isym); symmetric = true, negate = true, chd = [1, nn], shift = 1.0e-3)
+        a2 = copy(a1)
+        a2[gia[nn ÷ 2]] *= 1.5
+        # Three colours: the second one split in two.
+        colors = [c == 2 && isodd(n) ? Int32(3) : Int32(c) for (n, c) in enumerate(grid_colors(conn, _synthetic_coupling_dis()))]
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            s = KrylovSolver(TEST_BACKEND, gcsr, KrylovSettings(; method = :bicgstab, maxiter = 2, preconditioner = kind); Ts = p.Ts, Tp = p.Tp, colors)
+            δ, b = to_test_device(zeros(p.T, nn)), to_test_device(ones(p.T, nn))
+            run!(a, id) = solve!(δ, s, to_test_device(p.T.(a)), b; diag = to_test_device(p.T.(a[gia[1:nn]])), offdiag_id = id)
+            run!(a1, 2_000_001)
+            first_factors = Array(s.precond.dinv)
+            fill!(s.precond.dinv, zero(p.Tp))
+            run!(a1, 2_000_001)
+            @test all(iszero, Array(s.precond.dinv))  # nothing was computed again
+            run!(a1, 2_000_002)
+            @test Array(s.precond.dinv) == first_factors
+            run!(a2, 2_000_002)
+            @test Array(s.precond.dinv) != first_factors
+            run!(a1, 2_000_002)
+            @test Array(s.precond.dinv) == first_factors
+        end
+    end
+
     @testset "run: coupling_rde with each preconditioner (and AMG)" begin
         dir = joinpath(@__DIR__, "..", "models", "coupling_rde")
         for_each_precision(; presets = SOLVER_TEST_PRESETS) do p

@@ -73,7 +73,7 @@ a comma-separated list of model names, restricts them to those models; unset inc
 model. A leading `!` (`!a,b`) selects every model except those. The parallel test driver uses it
 to split the groups (test/parallel.jl); in the groups it splits, the tests that run no list of
 models have a name too (T9.3a: `xt3d_var_unit`, `multimodel_unit`, `flow_field_unit`,
-`transport_unit`, `transport_high_order`, `transport_residual`, and the passes of the kernel hygiene test).
+`transport_unit`, `transport_high_order`, `transport_xt3d`, `transport_residual`, and the passes of the kernel hygiene test).
 """
 function test_model_selected(name::AbstractString)
     return list_selects(get(ENV, "MFGPU_TEST_MODELS", ""), name)

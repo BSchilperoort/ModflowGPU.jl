@@ -134,7 +134,7 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3, T9.4, T9.5, T9.7, T9.8; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3 to T9.8; the largest on a GPU only; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
@@ -142,6 +142,7 @@ function transport_rows()
     for (case, flows) in first(MODULES).transport_cases(; full = true), flow in flows
         row = Dict{String, Any}("name" => replace(case, "autotest-" => ""), "flow" => string(flow), "passed" => true, "results" => Dict{String, Any}())
         for (b, mod) in zip(BACKENDS, MODULES)
+            mod.TEST_BACKEND isa mod.CPU && mod._is_large(case) && continue
             res = Dict{String, Any}()
             for p in mod.transport_presets(case, (:single, :mixed, :double))
                 r = withenv(() -> mod.run_transport_case(case, flow, p), "MFGPU_TEST_TIER" => "milestone")

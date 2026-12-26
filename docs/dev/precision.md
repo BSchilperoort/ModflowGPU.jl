@@ -1731,3 +1731,80 @@ Up to 100 s all are within 5.3e-8 and 8.4e-6, so the tests stop there.
 The weights of UTVD take 1.6 s on the host with 8 threads, once. The outer iterations are those of mf6: on 3 × 100 × 100 cells, 30 steps, equal in every step for TVD and UTVD with steps of 100 days, and within 1 with 500 days. mf6 stalls in the same steps: on 5 × 60 × 60 cells with smooth conductivities in 19 of 25 steps
 of 500 days, as ours, with the same iterations in the others.
 With steps of 500 days the limiter of TVD stalls from step 20 on (200 outer iterations). `:auto` then repeats the step with `:ilu0`, which cannot help, and stays with it: 20 s per step for the rest of the period (T9.23).
+
+## Dispersion with XT3D (T9.6)
+
+**What the coefficients are sensitive to.** `getrot`, `tranvc` and `abwts` compare directions with a tolerance of 1e-10, and a slope of 1e-9 between two cell centres already changes the weights of
+a direction with one strong neighbour. Differences of coordinates in Float32 (1e-7) give other weights, not less accurate ones. So in `:single` the geometry is computed in `DoubleSingle` (two Float32, 48 bits), and only
+the tensor and what is multiplied by it in Float32. The coefficients then differ from those of `:double` by 1e-7 to 1e-5 of the largest.
+
+**Cells with one or two horizontal faces.** `calc_spdis` divides by `1 − axy·ayx`, which is 0 but for rounding in a cell with one face (not along x or y) or with faces whose normals are in line or in
+two opposite quadrants. The result is one rounding error divided by another. All other cells agree with mf6 to 1e-9 (random models, 1e-11 in most). It is reproducible: of 114 such cells of random models (`random_transport`, 12 seeds of DISU and DISV) this many equal mf6's to 1e-9 with
+
+| | DISU (46) | DISV (68) |
+| --- | --- | --- |
+| our operations before T9.6 | 35 | 37 |
+| `dltot·cl1/(cl1 + cl2)` instead of `dltot·cl1·(1/(cl1 + cl2))` (ifort does this to the source) | 42 | 49 |
+| and correctly rounded `cos`, `sin` | 45 | 51 |
+| and a correctly rounded `atan2` for the normals of DISV | 45 | 67 |
+| and sums in two lanes (odd and even connections); 186 DISU cells with three to five faces in 150 seeds | 186 of 186 (144 without) | |
+
+`_spdis_as_mf6!` does this for the cells with a determinant below 1e-6, since the review of T9.6 for every use of the specific discharge: dispersion with and without XT3D, and the saved DATA-SPDIS. Over 175 other random
+models (strips, triangles, many excluded cells; 2606 such cells) 2577 equal mf6's (1607 before). The other 29 have one or two faces; the functions of ifort's library are not always correctly rounded, and which one is off was not found out.
+What this rests on: the division and the two lanes are the choices of one compiler for one executable (mf6 6.8.2 for Linux); correctly rounded functions are the neutral choice, and no value was fitted to mf6. Repeat the count when the mf6 version changes.
+
+Concentrations, `:double`, flow model in memory, against mf6 (relative):
+
+| | Models | Before | After |
+| --- | --- | --- | --- |
+| XT3D (`random_transport`, without NEWTON) | 72 | 1e-2 or less | 1e-10 or less in most, 1.3e-7 at most |
+| XT3D_OFF, DISV and DISU, strips, triangles and many excluded cells (budgets too) | 152 | median 2.2e-4, largest 0.38; 143 above 1e-10, 83 above 1e-4 | median 5.6e-12, largest 0.027; 10 above 1e-10, 2 above 1e-4 |
+| the same in `:single` | 152 | 84 above 1e-4 | 4 above 1e-4 |
+| a DISU row of equal cells with ANGLDEGX 180 (`reversed_row_transport`), where every cell is such a cell, with and without XT3D | 1 | 8.4e-14: here our operations happened to round as mf6's | 8.4e-14 |
+
+`:mixed` is as `:double`. None of the 152 models is further from mf6 than before (by more than a factor 2 and above 1e-10; `:single` 1e-5).
+mf6 against itself with the vertices moved by 1e-15: up to 4.9e-2. mf6's transport with our flows from files: 2e-13 or less from ours.
+
+**Random models** (`random_transport`, 90 cells, mf6 6.8.2; largest concentration / budget difference):
+
+| | Models | `:double` | `:single` |
+| --- | --- | --- | --- |
+| mf6's flows, UPSTREAM and CENTRAL (`:mixed` as `:double`) | 142 / 248 | 2.4e-12 / 7.9e-13 | 201 below 1e-5, 7 above 1e-4 (7.8e-4), 17 do not converge |
+| without ADV | 36 | 3.3e-12 / 3.3e-12 | 2.6e-4 (1 above 1e-4) |
+| sorption and decay | 43 | 8.1e-13 / 4.6e-13 | 1.7e-4 (2 above 1e-4) |
+| flow model in memory, confined and convertible | 72 | 1.3e-7 / 9.7e-7 | 6 above 1e-4 (0.029), 1 does not converge |
+| REWET, flows from files and in memory | 48 | 1.3e-7 / 9.7e-7 | 4 above 1e-4 (5e-4) |
+
+NEWTON models in memory differ by up to 0.1 (one 0.7) because of the flows of their dry cells, as with XT3D_OFF, and as mf6 from itself with a well 1e-13 stronger.
+
+**XT3D_RHS** iterates `A_direct·c = b − A_cross·c_old`, so it converges only where the spectral radius ρ of `A_direct⁻¹·A_cross` is below 1. In 36 random models (`:double`, DIS, DISV and DISU, confined and convertible, seeds 1 to 6) ρ was above 1 in some step of
+10, which all diverged there (`ConvergenceError`), and 0.94 or less in every step of the other 26, which all converged to within 2e-10 of XT3D without it. That is a property of the method, not of the closures or the solver. Shorter steps lower ρ: 0.005 to 0.3 in the first steps, of 5 days.
+
+**What is left in `:single`.** Two thirds of the models that do not converge are NEWTON with CENTRAL (as without XT3D). The others are DISV cells whose neighbours lie nearly in line: `1/√(1 − cos²)` makes cross coefficients up to 1000 times the direct one
+(46,000 against 50). The rounding of the concentrations counts 1000 times as much in the residual. Strips one cell wide on DISV with mf6's flows: `:single` 2e-5 to 1.8e-3 off (1.2e-2 for one on DISU), where mf6 with input rounded to Float32 changes by 7e-7 to 5e-4.
+The Float32 coefficients are not the cause: `:double` with the coefficients rounded to Float32 is within 2e-5 on the same models (1e-6 in most). A concentration with a compensation term (`c + c_low`) would help, but the row tolerance of the solver
+(`|a_nn|·eps32·max|c|`) has the same factor 1000, so it needs a change there too.
+
+**Cost** (RX 7800 XT, UPSTREAM, transient flow in memory, so new coefficients and a new matrix in every step; median of 10 steps in ms, memory in MiB of the transport model / its solver):
+
+| Cells | Preset | Option | Step | Outer / inner | Coefficients | Matrix | Residual | Entries of the matrix | Colours | Memory |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 266,513 | `:mixed` | XT3D_OFF | 5.7 | 2.0 / 9.8 | 0.4 | 0.2 | 0.2 | 1.8 M | 2 | 120 / 91 |
+| | | XT3D | 82.6 | 2.0 / 6.0 | 12.9 | 6.0 | 1.2 | 6.3 M | 12 | 334 / 202 |
+| | | XT3D_RHS | 30.6 | 4.5 / 25.0 | 12.8 | 1.7 | 1.2 | 1.8 M | 2 | 200 / 91 |
+| | `:single` | XT3D_OFF | 3.8 | 2.0 / 9.0 | 0.1 | 0.2 | 0.1 | | | 76 / 79 |
+| | | XT3D | 69.2 | 2.0 / 6.0 | 5.3 | 4.9 | 1.0 | | | 235 / 191 |
+| | | XT3D_RHS | 17.5 | 4.5 / 22.9 | 5.4 | 1.2 | 1.0 | | | 118 / 79 |
+| 998,560 | `:mixed` | XT3D_OFF | 21.4 | 2.0 / 10.6 | 1.3 | 1.7 | 0.8 | 6.8 M | 2 | 447 / 342 |
+| | | XT3D | 367.9 | 2.0 / 6.5 | 46.7 | 20.1 | 5.0 | 23.5 M | 12 | 1242 / 753 |
+| | | XT3D_RHS | 123.7 | 5.4 / 33.3 | 45.8 | 6.7 | 5.0 | 6.8 M | 2 | 745 / 342 |
+| | `:single` | XT3D_OFF | 14.5 | 2.0 / 9.9 | 0.6 | 1.1 | 0.6 | | | 282 / 296 |
+| | | XT3D | 323.1 | 2.0 / 6.2 | 19.9 | 17.3 | 4.3 | | | 874 / 711 |
+| | | XT3D_RHS | 77.8 | 5.4 / 31.8 | 19.9 | 5.6 | 4.2 | | | 441 / 296 |
+
+Half of the step with XT3D is the factorisation of the MC-ILU0 preconditioner with 12 colours (266,513 cells, `:mixed`, measured with a synchronisation around each part: 42 of 84 ms; applying it 10, SpMV 9, coefficients
+and flows of the step 13, matrix and residual 7). Jacobi needs 15 inner iterations instead of 6, but the step takes 47 ms instead of 84.
+Since the review of T9.6 the factors are kept when the matrix and the scaling are those of the previous setup: the second outer iteration of a linear step no longer factorises. The table is from before that. Again, with steady flow in memory,
+266,800 cells, whole step (flow model too): `:mixed` 86 to 65 ms, `:single` 69 to 48 ms, and with XT3D_OFF 8.1 and 5.9 ms as before; 998,118 cells, `:mixed`: 382 to 269 ms. The concentrations are bitwise the same. Steady flow costs as much as transient flow, because the
+flows, and so the coefficients and the matrix, are updated in every step; with flows from files that do not change, and a constant step length, the first
+factors serve all steps: 265,690 cells, `:mixed` 57 to 21 ms per step, `:single` 50 to 14 ms.

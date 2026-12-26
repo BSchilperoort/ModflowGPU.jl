@@ -85,18 +85,20 @@ function _rt_grid(g, grid)
 end
 
 """
-    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing) -> dir
+    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF", strips = false) -> dir
 
 Write the model of `seed` on a `grid` (`:dis`, `:disv`, `:disu`) of 3 layers of 30 cells: a flow model `flow` (`flow`:
 `:confined`, `:convertible` or `:newton`) with constant heads that fall by 9 m and rise again, wells and recharge, and
 a transport model `trans` with ADV `scheme` (or `nothing`), DSP6 (`dsp`: the text of its file; default: random coefficients with
-XT3D_OFF), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations.
+the option `xt3d`, which is empty for MF6's default XT3D), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations. `strips`:
+only winding strips of one cell wide are active.
 """
-function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing)
+function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF", strips = false)
     mkpath(dir)
     r = MersenneTwister(seed)
     nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
     g = _rt_geometry(r, grid)
+    strips && (g.idomain .= [j in (1, nc) || isodd(i) || j == (i % 4 == 2 ? nc - 1 : 2) for j in 1:nc, i in 1:nr, k in 1:nl])
     cell(j, i, k) = grid === :dis ? "$k $i $j" : grid === :disv ? "$k $((i - 1) * nc + j)" : "$((k - 1) * nr * nc + (i - 1) * nc + j)"
     active = [(j, i, k) for k in 1:nl for i in 1:nr for j in 2:(nc - 1) if g.idomain[j, i, k] == 1]
     field(a) = a .* (0.2 .+ rand(r, nc, nr, nl))
@@ -144,7 +146,7 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
         "trans.mst" => something(mst, none * "BEGIN griddata\n" * _rt_array("porosity", 0.1 .+ field(0.25)) * "END griddata\n"),
         "trans.adv" => "BEGIN options\n  SCHEME $scheme\nEND options\n",
         "trans.dsp" => something(
-            dsp, "BEGIN options\n  XT3D_OFF\nEND options\nBEGIN griddata\n" *
+            dsp, "BEGIN options\n  $xt3d\nEND options\nBEGIN griddata\n" *
                 join(_rt_array(name, field(v)) for (name, v) in ("diffc" => 1.0e-2, "alh" => 20.0, "alv" => 3.0, "ath1" => 2.0, "ath2" => 0.7, "atv" => 0.05)) * "END griddata\n",
         ),
         "trans.ssm" => none * _rt_block("sources", ["  $p AUX c" for p in ("chd-1", "wel-1", "rch-1")]),
@@ -249,4 +251,38 @@ function long_row_transport(dir; n = 1000, layers = 1, flow_limits = (100, 5000)
             "BEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n",
     )
     return write_files(dir, files)
+end
+
+"""
+    reversed_row_transport(dir; n = 40, xt3d = "", alh = 5.0) -> dir
+
+T9.6: the row of `long_row_transport` as a DISU grid numbered from right to left, so that ANGLDEGX is 180 from every cell to the next: in every cell
+the y-component of the specific discharge is one rounding error divided by another, in MODFLOW 6 too.
+"""
+function reversed_row_transport(dir; n = 40, xt3d = "", alh = 5.0)
+    long_row_transport(dir; n)
+    file(f) = joinpath(dir, f)
+    _edit(s -> replace(s, "XT3D_OFF" => xt3d, "CONSTANT 100.0" => "CONSTANT $alh", "CONSTANT 10.0" => "CONSTANT $(0.1 * alh)"), file("trans.dsp"))
+    rows = [[(i, 1, 0.0, 0.0, 0.0); i > 1 ? [(i - 1, 1, 5.0, 1.0, 0.0)] : []; i < n ? [(i + 1, 1, 5.0, 1.0, 180.0)] : []] for i in 1:n]
+    entries = reduce(vcat, rows)
+    x(i) = 10.0 * (n - i)  # the left side of cell i
+    constants = join("  $name\n    CONSTANT $v\n" for (name, v) in ("top" => 1.0, "bot" => 0.0, "area" => 10.0))
+    write(
+        file("grid.disu"), "BEGIN options\nEND options\n" * _rt_block("dimensions", ["  NODES $n", "  NJA $(length(entries))", "  NVERT $(2n + 2)"]) *
+            "BEGIN griddata\n$(constants)END griddata\n" *
+            _rt_block("connectiondata", [_rt_array("iac", length.(rows)) * join(_rt_array(name, getindex.(entries, d)) for (d, name) in enumerate(("ja", "ihc", "cl12", "hwva", "angldegx")))]) *
+            _rt_block("vertices", ["  $(2i - k) $(x(i - 1)) $k" for i in 1:(n + 1) for k in 1:-1:0]) *
+            _rt_block("cell2d", ["  $i $(x(i) + 5.0) 0.5 4 $(2i + 1) $(2i - 1) $(2i) $(2i + 2)" for i in 1:n]),
+    )
+    foreach(f -> _edit(s -> replace(s, "DIS6 grid.dis" => "DISU6 grid.disu"), file(f)), ("flow.nam", "trans.nam"))
+    renumber(t) = "  $(n + 1 - parse(Int, last(split(t)))) "
+    foreach(f -> _edit(s -> replace(s, r"^ +1 1 \d+ "m => renumber), file(f)), ("flow.chd", "flow.wel", "flow.rch", "trans.cnc"))
+    # What FMI6 needs, and closures as tight as those of `random_transport`.
+    _edit(s -> replace(s, "SAVE_SPECIFIC_DISCHARGE" => "SAVE_SPECIFIC_DISCHARGE\n  SAVE_SATURATION"), file("flow.npf"))
+    _edit(s -> replace(s, "  STO6 flow.sto" => "  STO6 flow.sto\n  OC6 flow.oc"), file("flow.nam"))
+    write(file("flow.oc"), "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
+    _edit(s -> replace(s, "  IC6 trans.ic" => "  IC6 trans.ic\n  FMI6 trans.fmi"), file("trans.nam"))
+    write(file("trans.fmi"), "BEGIN options\nEND options\n")
+    _edit(s -> replace(s, "OUTER_DVCLOSE 1.0e-6" => "OUTER_DVCLOSE 1.0e-9", "1.0e-7" => "1.0e-10", "INNER_MAXIMUM 50" => "INNER_MAXIMUM 500", "OUTER_MAXIMUM 10" => "OUTER_MAXIMUM 100"), file("trans.ims"))
+    return dir
 end

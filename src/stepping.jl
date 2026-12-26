@@ -266,7 +266,7 @@ function _check_asymmetric(ims::ImsSpec, models, exchanges, ids)
     ims.linear_acceleration === :cg || return nothing
     gnc_implicit(g) = !isnothing(g) && !g.explicit
     asymmetric(spec::GwfSpec) = spec.newton || spec.npf.xt3d || gnc_implicit(spec.gnc)
-    asymmetric(spec::GwtSpec) = !isnothing(spec.adv)  # T9.3: gwt.f90 `gwt_get_iasym`
+    asymmetric(spec::GwtSpec) = !isnothing(spec.adv) || (!isnothing(spec.dsp) && spec.dsp.xt3d !== :off)  # T9.3, T9.6: gwt.f90 `gwt_get_iasym`
     for spec in models
         asymmetric(spec) && throw(
             MF6InputError(

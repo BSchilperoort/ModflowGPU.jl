@@ -128,8 +128,10 @@ As in MODFLOW 6:
 - `FLOW_IMBALANCE_CORRECTION` of FMI6 is applied, and cells that dry and rewet in the flow model
   leave and enter the transport model;
 - `DSP6` has molecular diffusion (`DIFFC`) and mechanical dispersion (`ALH`, `ALV`, `ATH1`, `ATH2`, `ATV`, with
-  MODFLOW 6's defaults) on DIS, DISV and DISU grids. The option `XT3D_OFF` is required for now: without it
-  MODFLOW 6 uses XT3D for dispersion, which ModflowGPU does not have yet. With flows from files, the flow model must save
+  MODFLOW 6's defaults) on DIS, DISV and DISU grids. As in MODFLOW 6 it uses XT3D, also for flow at an angle to the grid; `XT3D_OFF` selects
+  the standard formulation, which is faster but leaves out the part of the dispersion that is not along the line between two cells. `XT3D_RHS` keeps only the direct
+  terms in the matrix. MODFLOW 6 6.8.2 crashes on it; here the result is that of XT3D without it, but the outer iterations often do not converge where
+  the grid is irregular or the flow is at an angle to it, so prefer the default. A DISU grid needs `VERTICES`, `CELL2D` and `ANGLDEGX` for XT3D. With flows from files, the flow model must save
   its specific discharge (`SAVE_SPECIFIC_DISCHARGE` in NPF6);
 - `MST6` has first-order and zero-order decay, linear, Freundlich and Langmuir sorption, decay of the sorbed mass (`DECAY_SORBED`)
   and the file of sorbed concentrations (`SORBATE`). A negative zero-order rate produces mass: a rate of minus the porosity, in water that
@@ -150,14 +152,14 @@ As in MODFLOW 6:
   concentration changes any more in such a time step (ModflowGPU gives a warning);
 - the concentration file, the budget file, `BUDGETCSV` and the mass budget tables of the
   listing file are written;
-- a transport model with ADV6 needs `LINEAR_ACCELERATION BICGSTAB`.
+- a transport model with ADV6, or with XT3D in DSP6, needs `LINEAR_ACCELERATION BICGSTAB`.
 
 `run_simulation` returns the results of all models in `models`, in the order of the solutions.
 In the stepping API and BMI a transport model has the addresses `"<model>/X"` (concentrations),
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+they are added: IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -434,7 +436,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): dispersion with XT3D, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

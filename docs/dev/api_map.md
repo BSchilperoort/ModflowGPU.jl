@@ -676,7 +676,8 @@ it. Underscore-prefixed helpers are omitted.
   method, `_mc_rb_diag`, `_mc_rb_refactor`; fields `dprev`, `flag`, `key`): only rows whose
   diagonal changed and their second-colour neighbours are refactored, bitwise equal to a
   full setup. T9.20: `:ilu0`, natural order: `natural_levels` as the colours, `levels = true`; `level_kernel!` runs many levels in one work
-  group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. Tests: krylov.
+  group (`_level_sweeps`, `_sweep!`); a pivot may change sign, as in MF6. T9.6: with more than two colours or levels the factors are kept while
+  `offdiag_id` and the diagonal are the same (`_mc_new_diagonal`). Tests: krylov.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
   `:auto`); T9.20: `e`, the size of the terms whose rounding is in a pivot, tells which pivots are rounding (singular blocks between dry
@@ -878,6 +879,8 @@ it. Underscore-prefixed helpers are omitted.
   `_spdis_coefficients!`, shared with the host version; areas; per-node `den`; built at
   the first write and kept in `ModelOutput.spdis`), `spdis_kernel!`, `specific_discharge!`;
   `write_spdis(...; cache)`. Tests: disv_disu (device vs host), run (vs MF6).
+  T9.6: `_spdis_as_mf6!`: MF6's rounding in cells where the interpolation is singular, host and device
+  (`_spdis_singular!`, `_rounded_normal`). Tests: transport (unit/xt3d_dispersion_test.jl).
   T9.2: `SpdisDevice(m)` for any `GwfModel` or `ModelView`: the kind of every face
   (`_spdis_face`, `_FACE_*`; `_face_area` is the device `thksatnm`), exchange connections as
   edges (`_spdis_edges`, now static; `_spdis_edge_sum`), elevations and references `z`;
@@ -913,6 +916,13 @@ it. Underscore-prefixed helpers are omitted.
   cell; for XT3D too), `dispersion_ellipse!` (`calcdispellipse`), `dispersion_normal` (`hyeff`), `Dispersion` (`coef`: DISPCOEF per
   symmetric connection, geometry), `dispersion_coefficients!(dsp, field, csr)` (`calcdispcoef`, from `start_timestep!` when the flows
   changed). The flux is in `transport_formulate_kernel!` and `transport_flowja_kernel!`. Tests: transport.
+  T9.6: `_dispersion_faces(conn)` (kind of face, normal, sills), also for xt3d.jl.
+- **transport/xt3d.jl** (T9.6; DSP6 with XT3D: Xt3dInterface.f90 `xt3d_fcpc`, `xt3d_load`, `xt3d_areas`, `xt3d_fc`, `xt3d_flowja`; Xt3dAlgorithm.f90 `qconds`,
+  `abhats`, `getrot`, `tranvc`, `abwts`): everything in kernels. `DoubleSingle` (two Float32: the geometry in Float32, `_geometry_type`), `Xt3dGeometry`,
+  `Xt3dDispersion` (`tensor`, `coef` per symmetric connection, `cross`: a k × k block per cell with k neighbours, `diag`, `lagged`), `check_xt3d_dispersion` (MF6's errors),
+  `_is_straight` (a row: no cross terms, the matrix of the grid), `dispersion_coefficients!(::Xt3dDispersion, field, csr)` (`xt3d_side_kernel!`, `xt3d_weight_kernel!`),
+  `dispersion_flux(disp, ...)` (the flux through a connection, for `Dispersion` too), `Xt3dFlux`, `xt3d_matrix_kernel!` (the off-diagonal entries on `m.scsr`, the structure `_xt3d_structure`
+  of gwf/xt3d.jl). `lagged` (XT3D_RHS and rows): the matrix has the direct terms only, the residual all. Tests: transport (unit/xt3d_dispersion_test.jl, parity), kernel_hygiene.
 - **transport/mst.jl** (T9.8; gwt-mst.f90 decay and sorption, Isotherm/): `LinearIsotherm`, `LangmuirIsotherm`, `FreundlichIsotherm` with
   `sorbed`, `sorbed_derivative`, `sorbed_change`; the cell terms `SorptionTerm`, `DecayTerm`, `SorbedDecayTerm`, `ZeroOrderDecayTerm`,
   `ZeroOrderSorbedDecayTerm`; `zero_order_decay` (`get_zero_order_decay`); `MobileReactions` (`m.reactions`, `nothing` without decay and
@@ -921,7 +931,7 @@ it. Underscore-prefixed helpers are omitted.
   `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport (unit/reactions_test.jl, parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
-  scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
+  `scsr` (the matrix: `csr`, or the XT3D structure), scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
   `check_transport_spec` (what does not run yet: remove a line with the card that adds it),
   `apply_period!`, `start_timestep!(m, step, last; retry)` (`gwt_ad`: old concentrations,
   `update_flow!`, `set_active_status!`, CNC), `courant_timestep` (ATS_PERCEL), `formulate!` (matrix
@@ -1109,7 +1119,8 @@ it. Underscore-prefixed helpers are omitted.
   DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
   T9.8: `random_transport(...; mst)` with `reaction_mst(; seed, sorption, decay, factor, n)`, `age_transport(dir; porosity)`;
   `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; `stable_time`: a shorter end time; `_adapt!`: XT3D_OFF, mf6 run again; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
+  T9.6: `random_transport(...; xt3d, strips)`, `reversed_row_transport(dir)` (a DISU row with ANGLDEGX 180).
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; `_keep_pair!`: one pair of dsp06; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

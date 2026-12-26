@@ -119,20 +119,21 @@ transport model is compared, and, where the flow model is part of the test, also
 flow model in the same simulation. Differences are relative: the largest concentration
 difference over all cells and saved steps to the largest concentration, and the
 largest difference of a budget rate to the total inflow of its time step. The limits are 1e-6 in `:double` and
-`:mixed`, and 1e-4 in `:single`. Three cases have larger ones: 2e-3 for `adv02__adv02b` in `:single` with our own
-flow model, and 1e-3 for the two `src02_ha` cases. The first one's heads of about 100 m give rounded flows that are out of balance by up to 2e-5
+`:mixed`, and 1e-4 in `:single`. Four cases have larger ones in `:single` with our own flow model: 2e-3 for `adv02__adv02b`, 3e-4 for
+`mt3dms-p08`, and 1e-3 for the two `src02_ha` cases. The first one's heads of about 100 m give rounded flows that are out of balance by up to 2e-5
 of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CORRECTION` of
 FMI6 removes it). In the `src02_ha` cases the water table falls out of cells; the concentration
 of a cell with 1e-4 of its volume saturated follows the rounding of the head. `obs02` has
-concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. `ssm01fmi`
-has the default XT3D dispersion, so it runs with `XT3D_OFF`, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its
+concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. In `mt3dms-p08` too the rounding of the heads
+decides: with the flows of MODFLOW 6 `:single` is as close as `:double`. `dsp06` has two flow and two transport models in one solution each, which ModflowGPU cannot
+run yet; each pair (`dsp06a`, `dsp06b`) runs alone, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its
 1500 steps: clean water then flushes the column, and its last concentrations are below what the solver of the reference run resolves.
-`moc3d01_zod` also has XT3D and runs with `XT3D_OFF`.
 The columns with nonlinear sorption, `mst05`, `mt3dms-p02a` and `p02b`, run with a third of their steps and 100 times smaller
 closures, in both programs: with those of the reference runs the concentrations of MODFLOW 6 itself are up to 8e-7 and its budgets up to 8e-6 from the result with smaller ones.
 `ex-gwt-stallman` (`TVD`, linear sorption) also has 100 times smaller closures; with those of its reference run the concentrations of MODFLOW 6 are 7e-7 and its budgets 1.5e-5 from the result with smaller ones.
 The listing file has five digits, so its rates are compared to 1e-5 of the total; one unit of the last digit is the 9e-6 of this model.
-`mst01` and `mst03` have changing flows in the same simulation and run only with our own flow model.
+`mst01`, `mst03` and `mt3dms-p09` have changing flows in the same simulation and run only with our own flow model.
+`synthetic-valley` and `hecht-mendez-b` and `-c` (38,000 to 267,000 cells) run on the GPU only.
 The autotests with observations also compare those.
 
 ```@eval
