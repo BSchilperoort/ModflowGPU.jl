@@ -142,7 +142,8 @@ when `nothing`).
 Red–black ILU0 also keeps (T4.7) `dprev` (the diagonal, in `Ts`, of the last setup), `flag`
 (per node: its diagonal changed in the last setup) and `key` (the `offdiag_id` of the last
 full setup, see `solve!`): while the off-diagonal entries stay the same, a setup recomputes
-only the rows whose diagonal changed and the second-colour rows next to them.
+only the rows whose diagonal changed and the second-colour rows next to them. T9.6: with more colours, and `levels`, the factors stay as they
+are when no diagonal changed either (linear transport: the later outer iterations, and equal time steps in steady flow).
 
 `levels = true` (T9.20, the preconditioner `:ilu0`): the colours are levels (`natural_levels`), of which there are
 hundreds or thousands with few cells each. `sweeps` are the ranges of levels that go into one kernel (`_sweep!`; empty without `levels`)
@@ -239,7 +240,7 @@ function MulticolorPreconditioner(
     return MulticolorPreconditioner(
         csr, kind === :ilu0, cptr, dev(Int32.(perm)), dev(iperm), dev(cia), dev(cja), dev(cup), dev(csrc),
         KernelAbstractions.zeros(backend, Tp, length(ja)), KernelAbstractions.zeros(backend, Tp, n), Float64(relax),
-        dev(ctr), KernelAbstractions.zeros(backend, Ts, rb ? n : 0), KernelAbstractions.zeros(backend, UInt8, rb ? n : 0), Ref(0),
+        dev(ctr), KernelAbstractions.zeros(backend, Ts, kind === :ilu0 ? n : 0), KernelAbstractions.zeros(backend, UInt8, rb ? n : 0), Ref(0),
         levels ? _level_sweeps(cptr) : UnitRange{Int}[], dev(Int32.(levels ? cptr : Int[])),
     )
 end
@@ -532,17 +533,34 @@ function precond_setup!(P::MulticolorPreconditioner, solver, amat)
     return P
 end
 
-# Red–black ILU0 with an unchanged `offdiag_id` (see `solve!`) and no scaling: the
-# incremental setup, bitwise equal to a full one. Otherwise a full setup, which records the
+# T9.6: whether the diagonal of node `n` is not the one of the last setup, which it replaces.
+@inline function _mc_new_diagonal(::Type{Ta}, n, dprev, diag) where {Ta}
+    @inbounds begin
+        d = eltype(dprev)(diag[n])
+        ch = !_samebits(d, dprev[n])
+        dprev[n] = d
+    end
+    return (ch ? one(Ta) : zero(Ta), zero(Ta), zero(Ta), zero(Ta))
+end
+
+# ILU0 with an unchanged `offdiag_id` (see `solve!`) and no scaling: red–black the
+# incremental setup, bitwise equal to a full one; otherwise nothing when the diagonal is the same too. Else a full setup, which records the
 # id for the next call.
 function _precond_setup!(P::MulticolorPreconditioner, solver, amat, diag, offdiag_id)
-    rb = P.ilu && ncolors(P) == 2 && isempty(P.sweeps) && !isnothing(diag) && solver.settings.scaling === :none
-    if !(rb && offdiag_id > 0 && P.key[] == offdiag_id)
+    keeps = P.ilu && !isnothing(diag) && solver.settings.scaling === :none
+    rb = keeps && ncolors(P) == 2 && isempty(P.sweeps)
+    same = keeps && offdiag_id > 0 && P.key[] == offdiag_id
+    backend = get_backend(P.vals)
+    if keeps && !rb
+        changed = _mapreduce!(solver.reducer, backend, _mc_new_diagonal, _MAXSCALE_OPS, Int(P.csr.nodes), P.dprev, diag)[1]
+        same && changed == 0 && return P
+        same = false
+    end
+    if !same
         precond_setup!(P, solver, amat)
-        P.key[] = rb ? offdiag_id : 0
+        P.key[] = keeps ? offdiag_id : 0
         return P
     end
-    backend = get_backend(P.vals)
     csr = P.csr
     n1 = Int32(P.cptr[2] - 1)
     n2 = P.cptr[3] - P.cptr[2]

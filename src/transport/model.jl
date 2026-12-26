@@ -109,7 +109,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     csr = CsrStructure(backend, conn)
     spdis = !isnothing(spec.dsp)  # only for dispersion
     producer = if !isnothing(flow)
-        GwfFlows(flow; spdis, limit_dry = true, rounding = spdis && spec.dsp.xt3d !== :off)
+        GwfFlows(flow; spdis, limit_dry = true)
     elseif !isnothing(spec.fmi) && !isempty(spec.fmi.files)
         FmiFlows(backend, T, spec.fmi, spec.dis, conn; simdir, spdis)
     end
@@ -144,10 +144,11 @@ function _dispersion(backend, ::Type{T}, spec, conn, csr, flow, producer) where 
     lagged = spec.dsp.xt3d === :rhs || (_constant_saturation(producer) && _is_straight(conn))
     dsp = Xt3dDispersion(backend, T, spec.dsp, spec.mst.porosity, conn; lagged)
     lagged && return dsp, csr
-    ia, ja, isym, jas = _xt3d_structure(conn)
+    ia, ja, isym, _ = _xt3d_structure(conn)
     dev(x) = _device_copy(backend, x)
     n = Int(conn.nodes)
-    return dsp, CsrStructure(n, length(ja), dev(ia), dev(ja), dev(jas), dev(isym), dev(ia[1:n]), dev(collect(Int32(1):Int32(n))))
+    # Without `jas`, which nothing reads (4 bytes per entry).
+    return dsp, CsrStructure(n, length(ja), dev(ia), dev(ja), dev(Int32[]), dev(isym), dev(ia[1:n]), dev(collect(Int32(1):Int32(n))))
 end
 
 # FlowModelInterface.f90 `fmi_df`.

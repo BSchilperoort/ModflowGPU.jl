@@ -100,6 +100,7 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
     satx = isempty(edges) || isnothing(cv) ? nothing : Float64.(Array(cv.sat))
     hx = isempty(edges) || isnothing(cv) ? nothing : mm.setup.r .+ Float64.(Array(mm.h))
     out = zeros(3, nodes)
+    cells = _spdis_cells(spec.dis)
     nix, niy, di, vi = Float64[], Float64[], Float64[], Float64[]
     viz, diz = Float64[], Float64[]
     cx, cy, wix, wiy, bix, biy = (Float64[] for _ in 1:6)
@@ -144,6 +145,7 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
         nc, ncz = length(vi), length(viz)
         resize!(cx, nc + ncz); resize!(cy, nc)
         den = _spdis_coefficients!(cx, cy, 1:nc, (nc + 1):(nc + ncz), nix, niy, di, diz, wix, wiy, bix, biy)
+        den = _spdis_as_mf6!(den, cx, cy, 1:nc, nix, niy, di, conn, spec.dis, cells, n)
         for ic in 1:nc
             out[1, n] += cx[ic] * vi[ic]
             out[2, n] += cy[ic] * vi[ic]
@@ -216,7 +218,7 @@ end
 # T9.6: MODFLOW 6's rounding in the cells where `1 − axy·ayx` is 0 but for rounding (one horizontal face, or faces whose normals are in line or
 # in two opposite quadrants). The specific discharge there is the ratio of two rounding errors. With the operations as in the mf6 executable for
 # Linux (ifort: `dltot·cl1/(cl1 + cl2)`, sums in two lanes) and correctly rounded `cos`, `sin` and `atan2` it is the same number
-# (docs/dev/precision.md). Only for the flows of a transport model with XT3D dispersion.
+# (docs/dev/precision.md). Another build of mf6 may round otherwise.
 const _SPDIS_SINGULAR = 1.0e-6
 
 # A sum over odd and even entries, then the entry left over (loops vectorised with SSE2).
@@ -247,6 +249,30 @@ function _rounded_normal(conn::Connectivity, dis, cells, n, m, jj)
     end
     x, y = Float64(cos(big(a))), Float64(sin(big(a)))
     return m > n ? (x, y) : (-x, -y)
+end
+
+_spdis_cells(dis) = dis isa DisvSpec ? _cell_vertex_csr(dis.cell_vertices) : nothing
+
+# For a cell `n` with the determinant `den` of `_spdis_coefficients!`: that, or in a singular cell the weights and determinant of
+# `_spdis_singular!`. `nix`, `niy` and `di` of the model's connections are replaced (those of exchanges, after them, stay). A DIS grid
+# has normals along the axes and no such cells. 128 bits are enough to round `cos`, `sin` and `atan2` correctly.
+function _spdis_as_mf6!(den, cx, cy, hor, nix, niy, di, conn::Connectivity, dis, cells, n)
+    (conn.grid === :dis || abs(den) >= _SPDIS_SINGULAR) && return den
+    ic = 0
+    setprecision(BigFloat, 128) do
+        for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+            m, jj = Int(conn.ja[ii]), Int(conn.jas[ii])
+            ihc = Int(conn.ihc[jj])
+            ihc == 0 && continue
+            ic += 1
+            _, dltot = _xt3d_connection_vector(conn, n, m, true, ihc, jj)
+            cl1, cl2 = m < n ? (conn.cl2[jj], conn.cl1[jj]) : (conn.cl1[jj], conn.cl2[jj])
+            di[ic] = dltot * cl1 / (cl1 + cl2)
+            x, y = _rounded_normal(conn, dis, cells, n, m, jj)
+            nix[ic], niy[ic] = -x, -y
+        end
+    end
+    return _spdis_singular!(cx, cy, hor, nix, niy, di)
 end
 
 # `_spdis_coefficients!` for the horizontal connections of such a cell.
@@ -454,7 +480,7 @@ _spdis_area(face, hwva, ihc, topn, topm, botn, botm) =
     face == _FACE_CONSTANT ? hwva * _thksatnm(1, 1, 0, 0, false, ihc, 0.0, 0.0, 1.0, 1.0, topn, topm, botn, botm) : hwva
 
 """
-    SpdisDevice(m::Union{GwfModel, ModelView}; rounding = false)
+    SpdisDevice(m::Union{GwfModel, ModelView})
 
 The data of `calc_spdis` for model `m` on its device, in the state precision `T`, built once
 on the host in Float64 (`_spdis_coefficients!`; the weights depend only on the geometry):
@@ -472,8 +498,8 @@ on the host in Float64 (`_spdis_coefficients!`; the weights depend only on the g
   Float32 they are offsets from the reference of the cell (`dr` the difference of the two
   references, `r` empty). An empty array stands for zeros.
 
-`off` is the first node of the model in the solution minus one. T9.6: with `rounding` the cells whose specific discharge is only rounding get that of
-MF6 (`_spdis_singular!`).
+`off` is the first node of the model in the solution minus one. T9.6: the cells whose specific discharge is only rounding get that of
+MF6 (`_spdis_as_mf6!`).
 """
 struct SpdisDevice{F, V, M, E, Z}
     face::F
@@ -488,7 +514,7 @@ struct SpdisDevice{F, V, M, E, Z}
     base::Int32
 end
 
-function SpdisDevice(m::Union{GwfModel, ModelView}; rounding::Bool = false)
+function SpdisDevice(m::Union{GwfModel, ModelView})
     conn = _vconn(m)
     spec = _vspec(m)
     mm = _vmodel(m)
@@ -517,7 +543,7 @@ function SpdisDevice(m::Union{GwfModel, ModelView}; rounding::Bool = false)
     nix, niy, di, diz = Float64[], Float64[], Float64[], Float64[]
     hor, ver = Int[], Int[]
     wix, wiy, bix, biy = Float64[], Float64[], Float64[], Float64[]
-    cells = rounding && spec.dis isa DisvSpec ? _cell_vertex_csr(spec.dis.cell_vertices) : nothing
+    cells = _spdis_cells(spec.dis)
     for n in 1:nodes
         empty!(nix); empty!(niy); empty!(di); empty!(diz); empty!(hor); empty!(ver)
         for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
@@ -554,22 +580,8 @@ function SpdisDevice(m::Union{GwfModel, ModelView}; rounding::Bool = false)
                 push!(hor, nja + k)
             end
         end
-        den[n] = _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix, biy)
-        if rounding && conn.grid !== :dis && abs(den[n]) < _SPDIS_SINGULAR
-            ic = 0
-            for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
-                mn, jj = Int(conn.ja[ii]), Int(conn.jas[ii])
-                ih = Int(conn.ihc[jj])
-                ih == 0 && continue
-                ic += 1
-                _, dltot = _xt3d_connection_vector(conn, n, mn, true, ih, jj)
-                cl1, cl2 = mn < n ? (conn.cl2[jj], conn.cl1[jj]) : (conn.cl1[jj], conn.cl2[jj])
-                di[ic] = dltot * cl1 / (cl1 + cl2)
-                xn, yn = _rounded_normal(conn, spec.dis, cells, n, mn, jj)
-                nix[ic], niy[ic] = -xn, -yn
-            end
-            den[n] = _spdis_singular!(cx, cy, hor, nix, niy, di)
-        end
+        dn = _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix, biy)
+        den[n] = _spdis_as_mf6!(dn, cx, cy, hor, nix, niy, di, conn, spec.dis, cells, n)
     end
     backend = mm.backend
     dev(a) = _device_copy(backend, a)
