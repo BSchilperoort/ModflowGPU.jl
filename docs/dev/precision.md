@@ -1919,8 +1919,9 @@ The table is from before the review: with the goal of 1e-4 for Jacobi and withou
 | A: do not converge | 3 / 3 | 4 / 4 | 9 / 8 |
 | A: worse / better | 2 / 8 | 2 / 8 | 1 / 3 |
 | B: do not converge, models that mf6 does not solve | 70 / 70 | 71 / 71 | 70 / 69 |
+| B: worse / better, models that it solves | 1 / 3 | 2 / 1 | 0 / 2 |
 | C (53 models): worse / better | 0 / 6 | 0 / 7 | 0 / 0 |
 | D: do not converge; worse / better | 13 / 13; 0 / 2 | | 14 / 14; 0 / 1 |
 
 In A the errors that grew stay below those of mf6 with the same closures in `:double` and `:mixed` (1.3e-4 at most). In B two models that need one outer iteration per step, with COMPLEX closures, went from 3.7e-3 to 1.8e-2 and from 7.9e-3 to 1.7e-2 in `:mixed`; `:double` went from 1.9e-2 to 5.0e-3
-and stayed at 5.7e-3 there, and mf6 is 3.1e-2 and 1.0e-2 off: such closures leave that much to chance.
+and stayed at 5.7e-3 there, and mf6 is 3.1e-2 and 1.0e-2 off. In `:double` one with TVD, Freundlich and REWET went from 4.8e-3 to 1.1e-2, where the version before has 8.9e-3 in `:mixed` and 9.7e-3 with `:ilu0`. Such closures leave that much to chance.
