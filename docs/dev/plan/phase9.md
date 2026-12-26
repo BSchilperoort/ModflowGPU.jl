@@ -276,7 +276,10 @@ its parity test and results row. All rows also need T9.3.
 - From the review of T9.8: a transport step that fails on the nonlinearity (Freundlich, zero-order decay), while its linear solves
   converge, is repeated with other preconditioners, and `:ilu0` then stays for the stress period: 6.8 instead of 0.64 s per step on 1M cells.
   Do not repeat such a step where that cannot help, or at least do not keep `:ilu0`.
-- Done when: no new failures or models that are off in a sweep that includes REWET, coupled models, ATS and nonlinear sorption.
+- From T9.7: the same when the limiter of TVD stalls the outer loop (1M cells, steps of 500 days, from step 20): `:auto` repeats the step with
+  `:ilu0` and keeps it, 20 s per step. mf6 stalls in the same steps. Consider a floor of 3 to 5 `eps` times the largest concentration for OUTER_DVCLOSE in
+  `:single` with TVD and UTVD (cycles of about 5 units in the last digit).
+- Done when: no new failures or models that are off in a sweep that includes REWET, coupled models, ATS, nonlinear sorption, TVD and UTVD.
 
 **T9.21 Accuracy of flow with loose closures (M; done 2026-12-25).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
 digits of flow models that converge now change: "We always want the results to be as close to mf6 as possible."
@@ -336,7 +339,9 @@ digits of flow models that converge now change: "We always want the results to b
 **T9.6 Dispersion with XT3D (L).** Depends: T9.5.
 - XT3D is MF6's default for dispersion. The 2-D and 3-D examples mostly use it.
 - From T9.5: run `dsp01b`, `dsp02a`, `dsp03b`, `dsp04b`, `dsp05`, `ssm01` and `ssm01_gp` with XT3D as well.
-- From T9.8: add `mt3dms-p10`; see also T9.7 for what the later of the two cards adds.
+- From T9.8: add `mt3dms-p10`. As the later of T9.6 and T9.7: add `hecht-mendez-b` and `-c` and `moc3d-p02tg`, and run `ssm01`, `ssm01_gp`, `ssm01fmi`
+  and `moc3d01_zod` with their own XT3D dispersion (now XT3D_OFF).
+- From T9.7: the new rows must keep the page `results.html` under 200 KiB (120 now); split the transport table if needed.
 - From T9.18: on a DISU row along x with ANGLDEGX 180, mf6 computes qy as rounding / sin(pi) (87 where qx is 0.01), so the
   dispersion is noise: ours differs by up to 0.1 in concentration, and `:single` does not converge. Match it if
   possible, else document it.
@@ -353,7 +358,7 @@ digits of flow models that converge now change: "We always want the results to b
 - Done when: these meet section 4.2, and the cost per step is reported for a grid the size of
   `hecht-mendez-b` (266,000 cells).
 
-**T9.7 TVD and UTVD (M).** Depends: T9.3.
+**T9.7 TVD and UTVD (M; done 2026-12-26).** Depends: T9.3.
 - From T9.5: run `ssm01` and `ssm01_gp` with their TVD scheme.
 - From T9.8: add `moc3d-p01c`, `p01d` and `ex-gwt-stallman`. The later of T9.6 and T9.7 also adds `hecht-mendez-b` and `-c` and runs `mst05` and
   `moc3d01_zod` as they are (now with XT3D_OFF and UPSTREAM).
@@ -398,6 +403,7 @@ digits of flow models that converge now change: "We always want the results to b
   merged one, as `GwfModel` has. GWT models whose flow models share a solution already run.
 - Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
   `ats_gwtgwt`, `gwtgwt_oldexg`.
+- From T9.7: port how mf6 treats connections with mask 0 on exchanges in the high-order part of TVD and UTVD.
 - Done when: they pass, and a split model equals the single model in the autotests that
   compare the two.
 
@@ -428,6 +434,8 @@ digits of flow models that converge now change: "We always want the results to b
      the spatial pattern with Gleeson et al. (2016); the ages themselves are not meaningful.
   4. Improvements for what the profile shows. Set targets from the baseline before optimising,
      as in Phase 4.
+- From T9.7: `formulate!` costs 0.2 to 0.8 ms (TVD) and 0.9 to 1.5 ms (UTVD) extra on 1M cells, depending on the model: find out why. The arrays of
+  UTVD take 281 MiB there.
 - Done when: the numbers are in `benchmark/results/`, flow and transport fit on the GPU at
   `global5m`, and `hecht-mendez-b` and `-c` meet section 4.2.
 
@@ -436,6 +444,8 @@ digits of flow models that converge now change: "We always want the results to b
   coupled flow and transport, performance numbers. Gallery pages from the MF6 examples, for
   instance `mt3dms-p01`, `adv-schemes` and `keating`, and one on groundwater age. Remove GWT
   from the lists of what is not supported.
+- From T9.7: document that an FMI run from our own NEWTON flow files can differ from a run in memory (up to 0.16 in concentration): the rule for dry
+  cells (T9.19) holds in memory only, and the files have the flows of the flow model, as mf6's.
 - Done when: the docs build has no warnings. The owner declares Milestone E when
   T9.14 is merged too.
 
