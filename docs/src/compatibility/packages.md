@@ -107,8 +107,7 @@ its own variables in the stepping API and BMI (`"<model>/X"`, see
 
 ## Transport models
 
-A GWT model runs with storage, sorption and decay (MST6), advection (ADV6 with the `UPSTREAM` and `CENTRAL`
-schemes), sources and sinks (SSM6), constant concentrations (CNC6), mass loading (SRC6), observations
+A GWT model runs with storage, sorption and decay (MST6), advection (ADV6), sources and sinks (SSM6), constant concentrations (CNC6), mass loading (SRC6), observations
 (OBS6) and output control (OC6).
 Its flows come from
 
@@ -120,6 +119,11 @@ Its flows come from
 
 As in MODFLOW 6:
 
+- `ADV6` has the schemes `UPSTREAM`, `CENTRAL`, `TVD` and `UTVD` on DIS, DISV and DISU grids. `TVD` takes the cell with the largest
+  inflow as the second upstream cell; `UTVD` takes the gradient of the upstream cell from all its neighbours and is meant for grids that are
+  not rectangular. A DISU grid needs `VERTICES` and `CELL2D` for `UTVD`. Both limiters are nonlinear and enter the right-hand side,
+  so a time step takes more outer iterations than with the other schemes (about 10 to 20 with tight closures) and may need a larger `OUTER_MAXIMUM`
+  (see [Differences](@ref limiter-iterations));
 - `ATS_PERCEL` of ADV6 limits the time step when ATS6 is active;
 - `FLOW_IMBALANCE_CORRECTION` of FMI6 is applied, and cells that dry and rewet in the flow model
   leave and enter the transport model;
@@ -153,7 +157,7 @@ In the stepping API and BMI a transport model has the addresses `"<model>/X"` (c
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), the `TVD` and `UTVD` schemes, IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+they are added: XT3D for dispersion (`DSP6` without `XT3D_OFF`), IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -430,7 +434,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): dispersion with XT3D, TVD, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| The rest of groundwater transport (GWT): dispersion with XT3D, immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

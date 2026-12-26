@@ -70,9 +70,8 @@ const FILE_NAMES = [
 const NOT_RUN = Set(["gwt-ist", "exg-gwtgwt"])
 const NOT_RUN_OPTIONS = Dict(
     "gwt-dsp" => ["XT3D_RHS"],
-    "gwt-mst" => ["FIRST_ORDER_DECAY", "ZERO_ORDER_DECAY", "SORPTION", "SORBATE"],
 )
-const RUN_VALUES = Dict(("gwt-adv", "SCHEME") => ["UPSTREAM", "CENTRAL"])
+const RUN_VALUES = Dict{Tuple{String, String}, Vector{String}}()
 
 "What the features of `SUPPORTED_FEATURES` mean for a user."
 const FEATURE_NAMES = Dict(

@@ -364,6 +364,13 @@ GwfConductanceUtils.f90, GwfStorageUtils.f90 and gwf-wel.f90 (6.8.2).
   connections, also in partly saturated cells.
 - **ADV6 without flow between cells**: without ADV6 there is no advective term at all, while SSM and
   storage act.
+- **TVD** (TVDScheme.f90): the second upstream cell has the largest inflow into the upstream cell; the first in JA order wins a tie, dry cells do not count. A rounding
+  flow counts. The distances are `cl1 + cl2` on vertical connections too. No correction where the concentrations of the connection differ by less than DPREC.
+- **UTVD** (UTVDScheme.f90, LeastSquaresGradient.f90) does not look at IBOUND: the 1e30 of a dry neighbour enters the gradient and the local extrema. The virtual
+  concentration is then one of its limits (at least 0), and the sign of the rounding of the weights decides which.
+- **Singular value decomposition** (SingularValueDecomposition.f90): stops at an absolute tolerance or after a fixed number of sweeps. Gradients of a linear field were up to
+  2.5 % off on a random DISV grid. The compiled code multiplies by reciprocals and sums eight or more terms in pairs; `_pinv!` does the same (0 of 3063 matrices differ from libmf6.so).
+- **The limiter lags**: `adv_fc` and `adv_cq` compute it from the current iterate (`set_field(cnew)`), on the right-hand side, in every outer iteration.
 - **Retry of a failed ATS step** (gwt.f90 `gwt_ad`): the concentrations restart from the old ones, which are
   zero in a cell that is dry; the flow model keeps the cells that rewetted in the failed try.
 - **MXITER > 1** (`sgp_ca`): `gwt_ad` runs in every pass, so the concentrations of a pass are the

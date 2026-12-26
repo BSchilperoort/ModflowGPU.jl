@@ -13,7 +13,8 @@
 #
 #     Σ_m (q_nm·w_m + D_nm)·(c_m − c_n) + c_n·Σ_m q_nm + Σ_terms rate_n(c),
 #
-# with Σ_m q_nm by compensated summation. The node terms are storage, the sources of each flow
+# with Σ_m q_nm by compensated summation. With TVD and UTVD the residual, but not the matrix, also has
+# the limited fluxes from the last iterate (`high_order_flux`). The node terms are storage, the sources of each flow
 # package and FLOW_IMBALANCE_CORRECTION; storage is
 #
 #     rate = −V_new/Δt·(c − c_old) + (strgss + strgsy)·c_old,
@@ -48,11 +49,11 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - host: `spec`, `conn` (the grid, reduced as in the flow model), `kper`, `delt`, `messages`
   (the listing lines since the last output: the origin of the flows, dried and rewetted cells),
   `offdiag` (whether the off-diagonal entries of `sys.amat` are up to date) and `offdiag_id` (as in `GwfModel`),
-  `dispersion_stale` (no coefficients in `dsp` yet);
+  `dispersion_stale` (no coefficients in `dsp` yet), `dry` (the dry cells of `scheme.gdry`: UTVD in Float32);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
 - device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
-  `scheme` (`UpstreamScheme`, `CentralScheme`, or `nothing` without ADV6), `dsp` (`Dispersion`, or
+  `scheme` (`UpstreamScheme`, `CentralScheme`, `TvdScheme`, `UtvdScheme`, or `nothing` without ADV6), `dsp` (`Dispersion`, or
   `nothing` without DSP6), `pore` (mobile
   pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
@@ -91,6 +92,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     offdiag::Bool
     offdiag_id::Int
     dispersion_stale::Bool
+    const dry::Vector{Bool}
     const messages::Vector{String}
 end
 
@@ -118,14 +120,16 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     volume = conn.area .* (conn.top .- conn.bot)
     c = _device_copy(backend, T.(spec.ic.strt[conn.nodeuser]))
     correct = !isnothing(spec.fmi) && spec.fmi.flow_imbalance_correction
+    scheme = advection_scheme(backend, T, spec.adv, conn)
+    scheme isa TvdScheme && T !== Float64 && producer isa FmiFlows && resize!(producer.flowja64, conn.nja)
     sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec, pf, z(0), backend, T, conn) for pf in field.packages]
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
     return TransportModel(
         spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
-        advection_scheme(backend, T, spec.adv, conn), isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
+        scheme, isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
         _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
-        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, [_flow_message(spec, flow, producer)],
+        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )
 end
 
@@ -167,12 +171,11 @@ end
     check_transport_spec(spec::GwtSpec)
 
 Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
-input is ignored: XT3D for dispersion (T9.6), TVD and UTVD (T9.7) and IST6 (T9.9).
+input is ignored: XT3D for dispersion (T9.6) and IST6 (T9.9).
 """
 function check_transport_spec(spec::GwtSpec)
     no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
     isnothing(spec.dsp) || spec.dsp.xt3d === :off || no(spec.dsp.file, "DSP6 package with XT3D (MF6 uses it unless the option XT3D_OFF is set)")
-    isnothing(spec.adv) || spec.adv.scheme in (:upstream, :central) || no(spec.adv.file, "ADV6 SCHEME $(uppercase(String(spec.adv.scheme)))")
     isempty(spec.ist) || no(first(spec.ist).file, "IST6 package")
     return nothing
 end
@@ -506,6 +509,7 @@ end
                     s, r = _sum_add(s, r, -a * (c[m] - cn))
                     qs, qr = _sum_add(qs, qr, q)
                     sc += abs(a * c[m]) + abs((q - a) * cn)
+                    s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, c)
                 end
                 if disp !== nothing
                     # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
@@ -551,12 +555,42 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     offdiag = !m.offdiag
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     csr = m.csr
+    # What a limiter takes from the flows and IBOUND changes when the off-diagonal entries do.
+    offdiag && _update_scheme!(m, m.scheme)
+    set_field!(m.scheme, csr, m.c)
     transport_formulate_kernel!(m.backend, _WG)(
         m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
         _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag, T(1.0e-15); ndrange = Int(csr.nodes),
     )
     m.offdiag = true
     return m
+end
+
+_update_scheme!(m::TransportModel{T}, scheme) where {T} = nothing
+
+# With flows from files the second upstream cell of TVD follows their Float64 values also in Float32, on the host: in a uniform
+# flow the inflows of a cell differ by 1e-10 or less, and which one is larger makes a difference of 0.1 in the concentrations.
+function _update_scheme!(m::TransportModel{T}, s::TvdScheme) where {T}
+    p, conn = m.flow, m.conn
+    if !(p isa FmiFlows) || isempty(p.flowja64)
+        second_upstream!(s, m.csr, m.field.flowja, m.status.ibound)
+    else
+        host = TvdScheme(conn.cl1 .+ conn.cl2, zeros(Int32, conn.nodes), zeros(conn.nodes))
+        second_upstream!(host, conn, p.flowja64, Array(m.status.ibound))
+        copyto!(s.up, host.up)
+        copyto!(s.uplen, T.(host.uplen))
+    end
+    return nothing
+end
+
+# UTVD in Float32: the part of the dry cells in the gradients, when other cells are dry.
+_update_scheme!(m::TransportModel{Float64}, s::UtvdScheme{V}) where {V} = nothing
+function _update_scheme!(m::TransportModel{T}, s::UtvdScheme) where {T}
+    dry = Array(m.c) .== DHDRY(T)
+    dry == m.dry && return nothing
+    copyto!(m.dry, dry)
+    copyto!(s.gdry, T.(dry_gradients!(zeros(size(s.gdry)), m.conn, connection_vectors(m.conn), m.dry)))
+    return nothing
 end
 
 # What the outer iterations (src/solver/picard.jl) ask of a model: this one has no Newton
@@ -617,7 +651,7 @@ _coef(d::Dispersion) = d.coef
         if ii != ia[n] && scheme !== nothing && ibound[n] != Int32(0) && ibound[m] != Int32(0)
             q = flowja[ii] * eqnsclfac
             w = face_weight(scheme, jas, n, m, ii, q)
-            f = q * (one(T) - w) * c[n] + q * w * c[m]
+            f = _plus_high_order(q * (one(T) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, c)
         end
         if disp !== nothing && ii != ia[n]
             f += disp[jas[ii]] * (c[m] - c[n])
@@ -653,6 +687,7 @@ the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages and the constant 
 function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
     n = Int(csr.nodes)
+    set_field!(m.scheme, csr, m.c)
     transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
     node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound; ndrange = n)
     for (term, rate, _) in _reaction_terms(m.reactions, m, 0)

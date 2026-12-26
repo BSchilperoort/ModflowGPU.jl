@@ -67,7 +67,7 @@ Accepted with a different behaviour (logged warnings, not errors):
 ## Transport (T9.1 input, T9.3 and T9.4 engine)
 
 Read into `SimulationSpec.transport` (`GwtSpec`), `.flow_transport` and `.transport_exchanges`.
-The engine runs storage, advection (UPSTREAM, CENTRAL), CNC, SRC, SSM with SPC6, observations and the flow correction, with the
+The engine runs storage, advection (all schemes), CNC, SRC, SSM with SPC6, observations and the flow correction, with the
 flows of a GWF6 model in the simulation, of FMI6 files, or zero; what it does not run yet it rejects
 when the run starts (*engine*: `check_transport_spec`, `simulation_solutions`), and
 `write_simulation` rejects every GWT6 model (`check_no_transport`). The option tables are the `gwt-*`, `utl-spc*` and
@@ -77,7 +77,7 @@ when the run starts (*engine*: `check_transport_spec`, `simulation_solutions`), 
 | --- | --- | --- |
 | GWT6 name file | LIST, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, DEPENDENT_VARIABLE_SCALING; DIS6, DISV6, DISU6, IC6, OC6, OBS6, ADV6, DSP6, SSM6, MST6, IST6, FMI6, CNC6, SRC6 | SFT6, LKT6, MWT6, UZT6, MVT6 (T12.9); API6 (out of scope) |
 | OC6 | CONCENTRATION, BUDGET, BUDGETCSV FILEOUT, PRINT_FORMAT; SAVE / PRINT as in GWF | – |
-| ADV6 | SCHEME UPSTREAM, CENTRAL, TVD, UTVD; ATS_PERCEL | *engine*: TVD, UTVD (T9.7) |
+| ADV6 | SCHEME UPSTREAM, CENTRAL, TVD, UTVD; ATS_PERCEL | – |
 | DSP6 | XT3D_OFF, XT3D_RHS, EXPORT_ARRAY_ASCII; DIFFC, ALH, ALV, ATH1, ATH2, ATV | EXPORT_ARRAY_NETCDF; *engine*: the package (T9.5, T9.6) |
 | MST6, IST6 | every option and array (sorption, decay, SORBATE; IST: BUDGET, BUDGETCSV, CIM), EXPORT_ARRAY_ASCII | EXPORT_ARRAY_NETCDF; *engine*: IST6 (T9.9) |
 | SSM6, SPC6 | PRINT_FLOWS, SAVE_FLOWS; SOURCES (AUX, AUXMIXED), FILEINPUT (SPC6 [MIXED]); SPC6 lists with TS6, arrays with TAS6 | – |

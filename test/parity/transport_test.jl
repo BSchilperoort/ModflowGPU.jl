@@ -10,9 +10,9 @@ using ModflowGPU: initialize, open_head_file, read_head, finalize_simulation, pr
     finalize_solve, finalize_time_step
 
 # `:mixed` differs from `:double` in the preconditioner only.
-const _TRANSPORT_MIXED = r"adv02b|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b"
+const _TRANSPORT_MIXED = r"adv02[bd]|adv04c|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b"
 # Compared with the CPU backend on a GPU.
-const _TRANSPORT_CPU = r"adv02b|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb"
+const _TRANSPORT_CPU = r"adv02[bcd]|triangle_sin2-wave_utvd|voronoi_square-wave_tvd|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
@@ -99,6 +99,9 @@ test_model_selected("transport_residual") && @testset "Universal residual test: 
         # CENTRAL on the Voronoi grid over all 300 s: the equations hold where the runs diverge.
         ("voronoi central", _voronoi_central, "", "gwt_v_sin2_cen"),
         ("wetdry central", dir -> wetdry_transport(dir; sorption = false, scheme = "CENTRAL"), "wd", "t"),
+        ("wetdry tvd", dir -> wetdry_transport(dir; sorption = false, scheme = "TVD"), "wd", "t"),
+        ("wetdry utvd", dir -> wetdry_transport(dir; sorption = false, scheme = "UTVD"), "wd", "t"),
+        ("disu utvd", dir -> random_transport(dir; seed = 1, grid = :disu, scheme = "UTVD"), "flow", "trans"),
     ]
     if isfile(RUN_MF6)
         for (name, make, flow, t) in models

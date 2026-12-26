@@ -134,19 +134,20 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3, T9.4, T9.5, T9.8; `keating` with all its steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3, T9.4, T9.5, T9.7, T9.8; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
     rows = Dict{String, Any}[]
-    for (case, flows) in first(MODULES).transport_cases(), flow in flows
+    for (case, flows) in first(MODULES).transport_cases(; full = true), flow in flows
         row = Dict{String, Any}("name" => replace(case, "autotest-" => ""), "flow" => string(flow), "passed" => true, "results" => Dict{String, Any}())
         for (b, mod) in zip(BACKENDS, MODULES)
             res = Dict{String, Any}()
             for p in mod.transport_presets(case, (:single, :mixed, :double))
                 r = withenv(() -> mod.run_transport_case(case, flow, p), "MFGPU_TEST_TIER" => "milestone")
                 limit = mod.transport_limit(case, p, flow)
-                row["passed"] &= r.converged && max(r.conc, r.budget, r.listing) < limit && r.obs < max(limit, mod.observation_rounding(case))
+                row["passed"] &= r.converged && max(r.conc, r.budget) < limit && r.listing < max(limit, 1.0e-5) && # digits as printed
+                    r.obs < max(limit, mod.observation_rounding(case))
                 row["time_steps"] = r.steps
                 res[string(p)] = Dict{String, Any}(
                     "max_dc" => r3(r.conc), "max_budget" => r3(max(r.budget, r.listing)), "outer" => r.iterations[1], "inner" => r.iterations[2],

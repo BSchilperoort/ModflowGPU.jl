@@ -825,12 +825,9 @@ end
 test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
     nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
     ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
-    extra(names...) = Dict(k => TRANSPORT_SIM[k] for k in names)
     cases = [
         ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => ""))),
         ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => "XT3D_RHS"))),
-        ("ADV6 SCHEME TVD", ["trans.adv" => ("CENTRAL" => "TVD")], extra()),
-        ("ADV6 SCHEME UTVD", ["trans.adv" => ("CENTRAL" => "UTVD")], extra()),
         ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
     ]
     for (what, edits, files) in cases

@@ -238,8 +238,8 @@ function workload(dir)
         end
         M.finalize_simulation(s)
     end
-    # T9.3: transport models, both schemes, ATS_PERCEL (a term of the time step), CNC and SSM.
-    for scheme in ("UPSTREAM", "CENTRAL")
+    # T9.3, T9.7: transport models, the four schemes, ATS_PERCEL (a term of the time step), CNC and SSM.
+    for scheme in ("UPSTREAM", "CENTRAL", "TVD", "UTVD")
         d = joinpath(dir, "transport_$scheme")
         files = core_transport_files("trans.adv" => "BEGIN options\n  SCHEME $scheme\n  ATS_PERCEL 0.5\nEND options\n")
         files["sim.tdis"] = replace(files["sim.tdis"], "TIME_UNITS  days" => "TIME_UNITS  days\n  ATS6 FILEIN sim.ats")

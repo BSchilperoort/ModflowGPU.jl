@@ -125,11 +125,13 @@ of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CO
 FMI6 removes it). In the `src02_ha` cases the water table falls out of cells; the concentration
 of a cell with 1e-4 of its volume saturated follows the rounding of the head. `obs02` has
 concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. `ssm01fmi`
-runs with `XT3D_OFF` and the `UPSTREAM` scheme, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its
+has the default XT3D dispersion, so it runs with `XT3D_OFF`, against MODFLOW 6 with the same input. `mt3dms-p02c` runs for 500 of its
 1500 steps: clean water then flushes the column, and its last concentrations are below what the solver of the reference run resolves.
-`mst05` and `moc3d01_zod` have the default XT3D dispersion or the `TVD` scheme, so they run with `XT3D_OFF` and `UPSTREAM`, against MODFLOW 6 with the same input.
+`moc3d01_zod` also has XT3D and runs with `XT3D_OFF`.
 The columns with nonlinear sorption, `mst05`, `mt3dms-p02a` and `p02b`, run with a third of their steps and 100 times smaller
 closures, in both programs: with those of the reference runs the concentrations of MODFLOW 6 itself are up to 8e-7 and its budgets up to 8e-6 from the result with smaller ones.
+`ex-gwt-stallman` (`TVD`, linear sorption) also has 100 times smaller closures; with those of its reference run the concentrations of MODFLOW 6 are 7e-7 and its budgets 1.5e-5 from the result with smaller ones.
+The listing file has five digits, so its rates are compared to 1e-5 of the total; one unit of the last digit is the 9e-6 of this model.
 `mst01` and `mst03` have changing flows in the same simulation and run only with our own flow model.
 The autotests with observations also compare those.
 
@@ -140,6 +142,13 @@ Main.CompatTables.transport_parity_table()
 The `CENTRAL` scheme is unstable on the Voronoi grid, in MODFLOW 6 as well (the concentrations
 grow without bound, and any difference with them), so those three cases are compared
 over their first 40 seconds.
+
+With `TVD` and `UTVD` on the triangular grid, and `UTVD` for the step wave on the Voronoi grid, differences also grow with time, because the limiter
+switches on and off behind the front. These seven cases are compared over the first 100 of their 300 seconds, about 100 time steps.
+Over the full 300 seconds the largest difference in `:double` is 4.6e-5 of the largest concentration (sine wave, `UTVD`) and at most 4.8e-7
+in the others. Two runs of MODFLOW 6 with different closures of the linear solver (`INNER_RCLOSE` absolute, or relative to the first residual) also differ by 4.6e-5 in that case, and with the second one
+ModflowGPU agrees to 2.1e-7 over the full time in all seven cases.
+In `:single` the difference over the full time is up to 5.2e-2 (step wave, `UTVD`, on the triangles) and 2.2e-4 on the Voronoi grid.
 
 ### Feature test models
 
