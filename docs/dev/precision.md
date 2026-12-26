@@ -1835,35 +1835,35 @@ third). mf6 fails in the same steps. Flow steps that failed with unsolved inner 
 **Cycles of the limiters in `:single`.** `LIMITER_CYCLE`: when the largest correction has not become smaller for 10 outer iterations, OUTER_DVCLOSE is at least 5 eps·max|c| instead of 1. Random models against mf6 (`random_transport`, seeds 1 to 40, closures of 1e-9,
 500 outer iterations, TVD and UTVD, own and mf6's flows, 264 runs): 30 did not converge, now 1 (its flow model). Of the 234 that converged before, 232 give bitwise the same and none is worse; the 29 others are within 5.5e-7 (concentrations) and 1.1e-5 (budgets) of mf6.
 
-**XT3D: Jacobi first.** The factors of a dozen colours cost as much as 15 to 40 iterations with Jacobi, also now that they are kept within a step. So the solves start with Jacobi, and `:mc_ilu0` takes over for the rest of the period when a step needs
+**XT3D: Jacobi first.** The factors of a dozen colours cost as much as 15 to 40 iterations with Jacobi, also now that they are kept within a step. So in `:mixed` and `:double` the solves start with Jacobi, and `:mc_ilu0` takes over for the rest of the period when a step needs
 more than 20 iterations, plus 10 per outer iteration after the first (`JACOBI_ITERATIONS`, `JacobiStart`). Median ms per step of 10 (flow in memory; K varies by exp(σ = 1); before / after):
 
-| Cells | Scheme, flow | Dispersivity, m | Step, days | `:mixed` | `:single` |
-| --- | --- | --- | --- | --- | --- |
-| 265,690 | UPSTREAM, steady | 10 | 100 | 78 / 48 | 50 / 34 |
-| | | 200 | 100 | 82 / 82 | 53 / 53 |
-| | | 10 | 1000 | 70 / 66 | 56 / 56 |
-| | | 200 | 1000 | 86 / 85 | 70 / 70 |
-| | | 10 | 20,000 | 131 / 132 | 102 / 103 |
-| | | 200 | 20,000 | 210 / 211 | 157 / 159 |
-| | UPSTREAM, transient | 10 | 1000 | 80 / 80 | 58 / 57 |
-| | TVD, steady | 10 | 100 | 218 / 104 | 196 / 75 |
-| | | 200 | 100 | 126 / 126 | 72 / 72 |
-| | | 200 | 1000 | 130 / 130 | 106 / 106 |
-| 998,560 | UPSTREAM, steady | 10 | 100 | 256 / 163 | 230 / 132 |
-| | | 200 | 100 | 370 / 370 | 240 / 188 |
-| | | 10 | 1000 | 383 / 228 | 239 / 184 |
-| | | 200 | 1000 | 430 / 431 | 275 / 274 |
-| | | 10 | 20,000 | 407 / 406 | 342 / 344 |
-| | | 200 | 20,000 | 639 / 640 | 501 / 501 |
-| | UPSTREAM, transient | 10 | 1000 | 490 / 333 | 301 / 249 |
-| | | 200 | 1000 | 540 / 541 | 342 / 342 |
-| | TVD, steady | 10 | 100 | 427 / 298 | 326 / 243 |
-| | | 200 | 100 | 533 / 531 | 284 / 285 |
-| | | 200 | 1000 | 453 / 455 | 402 / 401 |
-| | TVD, transient | 200 | 1000 | 561 / 561 | 463 / 462 |
+| Cells | Scheme, flow | Dispersivity, m | Step, days | `:mixed` |
+| --- | --- | --- | --- | --- |
+| 265,690 | UPSTREAM, steady | 10 | 100 | 78 / 48 |
+| | | 200 | 100 | 82 / 82 |
+| | | 10 | 1000 | 70 / 66 |
+| | | 200 | 1000 | 86 / 85 |
+| | | 10 | 20,000 | 131 / 132 |
+| | | 200 | 20,000 | 210 / 211 |
+| | UPSTREAM, transient | 10 | 1000 | 80 / 80 |
+| | TVD, steady | 10 | 100 | 218 / 104 |
+| | | 200 | 100 | 126 / 126 |
+| | | 200 | 1000 | 130 / 130 |
+| 998,560 | UPSTREAM, steady | 10 | 100 | 256 / 163 |
+| | | 200 | 100 | 370 / 370 |
+| | | 10 | 1000 | 383 / 228 |
+| | | 200 | 1000 | 430 / 431 |
+| | | 10 | 20,000 | 407 / 406 |
+| | | 200 | 20,000 | 639 / 640 |
+| | UPSTREAM, transient | 10 | 1000 | 490 / 333 |
+| | | 200 | 1000 | 540 / 541 |
+| | TVD, steady | 10 | 100 | 427 / 298 |
+| | | 200 | 100 | 533 / 531 |
+| | | 200 | 1000 | 453 / 455 |
+| | TVD, transient | 200 | 1000 | 561 / 561 |
 
-`:mc_ilu0` took over in the rows with the same time (rows with 1000 days and 200 m, and 20,000 days: measured with the looser goal of `:mc_ilu0`; it takes over in the first step there too); Jacobi alone would take up to 1.7 times as long there. Peak memory is the same (2.5 / 1.9 GiB with 1M cells). Chebyshev was not faster than `:mc_ilu0` in `:mixed`.
+`:mc_ilu0` took over in the rows with the same time (rows with 1000 days and 200 m, and 20,000 days: measured with the looser goal of `:mc_ilu0`; it takes over in the first step there too); Jacobi alone would take up to 1.7 times as long there. Peak memory is the same (2.5 GiB with 1M cells). Chebyshev was not faster than `:mc_ilu0` in `:mixed`.
 
 Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-4 of the first residual). With that of `:mc_ilu0` (0.05 and 0.1) four XT3D models with loose closures got worse: concentrations against tight mf6, `:mixed`
 
@@ -1874,20 +1874,25 @@ Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-4 of
 | 42 | 1.4e-2 | 1.4e-2 | 3.2e-2 | 1.4e-2 | 1.4e-2 | – |
 | 299 | 3.5e-3 | 3.4e-6 | 1.4e-5 | 3.4e-6 | 3.4e-6 | – |
 
-In `:single` the goal of INNER_DVCLOSE stops at the rounding of the concentrations. With Jacobi that left concentrations 3.4e-6 and budgets 2.6e-5 off in dsp02a, which has 4e-8 and 5e-7 with `:mc_ilu0` (within the limits of the tests, but 50 times worse).
-With 0.3, 0.1 and 0.01 times that floor: 1.4e-6, 4e-8 and 4e-8; with 0.01 dsp01b, dsp02a and mt3dms-p05 all have the old differences. The solves take 10 to 40 % more iterations for it.
+*Not in `:single`.* It was as much faster there (998,560 cells: 230 to 132, 239 to 184, 240 to 188 ms), but not as robust:
+
+- The goal of INNER_DVCLOSE stops at the rounding of the concentrations. With Jacobi that left concentrations 3.4e-6 and budgets 2.6e-5 off in dsp02a, which has 4e-8 and 5e-7 with `:mc_ilu0`. With 0.01 times that floor they are as before.
+- Two of the 217 models of 90 cells (DISV) that converged before then failed, also when the failed step was repeated without Jacobi. In those steps the number of outer iterations is chance, with `:mc_ilu0` alone too: with
+  the concentrations at the start of the step changed by 1e-7 to 1e-6 (relative, 48 runs per model) it is 3 to 50 of at most 50 and 8 to 100 of 100, and 1 run of each fails. That is the stall of XT3D in `:single` described above (T9.22).
+
+A step that does not converge is repeated without Jacobi before anything else, and where steps are not repeated (adaptive periods, MXITER above 1, a loop over `solve`) Jacobi is not used.
 
 **Sweep.** 543 random models per preset that mf6 converges on (flow and transport; confined, convertible, NEWTON, REWET; exchanges, ATS, several periods, MXITER above 1; sorption and decay; UPSTREAM, CENTRAL, TVD, UTVD; XT3D; strips, sections, boxes, plan views; ordinary and loose
 closures), on the CPU, against mf6 with tight closures and against the version before. Off: an error above 1e-3 and 10 times that of mf6 with the same closures.
 
 | | `:double` | `:mixed` | `:single` |
 | --- | --- | --- | --- |
-| Do not converge, before / after | 1 / 1 | 1 / 1 | 8 / 7 |
+| Do not converge, before / after | 1 / 1 | 1 / 1 | 8 / 8 |
 | Off, before / after | 9 / 9 | 9 / 9 | 22 / 22 |
 | Worse than before by a factor of 2 | 0 | 0 | 1 (0.098 to 0.196, where mf6 is 0.97 off) |
 | Better by a factor of 2 | 10 | 8 | 8 |
-| Bitwise the same | 364 | 362 | 370 |
+| Bitwise the same | 364 | 362 | 473 |
 | 182 models that mf6 does not solve: do not converge, before / after | 157 / 157 | 155 / 155 | 154 / 153 |
-| Repeated tries, all models | 1057 / 373 | 1041 / 365 | 1051 / 419 |
+| Repeated tries, all models | 1057 / 406 | 1041 / 399 | 1051 / 420 |
 
 No model that converged before fails now. Of the models that do not converge two ended further from mf6's own failed run (2.0e-3 to 5.5e-3 in `:double`, 0.048 to 1.7 in `:single`): there the last iterate is what is left of a cycle.
