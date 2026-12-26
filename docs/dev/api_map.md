@@ -903,7 +903,12 @@ it. Underscore-prefixed helpers are omitted.
 - **transport/advection.jl** (T9.3; tsp-adv.f90, InterpolationScheme/): `UpstreamScheme`,
   `CentralScheme(wlow)`, `face_weight(scheme, jas, n, m, ii, q)` (weight of cell `m` in the face
   concentration), `central_weights(conn)` (host), `advection_scheme`, `_courant_term` (`adv_dt`).
-  Tests: transport.
+  T9.7: `TvdScheme`, `UtvdScheme` (`HighOrderScheme`): `high_order_flux(scheme, jas, n, m, ii, q, c)` (the limited part, in the residual and in
+  `calc_flows!` only), `second_upstream!` (TVD: when flows or IBOUND change), `set_field!` (UTVD: gradients and local extrema, in every
+  formulation and `calc_flows!`). In Float32 `_update_scheme!` (model.jl) makes on the host what Float32 rounds otherwise: the second
+  upstream cells for flows from files (`FmiFlows.flowja64`) and `UtvdScheme.gdry` (dry cells). Tests: transport (unit/high_order_test.jl, parity), kernel_hygiene.
+- **transport/gradient.jl** (T9.7; SingularValueDecomposition.f90, PseudoInverse.f90, LeastSquaresGradient.f90): host, Float64: `gradient_weights(conn, d)`,
+  `connection_vectors(conn)`, `dry_gradients!(gdry, conn, d, dry)`, `_pinv!` (bitwise as the Intel build of mf6: do not replace it by LAPACK). Tests: transport.
 - **transport/dispersion.jl** (T9.5; gwt-dsp.f90 with XT3D_OFF): `DispersionTensor` (input, and `d`/`dir`: the dispersion ellipse per
   cell; for XT3D too), `dispersion_ellipse!` (`calcdispellipse`), `dispersion_normal` (`hyeff`), `Dispersion` (`coef`: DISPCOEF per
   symmetric connection, geometry), `dispersion_coefficients!(dsp, field, csr)` (`calcdispcoef`, from `start_timestep!` when the flows
@@ -1104,7 +1109,7 @@ it. Underscore-prefixed helpers are omitted.
   DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
   T9.8: `random_transport(...; mst)` with `reaction_mst(; seed, sorption, decay, factor, n)`, `age_transport(dir; porosity)`;
   `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5 and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; `_adapt!`: UPSTREAM and XT3D_OFF, mf6 run again; `_tighten!`: smaller closures): `transport_cases()`, `transport_limit(case, preset, flow)`,
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; `stable_time`: a shorter end time; `_adapt!`: XT3D_OFF, mf6 run again; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

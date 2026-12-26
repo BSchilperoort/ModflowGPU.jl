@@ -1686,3 +1686,42 @@ also with closures of 1e-4. So in `:single` AMG takes over in models whose cells
 **Parity table** (45 flow examples, 76 transport cases, CPU and rocm, no failures). Largest head difference of the flow examples: ex-gwf-maw-p03c went from 1.7e-9 to 1.1e-9 in `:double` and `:mixed`, the others stay
 the same within a factor 1.5 or below 1e-9. Transport: only triangle_square-wave_central moved (5.4e-8 → 8.6e-8). Inner iterations of the flow examples: `:double` 130,000 → 52,000, `:mixed` 128,000 → 52,000, `:single` 139,000 → 138,000
 (ex-gwf-whirl 78 → 933); transport 88,000 → 95,000.
+
+## TVD and UTVD (T9.7)
+
+**What decides a result.** Both schemes take discrete choices (the second upstream cell, the limits of the virtual concentration), so rounding can become a visible difference:
+
+- *UTVD next to dry cells.* mf6 uses the 1e30 of dry neighbours. Where the weights of these cancel in `∇c·d`, their rounding (1e-17) times 1e30 remains, and its sign decides between
+  the smallest and the largest concentration around the cell. With LAPACK's pseudo-inverse instead of mf6's own algorithm and rounding, six models with dry cells were 1.7e-3 to 3.2e-2 off
+  (mf6's flows, `:double`), with `_pinv!` 1e-11 or less.
+- *The same in Float32.* Float32 has other rounding: 7e-4 to 7e-2 off. `dry_gradients!` computes the part of the dry neighbours in Float64 on the host when cells dry or rewet
+  (0 where Float64 loses the other neighbours next to it: NaN in `gdry`). After that 4e-8 to 8e-6.
+- *Second upstream cell of TVD.* In uniform flow at 45° (adv-schemes, structured) the inflows of a cell differ by 1e-10 to 1e-14. Chosen from Float32 flows the concentrations were 0.08 to 0.18 off;
+  chosen on the host from the Float64 flows of the files 3e-7 to 1e-6. With the flow model in memory `:single` has only its Float32 flows.
+- *DISU cells whose neighbours lie nearly in one plane:* a singular value of 1e-15 passes mf6's test (DPREC, absolute), the weights are 1e13, and the rounding of the vertices decides. `:double` follows mf6; Float32 cannot.
+
+**Equations.** mf6's concentrations leave a relative residual of 2e-13 (TVD), 1.4e-12 (UTVD, wetting and drying) and 1.1e-11 (UTVD, DISU) in `:double`, 4e-8 in `:single` (`transport_residual`).
+
+**Outer iterations.** The limiter lags, so the outer loop converges linearly, often with alternating signs (factor 0.46 in triangle_sin2-wave_utvd, 0.86 in a NEWTON model with
+UTVD), or ends in a cycle. 178 random models of 90 cells with closures of 1e-9 and 500 outer iterations (DIS, DISV, DISU, seeds 1 to 60 of `random_transport`): mf6 fails in 82, ours in the same step in 80 of
+these. 71 of the 82 do not converge with OUTER_DVCLOSE 0.01 either. Of the 96 that mf6 solves, `:double` solves all and `:single` 95. The reference closures (1e-9) hold in all cases of the examples and autotests.
+
+With `:single` closures the smallest OUTER_DVCLOSE is eps(Float32) times the largest concentration. An iteration with factor −0.86 ends in a cycle of 5 units in the last digit (4.8e-6 of 10.2, with a floor of
+2.9e-6): the dry NEWTON models with UTVD all fail in `:single`. With 3 times this floor they converge, 1.8e-7 from mf6 (5 times: 3e-7, 10 times: 5e-7).
+
+**Growing differences.** On the triangular grid of adv-schemes a difference grows in time. Largest at 300 s: ours in `:double` 4.6e-5 (sin2 UTVD), 4.8e-7 (square TVD), 3.8e-7 (step TVD), 2.3e-7 (sin2 TVD),
+1.8e-7 (square UTVD), 3.2e-9 (step UTVD); mf6 with RELATIVE_RCLOSE against its reference run 4.6e-5 (sin2 UTVD), 2.4e-7 (sin2 TVD, 5.2e-7 at 275 s), 2.3e-7 (square UTVD) and 1.2e-8 (step UTVD). `:single`: 7.6e-3, 8.0e-5, 3.2e-5, 8.8e-5, 5.2e-4 and 5.2e-2.
+Up to 100 s all are within 5.3e-8 and 8.4e-6, so the tests stop there.
+
+**Cost** (rocm, 10 × 316 × 316 cells, heterogeneous, steady flow in memory, OUTER_DVCLOSE 1e-5, 25 steps, solve of the flow model included):
+
+| `:mixed` / `:single` | UPSTREAM | TVD | UTVD |
+| --- | --- | --- | --- |
+| Steps of 100 days: ms per step | 29 / 37 | 105 / 75 | 123 / 86 |
+| – outer (inner) iterations per step | 2.0 (8) / 2.0 (6) | 12.6 (56) / 12.4 (37) | 13.2 (61) / 13.1 (40) |
+| `formulate!`, ms | 0.57 / 0.33 | 0.74 / 0.37 | 1.51 / 0.77 (`set_field!` 0.75 / 0.44) |
+| Arrays of the scheme, MiB | 0 | 33 / 19 | 281 / 163 |
+| Steps of 500 days: ms per step, `:mixed` | 44 | 6200 | 855 |
+
+The weights of UTVD take 1.6 s on the host with 8 threads, once. The outer iterations are those of mf6: on 3 × 100 × 100 cells, 30 steps, equal in every step for TVD and UTVD with steps of 100 days, and within 1 with 500 days.
+With steps of 500 days the limiter of TVD stalls from step 20 on (200 outer iterations). `:auto` then repeats the step with `:ilu0`, which cannot help, and stays with it: 20 s per step for the rest of the period (T9.23).
