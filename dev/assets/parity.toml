@@ -4,8 +4,8 @@ commit = "b9b485f"
 date = "2026-12-25"
 mf6_version = "6.8.2"
 presets = ["single", "mixed", "double"]
-transport_commit = "b9b485f"
-transport_date = "2026-12-25"
+transport_commit = "95c50fc"
+transport_date = "2026-12-26"
 wall_time = 1647.8
 
 [[examples]]
@@ -5542,7 +5542,7 @@ time_steps = 20
 
     [transport.results.cpu.double]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
@@ -5550,23 +5550,23 @@ time_steps = 20
 
     [transport.results.cpu.mixed]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
     outer = 20
 
     [transport.results.cpu.single]
-    inner = 20
-    max_budget = 8.91e-16
+    inner = 40
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
-    outer = 20
+    outer = 40
 
     [transport.results.rocm.double]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
@@ -5574,19 +5574,19 @@ time_steps = 20
 
     [transport.results.rocm.mixed]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
     outer = 20
 
     [transport.results.rocm.single]
-    inner = 20
-    max_budget = 8.91e-16
+    inner = 40
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
-    outer = 20
+    outer = 40
 [[transport]]
 flow = "fmi"
 name = "ssm01fmi__ssm01_gp"
@@ -5595,7 +5595,7 @@ time_steps = 20
 
     [transport.results.cpu.double]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
@@ -5603,23 +5603,23 @@ time_steps = 20
 
     [transport.results.cpu.mixed]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
     outer = 20
 
     [transport.results.cpu.single]
-    inner = 20
-    max_budget = 8.91e-16
+    inner = 40
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
-    outer = 20
+    outer = 40
 
     [transport.results.rocm.double]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
@@ -5627,19 +5627,19 @@ time_steps = 20
 
     [transport.results.rocm.mixed]
     inner = 20
-    max_budget = 8.91e-16
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
     outer = 20
 
     [transport.results.rocm.single]
-    inner = 20
-    max_budget = 8.91e-16
+    inner = 40
+    max_budget = 7.82e-16
     max_dc = 0.0
     mf6_inner = 20
     mf6_outer = 20
-    outer = 20
+    outer = 40
 [[transport]]
 flow = "memory"
 name = "ssm02__ssm02"
@@ -7147,6 +7147,960 @@ time_steps = 38
     outer = 76
 [[transport]]
 flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_sin2-wave_tvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 12430
+    max_budget = 9.07e-12
+    max_dc = 5.48e-11
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 2653
+
+    [transport.results.cpu.mixed]
+    inner = 12430
+    max_budget = 9.07e-12
+    max_dc = 5.48e-11
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 2653
+
+    [transport.results.cpu.single]
+    inner = 4763
+    max_budget = 2.38e-7
+    max_dc = 3.24e-7
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 1820
+
+    [transport.results.rocm.double]
+    inner = 12430
+    max_budget = 9.07e-12
+    max_dc = 5.48e-11
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 2653
+
+    [transport.results.rocm.mixed]
+    inner = 12430
+    max_budget = 9.07e-12
+    max_dc = 5.48e-11
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 2653
+
+    [transport.results.rocm.single]
+    inner = 4763
+    max_budget = 2.38e-7
+    max_dc = 3.24e-7
+    mf6_inner = 483511
+    mf6_outer = 2656
+    outer = 1820
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_sin2-wave_utvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 11339
+    max_budget = 3.25e-12
+    max_dc = 3.73e-11
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 2442
+
+    [transport.results.cpu.mixed]
+    inner = 11338
+    max_budget = 3.25e-12
+    max_dc = 3.73e-11
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 2442
+
+    [transport.results.cpu.single]
+    inner = 4313
+    max_budget = 7.67e-7
+    max_dc = 7.66e-7
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 1625
+
+    [transport.results.rocm.double]
+    inner = 11339
+    max_budget = 3.25e-12
+    max_dc = 3.73e-11
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 2442
+
+    [transport.results.rocm.mixed]
+    inner = 11338
+    max_budget = 3.25e-12
+    max_dc = 3.73e-11
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 2442
+
+    [transport.results.rocm.single]
+    inner = 4313
+    max_budget = 7.67e-7
+    max_dc = 7.66e-7
+    mf6_inner = 427278
+    mf6_outer = 2443
+    outer = 1625
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_square-wave_tvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 12852
+    max_budget = 9.76e-13
+    max_dc = 2.31e-11
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 2745
+
+    [transport.results.cpu.mixed]
+    inner = 12851
+    max_budget = 9.76e-13
+    max_dc = 2.31e-11
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 2745
+
+    [transport.results.cpu.single]
+    inner = 5029
+    max_budget = 3.44e-7
+    max_dc = 5.26e-7
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 1897
+
+    [transport.results.rocm.double]
+    inner = 12852
+    max_budget = 9.76e-13
+    max_dc = 2.31e-11
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 2745
+
+    [transport.results.rocm.mixed]
+    inner = 12851
+    max_budget = 9.76e-13
+    max_dc = 2.31e-11
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 2745
+
+    [transport.results.rocm.single]
+    inner = 5029
+    max_budget = 3.44e-7
+    max_dc = 5.26e-7
+    mf6_inner = 491097
+    mf6_outer = 2743
+    outer = 1897
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_square-wave_utvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 17766
+    max_budget = 2.4e-11
+    max_dc = 1.1e-10
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 3815
+
+    [transport.results.cpu.mixed]
+    inner = 17763
+    max_budget = 2.4e-11
+    max_dc = 1.1e-10
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 3815
+
+    [transport.results.cpu.single]
+    inner = 6620
+    max_budget = 2.18e-7
+    max_dc = 3.7e-7
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 2541
+
+    [transport.results.rocm.double]
+    inner = 17766
+    max_budget = 2.4e-11
+    max_dc = 1.1e-10
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 3815
+
+    [transport.results.rocm.mixed]
+    inner = 17763
+    max_budget = 2.4e-11
+    max_dc = 1.1e-10
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 3815
+
+    [transport.results.rocm.single]
+    inner = 6620
+    max_budget = 2.18e-7
+    max_dc = 3.7e-7
+    mf6_inner = 1659308
+    mf6_outer = 3814
+    outer = 2541
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_step-wave_tvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 13188
+    max_budget = 6.69e-13
+    max_dc = 5.6e-11
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 2967
+
+    [transport.results.cpu.mixed]
+    inner = 13188
+    max_budget = 6.69e-13
+    max_dc = 5.6e-11
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 2967
+
+    [transport.results.cpu.single]
+    inner = 4867
+    max_budget = 3.86e-7
+    max_dc = 9.93e-7
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 1923
+
+    [transport.results.rocm.double]
+    inner = 13188
+    max_budget = 6.69e-13
+    max_dc = 5.6e-11
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 2967
+
+    [transport.results.rocm.mixed]
+    inner = 13188
+    max_budget = 6.69e-13
+    max_dc = 5.6e-11
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 2967
+
+    [transport.results.rocm.single]
+    inner = 4867
+    max_budget = 3.86e-7
+    max_dc = 9.93e-7
+    mf6_inner = 759493
+    mf6_outer = 2965
+    outer = 1923
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__structured_step-wave_utvd"
+passed = true
+time_steps = 150
+
+    [transport.results.cpu.double]
+    inner = 10134
+    max_budget = 1.14e-12
+    max_dc = 4.35e-11
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 2498
+
+    [transport.results.cpu.mixed]
+    inner = 10134
+    max_budget = 1.14e-12
+    max_dc = 4.35e-11
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 2498
+
+    [transport.results.cpu.single]
+    inner = 3587
+    max_budget = 6.64e-7
+    max_dc = 1.58e-6
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 1473
+
+    [transport.results.rocm.double]
+    inner = 10134
+    max_budget = 1.14e-12
+    max_dc = 4.35e-11
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 2498
+
+    [transport.results.rocm.mixed]
+    inner = 10134
+    max_budget = 1.14e-12
+    max_dc = 4.35e-11
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 2498
+
+    [transport.results.rocm.single]
+    inner = 3587
+    max_budget = 6.64e-7
+    max_dc = 1.58e-6
+    mf6_inner = 513557
+    mf6_outer = 2496
+    outer = 1473
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_sin2-wave_tvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 5293
+    max_budget = 1.33e-9
+    max_dc = 5.26e-8
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1564
+
+    [transport.results.cpu.mixed]
+    inner = 5291
+    max_budget = 1.33e-9
+    max_dc = 5.26e-8
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1564
+
+    [transport.results.cpu.single]
+    inner = 2410
+    max_budget = 6.36e-7
+    max_dc = 8.36e-6
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1102
+
+    [transport.results.rocm.double]
+    inner = 5293
+    max_budget = 1.33e-9
+    max_dc = 5.26e-8
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1564
+
+    [transport.results.rocm.mixed]
+    inner = 5291
+    max_budget = 1.33e-9
+    max_dc = 5.26e-8
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1564
+
+    [transport.results.rocm.single]
+    inner = 2410
+    max_budget = 6.36e-7
+    max_dc = 8.36e-6
+    mf6_inner = 6066
+    mf6_outer = 1562
+    outer = 1102
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_sin2-wave_utvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 6329
+    max_budget = 2.98e-9
+    max_dc = 2.85e-8
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1824
+
+    [transport.results.cpu.mixed]
+    inner = 6328
+    max_budget = 2.98e-9
+    max_dc = 2.85e-8
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1824
+
+    [transport.results.cpu.single]
+    inner = 2969
+    max_budget = 1.65e-7
+    max_dc = 6.91e-7
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1335
+
+    [transport.results.rocm.double]
+    inner = 6329
+    max_budget = 2.98e-9
+    max_dc = 2.85e-8
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1824
+
+    [transport.results.rocm.mixed]
+    inner = 6328
+    max_budget = 2.98e-9
+    max_dc = 2.85e-8
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1824
+
+    [transport.results.rocm.single]
+    inner = 2969
+    max_budget = 1.65e-7
+    max_dc = 6.91e-7
+    mf6_inner = 7165
+    mf6_outer = 1823
+    outer = 1335
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_square-wave_tvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 5549
+    max_budget = 2.89e-10
+    max_dc = 9.2e-9
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1612
+
+    [transport.results.cpu.mixed]
+    inner = 5549
+    max_budget = 2.89e-10
+    max_dc = 9.2e-9
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1612
+
+    [transport.results.cpu.single]
+    inner = 2586
+    max_budget = 1.81e-7
+    max_dc = 4.24e-6
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1163
+
+    [transport.results.rocm.double]
+    inner = 5549
+    max_budget = 2.89e-10
+    max_dc = 9.2e-9
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1612
+
+    [transport.results.rocm.mixed]
+    inner = 5549
+    max_budget = 2.89e-10
+    max_dc = 9.2e-9
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1612
+
+    [transport.results.rocm.single]
+    inner = 2586
+    max_budget = 1.81e-7
+    max_dc = 4.24e-6
+    mf6_inner = 6095
+    mf6_outer = 1612
+    outer = 1163
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_square-wave_utvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 7088
+    max_budget = 6.54e-11
+    max_dc = 8.11e-10
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 2006
+
+    [transport.results.cpu.mixed]
+    inner = 7086
+    max_budget = 6.54e-11
+    max_dc = 8.11e-10
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 2006
+
+    [transport.results.cpu.single]
+    inner = 3229
+    max_budget = 5.22e-7
+    max_dc = 6.14e-7
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 1427
+
+    [transport.results.rocm.double]
+    inner = 7088
+    max_budget = 6.54e-11
+    max_dc = 8.11e-10
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 2006
+
+    [transport.results.rocm.mixed]
+    inner = 7086
+    max_budget = 6.54e-11
+    max_dc = 8.11e-10
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 2006
+
+    [transport.results.rocm.single]
+    inner = 3229
+    max_budget = 5.22e-7
+    max_dc = 6.14e-7
+    mf6_inner = 8211
+    mf6_outer = 2004
+    outer = 1427
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_step-wave_tvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 4245
+    max_budget = 2.95e-11
+    max_dc = 5.27e-9
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1447
+
+    [transport.results.cpu.mixed]
+    inner = 5155
+    max_budget = 2.95e-11
+    max_dc = 5.27e-9
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1447
+
+    [transport.results.cpu.single]
+    inner = 2481
+    max_budget = 4.93e-7
+    max_dc = 2.64e-6
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1090
+
+    [transport.results.rocm.double]
+    inner = 4245
+    max_budget = 2.95e-11
+    max_dc = 5.27e-9
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1447
+
+    [transport.results.rocm.mixed]
+    inner = 5155
+    max_budget = 2.95e-11
+    max_dc = 5.27e-9
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1447
+
+    [transport.results.rocm.single]
+    inner = 2481
+    max_budget = 4.93e-7
+    max_dc = 2.64e-6
+    mf6_inner = 5645
+    mf6_outer = 1448
+    outer = 1090
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__triangle_step-wave_utvd"
+passed = true
+time_steps = 109
+
+    [transport.results.cpu.double]
+    inner = 6422
+    max_budget = 2.71e-11
+    max_dc = 9.29e-10
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 2119
+
+    [transport.results.cpu.mixed]
+    inner = 7964
+    max_budget = 2.71e-11
+    max_dc = 9.28e-10
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 2119
+
+    [transport.results.cpu.single]
+    inner = 3406
+    max_budget = 4.01e-7
+    max_dc = 1.1e-6
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 1487
+
+    [transport.results.rocm.double]
+    inner = 6422
+    max_budget = 2.71e-11
+    max_dc = 9.29e-10
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 2119
+
+    [transport.results.rocm.mixed]
+    inner = 7964
+    max_budget = 2.71e-11
+    max_dc = 9.28e-10
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 2119
+
+    [transport.results.rocm.single]
+    inner = 3406
+    max_budget = 4.01e-7
+    max_dc = 1.1e-6
+    mf6_inner = 9325
+    mf6_outer = 2120
+    outer = 1487
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_sin2-wave_tvd"
+passed = true
+time_steps = 310
+
+    [transport.results.cpu.double]
+    inner = 10388
+    max_budget = 1.33e-11
+    max_dc = 6.88e-11
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 3352
+
+    [transport.results.cpu.mixed]
+    inner = 10388
+    max_budget = 1.33e-11
+    max_dc = 6.88e-11
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 3352
+
+    [transport.results.cpu.single]
+    inner = 4829
+    max_budget = 1.97e-6
+    max_dc = 9.8e-7
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 2278
+
+    [transport.results.rocm.double]
+    inner = 10388
+    max_budget = 1.33e-11
+    max_dc = 6.88e-11
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 3352
+
+    [transport.results.rocm.mixed]
+    inner = 10388
+    max_budget = 1.33e-11
+    max_dc = 6.88e-11
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 3352
+
+    [transport.results.rocm.single]
+    inner = 4829
+    max_budget = 1.97e-6
+    max_dc = 9.8e-7
+    mf6_inner = 666217
+    mf6_outer = 3351
+    outer = 2278
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_sin2-wave_utvd"
+passed = true
+time_steps = 310
+
+    [transport.results.cpu.double]
+    inner = 11203
+    max_budget = 4.28e-11
+    max_dc = 7.29e-11
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 3593
+
+    [transport.results.cpu.mixed]
+    inner = 11203
+    max_budget = 4.28e-11
+    max_dc = 7.29e-11
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 3593
+
+    [transport.results.cpu.single]
+    inner = 5158
+    max_budget = 9.67e-7
+    max_dc = 1.03e-6
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 2415
+
+    [transport.results.rocm.double]
+    inner = 11203
+    max_budget = 4.28e-11
+    max_dc = 7.29e-11
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 3593
+
+    [transport.results.rocm.mixed]
+    inner = 11203
+    max_budget = 4.28e-11
+    max_dc = 7.29e-11
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 3593
+
+    [transport.results.rocm.single]
+    inner = 5158
+    max_budget = 9.67e-7
+    max_dc = 1.03e-6
+    mf6_inner = 789611
+    mf6_outer = 3593
+    outer = 2415
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_square-wave_tvd"
+passed = true
+time_steps = 310
+
+    [transport.results.cpu.double]
+    inner = 10704
+    max_budget = 3.88e-12
+    max_dc = 7.64e-11
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 3442
+
+    [transport.results.cpu.mixed]
+    inner = 10704
+    max_budget = 3.88e-12
+    max_dc = 7.64e-11
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 3442
+
+    [transport.results.cpu.single]
+    inner = 5032
+    max_budget = 1.33e-6
+    max_dc = 1.74e-6
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 2350
+
+    [transport.results.rocm.double]
+    inner = 10704
+    max_budget = 3.88e-12
+    max_dc = 7.64e-11
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 3442
+
+    [transport.results.rocm.mixed]
+    inner = 10704
+    max_budget = 3.88e-12
+    max_dc = 7.64e-11
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 3442
+
+    [transport.results.rocm.single]
+    inner = 5032
+    max_budget = 1.33e-6
+    max_dc = 1.74e-6
+    mf6_inner = 616897
+    mf6_outer = 3444
+    outer = 2350
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_square-wave_utvd"
+passed = true
+time_steps = 310
+
+    [transport.results.cpu.double]
+    inner = 11716
+    max_budget = 2.88e-11
+    max_dc = 6.34e-10
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 3745
+
+    [transport.results.cpu.mixed]
+    inner = 11716
+    max_budget = 2.88e-11
+    max_dc = 6.34e-10
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 3745
+
+    [transport.results.cpu.single]
+    inner = 5351
+    max_budget = 5.93e-7
+    max_dc = 1.93e-6
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 2503
+
+    [transport.results.rocm.double]
+    inner = 11716
+    max_budget = 2.88e-11
+    max_dc = 6.34e-10
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 3745
+
+    [transport.results.rocm.mixed]
+    inner = 11716
+    max_budget = 2.88e-11
+    max_dc = 6.34e-10
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 3745
+
+    [transport.results.rocm.single]
+    inner = 5351
+    max_budget = 5.93e-7
+    max_dc = 1.93e-6
+    mf6_inner = 836741
+    mf6_outer = 3747
+    outer = 2503
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_step-wave_tvd"
+passed = true
+time_steps = 310
+
+    [transport.results.cpu.double]
+    inner = 10387
+    max_budget = 6.08e-13
+    max_dc = 7.12e-11
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 3342
+
+    [transport.results.cpu.mixed]
+    inner = 10387
+    max_budget = 6.08e-13
+    max_dc = 7.12e-11
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 3342
+
+    [transport.results.cpu.single]
+    inner = 4902
+    max_budget = 2.87e-6
+    max_dc = 2.82e-6
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 2298
+
+    [transport.results.rocm.double]
+    inner = 10387
+    max_budget = 6.08e-13
+    max_dc = 7.12e-11
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 3342
+
+    [transport.results.rocm.mixed]
+    inner = 10387
+    max_budget = 6.08e-13
+    max_dc = 7.12e-11
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 3342
+
+    [transport.results.rocm.single]
+    inner = 4902
+    max_budget = 2.87e-6
+    max_dc = 2.82e-6
+    mf6_inner = 658158
+    mf6_outer = 3339
+    outer = 2298
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-adv-schemes__voronoi_step-wave_utvd"
+passed = true
+time_steps = 101
+
+    [transport.results.cpu.double]
+    inner = 4447
+    max_budget = 1.05e-11
+    max_dc = 2.32e-9
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1412
+
+    [transport.results.cpu.mixed]
+    inner = 4447
+    max_budget = 1.05e-11
+    max_dc = 2.32e-9
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1412
+
+    [transport.results.cpu.single]
+    inner = 2090
+    max_budget = 4.6e-7
+    max_dc = 1.1e-6
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1010
+
+    [transport.results.rocm.double]
+    inner = 4447
+    max_budget = 1.05e-11
+    max_dc = 2.32e-9
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1412
+
+    [transport.results.rocm.mixed]
+    inner = 4447
+    max_budget = 1.05e-11
+    max_dc = 2.32e-9
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1412
+
+    [transport.results.rocm.single]
+    inner = 2090
+    max_budget = 4.6e-7
+    max_dc = 1.1e-6
+    mf6_inner = 5096
+    mf6_outer = 1413
+    outer = 1010
+[[transport]]
+flow = "fmi"
 name = "dsp01__dsp01a"
 passed = true
 time_steps = 200
@@ -7942,6 +8896,1649 @@ time_steps = 3000
     outer = 6143
 [[transport]]
 flow = "fmi"
+name = "adv01__adv01c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.cpu.mixed]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.cpu.single]
+    inner = 2308
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 1254
+
+    [transport.results.rocm.double]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.rocm.mixed]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.rocm.single]
+    inner = 2308
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 1254
+[[transport]]
+flow = "memory"
+name = "adv01__adv01c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.cpu.mixed]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.cpu.single]
+    inner = 2308
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 1254
+
+    [transport.results.rocm.double]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.rocm.mixed]
+    inner = 4444
+    max_budget = 1.09e-13
+    max_dc = 6.4e-11
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 2222
+
+    [transport.results.rocm.single]
+    inner = 2308
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6500
+    mf6_outer = 2222
+    outer = 1254
+[[transport]]
+flow = "fmi"
+name = "adv01__adv01d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.cpu.mixed]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.cpu.single]
+    inner = 2310
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 1255
+
+    [transport.results.rocm.double]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.rocm.mixed]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.rocm.single]
+    inner = 2310
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 1255
+[[transport]]
+flow = "memory"
+name = "adv01__adv01d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.cpu.mixed]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.cpu.single]
+    inner = 2310
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 1255
+
+    [transport.results.rocm.double]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.rocm.mixed]
+    inner = 4382
+    max_budget = 1.36e-11
+    max_dc = 9.32e-11
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 2191
+
+    [transport.results.rocm.single]
+    inner = 2310
+    max_budget = 1.95e-6
+    max_dc = 1.6e-6
+    mf6_inner = 6455
+    mf6_outer = 2190
+    outer = 1255
+[[transport]]
+flow = "fmi"
+name = "adv02__adv02c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 3800
+    max_budget = 4.55e-15
+    max_dc = 6.74e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.cpu.mixed]
+    inner = 3800
+    max_budget = 4.55e-15
+    max_dc = 6.74e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.cpu.single]
+    inner = 2416
+    max_budget = 7.91e-7
+    max_dc = 1.48e-6
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1308
+
+    [transport.results.rocm.double]
+    inner = 3800
+    max_budget = 4.55e-15
+    max_dc = 6.74e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.rocm.mixed]
+    inner = 3800
+    max_budget = 4.55e-15
+    max_dc = 6.74e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.rocm.single]
+    inner = 2416
+    max_budget = 7.91e-7
+    max_dc = 1.48e-6
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1308
+[[transport]]
+flow = "memory"
+name = "adv02__adv02c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 3800
+    max_budget = 2.42e-14
+    max_dc = 6.86e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.cpu.mixed]
+    inner = 3800
+    max_budget = 2.42e-14
+    max_dc = 6.86e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.cpu.single]
+    inner = 2416
+    max_budget = 3.24e-6
+    max_dc = 2.28e-5
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1308
+
+    [transport.results.rocm.double]
+    inner = 3800
+    max_budget = 2.42e-14
+    max_dc = 6.86e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.rocm.mixed]
+    inner = 3800
+    max_budget = 2.42e-14
+    max_dc = 6.86e-11
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1900
+
+    [transport.results.rocm.single]
+    inner = 2416
+    max_budget = 3.24e-6
+    max_dc = 2.28e-5
+    mf6_inner = 5400
+    mf6_outer = 1900
+    outer = 1308
+[[transport]]
+flow = "fmi"
+name = "adv02__adv02d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 5234
+    max_budget = 6.33e-15
+    max_dc = 2.49e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.cpu.mixed]
+    inner = 5234
+    max_budget = 6.33e-15
+    max_dc = 2.49e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.cpu.single]
+    inner = 3096
+    max_budget = 1.08e-6
+    max_dc = 1.07e-6
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 1648
+
+    [transport.results.rocm.double]
+    inner = 5234
+    max_budget = 6.33e-15
+    max_dc = 2.49e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.rocm.mixed]
+    inner = 5234
+    max_budget = 6.33e-15
+    max_dc = 2.49e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.rocm.single]
+    inner = 3096
+    max_budget = 1.08e-6
+    max_dc = 1.07e-6
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 1648
+[[transport]]
+flow = "memory"
+name = "adv02__adv02d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 5234
+    max_budget = 2.33e-14
+    max_dc = 2.58e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.cpu.mixed]
+    inner = 5234
+    max_budget = 2.33e-14
+    max_dc = 2.58e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.cpu.single]
+    inner = 3104
+    max_budget = 2.48e-6
+    max_dc = 3.49e-5
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 1652
+
+    [transport.results.rocm.double]
+    inner = 5234
+    max_budget = 2.33e-14
+    max_dc = 2.58e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.rocm.mixed]
+    inner = 5234
+    max_budget = 2.33e-14
+    max_dc = 2.58e-10
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 2617
+
+    [transport.results.rocm.single]
+    inner = 3104
+    max_budget = 2.48e-6
+    max_dc = 3.49e-5
+    mf6_inner = 8195
+    mf6_outer = 2615
+    outer = 1652
+[[transport]]
+flow = "fmi"
+name = "adv03__adv03c"
+passed = true
+time_steps = 50
+
+    [transport.results.cpu.double]
+    inner = 3130
+    max_budget = 6.21e-12
+    max_dc = 8.53e-11
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.cpu.mixed]
+    inner = 3129
+    max_budget = 6.21e-12
+    max_dc = 8.53e-11
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.cpu.single]
+    inner = 1276
+    max_budget = 2.77e-7
+    max_dc = 9.18e-8
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 436
+
+    [transport.results.rocm.double]
+    inner = 3130
+    max_budget = 6.21e-12
+    max_dc = 8.53e-11
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.rocm.mixed]
+    inner = 3129
+    max_budget = 6.21e-12
+    max_dc = 8.53e-11
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.rocm.single]
+    inner = 1276
+    max_budget = 2.77e-7
+    max_dc = 9.18e-8
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 436
+[[transport]]
+flow = "memory"
+name = "adv03__adv03c"
+passed = true
+time_steps = 50
+
+    [transport.results.cpu.double]
+    inner = 3131
+    max_budget = 1.07e-11
+    max_dc = 2.94e-10
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.cpu.mixed]
+    inner = 3131
+    max_budget = 1.07e-11
+    max_dc = 2.94e-10
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.cpu.single]
+    inner = 1288
+    max_budget = 3.97e-7
+    max_dc = 2.95e-6
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 441
+
+    [transport.results.rocm.double]
+    inner = 3131
+    max_budget = 1.07e-11
+    max_dc = 2.94e-10
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.rocm.mixed]
+    inner = 3131
+    max_budget = 1.07e-11
+    max_dc = 2.94e-10
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 618
+
+    [transport.results.rocm.single]
+    inner = 1288
+    max_budget = 3.97e-7
+    max_dc = 2.95e-6
+    mf6_inner = 1303
+    mf6_outer = 618
+    outer = 441
+[[transport]]
+flow = "fmi"
+name = "adv03__adv03d"
+passed = true
+time_steps = 50
+
+    [transport.results.cpu.double]
+    inner = 4026
+    max_budget = 1.15e-12
+    max_dc = 1.01e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.cpu.mixed]
+    inner = 4026
+    max_budget = 1.15e-12
+    max_dc = 1.01e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.cpu.single]
+    inner = 1486
+    max_budget = 1.09e-7
+    max_dc = 1.57e-7
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 507
+
+    [transport.results.rocm.double]
+    inner = 4026
+    max_budget = 1.15e-12
+    max_dc = 1.01e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.rocm.mixed]
+    inner = 4026
+    max_budget = 1.15e-12
+    max_dc = 1.01e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.rocm.single]
+    inner = 1486
+    max_budget = 1.09e-7
+    max_dc = 1.57e-7
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 507
+[[transport]]
+flow = "memory"
+name = "adv03__adv03d"
+passed = true
+time_steps = 50
+
+    [transport.results.cpu.double]
+    inner = 4029
+    max_budget = 1.22e-11
+    max_dc = 2.81e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.cpu.mixed]
+    inner = 4029
+    max_budget = 1.22e-11
+    max_dc = 2.81e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.cpu.single]
+    inner = 1484
+    max_budget = 4.95e-7
+    max_dc = 2.86e-6
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 507
+
+    [transport.results.rocm.double]
+    inner = 4029
+    max_budget = 1.22e-11
+    max_dc = 2.81e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.rocm.mixed]
+    inner = 4029
+    max_budget = 1.22e-11
+    max_dc = 2.81e-10
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 837
+
+    [transport.results.rocm.single]
+    inner = 1484
+    max_budget = 4.95e-7
+    max_dc = 2.86e-6
+    mf6_inner = 1991
+    mf6_outer = 837
+    outer = 507
+[[transport]]
+flow = "fmi"
+name = "adv04__adv04c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 3.42e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.cpu.mixed]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 3.42e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.cpu.single]
+    inner = 1532
+    max_budget = 6.0e-10
+    max_dc = 4.43e-7
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 866
+
+    [transport.results.rocm.double]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 3.42e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.rocm.mixed]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 3.42e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.rocm.single]
+    inner = 1532
+    max_budget = 6.0e-10
+    max_dc = 4.43e-7
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 866
+[[transport]]
+flow = "memory"
+name = "adv04__adv04c"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 6.37e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.cpu.mixed]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 6.37e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.cpu.single]
+    inner = 1532
+    max_budget = 6.0e-10
+    max_dc = 7.83e-7
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 866
+
+    [transport.results.rocm.double]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 6.37e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.rocm.mixed]
+    inner = 2587
+    max_budget = 3.05e-11
+    max_dc = 6.37e-10
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 1157
+
+    [transport.results.rocm.single]
+    inner = 1532
+    max_budget = 6.0e-10
+    max_dc = 7.83e-7
+    mf6_inner = 145234
+    mf6_outer = 1157
+    outer = 866
+[[transport]]
+flow = "fmi"
+name = "adv04__adv04d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 7.29e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.cpu.mixed]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 7.29e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.cpu.single]
+    inner = 1486
+    max_budget = 2.52e-10
+    max_dc = 3.54e-7
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 843
+
+    [transport.results.rocm.double]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 7.29e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.rocm.mixed]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 7.29e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.rocm.single]
+    inner = 1486
+    max_budget = 2.52e-10
+    max_dc = 3.54e-7
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 843
+[[transport]]
+flow = "memory"
+name = "adv04__adv04d"
+passed = true
+time_steps = 200
+
+    [transport.results.cpu.double]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 9.82e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.cpu.mixed]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 9.82e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.cpu.single]
+    inner = 1486
+    max_budget = 2.52e-10
+    max_dc = 7.15e-7
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 843
+
+    [transport.results.rocm.double]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 9.82e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.rocm.mixed]
+    inner = 2433
+    max_budget = 4.89e-11
+    max_dc = 9.82e-10
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 1091
+
+    [transport.results.rocm.single]
+    inner = 1486
+    max_budget = 2.52e-10
+    max_dc = 7.15e-7
+    mf6_inner = 144977
+    mf6_outer = 1091
+    outer = 843
+[[transport]]
+flow = "fmi"
+name = "adv05__adv05a"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "memory"
+name = "adv05__adv05a"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "fmi"
+name = "adv05__adv05b"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 30
+    max_budget = 1.92e-16
+    max_dc = 2.16e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 30
+    max_budget = 1.92e-16
+    max_dc = 2.16e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 20
+    max_budget = 2.65e-8
+    max_dc = 9.56e-8
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 30
+    max_budget = 1.92e-16
+    max_dc = 2.16e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 30
+    max_budget = 1.92e-16
+    max_dc = 2.16e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 20
+    max_budget = 2.65e-8
+    max_dc = 9.56e-8
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "memory"
+name = "adv05__adv05b"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 30
+    max_budget = 1.1e-16
+    max_dc = 4.32e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 30
+    max_budget = 1.1e-16
+    max_dc = 4.32e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 20
+    max_budget = 2.65e-8
+    max_dc = 9.56e-8
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 30
+    max_budget = 1.1e-16
+    max_dc = 4.32e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 30
+    max_budget = 1.1e-16
+    max_dc = 4.32e-16
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 20
+    max_budget = 2.65e-8
+    max_dc = 9.56e-8
+    mf6_inner = 25
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "fmi"
+name = "adv05__adv05c"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "memory"
+name = "adv05__adv05c"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "fmi"
+name = "adv05__adv05d"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 30
+    max_budget = 2.22e-16
+    max_dc = 2.22e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "memory"
+name = "adv05__adv05d"
+passed = true
+time_steps = 10
+
+    [transport.results.cpu.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.cpu.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.double]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.mixed]
+    inner = 27
+    max_budget = 2.22e-16
+    max_dc = 5.56e-16
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+
+    [transport.results.rocm.single]
+    inner = 14
+    max_budget = 1.0e-6
+    max_dc = 1.11e-8
+    mf6_inner = 26
+    mf6_outer = 20
+    outer = 20
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-moc3d-p01a"
+passed = true
+time_steps = 240
+
+    [transport.results.cpu.double]
+    inner = 2948
+    max_budget = 1.1e-9
+    max_dc = 1.1e-7
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1495
+
+    [transport.results.cpu.mixed]
+    inner = 2948
+    max_budget = 1.1e-9
+    max_dc = 1.1e-7
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1495
+
+    [transport.results.cpu.single]
+    inner = 1900
+    max_budget = 1.21e-6
+    max_dc = 1.78e-6
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1070
+
+    [transport.results.rocm.double]
+    inner = 2948
+    max_budget = 1.1e-9
+    max_dc = 1.1e-7
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1495
+
+    [transport.results.rocm.mixed]
+    inner = 2948
+    max_budget = 1.1e-9
+    max_dc = 1.1e-7
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1495
+
+    [transport.results.rocm.single]
+    inner = 1900
+    max_budget = 1.21e-6
+    max_dc = 1.78e-6
+    mf6_inner = 11072
+    mf6_outer = 1218
+    outer = 1070
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-moc3d-p01b"
+passed = true
+time_steps = 240
+
+    [transport.results.cpu.double]
+    inner = 2050
+    max_budget = 1.57e-8
+    max_dc = 1.68e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 1062
+
+    [transport.results.cpu.mixed]
+    inner = 2050
+    max_budget = 1.57e-8
+    max_dc = 1.68e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 1062
+
+    [transport.results.cpu.single]
+    inner = 1359
+    max_budget = 1.86e-7
+    max_dc = 9.61e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 799
+
+    [transport.results.rocm.double]
+    inner = 2050
+    max_budget = 1.57e-8
+    max_dc = 1.68e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 1062
+
+    [transport.results.rocm.mixed]
+    inner = 2050
+    max_budget = 1.57e-8
+    max_dc = 1.68e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 1062
+
+    [transport.results.rocm.single]
+    inner = 1359
+    max_budget = 1.86e-7
+    max_dc = 9.61e-8
+    mf6_inner = 8024
+    mf6_outer = 934
+    outer = 799
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-moc3d-p01c"
+passed = true
+time_steps = 240
+
+    [transport.results.cpu.double]
+    inner = 2052
+    max_budget = 2.38e-11
+    max_dc = 1.06e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 1057
+
+    [transport.results.cpu.mixed]
+    inner = 2052
+    max_budget = 2.38e-11
+    max_dc = 1.06e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 1057
+
+    [transport.results.cpu.single]
+    inner = 1349
+    max_budget = 9.77e-8
+    max_dc = 8.1e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 794
+
+    [transport.results.rocm.double]
+    inner = 2052
+    max_budget = 2.38e-11
+    max_dc = 1.06e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 1057
+
+    [transport.results.rocm.mixed]
+    inner = 2052
+    max_budget = 2.38e-11
+    max_dc = 1.06e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 1057
+
+    [transport.results.rocm.single]
+    inner = 1349
+    max_budget = 9.77e-8
+    max_dc = 8.1e-8
+    mf6_inner = 8097
+    mf6_outer = 983
+    outer = 794
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-moc3d-p01d"
+passed = true
+time_steps = 240
+
+    [transport.results.cpu.double]
+    inner = 1978
+    max_budget = 8.18e-9
+    max_dc = 1.92e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 1047
+
+    [transport.results.cpu.mixed]
+    inner = 1978
+    max_budget = 8.18e-9
+    max_dc = 1.92e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 1047
+
+    [transport.results.cpu.single]
+    inner = 1341
+    max_budget = 1.12e-7
+    max_dc = 7.47e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 790
+
+    [transport.results.rocm.double]
+    inner = 1978
+    max_budget = 8.18e-9
+    max_dc = 1.92e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 1047
+
+    [transport.results.rocm.mixed]
+    inner = 1978
+    max_budget = 8.18e-9
+    max_dc = 1.92e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 1047
+
+    [transport.results.rocm.single]
+    inner = 1341
+    max_budget = 1.12e-7
+    max_dc = 7.47e-8
+    mf6_inner = 7108
+    mf6_outer = 892
+    outer = 790
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-moc3d-p02"
+passed = true
+time_steps = 400
+
+    [transport.results.cpu.double]
+    inner = 25304
+    max_budget = 4.81e-11
+    max_dc = 3.99e-11
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 11686
+
+    [transport.results.cpu.mixed]
+    inner = 33095
+    max_budget = 5.09e-11
+    max_dc = 3.99e-11
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 11396
+
+    [transport.results.cpu.single]
+    inner = 2918
+    max_budget = 1.82e-6
+    max_dc = 3.6e-7
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 1446
+
+    [transport.results.rocm.double]
+    inner = 25304
+    max_budget = 4.81e-11
+    max_dc = 3.99e-11
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 11686
+
+    [transport.results.rocm.mixed]
+    inner = 33095
+    max_budget = 5.09e-11
+    max_dc = 3.99e-11
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 11396
+
+    [transport.results.rocm.single]
+    inner = 2918
+    max_budget = 1.82e-6
+    max_dc = 3.6e-7
+    mf6_inner = 341356
+    mf6_outer = 7171
+    outer = 1446
+[[transport]]
+flow = "fmi"
+name = "ex-gwt-mt3dms-p06"
+passed = true
+time_steps = 1460
+
+    [transport.results.cpu.double]
+    inner = 14143
+    max_budget = 6.18e-13
+    max_dc = 7.66e-12
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.cpu.mixed]
+    inner = 14145
+    max_budget = 6.18e-13
+    max_dc = 7.66e-12
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.cpu.single]
+    inner = 8940
+    max_budget = 2.48e-6
+    max_dc = 2.31e-7
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 6919
+
+    [transport.results.rocm.double]
+    inner = 14143
+    max_budget = 6.18e-13
+    max_dc = 7.66e-12
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.rocm.mixed]
+    inner = 14145
+    max_budget = 6.18e-13
+    max_dc = 7.66e-12
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.rocm.single]
+    inner = 8940
+    max_budget = 2.48e-6
+    max_dc = 2.31e-7
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 6919
+[[transport]]
+flow = "memory"
+name = "ex-gwt-mt3dms-p06"
+passed = true
+time_steps = 1460
+
+    [transport.results.cpu.double]
+    inner = 14143
+    max_budget = 3.65e-13
+    max_dc = 3.5e-13
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.cpu.mixed]
+    inner = 14145
+    max_budget = 3.65e-13
+    max_dc = 3.5e-13
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.cpu.single]
+    inner = 8948
+    max_budget = 2.48e-6
+    max_dc = 2.31e-7
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 6920
+
+    [transport.results.rocm.double]
+    inner = 14143
+    max_budget = 3.65e-13
+    max_dc = 3.5e-13
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.rocm.mixed]
+    inner = 14145
+    max_budget = 3.65e-13
+    max_dc = 3.5e-13
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 7904
+
+    [transport.results.rocm.single]
+    inner = 8948
+    max_budget = 2.48e-6
+    max_dc = 2.31e-7
+    mf6_inner = 14054
+    mf6_outer = 7904
+    outer = 6920
+[[transport]]
+flow = "fmi"
 name = "mst02__mst02a"
 passed = true
 time_steps = 10
@@ -8212,52 +10809,52 @@ passed = true
 time_steps = 50
 
     [transport.results.cpu.double]
-    inner = 464
-    max_budget = 2.77e-8
-    max_dc = 8.26e-9
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 253
+    inner = 725
+    max_budget = 1.2e-10
+    max_dc = 2.98e-10
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 368
 
     [transport.results.cpu.mixed]
-    inner = 464
-    max_budget = 2.77e-8
-    max_dc = 8.26e-9
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 253
+    inner = 725
+    max_budget = 1.2e-10
+    max_dc = 2.98e-10
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 368
 
     [transport.results.cpu.single]
-    inner = 382
-    max_budget = 1.88e-7
-    max_dc = 7.62e-8
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 216
+    inner = 484
+    max_budget = 2.39e-7
+    max_dc = 7.77e-8
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 267
 
     [transport.results.rocm.double]
-    inner = 464
-    max_budget = 2.77e-8
-    max_dc = 8.26e-9
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 253
+    inner = 725
+    max_budget = 1.2e-10
+    max_dc = 2.98e-10
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 368
 
     [transport.results.rocm.mixed]
-    inner = 464
-    max_budget = 2.77e-8
-    max_dc = 8.26e-9
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 253
+    inner = 725
+    max_budget = 1.2e-10
+    max_dc = 2.98e-10
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 368
 
     [transport.results.rocm.single]
-    inner = 382
-    max_budget = 1.99e-7
-    max_dc = 7.7e-8
-    mf6_inner = 9858
-    mf6_outer = 235
-    outer = 216
+    inner = 484
+    max_budget = 2.4e-7
+    max_dc = 7.77e-8
+    mf6_inner = 140457
+    mf6_outer = 458
+    outer = 267
 [[transport]]
 flow = "fmi"
 name = "mst05__mst05b"
@@ -8265,52 +10862,52 @@ passed = true
 time_steps = 50
 
     [transport.results.cpu.double]
-    inner = 371
-    max_budget = 2.57e-7
-    max_dc = 2.61e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 207
+    inner = 663
+    max_budget = 2.11e-9
+    max_dc = 1.36e-9
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 336
 
     [transport.results.cpu.mixed]
-    inner = 371
-    max_budget = 2.57e-7
-    max_dc = 2.61e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 207
+    inner = 663
+    max_budget = 2.11e-9
+    max_dc = 1.36e-9
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 336
 
     [transport.results.cpu.single]
-    inner = 350
-    max_budget = 4.66e-7
-    max_dc = 8.97e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 200
+    inner = 444
+    max_budget = 2.29e-7
+    max_dc = 9.34e-8
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 247
 
     [transport.results.rocm.double]
-    inner = 371
-    max_budget = 2.57e-7
-    max_dc = 2.61e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 207
+    inner = 663
+    max_budget = 2.11e-9
+    max_dc = 1.36e-9
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 336
 
     [transport.results.rocm.mixed]
-    inner = 371
-    max_budget = 2.57e-7
-    max_dc = 2.61e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 207
+    inner = 663
+    max_budget = 2.11e-9
+    max_dc = 1.36e-9
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 336
 
     [transport.results.rocm.single]
-    inner = 350
-    max_budget = 4.66e-7
-    max_dc = 8.97e-8
-    mf6_inner = 6657
-    mf6_outer = 200
-    outer = 200
+    inner = 444
+    max_budget = 2.29e-7
+    max_dc = 9.34e-8
+    mf6_inner = 25688
+    mf6_outer = 299
+    outer = 247
 [[transport]]
 flow = "fmi"
 name = "mst06_noadv__mst06_noadv"
@@ -8583,52 +11180,52 @@ passed = true
 time_steps = 240
 
     [transport.results.cpu.double]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 4766
 
     [transport.results.cpu.mixed]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 4766
 
     [transport.results.cpu.single]
-    inner = 8456
-    max_budget = 2.0e-6
-    max_dc = 1.4e-6
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 4348
+    inner = 6498
+    max_budget = 2.05e-6
+    max_dc = 1.72e-6
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 3369
 
     [transport.results.rocm.double]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 4766
 
     [transport.results.rocm.mixed]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 4766
 
     [transport.results.rocm.single]
-    inner = 8456
-    max_budget = 2.0e-6
-    max_dc = 1.4e-6
-    mf6_inner = 65072
-    mf6_outer = 5466
-    outer = 4348
+    inner = 6498
+    max_budget = 2.05e-6
+    max_dc = 1.72e-6
+    mf6_inner = 41425
+    mf6_outer = 4144
+    outer = 3369
 [[transport]]
 flow = "memory"
 name = "moc3d01_zod__moc3d01zoda"
@@ -8636,52 +11233,52 @@ passed = true
 time_steps = 240
 
     [transport.results.cpu.double]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 4766
 
     [transport.results.cpu.mixed]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 4766
 
     [transport.results.cpu.single]
-    inner = 8454
-    max_budget = 4.46e-6
-    max_dc = 2.39e-6
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 4347
+    inner = 6500
+    max_budget = 4.36e-6
+    max_dc = 2.29e-6
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 3370
 
     [transport.results.rocm.double]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 4766
 
     [transport.results.rocm.mixed]
-    inner = 13406
-    max_budget = 9.45e-8
-    max_dc = 4.66e-7
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 6703
+    inner = 9532
+    max_budget = 5.58e-8
+    max_dc = 2.31e-7
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 4766
 
     [transport.results.rocm.single]
-    inner = 8454
-    max_budget = 4.46e-6
-    max_dc = 2.39e-6
-    mf6_inner = 64830
-    mf6_outer = 5225
-    outer = 4347
+    inner = 6500
+    max_budget = 4.36e-6
+    max_dc = 2.29e-6
+    mf6_inner = 41183
+    mf6_outer = 3903
+    outer = 3370
 [[transport]]
 flow = "fmi"
 name = "moc3d01_zod__moc3d01zodb"
@@ -8689,52 +11286,52 @@ passed = true
 time_steps = 240
 
     [transport.results.cpu.double]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 4762
 
     [transport.results.cpu.mixed]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 4762
 
     [transport.results.cpu.single]
-    inner = 5198
-    max_budget = 2.26e-6
-    max_dc = 4.11e-6
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 2719
+    inner = 5384
+    max_budget = 2.34e-6
+    max_dc = 4.26e-6
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 2812
 
     [transport.results.rocm.double]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 4762
 
     [transport.results.rocm.mixed]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 4762
 
     [transport.results.rocm.single]
-    inner = 5198
-    max_budget = 2.26e-6
-    max_dc = 4.11e-6
-    mf6_inner = 45693
-    mf6_outer = 4231
-    outer = 2719
+    inner = 5384
+    max_budget = 2.34e-6
+    max_dc = 4.26e-6
+    mf6_inner = 53740
+    mf6_outer = 4730
+    outer = 2812
 [[transport]]
 flow = "memory"
 name = "moc3d01_zod__moc3d01zodb"
@@ -8742,52 +11339,52 @@ passed = true
 time_steps = 240
 
     [transport.results.cpu.double]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 4762
 
     [transport.results.cpu.mixed]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 4762
 
     [transport.results.cpu.single]
-    inner = 5198
-    max_budget = 1.98e-6
-    max_dc = 4.11e-6
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 2719
+    inner = 5388
+    max_budget = 2.49e-6
+    max_dc = 4.26e-6
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 2814
 
     [transport.results.rocm.double]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 4762
 
     [transport.results.rocm.mixed]
-    inner = 8446
-    max_budget = 4.34e-8
-    max_dc = 5.62e-8
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 4254
+    inner = 9469
+    max_budget = 5.53e-8
+    max_dc = 5.41e-8
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 4762
 
     [transport.results.rocm.single]
-    inner = 5198
-    max_budget = 1.98e-6
-    max_dc = 4.11e-6
-    mf6_inner = 45451
-    mf6_outer = 3990
-    outer = 2719
+    inner = 5388
+    max_budget = 2.49e-6
+    max_dc = 4.26e-6
+    mf6_inner = 53498
+    mf6_outer = 4489
+    outer = 2814
 [[transport]]
 flow = "fmi"
 name = "ex-gwt-mt3dms-p01c"
@@ -9159,6 +11756,59 @@ time_steps = 100
     mf6_inner = 350
     mf6_outer = 165
     outer = 197
+[[transport]]
+flow = "memory"
+name = "ex-gwt-stallman"
+passed = true
+time_steps = 3600
+
+    [transport.results.cpu.double]
+    inner = 72735
+    max_budget = 9.41e-6
+    max_dc = 2.66e-8
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 36420
+
+    [transport.results.cpu.mixed]
+    inner = 72735
+    max_budget = 9.41e-6
+    max_dc = 2.66e-8
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 36420
+
+    [transport.results.cpu.single]
+    inner = 32494
+    max_budget = 1.49e-5
+    max_dc = 3.9e-6
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 18047
+
+    [transport.results.rocm.double]
+    inner = 72735
+    max_budget = 9.41e-6
+    max_dc = 2.66e-8
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 36420
+
+    [transport.results.rocm.mixed]
+    inner = 72735
+    max_budget = 9.41e-6
+    max_dc = 2.66e-8
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 36420
+
+    [transport.results.rocm.single]
+    inner = 32494
+    max_budget = 1.49e-5
+    max_dc = 3.9e-6
+    mf6_inner = 4354808
+    mf6_outer = 23384
+    outer = 18047
 [[transport]]
 flow = "memory"
 name = "mst01__mst01"
