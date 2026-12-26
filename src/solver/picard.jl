@@ -313,7 +313,8 @@ const JACOBI_GOAL = (; factor = 0.001, reduction = 1.0e-4, dvmin = 0.01)
 
 The first attempt of inner solves with Jacobi (`JACOBI_ITERATIONS`) of one solution, in a simulation with `preconditioner = :auto`: `solver`, the outer solver with it;
 `use`: until a solve needs `:mc_ilu0`, which then does the rest of the period alone; `failed`, how many periods in a row
-that happened, and `left`, how many periods start without Jacobi because of it (1, 2, 4 and then 8).
+that happened, and `left`, how many periods start without Jacobi because of it (1, 2, 4 and then 8). A time step that does not converge is repeated without
+Jacobi (`_sln_ca!`), so it is not used where steps are not repeated (adaptive periods, MXITER above 1, a loop over `solve` of the user).
 """
 mutable struct JacobiStart
     const solver::PicardSolver
@@ -341,12 +342,16 @@ function _jacobi_solve!(state, k::KrylovSettings, solve_with)
     limit = max(JACOBI_ITERATIONS.first + JACOBI_ITERATIONS.next * (state.kiter - 1) - state.inner, 1)
     limited = _with(k; preconditioner = :jacobi, precond_options = (;), maxiter = min(k.maxiter, limit), goal = InnerGoal(JACOBI_GOAL.factor, JACOBI_GOAL.reduction, JACOBI_GOAL.dvmin * k.goal.dvmin))
     res = solve_with(_with_settings(j.solver.krylov, limited))
-    if !(res.status in (:converged, :criterion))
-        j.use = false
-        j.failed += 1
-        j.left = min(2^(j.failed - 1), 8)
-    end
+    res.status in (:converged, :criterion) ? (state.quick = true) : _stop!(j)
     return res
+end
+
+function _stop!(j::JacobiStart)
+    j.use || return j
+    j.use = false
+    j.failed += 1
+    j.left = min(2^(j.failed - 1), 8)
+    return j
 end
 
 # What the outer iterations ask of a model (T9.3; a transport model: src/transport/model.jl).
@@ -463,9 +468,9 @@ in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the las
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
 (`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
-`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), and `jacobi`, a `JacobiStart` or `nothing`.
+`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi.
 
-    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing, jacobi = nothing)
+    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
 """
 mutable struct OuterState{TR}
     krylov::KrylovSolver
@@ -494,15 +499,16 @@ mutable struct OuterState{TR}
     unsolved::Int
     smallest::Float64
     since::Int
-    const jacobi::Union{Nothing, JacobiStart}
+    jacobi::Union{Nothing, JacobiStart}
+    quick::Bool
 end
 
-OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing, jacobi = nothing) = OuterState(
+OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, jacobi,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false,
 )
 
-OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed, s.switched, s.first, s.unsolved)
+OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
 
 """
     outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel, kstp) -> Bool

@@ -1840,26 +1840,26 @@ more than 20 iterations, plus 10 per outer iteration after the first (`JACOBI_IT
 
 | Cells | Scheme, flow | Dispersivity, m | Step, days | `:mixed` | `:single` |
 | --- | --- | --- | --- | --- | --- |
-| 265,690 | UPSTREAM, steady | 10 | 100 | 78 / 48 | 50 / 31 |
-| | | 200 | 100 | 82 / 82 | 53 / 41 |
-| | | 10 | 1000 | 70 / 66 | 56 / 41 |
+| 265,690 | UPSTREAM, steady | 10 | 100 | 78 / 48 | 50 / 34 |
+| | | 200 | 100 | 82 / 82 | 53 / 53 |
+| | | 10 | 1000 | 70 / 66 | 56 / 56 |
 | | | 200 | 1000 | 86 / 85 | 70 / 70 |
 | | | 10 | 20,000 | 131 / 132 | 102 / 103 |
 | | | 200 | 20,000 | 210 / 211 | 157 / 159 |
-| | UPSTREAM, transient | 10 | 1000 | 80 / 80 | 58 / 42 |
-| | TVD, steady | 10 | 100 | 218 / 104 | 196 / 64 |
-| | | 200 | 100 | 126 / 126 | 72 / 71 |
+| | UPSTREAM, transient | 10 | 1000 | 80 / 80 | 58 / 57 |
+| | TVD, steady | 10 | 100 | 218 / 104 | 196 / 75 |
+| | | 200 | 100 | 126 / 126 | 72 / 72 |
 | | | 200 | 1000 | 130 / 130 | 106 / 106 |
-| 998,560 | UPSTREAM, steady | 10 | 100 | 256 / 163 | 230 / 117 |
-| | | 200 | 100 | 370 / 370 | 240 / 160 |
-| | | 10 | 1000 | 383 / 228 | 239 / 142 |
+| 998,560 | UPSTREAM, steady | 10 | 100 | 256 / 163 | 230 / 132 |
+| | | 200 | 100 | 370 / 370 | 240 / 188 |
+| | | 10 | 1000 | 383 / 228 | 239 / 184 |
 | | | 200 | 1000 | 430 / 431 | 275 / 274 |
 | | | 10 | 20,000 | 407 / 406 | 342 / 344 |
 | | | 200 | 20,000 | 639 / 640 | 501 / 501 |
-| | UPSTREAM, transient | 10 | 1000 | 490 / 333 | 301 / 204 |
+| | UPSTREAM, transient | 10 | 1000 | 490 / 333 | 301 / 249 |
 | | | 200 | 1000 | 540 / 541 | 342 / 342 |
-| | TVD, steady | 10 | 100 | 427 / 298 | 326 / 214 |
-| | | 200 | 100 | 533 / 531 | 284 / 247 |
+| | TVD, steady | 10 | 100 | 427 / 298 | 326 / 243 |
+| | | 200 | 100 | 533 / 531 | 284 / 285 |
 | | | 200 | 1000 | 453 / 455 | 402 / 401 |
 | | TVD, transient | 200 | 1000 | 561 / 561 | 463 / 462 |
 
@@ -1873,6 +1873,9 @@ Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-4 of
 | 261 | 9e-9 | 9e-9 | 3.0e-6 | 3.9e-7 | 2.9e-7 | 9e-9 |
 | 42 | 1.4e-2 | 1.4e-2 | 3.2e-2 | 1.4e-2 | 1.4e-2 | – |
 | 299 | 3.5e-3 | 3.4e-6 | 1.4e-5 | 3.4e-6 | 3.4e-6 | – |
+
+In `:single` the goal of INNER_DVCLOSE stops at the rounding of the concentrations. With Jacobi that left concentrations 3.4e-6 and budgets 2.6e-5 off in dsp02a, which has 4e-8 and 5e-7 with `:mc_ilu0` (within the limits of the tests, but 50 times worse).
+With 0.3, 0.1 and 0.01 times that floor: 1.4e-6, 4e-8 and 4e-8; with 0.01 dsp01b, dsp02a and mt3dms-p05 all have the old differences. The solves take 10 to 40 % more iterations for it.
 
 **Sweep.** 543 random models per preset that mf6 converges on (flow and transport; confined, convertible, NEWTON, REWET; exchanges, ATS, several periods, MXITER above 1; sorption and decay; UPSTREAM, CENTRAL, TVD, UTVD; XT3D; strips, sections, boxes, plan views; ordinary and loose
 closures), on the CPU, against mf6 with tight closures and against the version before. Off: an error above 1e-3 and 10 times that of mf6 with the same closures.

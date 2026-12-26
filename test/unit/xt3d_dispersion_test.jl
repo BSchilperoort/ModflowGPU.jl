@@ -144,3 +144,20 @@ test_model_selected("transport_xt3d") && @testset "Inner solves that start with 
         end
     end
 end
+
+# T9.23: a step that does not converge is repeated without Jacobi first, so all that follows is as without it.
+test_model_selected("transport_xt3d") && @testset "A step that fails after solves with Jacobi" begin
+    mktempdir() do tmp
+        dir = random_transport(joinpath(tmp, "m"); seed = 166, grid = :dis, scheme = "TVD", xt3d = "", mst = reaction_mst(; seed = 166, decay = "FIRST_ORDER_DECAY"))
+        _edit(s -> replace(s, "BEGIN options\n" => "BEGIN options\n  CONTINUE\n"; count = 1), joinpath(dir, "mfsim.nam"))
+        _edit(s -> replace(s, "OUTER_MAXIMUM 500" => "OUTER_MAXIMUM 40", r"(OUTER_DVCLOSE) \S+" => s"\1 1.0e-4"), joinpath(dir, "trans.ims"))
+        for_each_precision(; presets = (:double, :single)) do p
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, String(p.preset)))
+            steps = [x.outer for x in r.steps[2:2:end]]
+            first_try(x) = isnothing(x.failed) ? x : first_try(x.failed)
+            repeated = filter(x -> !isnothing(x.failed), steps)
+            @test !isempty(repeated) && first_try(first(repeated)).preconditioner === :jacobi
+            @test occursin("REPEATED WITH PRECONDITIONER mc_ilu0: NO CONVERGENCE WITH jacobi", read(joinpath(tmp, String(p.preset), "trans.lst"), String))
+        end
+    end
+end

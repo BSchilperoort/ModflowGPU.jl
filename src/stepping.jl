@@ -625,7 +625,7 @@ function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
     if sol.fallkper > 0
         other, second = sol.solver.settings.krylov.preconditioner, sol.solver
     end
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second, sol.jacobi)
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
     s.outer = sol.outer
     return nothing
 end
@@ -908,7 +908,17 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     fallback &= sol.auto && !isnothing(other) &&
         (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
     start = fallback ? timestep_start(sol.model, sol.solver) : nothing
+    fallback && (sol.outer.jacobi = sol.jacobi)
     converged = _outer_iterations!(s, k)
+    if !converged && sol.outer.quick
+        # T9.23: first as without the solves with Jacobi.
+        failed = OuterResult(sol.outer; preconditioner = :jacobi)
+        _stop!(sol.jacobi)
+        sol.fallback = sol.outer.second
+        restart_timestep!(sol.model, sol.solver, start)
+        _start_outer!(s, sol, failed)
+        converged = _outer_iterations!(s, k)
+    end
     if !converged && fallback
         nonlinear = _nonlinear_failure(sol)
         fallback = !(nonlinear && sol.stuck)
