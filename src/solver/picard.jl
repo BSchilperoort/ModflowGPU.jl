@@ -306,7 +306,7 @@ const JACOBI_ITERATIONS = (; first = 20, next = 10)
 The `InnerGoal` of those solves, tighter than `REPLACED_ILU0_GOAL`: with that one concentrations of models with loose closures were up to 500 times further from
 the exact ones than with `:mc_ilu0`; with this one they are as close (docs/dev/precision.md).
 """
-const JACOBI_GOAL = InnerGoal(0.001, 1.0e-4)
+const JACOBI_GOAL = InnerGoal(0.001, 1.0e-6)
 
 """
     JacobiStart

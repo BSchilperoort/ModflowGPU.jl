@@ -896,8 +896,8 @@ _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.step
 # with the preconditioner that worked. Not in an adaptive period, where the step is made shorter first (`do_time_step`),
 # nor in the Picard loop of a solution group (`fallback = false`).
 # T9.23: when the outer iterations of a transport model fail on its nonlinearity (`_nonlinear_failure`), as they do in MF6, this hardly ever
-# helps (1 of 573 steps of random models). Such a step is repeated only until that has failed once in the simulation, and the
-# next steps start with the preconditioner they would have without the repetition: `:ilu0` is slow.
+# helps (1 of 573 steps of random models). Such a step is repeated only until that has failed once in the simulation, and after
+# that the next steps start with the preconditioner they would have without the repetition: `:ilu0` is slow.
 function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     prepare_solve(s, k)
     sol = s.sols[k]
@@ -952,7 +952,7 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
         sol.stuck |= nonlinear && !converged
     end
     finalize_solve(s, k)
-    nonlinear && (sol.fallkper = fallkper)
+    nonlinear && !converged && (sol.fallkper = fallkper)
     return converged
 end
 
