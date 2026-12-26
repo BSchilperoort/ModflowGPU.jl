@@ -854,17 +854,6 @@ test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
 end
 
 test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
-    nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
-    ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
-    cases = [
-        ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
-    ]
-    for (what, edits, files) in cases
-        e = _tm_error(merge(_tm_files(edits...), files))
-        ok = e isa MF6UnsupportedError && occursin(what, e.msg)
-        ok || @info "not rejected as expected" what e
-        @test ok
-    end
     e = _tm_error(gwtgwt_files())
     @test e isa MF6UnsupportedError && occursin("GWT6-GWT6", e.msg)
 end

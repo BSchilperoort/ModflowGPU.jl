@@ -85,15 +85,15 @@ function _rt_grid(g, grid)
 end
 
 """
-    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF", strips = false) -> dir
+    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, ist = String[], xt3d = "XT3D_OFF", strips = false) -> dir
 
 Write the model of `seed` on a `grid` (`:dis`, `:disv`, `:disu`) of 3 layers of 30 cells: a flow model `flow` (`flow`:
 `:confined`, `:convertible` or `:newton`) with constant heads that fall by 9 m and rise again, wells and recharge, and
 a transport model `trans` with ADV `scheme` (or `nothing`), DSP6 (`dsp`: the text of its file; default: random coefficients with
-the option `xt3d`, which is empty for MF6's default XT3D), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations. `strips`:
+the option `xt3d`, which is empty for MF6's default XT3D), MST6 (`mst`: the text of its file; default: a random porosity), an IST6 package per text of `ist` (T9.9; `immobile_ist`), sources, a constant concentration that moves, and observations. `strips`:
 only winding strips of one cell wide are active.
 """
-function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF", strips = false)
+function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, ist = String[], xt3d = "XT3D_OFF", strips = false)
     mkpath(dir)
     r = MersenneTwister(seed)
     nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
@@ -137,7 +137,7 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
         "flow.oc" => "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n",
         "trans.nam" => "BEGIN options\n  SAVE_FLOWS\nEND options\n" * _rt_block(
             "packages", [
-                dfile; "  IC6 trans.ic"; "  FMI6 trans.fmi"; "  MST6 trans.mst"; isnothing(scheme) ? String[] : ["  ADV6 trans.adv"];
+                dfile; "  IC6 trans.ic"; "  FMI6 trans.fmi"; "  MST6 trans.mst"; ["  IST6 trans.ist$i ist-$i" for i in eachindex(ist)]; isnothing(scheme) ? String[] : ["  ADV6 trans.adv"];
                 "  DSP6 trans.dsp"; "  SSM6 trans.ssm"; "  CNC6 trans.cnc cnc-1"; "  OC6 trans.oc"; "  OBS6 trans.obs"
             ],
         ),
@@ -157,6 +157,7 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
         "trans.obs" => "BEGIN options\n  DIGITS 14\nEND options\nBEGIN continuous FILEOUT trans.obs.csv\n  c CONCENTRATION $(cell(well...))\n" *
             "  ab FLOW-JA-FACE $(cell(a...)) $(cell(b...))\n  ba FLOW-JA-FACE $(cell(b...)) $(cell(a...))\nEND continuous\n",
     )
+    foreach(((i, t),) -> files["trans.ist$i"] = t, enumerate(ist))
     return write_files(dir, files)
 end
 
@@ -196,6 +197,35 @@ function reaction_mst(; seed, sorption = "", decay = "", factor = 1.0, n = _RT_N
     isempty(decay) || push!(lines, "  $decay")
     isempty(sorption) || append!(lines, ["  SORPTION $sorption", "  SORBATE FILEOUT trans.csrb"])
     arrays = _rt_array("porosity", field(0.1, 0.35))
+    isempty(decay) || (arrays *= _rt_array("decay", rate(0.3)))
+    if !isempty(sorption)
+        kd = field(0.02, 0.4)
+        sp2 = sorption == "FREUNDLICH" ? field(0.4, 0.95) : field(0.5, 5.0)
+        sorption == "FREUNDLICH" && (sp2[1:9:n] .+= 1.2)
+        sorption == "FREUNDLICH" || (kd[5:18:n] .= 0.0)
+        arrays *= _rt_array("bulk_density", field(1.3, 1.9)) * _rt_array("distcoef", kd) * _rt_array("sp2", sp2)
+        isempty(decay) || (arrays *= _rt_array("decay_sorbed", rate(0.05)))
+    end
+    return _rt_block("options", lines) * "BEGIN griddata\n" * arrays * "END griddata\n"
+end
+
+"""
+    immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, n = 90) -> String
+
+T9.9: the text of IST6 file number `i` for `n` cells with random parameters, options as for `reaction_mst`, all output files (`trans.ist<i>.*`) and at most `volfrac` of
+the volume. Some cells have no exchange (ZETAIM 0), some no immobile domain (VOLFRAC 0) but exchange, some start without mass.
+"""
+function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
+    r = MersenneTwister(1000 * i + seed)
+    field(lo, hi) = lo .+ (hi - lo) .* rand(r, n)
+    some(v, x, first, step) = (v[first:step:n] .= x; v)
+    zero_order = decay == "ZERO_ORDER_DECAY"
+    rate(scale) = zero_order ? scale .* factor .* (rand(r, n) .- 0.3) : 0.02 .* scale .* factor .* rand(r, n)
+    lines = ["  SAVE_FLOWS", "  CIM FILEOUT trans.ist$i.ucn", "  BUDGET FILEOUT trans.ist$i.bud", "  BUDGETCSV FILEOUT trans.ist$i.csv", "  SORBATE FILEOUT trans.ist$i.csrb"]
+    isempty(decay) || push!(lines, "  $decay")
+    isempty(sorption) || push!(lines, "  SORPTION $sorption")
+    arrays = _rt_array("porosity", field(0.1, 0.5)) * _rt_array("volfrac", some(field(0.1 * volfrac, volfrac), 0.0, 4, 23)) *
+        _rt_array("zetaim", some(10.0 .^ field(-4.0, -0.5), 0.0, 9, 23)) * _rt_array("cim", some(field(0.0, 12.0), 0.0, 2, 7))
     isempty(decay) || (arrays *= _rt_array("decay", rate(0.3)))
     if !isempty(sorption)
         kd = field(0.02, 0.4)
