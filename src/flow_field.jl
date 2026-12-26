@@ -120,7 +120,7 @@ function _vertical_depth(conn::Connectivity)
 end
 
 """
-    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true, limit_dry = false)
+    GwfFlows(m::Union{GwfModel, ModelView}; spdis = true, limit_dry = false, rounding = false)
 
 The producer of the `FlowField` (`.field`) of a GWF model in memory. `update_flow!(p)` after
 the `finalize_solve` of its solution brings it up to date. For a model alone in its
@@ -129,7 +129,7 @@ solution the field holds the model's own arrays, and only the specific discharge
 a model of a multi-model solution its part is copied on the device.
 
 With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flow below a
-completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`).
+completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`). `rounding`: see `SpdisDevice`.
 """
 struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
@@ -140,7 +140,7 @@ struct GwfFlows{F <: FlowField, G, S, X, L}
     auxfor::Vector{Tuple{Int, NTuple{2, Float64}}}
 end
 
-function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::Bool = false)
+function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::Bool = false, rounding::Bool = false)
     mm = _vmodel(m)
     spec, conn = _vspec(m), _vconn(m)
     T = eltype(mm)
@@ -151,7 +151,7 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::
     zt(k) = KernelAbstractions.zeros(backend, T, k)
     own(a) = part ? zt(n) : a
     cv = mm.npf.cv
-    sd = spdis ? SpdisDevice(m) : nothing
+    sd = spdis ? SpdisDevice(m; rounding) : nothing
     ss = !isnothing(spec.sto)
     sy = part ? _view_uses_sy(m) : _uses_sy(mm)
     packages = map(_vpackages(m)) do ip

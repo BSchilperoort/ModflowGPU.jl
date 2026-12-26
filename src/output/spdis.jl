@@ -213,6 +213,62 @@ function _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix
     return 1.0 - axy * ayx
 end
 
+# T9.6: MODFLOW 6's rounding in the cells where `1 − axy·ayx` is 0 but for rounding (one horizontal face, or faces whose normals are in line or
+# in two opposite quadrants). The specific discharge there is the ratio of two rounding errors. With the operations as in the mf6 executable for
+# Linux (ifort: `dltot·cl1/(cl1 + cl2)`, sums in two lanes) and correctly rounded `cos`, `sin` and `atan2` it is the same number
+# (docs/dev/precision.md). Only for the flows of a transport model with XT3D dispersion.
+const _SPDIS_SINGULAR = 1.0e-6
+
+# A sum over odd and even entries, then the entry left over (loops vectorised with SSE2).
+function _sum_two_lanes(f, n)
+    a = b = 0.0
+    for i in 1:2:(n - 1)
+        a += f(i)
+        b += f(i + 1)
+    end
+    s = a + b
+    return isodd(n) ? s + f(n) : s
+end
+
+# The normal from cell `n` to `m` of connection `jj` with correctly rounded functions; `cells`: the closed vertex lists of DISV.
+function _rounded_normal(conn::Connectivity, dis, cells, n, m, jj)
+    a = conn.anglex[jj]
+    if dis isa DisvSpec
+        lo, hi = minmax(n, m)
+        cell(i) = (Int(conn.nodeuser[i]) - 1) % Int(dis.ncpl) + 1
+        iavert, javert = cells
+        j1, j2 = cell(lo), cell(hi)
+        v1, v2 = _shared_edge(javert, iavert[j1], iavert[j1 + 1] - 1, iavert[j2], iavert[j2 + 1] - 1)
+        if v1 != 0 && v2 != 0
+            v = dis.vertices
+            a = Float64(atan(big(v[1, v2] - v[1, v1]), big(-(v[2, v2] - v[2, v1]))))
+            a < 0.0 && (a = 2.0 * Float64(pi) + a)
+        end
+    end
+    x, y = Float64(cos(big(a))), Float64(sin(big(a)))
+    return m > n ? (x, y) : (-x, -y)
+end
+
+# `_spdis_coefficients!` for the horizontal connections of such a cell.
+function _spdis_singular!(cx, cy, hor, nix, niy, di)
+    nc = length(di)
+    x, y = abs.(nix), abs.(niy)
+    wix, wiy = di .* x, di .* y
+    sx, sy = _sum_two_lanes(i -> wix[i], nc), _sum_two_lanes(i -> wiy[i], nc)
+    sx, sy = sx + 1.0e-10 * sx, sy + 1.0e-10 * sy
+    wix, wiy = (sx .- wix) .* x, (sy .- wiy) .* y
+    sx, sy = _sum_two_lanes(i -> wix[i] * x[i], nc), _sum_two_lanes(i -> wiy[i] * y[i], nc)
+    sx > 0 && (sx = 1.0 / sx)
+    sy > 0 && (sy = 1.0 / sy)
+    bix, biy = wix .* sign1.(nix) .* sx, wiy .* sign1.(niy) .* sy
+    axy, ayx = _sum_two_lanes(i -> bix[i] * niy[i], nc), _sum_two_lanes(i -> biy[i] * nix[i], nc)
+    for ic in 1:nc
+        cx[hor[ic]] = bix[ic] - axy * biy[ic]
+        cy[hor[ic]] = biy[ic] - ayx * bix[ic]
+    end
+    return 1.0 - axy * ayx
+end
+
 # Fortran `sign(1.0, x)`: +1 for x = +0.0, -1 for x = -0.0.
 sign1(x::Float64) = signbit(x) ? -1.0 : 1.0
 
@@ -398,7 +454,7 @@ _spdis_area(face, hwva, ihc, topn, topm, botn, botm) =
     face == _FACE_CONSTANT ? hwva * _thksatnm(1, 1, 0, 0, false, ihc, 0.0, 0.0, 1.0, 1.0, topn, topm, botn, botm) : hwva
 
 """
-    SpdisDevice(m::Union{GwfModel, ModelView})
+    SpdisDevice(m::Union{GwfModel, ModelView}; rounding = false)
 
 The data of `calc_spdis` for model `m` on its device, in the state precision `T`, built once
 on the host in Float64 (`_spdis_coefficients!`; the weights depend only on the geometry):
@@ -416,7 +472,8 @@ on the host in Float64 (`_spdis_coefficients!`; the weights depend only on the g
   Float32 they are offsets from the reference of the cell (`dr` the difference of the two
   references, `r` empty). An empty array stands for zeros.
 
-`off` is the first node of the model in the solution minus one.
+`off` is the first node of the model in the solution minus one. T9.6: with `rounding` the cells whose specific discharge is only rounding get that of
+MF6 (`_spdis_singular!`).
 """
 struct SpdisDevice{F, V, M, E, Z}
     face::F
@@ -431,7 +488,7 @@ struct SpdisDevice{F, V, M, E, Z}
     base::Int32
 end
 
-function SpdisDevice(m::Union{GwfModel, ModelView})
+function SpdisDevice(m::Union{GwfModel, ModelView}; rounding::Bool = false)
     conn = _vconn(m)
     spec = _vspec(m)
     mm = _vmodel(m)
@@ -460,6 +517,7 @@ function SpdisDevice(m::Union{GwfModel, ModelView})
     nix, niy, di, diz = Float64[], Float64[], Float64[], Float64[]
     hor, ver = Int[], Int[]
     wix, wiy, bix, biy = Float64[], Float64[], Float64[], Float64[]
+    cells = rounding && spec.dis isa DisvSpec ? _cell_vertex_csr(spec.dis.cell_vertices) : nothing
     for n in 1:nodes
         empty!(nix); empty!(niy); empty!(di); empty!(diz); empty!(hor); empty!(ver)
         for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
@@ -497,6 +555,21 @@ function SpdisDevice(m::Union{GwfModel, ModelView})
             end
         end
         den[n] = _spdis_coefficients!(cx, cy, hor, ver, nix, niy, di, diz, wix, wiy, bix, biy)
+        if rounding && conn.grid !== :dis && abs(den[n]) < _SPDIS_SINGULAR
+            ic = 0
+            for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+                mn, jj = Int(conn.ja[ii]), Int(conn.jas[ii])
+                ih = Int(conn.ihc[jj])
+                ih == 0 && continue
+                ic += 1
+                _, dltot = _xt3d_connection_vector(conn, n, mn, true, ih, jj)
+                cl1, cl2 = mn < n ? (conn.cl2[jj], conn.cl1[jj]) : (conn.cl1[jj], conn.cl2[jj])
+                di[ic] = dltot * cl1 / (cl1 + cl2)
+                xn, yn = _rounded_normal(conn, spec.dis, cells, n, mn, jj)
+                nix[ic], niy[ic] = -xn, -yn
+            end
+            den[n] = _spdis_singular!(cx, cy, hor, nix, niy, di)
+        end
     end
     backend = mm.backend
     dev(a) = _device_copy(backend, a)

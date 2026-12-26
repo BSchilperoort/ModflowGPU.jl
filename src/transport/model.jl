@@ -109,7 +109,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     csr = CsrStructure(backend, conn)
     spdis = !isnothing(spec.dsp)  # only for dispersion
     producer = if !isnothing(flow)
-        GwfFlows(flow; spdis, limit_dry = true)
+        GwfFlows(flow; spdis, limit_dry = true, rounding = spdis && spec.dsp.xt3d !== :off)
     elseif !isnothing(spec.fmi) && !isempty(spec.fmi.files)
         FmiFlows(backend, T, spec.fmi, spec.dis, conn; simdir, spdis)
     end

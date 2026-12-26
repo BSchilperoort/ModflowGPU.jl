@@ -20,12 +20,19 @@ const SOURCE_AUTOTESTS = [
             "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
         )
 ]
-# These have XT3D (T9.6): with XT3D_OFF, against mf6 run here (mst05, without it, is shorter).
-_is_adapted(case) = occursin(r"autotest-(ssm01fmi|mst05|moc3d01_zod)__", case)
+# Against mf6 run here: mst05 is shorter; dsp06 has two flow and two transport models in one solution each (T9.10): each pair (`a`, `b`) alone.
+_is_adapted(case) = occursin(r"autotest-(mst05|dsp06)__", case)
 # T9.5: DSP6 with XT3D_OFF.
 const DISPERSION_CASES = [
     "autotest-dsp01__dsp01a", "autotest-dsp02__dsp02b", "autotest-dsp03__dsp03a", "autotest-dsp04__dsp04a", "autotest-dsp05_noadv__dsp05a_noadv",
     "ex-gwt-mt3dms-p01b", "ex-gwt-mt3dms-p03", "ex-gwt-mt3dms-p02c", "ex-gwt-keating",
+]
+# T9.6: DSP6 with XT3D, MF6's default. ssm01fmi above and moc3d01_zod below have it too.
+const XT3D_CASES = [
+    "autotest-dsp01__dsp01b", "autotest-dsp02__dsp02a", "autotest-dsp03__dsp03b", "autotest-dsp04__dsp04b", "autotest-dsp05_noadv__dsp01b_noadv",
+    "autotest-dsp06__dsp06a", "autotest-dsp06__dsp06b", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04b", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p05",
+    "ex-gwt-mt3dms-p07", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10", "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg",
+    "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c",
 ]
 # T9.8: MST6 with decay and sorption. `moc3d01zodc` and `d` have IST6 (T9.9).
 const REACTION_CASES = [
@@ -49,9 +56,9 @@ const HIGH_ORDER_CASES = [
     "ex-gwt-moc3d-p01a"; "ex-gwt-moc3d-p01b"; "ex-gwt-moc3d-p01c"; "ex-gwt-moc3d-p01d"; "ex-gwt-moc3d-p02"; "ex-gwt-mt3dms-p06"; "ex-gwt-stallman"
 ]
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
-_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]|ex-gwt-moc3d", case)
-# The flows change in every step, and `_use_flow_files!` saves the first.
-_in_memory(case) = occursin(r"mst0[13]__|stallman", case)
+_from_files(case) = occursin(r"mt3dms-p02[abc]$|keating$|supp631$|dsp05|mst0[4-8]|ex-gwt-moc3d|valley|hecht", case)
+# The flows change in time, and `_use_flow_files!` saves the first (dsp06: its files are in directories of their own).
+_in_memory(case) = occursin(r"mst0[13]__|stallman|dsp06|p09$", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
 # - p02c: 500 of the 1500 steps (T9.8: also p02a, p02b and, 50 of 150, mst05: at the end the rates of mf6 are what its closures leave). Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
 #   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
@@ -97,8 +104,8 @@ transport_cases(; full = milestone_run()) = filter(
         [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
         [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
         [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
-        [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
-        [(c, (:memory,)) for c in [HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
+        [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES] if !_in_memory(c)]
+        [(c, (:memory,)) for c in [XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
     ]
 )
 
@@ -121,8 +128,8 @@ transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single),
 # The digits mf6 prints in the observation file.
 observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
 
-# With an absolute INNER_RCLOSE of 1e-10 mf6 does not converge in these two (closures.toml).
-transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, occursin(r"mt3dms-p06$|ssm01fmi", case) ? "tight-relative" : "tight")
+# With an absolute INNER_RCLOSE of 1e-10 mf6 does not converge in these (closures.toml).
+transport_reference(case) = joinpath(REFERENCE_DIR, "runs", replace(case, r"(dsp06__dsp06)[ab]$" => s"\1"), occursin(r"mt3dms-(p06|p10)$|ssm01fmi", case) ? "tight-relative" : "tight")
 
 _edit(f, path) = write(path, f(read(path, String)))
 _drop_lines(txt, pattern) = join(filter(l -> !occursin(pattern, l), split(txt, '\n')), '\n')
@@ -164,10 +171,6 @@ function transport_rundir(f, case, flow::Symbol)
         elseif isdir(joinpath(run, "mf6gwt"))
             flow === :fmi || error("$case reads its flows from files")
             sub = "mf6gwt"
-            if _is_adapted(case)
-                _adapt!(joinpath(run, sub), "trans.nam")
-                src = run
-            end
             _is_tighter(case) && _tighten!(joinpath(run, sub))
             if _is_short(case)
                 # p02c has a record of the flows for every step: mf6 wants as many in this period.
@@ -178,11 +181,12 @@ function transport_rundir(f, case, flow::Symbol)
                 src = run
             end
         else
+            occursin("dsp06", case) && _keep_pair!(run, last(case))
             nam, name = _transport_model_entry(run)
             if _is_adapted(case)
                 _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
                 _is_tighter(case) && _tighten!(run)
-                _adapt!(run, nam)
+                _run_mf6(run)
                 src = run
             elseif case == "ex-gwt-stallman"
                 _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), joinpath(run, "flow.tdis"))
@@ -196,11 +200,10 @@ function transport_rundir(f, case, flow::Symbol)
     end
 end
 
-# XT3D_OFF in the transport model of name file `nam`, and mf6 again.
-function _adapt!(dir, nam)
-    dsp = joinpath(dir, replace(nam, ".nam" => ".dsp"))
-    isfile(dsp) && _edit(s -> occursin("XT3D_OFF", s) ? s : replace(s, r"(BEGIN options\s*\n)"i => s"\1  XT3D_OFF\n"; count = 1), dsp)
-    return _run_mf6(dir)
+# Only the flow and transport model `pair` (`a` or `b`) of dsp06.
+function _keep_pair!(dir, pair)
+    other = pair == 'a' ? "b" : "a"
+    return _edit(s -> replace(_drop_lines(s, Regex("^\\s*gw[ft]6\\S*\\s.*dsp06$other", "i")), Regex("(ims6.*)gw[ft]_dsp06$other", "i") => s"\1"), joinpath(dir, "mfsim.nam"))
 end
 
 function _run_mf6(dir)
@@ -232,11 +235,13 @@ function _use_flow_files!(dir, nam, name)
         file("oc"), "BEGIN OPTIONS\n HEAD FILEOUT flow.hds\n BUDGET FILEOUT flow.bud\nEND OPTIONS\n" *
             "BEGIN PERIOD 1\n SAVE HEAD FIRST\n SAVE BUDGET FIRST\nEND PERIOD\n",
     )
-    _run_mf6(dir)
-    _edit(sim) do s
-        s = _drop_lines(s, r"^\s*(gwf6|GWF6-GWT6)\s"i)
-        _drop_lines(s, Regex("^\\s*ims6\\s+$flow\\.ims", "i"))
+    both = read(sim, String)
+    # The flow model alone (T9.6: mf6 takes minutes for some of the transport models), unless transport can set the time steps.
+    if !any(f -> endswith(f, ".tdis") && occursin(r"^\s*ATS6\s"im, read(joinpath(dir, f), String)), readdir(dir))
+        _edit(s -> _drop_lines(s, Regex("^\\s*(gwt6\\s|GWF6-GWT6\\s|ims6\\s+(?!\\s|$flow\\.ims))", "i")), sim)
     end
+    _run_mf6(dir)
+    write(sim, _drop_lines(both, Regex("^\\s*(gwf6\\s|GWF6-GWT6\\s|ims6\\s+$flow\\.ims)", "i")))
     _edit(s -> replace(s, r"^(\s*)(MST6)"im => s"\1FMI6 flows.fmi\n\1\2"), joinpath(dir, nam))
     write(
         joinpath(dir, "flows.fmi"),
@@ -264,7 +269,8 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         its = sum(s -> s.outer.iterations, mine), sum(s -> s.outer.inner, mine)
         # With ATS_PERCEL the step lengths follow the flows, in :single to Float32 rounding.
         time_rtol = precision === :single ? 1.0e-5 : 1.0e-12
-        file(p) = joinpath(ref, basename(p))
+        # dsp06 has its listing files in the directories of the models.
+        file(p) = (f = joinpath(ref, basename(p)); isfile(f) ? f : joinpath(ref, first(splitext(basename(p))), basename(p)))
         dif(f, p; k...) = isempty(p) ? 0.0 : f(file(p), p; k...)
         return (;
             r.converged, conc = dif(dependent_file_difference, m.head_file; time_rtol), budget = dif(budget_file_difference, m.budget_file),
