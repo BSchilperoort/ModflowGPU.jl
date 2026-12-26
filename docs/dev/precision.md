@@ -1695,7 +1695,7 @@ the same within a factor 1.5 or below 1e-9. Transport: only triangle_square-wave
   the smallest and the largest concentration around the cell. With LAPACK's pseudo-inverse instead of mf6's own algorithm and rounding, six models with dry cells were 1.7e-3 to 3.2e-2 off
   (mf6's flows, `:double`), with `_pinv!` 1e-11 or less.
 - *The same in Float32.* Float32 has other rounding: 7e-4 to 7e-2 off. `dry_gradients!` computes the part of the dry neighbours in Float64 on the host when cells dry or rewet
-  (0 where Float64 loses the other neighbours next to it: NaN in `gdry`). After that 4e-8 to 8e-6.
+  (0 where Float64 loses the other neighbours next to it: NaN in `gdry`). After that below 1e-5.
 - *Second upstream cell of TVD.* In uniform flow at 45° (adv-schemes, structured) the inflows of a cell differ by 1e-10 to 1e-14. Chosen from Float32 flows the concentrations were 0.08 to 0.18 off;
   chosen on the host from the Float64 flows of the files 3e-7 to 1e-6. With the flow model in memory `:single` has only its Float32 flows.
 - *DISU cells whose neighbours lie nearly in one plane:* a singular value of 1e-15 passes mf6's test (DPREC, absolute), the weights are 1e13, and the rounding of the vertices decides. `:double` follows mf6; Float32 cannot.
