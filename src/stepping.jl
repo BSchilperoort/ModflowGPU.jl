@@ -216,7 +216,7 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
 T9.20: `fallback`, the outer solver with `fallback_preconditioner` (`nothing` until a time step needs it), and `fallkper`, the
 stress period in which it is in use (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
-`stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped (`_sln_ca!`).
+`stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped (`_sln_ca!`), and `jacobi`, a `JacobiStart` or `nothing`.
 """
 mutable struct SolutionRun
     const model::NumericalModel
@@ -233,6 +233,7 @@ mutable struct SolutionRun
     fallkper::Int
     const amg::AmgStart
     stuck::Bool
+    const jacobi::Union{Nothing, JacobiStart}
 end
 
 active_solver(sol::SolutionRun) = sol.fallkper > 0 ? sol.fallback::PicardSolver : sol.solver
@@ -404,7 +405,7 @@ function initialize(
         sols = Any[
             SolutionRun(
                 r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
-                preconditioner === :auto, nothing, 0, AmgStart(), false,
+                preconditioner === :auto, nothing, 0, AmgStart(), false, preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
             ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
@@ -586,6 +587,7 @@ end
 function _start_period!(sol::SolutionRun, kper::Integer)
     a, m = sol.amg, sol.model
     a.kper = kper
+    _start_period!(sol.jacobi)
     sol.fallkper == kper || (sol.fallkper = 0)
     # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
     a.first = sol.auto && fallback_preconditioner(m, sol.solver.settings.krylov.preconditioner) === :amg && _switch_iterations(m) < typemax(Int)
@@ -623,7 +625,7 @@ function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
     if sol.fallkper > 0
         other, second = sol.solver.settings.krylov.preconditioner, sol.solver
     end
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second, sol.jacobi)
     s.outer = sol.outer
     return nothing
 end
@@ -771,11 +773,14 @@ libmf6.
 With `preconditioner = :auto` (T9.21) another preconditioner takes over, for the rest of the stress
 period, when an inner solve needs too many iterations: `:amg` for flow (after 100 iterations or
 INNER_MAXIMUM), `:ilu0` for transport (at INNER_MAXIMUM). This also holds in adaptive periods, with
-MXITER above 1 and in a loop over `solve` of your own. And (T9.20) a solution that does not converge within OUTER_MAXIMUM is
+MXITER above 1 and in a loop over `solve` of your own. After a period whose first solve needed `:amg` (T9.23), the next periods
+start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long. And (T9.20) a solution that does not converge within OUTER_MAXIMUM is
 solved again from the start of the step with another preconditioner (the same
 two), which stays in use until the end of the stress period; if that fails too, with each of them and inner solves that
 stop at the closures of IMS. The listing file names the
-step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
+step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own. When a transport step fails although
+all its linear solves converged (T9.23: a limiter, sorption, zero-order decay, XT3D_RHS), this is done until it has failed once, and the
+next steps do not keep the other preconditioner.
 
 # Example
 ```julia
@@ -891,7 +896,7 @@ _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.step
 # with the preconditioner that worked. Not in an adaptive period, where the step is made shorter first (`do_time_step`),
 # nor in the Picard loop of a solution group (`fallback = false`).
 # T9.23: when the outer iterations of a transport model fail on its nonlinearity (`_nonlinear_failure`), as they do in MF6, this hardly ever
-# helps (1 of 572 steps of random models). Such a step is repeated only until that has failed once in the simulation, and the
+# helps (1 of 573 steps of random models). Such a step is repeated only until that has failed once in the simulation, and the
 # next steps start with the preconditioner they would have without the repetition: `:ilu0` is slow.
 function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     prepare_solve(s, k)

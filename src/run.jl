@@ -264,6 +264,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     if k.goal.factor < 1
         @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
     end
+    _starts_with_jacobi(k, _vmodel(m)) && println(io, " INNER SOLVES START WITH Jacobi; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
     T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).

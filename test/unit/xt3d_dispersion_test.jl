@@ -116,3 +116,31 @@ test_model_selected("transport_xt3d") && @testset "XT3D input MF6 rejects: $what
         isfile(RUN_MF6) && @test occursin(plain(e.msg), plain(_run_mf6_output(dir)))
     end
 end
+
+# T9.23: `:auto` starts with Jacobi, `:mc_ilu0` takes over in the period with long steps, and the period after that starts with it.
+test_model_selected("transport_xt3d") && @testset "Inner solves that start with Jacobi" begin
+    mktempdir() do tmp
+        dir = long_row_transport(joinpath(tmp, "m"); n = 48, layers = 8, flow_limits = (10, 200))
+        _edit(s -> replace(s, "  XT3D_OFF\n" => ""), joinpath(dir, "trans.dsp"))
+        _edit(s -> replace(s, "NPER 1" => "NPER 4", "4.0e5 2 1.0" => "1.0e-3 2 1.0\n  4.0e5 2 1.0\n  1.0e-3 2 1.0\n  1.0e-3 2 1.0"), joinpath(dir, "sim.tdis"))
+        # The solves with Jacobi and the concentrations after each step.
+        function steps(preset, pc)
+            s = initialize(dir; backend = TEST_BACKEND, precision = preset, outdir = joinpath(tmp, "$preset$pc"), preconditioner = pc)
+            sol = last(s.sols)
+            r = map(1:8) do _
+                @test ModflowGPU.update(s)
+                (isnothing(sol.jacobi) ? nothing : sol.jacobi.use, ModflowGPU.dependent_values(sol.model))
+            end
+            finalize_simulation(s)
+            return first.(r), last.(r)
+        end
+        for_each_precision() do p
+            used, c = steps(p.preset, :auto)
+            @test used == [true, true, false, false, false, false, true, true]
+            @test occursin("INNER SOLVES START WITH Jacobi", read(joinpath(tmp, "$(p.preset)auto", "trans.lst"), String))
+            exact = steps(p.preset, :ilu0)
+            @test all(isnothing, exact[1])
+            @test maximum(maximum(abs, a .- b) for (a, b) in zip(c, exact[2])) < (p.preset === :single ? 1.0e-4 : 1.0e-6)
+        end
+    end
+end

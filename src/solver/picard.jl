@@ -290,6 +290,56 @@ function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
     return m
 end
 
+"""
+    JACOBI_ITERATIONS
+
+T9.23: with `preconditioner = :auto` the inner solves of a transport model whose matrix has the XT3D neighbours start with Jacobi (`JacobiStart`), and `:mc_ilu0`
+takes over when the iterations of a time step become more than `first`, plus `next` for every outer iteration after the first. The factors of a dozen colours, which the
+solves of a step share, take as long as 15 to 40 iterations with Jacobi (rocm, docs/dev/precision.md).
+"""
+const JACOBI_ITERATIONS = (; first = 25, next = 10)
+
+"""
+    JacobiStart
+
+The first attempt of inner solves with Jacobi (`JACOBI_ITERATIONS`) of one solution, in a simulation with `preconditioner = :auto`: `solver`, the outer solver with it;
+`use`: until a solve needs `:mc_ilu0`, which then does the rest of the period alone; `failed`, how many periods in a row
+that happened, and `left`, how many periods start without Jacobi because of it (1, 2, 4 and then 8).
+"""
+mutable struct JacobiStart
+    const solver::PicardSolver
+    use::Bool
+    failed::Int
+    left::Int
+end
+
+_starts_with_jacobi(k::KrylovSettings, m::NumericalModel) = k.preconditioner === :mc_ilu0 && k.goal.factor < 1 && _wide_matrix(m)
+JacobiStart(ps::PicardSolver, m::NumericalModel) = _starts_with_jacobi(ps.settings.krylov, m) ? JacobiStart(with_preconditioner(ps, :jacobi), false, 0, 0) : nothing
+
+_start_period!(::Nothing) = nothing
+function _start_period!(j::JacobiStart)
+    j.use && (j.failed = 0)
+    j.use = j.left == 0
+    j.use || (j.left -= 1)
+    return j
+end
+
+# The solve with Jacobi, or `nothing` when it is not tried; not good enough when it did not get to its goal.
+function _jacobi_solve!(state, k::KrylovSettings, solve_with)
+    j = state.jacobi
+    (isnothing(j) || !j.use || k.preconditioner !== :mc_ilu0 || k.goal.factor >= 1) && return nothing
+    # (All inner iterations of the step so far were with Jacobi.)
+    limit = max(JACOBI_ITERATIONS.first + JACOBI_ITERATIONS.next * (state.kiter - 1) - state.inner, 1)
+    limited = _with(k; preconditioner = :jacobi, precond_options = (;), maxiter = min(k.maxiter, limit))
+    res = solve_with(_with_settings(j.solver.krylov, limited))
+    if !(res.status in (:converged, :criterion))
+        j.use = false
+        j.failed += 1
+        j.left = min(2^(j.failed - 1), 8)
+    end
+    return res
+end
+
 # What the outer iterations ask of a model (T9.3; a transport model: src/transport/model.jl).
 _matrix_csr(m::GwfModel) = m.scsr
 function _matrix_colors(m::GwfModel)
@@ -313,6 +363,7 @@ _dxmax_function(::GwfModel) = _dxmax_term
 # transport model (sorption isotherms, zero-order decay, XT3D_RHS).
 _limits_flux(::NumericalModel) = false
 _lags(::NumericalModel) = false
+_wide_matrix(::NumericalModel) = false  # T9.23: a transport model with the neighbours of XT3D in its matrix
 
 # The largest |x|, and x[1] (`dependent_scale`).
 @inline _dscale_term(::Type{Ta}, i, x) where {Ta} = @inbounds (Ta(x[i]), i == 1 ? Ta(x[i]) : zero(Ta), zero(Ta), zero(Ta))
@@ -403,9 +454,9 @@ in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the las
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
 (`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
-`smallest`, the smallest `|hncg|` of the step so far, and `since`, the number of outer iterations after it (`LIMITER_CYCLE`).
+`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), and `jacobi`, a `JacobiStart` or `nothing`.
 
-    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
+    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing, jacobi = nothing)
 """
 mutable struct OuterState{TR}
     krylov::KrylovSolver
@@ -434,11 +485,12 @@ mutable struct OuterState{TR}
     unsolved::Int
     smallest::Float64
     since::Int
+    const jacobi::Union{Nothing, JacobiStart}
 end
 
-OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing) = OuterState(
+OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing, jacobi = nothing) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, jacobi,
 )
 
 OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed, s.switched, s.first, s.unsolved)
@@ -616,7 +668,16 @@ end
 # Once per step the first may take over again: AMG is slow on some Newton matrices (ex-gwf-nwt-p03b).
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
-    (confirm || isnothing(state.other)) && return solve_with(krylov)
+    confirm && return solve_with(krylov)
+    quick = _jacobi_solve!(state, krylov.settings, solve_with)
+    isnothing(quick) && return _switching_solve!(state, ps, m, krylov, solve_with)
+    quick.status in (:converged, :criterion) && return quick
+    res = _switching_solve!(state, ps, m, krylov, solve_with)
+    return KrylovResult(res.converged, quick.iterations + res.iterations, res.status, res.dvmax, res.rmax, res.l2norm0, res.l2norm)
+end
+
+function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
+    isnothing(state.other) && return solve_with(krylov)
     k = krylov.settings
     limit = min(k.maxiter, _switch_iterations(m))
     res = solve_with(limit == k.maxiter ? krylov : _with_settings(krylov, _with(k; maxiter = limit)))

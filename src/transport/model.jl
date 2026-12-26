@@ -660,6 +660,7 @@ _wets(::TransportModel) = false
 _scale_changes(::TransportModel) = true
 _limits_flux(m::TransportModel) = m.scheme isa Union{TvdScheme, UtvdScheme}
 _lags(m::TransportModel) = _limits_flux(m) || _nonlinear(m.reactions) || m.dsp isa Xt3dDispersion && m.spec.dsp.xt3d === :rhs
+_wide_matrix(m::TransportModel) = m.scsr !== m.csr
 _dxmax_function(::TransportModel) = _dxmax_wet_term
 ptc_period(::TransportModel) = false
 
