@@ -122,7 +122,7 @@ the run, and what the GPU had in use (1.5 GB of it by the desktop).
   - The driver uses a pipe to each worker and no Distributed. A worker above 5 GB after a unit is
     replaced (less on a small machine); that did not happen in these runs, where workers ended with
     2 to 4.4 GB.
-  - `transport` is split too. The tests of a split group that run no list of models now have a name
+  - `transport` is split too (T9.6: also `transport[xt3d]` and `transport[sources]`). The tests of a split group that run no list of models now have a name
     for `MFGPU_TEST_MODELS` (e.g. `xt3d_var_unit`), so with that variable set they run only when named.
   - `kernel_hygiene`: the check that every kernel is compiled moved to the `float64acc` pass, which
     compiles them all; before, it looked at both passes together.
