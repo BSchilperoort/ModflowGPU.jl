@@ -188,8 +188,8 @@ If one of these lines is there in every stress period, the run is faster with th
 flow and the transport model (`:amg` can fail on transport with the CENTRAL scheme).
 
 A transport step can also fail while all its linear solves converge: with the limiter of `TVD` or `UTVD`, Langmuir or Freundlich sorption, zero-order decay or `XT3D_RHS`, the outer iterations
-themselves may not converge, in MODFLOW 6 too. Another preconditioner hardly ever helps then. ModflowGPU repeats such a step until that has failed once in the run. Later steps that fail like this
-are not repeated, and the next step starts with the preconditioner it would have had. With the `CONTINUE` option the run goes on, as in MODFLOW 6.
+themselves may not converge, in MODFLOW 6 too. Another preconditioner hardly ever helps then. ModflowGPU repeats such a step as above until that has failed once in the run. Later steps that fail like this
+are repeated once, with `:ilu0`, the preconditioner of MODFLOW 6. The step after a failed one starts with the preconditioner it would have had. With the `CONTINUE` option the run goes on, as in MODFLOW 6.
 
 A step is never repeated in a stress period with adaptive time steps
 (ATS6 makes the step shorter), with MXITER above 1, when you choose a preconditioner yourself, or when your own code calls `solve`.

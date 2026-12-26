@@ -159,7 +159,12 @@ test_model_selected("transport_high_order") && @testset "Dry cells of a NEWTON m
         _edit(s -> replace(s, "UPSTREAM" => "UTVD"), joinpath(dir, "t.adv"))
         return dir
     end
-    _tm_against_mf6((_...) -> nothing, make, "t"; limits = (:double => (1.0e-7, 1.0e-7), :single => (1.0e-5, 1.0e-4)))
+    _tm_against_mf6(make, "t"; limits = (:double => (1.0e-7, 1.0e-7), :single => (1.0e-5, 1.0e-4))) do p, r, dir, out
+        # The higher floor holds only for a step in a cycle: here 1.4e-5 for one of 18 iterations, 2.5e-6 to 2.9e-6 for the others.
+        steps = [x.outer for x in r.steps[2:2:end]]
+        p.preset === :single && @test all(x -> x.dvclose < 4.0e-6, filter(x -> x.iterations <= 10, steps))
+        return nothing
+    end
 end
 
 # T9.23: the limiter stalls the outer iterations in some steps, in mf6 too, while every linear solve converges.

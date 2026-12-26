@@ -1823,7 +1823,20 @@ Periods of convertible cells gain less: `:mixed` 404–474 / 350–401 (`:single
 daily step 216 and 92 ms, 4.0 and 2.8 GiB; Indus: 6.2 s with compilation and 0.05 s, 3 and 1 ms). Peak memory of the box is as before (0.80 and 0.63 GiB).
 
 **Steps that fail on what is not linear.** In the random models of the sweep below 573 transport steps failed with every inner solve solved (limiter, sorption, zero-order decay, XT3D_RHS), in 1 of them one of the other tries converged (`:mixed`, the
-third). mf6 fails in the same steps. Flow steps that failed with unsolved inner solves were mended by the repetition (3 of 3); nothing changed for those. Now a simulation repeats such a step until that has failed once, and does not keep `:ilu0`. 998,560 cells, every step stalls, CONTINUE, ms per step:
+third). mf6 fails in the same steps. Flow steps that failed with unsolved inner solves were mended by the repetition (3 of 3); nothing changed for those. Now a simulation repeats such a step with everything until that has failed once, then only with `:ilu0` and the closures of
+IMS (the last of the tries before), and does not keep `:ilu0` after a step that fails.
+
+Why still once (review): with CONTINUE the run goes on from the iterate that a failed step leaves, and that of `:ilu0` is the closest to what mf6 goes on from. 189 random models of 6 periods with CONTINUE that mf6 does not solve in some step (TVD, UTVD, Freundlich, Langmuir, zero-order decay; XT3D in half),
+concentrations against mf6's own run, compared with the version before; further or closer: by a factor of 2 and above 1e-6 (relative):
+
+| | `:double` | `:single` |
+| --- | --- | --- |
+| Not repeated: further / closer | 8 (one 1.0e-5 to 0.22) / 2 | 4 (one 1.4e-5 to 0.22) / 2 |
+| Repeated once with `:ilu0`: further / closer | 3 / 1 | 1 / 1 |
+| Repeated tries, before / not repeated / once | 1159 / 224 / 542 | 1194 / 267 / 557 |
+
+998,560 cells, every step stalls, CONTINUE, ms per step:
+@@STALL@@
 
 | | `:mixed` | `:single` | Peak GiB |
 | --- | --- | --- | --- |
@@ -1832,7 +1845,7 @@ third). mf6 fails in the same steps. Flow steps that failed with unsolved inner 
 | Freundlich and zero-order decay, steps of 250 days, OUTER_MAXIMUM 100: first step (with compilation) | 19.6 → 18.8 s | 17.0 → 17.3 s | 1.91 / 1.35, unchanged |
 | – next steps | 16,300 → 1,220 | 14,000 → 820 | |
 
-**Cycles of the limiters in `:single`.** `LIMITER_CYCLE`: when the largest correction has not become smaller for 10 outer iterations, OUTER_DVCLOSE is at least 5 eps·max|c| instead of 1. Random models against mf6 (`random_transport`, seeds 1 to 40, closures of 1e-9,
+**Cycles of the limiters in `:single`.** `LIMITER_CYCLE`: when the largest correction has not become smaller for 10 outer iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge are not accepted), OUTER_DVCLOSE is at least 5 eps·max|c| instead of 1. Random models against mf6 (`random_transport`, seeds 1 to 40, closures of 1e-9,
 500 outer iterations, TVD and UTVD, own and mf6's flows, 264 runs): 30 did not converge, now 1 (its flow model). Of the 234 that converged before, 232 give bitwise the same and none is worse; the 29 others are within 5.5e-7 (concentrations) and 1.1e-5 (budgets) of mf6.
 
 **XT3D: Jacobi first.** The factors of a dozen colours cost as much as 15 to 40 iterations with Jacobi, also now that they are kept within a step. So in `:mixed` and `:double` the solves start with Jacobi, and `:mc_ilu0` takes over for the rest of the period when a step needs
@@ -1865,7 +1878,7 @@ more than 20 iterations, plus 10 per outer iteration after the first (`JACOBI_IT
 
 `:mc_ilu0` took over in the rows with the same time (rows with 1000 days and 200 m, and 20,000 days: measured with the looser goal of `:mc_ilu0`; it takes over in the first step there too); Jacobi alone would take up to 1.7 times as long there. Peak memory is the same (2.5 GiB with 1M cells). Chebyshev was not faster than `:mc_ilu0` in `:mixed`.
 
-Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-4 of the first residual). With that of `:mc_ilu0` (0.05 and 0.1) four XT3D models with loose closures got worse: concentrations against tight mf6, `:mixed`
+Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-6 of the first residual). With that of `:mc_ilu0` (0.05 and 0.1) four XT3D models with loose closures got worse: concentrations against tight mf6, `:mixed`
 
 | Model (seed of the sweep) | mf6 | before | 0.05, 0.1 | 0.01, 0.01 | 0.005, 0.001 | 0.001, 1e-4 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1873,6 +1886,19 @@ Jacobi needs a tighter goal (`JACOBI_GOAL`: 0.001 times the closures and 1e-4 of
 | 261 | 9e-9 | 9e-9 | 3.0e-6 | 3.9e-7 | 2.9e-7 | 9e-9 |
 | 42 | 1.4e-2 | 1.4e-2 | 3.2e-2 | 1.4e-2 | 1.4e-2 | – |
 | 299 | 3.5e-3 | 3.4e-6 | 1.4e-5 | 3.4e-6 | 3.4e-6 | – |
+
+Other models (review; 288 of 40 to 4300 cells that mf6 solves, own closures loose, mf6 with closures of 1e-10 as reference: XT3D on DIS and DISV, dispersivities that vary by a factor 100, layers down to a thousandth of the cell size, excluded cells,
+steps up to 30 travel times, concentrations of 1e-10 to 1e5, a small signal on a large background). Models that are more than twice as far off as with `:mc_ilu0` alone, `:mixed`:
+
+| Goal | Concentrations / budgets | Largest ratio | Inner iterations per step, 1M cells (100 days, 10 m / 10 days, 200 m) |
+| --- | --- | --- | --- |
+| 0.001, 1e-4 | 5 / 6 | 330 (1.4e-8 to 4.6e-6; mf6 1.7e-7) | 22 / 21 |
+| 0.001, 1e-5 | 4 / 6 | 14 (1.4e-8 to 2.0e-7) | |
+| 1e-4, 1e-5 | 3 / 4 | 14 | |
+| **0.001, 1e-6** | 1 / 2 | 5.5 (2.3e-5 to 1.3e-4) | 26 / 24 |
+| 1e-4, 1e-6 | 1 / 2 | 5.5 | |
+
+The model that is left (TVD) stops an outer iteration earlier, as mf6 does: it is now 1.7e-6 from mf6's run with the same closures (1.1e-4 before). In a TVD model with COMPLEX closures 1e-4 gave 8.0e-4 to 1.7e-3, 1e-6 the 8.0e-4 of before.
 
 *Not in `:single`.* It was as much faster there (998,560 cells: 230 to 132, 239 to 184, 240 to 188 ms), but not as robust:
 
