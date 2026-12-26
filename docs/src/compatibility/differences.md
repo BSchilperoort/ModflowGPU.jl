@@ -253,6 +253,14 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **Freundlich sorption with `SP2` above 1 in `:single`.** With a small `DISTCOEF` the offset in the formula of MODFLOW 6 is then so large that the sorbed mass is
   mostly rounding in Float64. `:double` and `:mixed` have the same rounding; `:single` computes the formula more accurately. In a model where little else
   happens the budget term `STORAGE-SORBED` differed by up to 1.7 % of the total, and concentrations by 3e-5.
+- **[Freundlich sorption with `SP2` below 1 in an immobile domain](@id immobile-freundlich).** The distribution coefficient that MODFLOW 6 computes for the immobile domain (IST6) is not the sorbed over the
+  dissolved concentration, but `DISTCOEF·((c + ε)^(SP2 − 1) − ε^(SP2 − 1))`, which is negative when `SP2` is below 1. The immobile domain can then act as if it had no or a negative volume:
+  concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
+  changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
+  and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). `:single` cannot follow this: the
+  difference is up to 0.1, and some models stop with a `ConvergenceError`. With `SP2` above 1, and with linear or Langmuir sorption, this does not happen.
+- **Immobile domains without voids.** In a cell with `POROSITY` or `VOLFRAC` 0, no sorption, and `ZETAIM` 0 (or, in a `NEWTON` model, a dry cell), MODFLOW 6 divides zero by zero and stops with a
+  floating-point exception. ModflowGPU stops with an `MF6InputError` that names the cell.
 
 ## XT3D
 
@@ -364,6 +372,7 @@ Float32, which MODFLOW 6 cannot:
 | Binary grid file (`.dis.grb`, `.disv.grb`, `.disu.grb`) | written unless `NOGRB` | the same file (version 1; a `CRS` option is not written to it) |
 | Model listing file (`.lst`) | full report | a short version, see below |
 | Simulation listing file (`mfsim.lst`) | written | not written |
+| Sorbed concentrations (IST6 `SORBATE`) without `SORPTION` | whatever is in memory (it reads beyond an array of one value) | 0 |
 | Observation output (OBS6) | written every time step | the same files, CSV or `BINARY`; values as MODFLOW 6 prints them (16 significant digits) |
 | CSV files (`BUDGETCSV`, `CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`, `AUTO_FLOW_REDUCE_CSV`) | written | the same files, see below |
 
@@ -378,7 +387,7 @@ ModflowGPU writes a short model listing file with:
   stress period and after a step that did not converge (as MODFLOW 6 does), so they can be
   read with [`read_listing_budgets`](@ref) like MODFLOW 6's;
 - the heads or concentrations, when OC prints them, 10 values per line in `%12.4E`;
-  `HEAD PRINT_FORMAT` and `CONCENTRATION PRINT_FORMAT` are not applied;
+  `HEAD PRINT_FORMAT`, `CONCENTRATION PRINT_FORMAT` and `CIM PRINT_FORMAT` (IST6) are not applied;
 - the cell conversions of a model with convertible cells (`CELL CONVERSIONS FOR ITER.=...`,
   the cells that became dry or wet), as MODFLOW 6 writes them, before the iteration count
   of the step (those of the starting heads after the header; with ATS6 also those of a

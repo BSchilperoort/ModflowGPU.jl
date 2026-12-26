@@ -210,21 +210,21 @@ function reaction_mst(; seed, sorption = "", decay = "", factor = 1.0, n = _RT_N
 end
 
 """
-    immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, n = 90) -> String
+    immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, n = 90, empty = true) -> String
 
 T9.9: the text of IST6 file number `i` for `n` cells with random parameters, options as for `reaction_mst`, all output files (`trans.ist<i>.*`) and at most `volfrac` of
-the volume. Some cells have no exchange (ZETAIM 0), some no immobile domain (VOLFRAC 0) but exchange, some start without mass.
+the volume. Some cells have no exchange (ZETAIM 0), some with `empty` no immobile domain (VOLFRAC 0) but exchange (mf6 stops with 0/0 where such a cell is dry in a NEWTON model), some start without mass.
 """
-function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
+function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, empty = true, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
     r = MersenneTwister(1000 * i + seed)
     field(lo, hi) = lo .+ (hi - lo) .* rand(r, n)
     some(v, x, first, step) = (v[first:step:n] .= x; v)
     zero_order = decay == "ZERO_ORDER_DECAY"
     rate(scale) = zero_order ? scale .* factor .* (rand(r, n) .- 0.3) : 0.02 .* scale .* factor .* rand(r, n)
-    lines = ["  SAVE_FLOWS", "  CIM FILEOUT trans.ist$i.ucn", "  BUDGET FILEOUT trans.ist$i.bud", "  BUDGETCSV FILEOUT trans.ist$i.csv", "  SORBATE FILEOUT trans.ist$i.csrb"]
+    lines = ["  SAVE_FLOWS", "  CIM FILEOUT trans.ist$i.ucn", "  BUDGET FILEOUT trans.ist$i.bud", "  BUDGETCSV FILEOUT trans.ist$i.csv"]
     isempty(decay) || push!(lines, "  $decay")
-    isempty(sorption) || push!(lines, "  SORPTION $sorption")
-    arrays = _rt_array("porosity", field(0.1, 0.5)) * _rt_array("volfrac", some(field(0.1 * volfrac, volfrac), 0.0, 4, 23)) *
+    isempty(sorption) || append!(lines, ["  SORPTION $sorption", "  SORBATE FILEOUT trans.ist$i.csrb"])
+    arrays = _rt_array("porosity", field(0.1, 0.5)) * _rt_array("volfrac", some(field(0.1 * volfrac, volfrac), empty ? 0.0 : 0.1 * volfrac, 4, 23)) *
         _rt_array("zetaim", some(10.0 .^ field(-4.0, -0.5), 0.0, 9, 23)) * _rt_array("cim", some(field(0.0, 12.0), 0.0, 2, 7))
     isempty(decay) || (arrays *= _rt_array("decay", rate(0.3)))
     if !isempty(sorption)
@@ -233,8 +233,8 @@ function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volf
         sorption == "FREUNDLICH" && (sp2[1:9:n] .+= 1.2)
         sorption == "FREUNDLICH" || (kd[5:18:n] .= 0.0)
         arrays *= _rt_array("bulk_density", field(1.3, 1.9)) * _rt_array("distcoef", kd) * _rt_array("sp2", sp2)
-        isempty(decay) || (arrays *= _rt_array("decay_sorbed", rate(0.05)))
     end
+    isempty(decay) || (arrays *= _rt_array("decay_sorbed", rate(0.05)))  # mf6 wants it without sorption too
     return _rt_block("options", lines) * "BEGIN griddata\n" * arrays * "END griddata\n"
 end
 

@@ -802,6 +802,7 @@ it. Underscore-prefixed helpers are omitted.
   (`total_rate_in`/`_out`, `total_cum_in`/`_out`, `percent_discrepancy`,
   `cum_percent_discrepancy`), `BudgetAccumulator` (Adapt), `model_budget!` (device reductions,
   host cumulative volumes), `budget_text` (CBC text per package). Tests: picard, run.
+  T9.9: `ModelBudget.immobile` (the budgets of the IST6 packages).
   T6.6: `ModelBudget.model` (the model's name); `calc_flows!` passes `exgentry` to the CHD
   rate.
   T6.15 (solution.jl): `_view_uses_sy` (a model's `iusesy`): STO-SY in a view's budget
@@ -932,10 +933,12 @@ it. Underscore-prefixed helpers are omitted.
   sorption: arrays, the limited rates of the last iteration, budget rates), `_reaction_terms(r, m, iteration)` (0: the budget),
   `_next_iteration!` (limits the zero-order rates once per formulation; `_backtracking!` of a transport model formulates twice as MF6 does),
   `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport (unit/reactions_test.jl, parity), kernel_hygiene.
+- **transport/ist.jl** (T9.9; gwt-ist.f90): `ImmobileDomain` (`m.immobile`, one per IST6 package), `effective_kd` (MF6's Kd, not S/c), `immobile_terms` (`get_ddterm`), `mobile_fraction` and
+  `_mobile_spec` (porosity and bulk density of the mobile domain, `get_volfracm`), `advance_immobile!` (`ist_ad`), `start_immobile!` (`k` and `s` of the exchange, constant during a solve), `ImmobileTerm` (`node_term`, `ist_fc`),
+  `immobile_flows!` (`ist_cq`: new immobile concentrations, budget rates). Its budget is `ModelBudget.immobile`. Tests: transport (unit/immobile_test.jl, parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,
   `scsr` (the matrix: `csr`, or the XT3D structure), scheme, `dsp`, pore volumes, `c`/`cold`, `packages` (CNC, SRC), `srctop` (HIGHEST_SATURATED), `sources::Vector{SsmPackage}`, rates, `eqnsclfac`).
-  `check_transport_spec` (what does not run yet: remove a line with the card that adds it),
   `apply_period!`, `start_timestep!(m, step, last; retry)` (`gwt_ad`: old concentrations,
   `update_flow!`, `set_active_status!`, CNC), `courant_timestep` (ATS_PERCEL), `formulate!` (matrix
   and flux-form residual in one kernel), `calc_flows!` (`gwt_cq`), `model_budget!` (`gwt_bd`),
@@ -946,7 +949,7 @@ it. Underscore-prefixed helpers are omitted.
   `_ibound`, `_newton`, `_wets`, ...) are here for a transport model, in solver/picard.jl for GWF.
   Tests: transport (unit and parity), kernel_hygiene.
 - **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS, T9.8 DECAY-AQUEOUS, STORAGE-SORBED,
-  DECAY-SORBED; the SORBATE file is written with the concentrations),
+  DECAY-SORBED, T9.9 IMMOBILE DOMAIN; the SORBATE and CIM files are written with the concentrations),
   SSM lists `SSM_<package>`, FLOW-CORRECTION, CNC) and the listing lines of a transport model. Tests: transport.
 - **transport/spc.jl** (T9.4; TspSpc.f90): `SpcInput`, the concentrations of an SPC6 file during a run (host
   values, one device array per flow record): `spc_rp!`, `spc_ad!` (time series), `spc_sync!` (`get_value`),
@@ -985,6 +988,7 @@ it. Underscore-prefixed helpers are omitted.
   models' budget/AFR CSVs); `has_csv_output` over every solution, `_has_model_csv`.
   T6.16: `_csv_headers`, `csv_retry_headers!` (the outer/inner headers again at each retry
   of step 1 of period 1, `sln_ad`). Tests: ats.
+  T9.9: `CsvOutput.immobile` (IST6 BUDGETCSV).
   T6.23: `ImsSpec.csv_replaced` (earlier CSV_OUTER/INNER_OUTPUT names) created empty.
 
 ## Running a simulation
@@ -1122,8 +1126,9 @@ it. Underscore-prefixed helpers are omitted.
   DIS, DISV or DISU: uneven layers, a rotated grid, excluded and dry cells, flows that change in every step. T9.18:
   T9.8: `random_transport(...; mst)` with `reaction_mst(; seed, sorption, decay, factor, n)`, `age_transport(dir; porosity)`;
   `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
+  T9.9: `random_transport(...; ist)` with `immobile_ist(i; seed, sorption, decay, factor, volfrac, empty, n)`, one text per IST6 package.
   T9.6: `random_transport(...; xt3d, strips)`, `reversed_row_transport(dir)` (a DISU row with ANGLDEGX 180).
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) and T9.8 (`REACTION_CASES`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; `_keep_pair!`: one pair of dsp06; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) T9.8 (`REACTION_CASES`) and T9.9 (`IMMOBILE_CASES`, `_save_immobile!`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; `_keep_pair!`: one pair of dsp06; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,

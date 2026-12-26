@@ -210,7 +210,7 @@ function _check_empty(m, d::ImmobileDomain)
     isnothing(i) && return nothing
     throw(
         MF6InputError(
-            d.spec.file, 0, "the immobile domain of cell $(_shape_string(cellid(grid_dims(m.spec.dis), m.conn.nodeuser[d.empty[i]]))) has no voids, no sorption and no exchange: " *
+            d.spec.file, 0, "the immobile domain of cell $(_shape_string(cellid(grid_dims(m.spec.dis), m.conn.nodeuser[d.empty[i]]))) has no voids, no sorption and no exchange (none either where the cell is dry in a NEWTON model): " *
                 "MODFLOW 6 divides by zero and stops with a floating-point exception. Give POROSITY and VOLFRAC, or ZETAIM, a small value instead of 0.",
         ),
     )

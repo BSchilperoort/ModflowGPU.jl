@@ -55,6 +55,7 @@ const FILE_NAMES = [
     "gwt-ic" => ("Initial concentrations", "IC6"),
     "gwt-fmi" => ("Flow model interface", "FMI6"),
     "gwt-mst" => ("Mobile storage and transfer", "MST6"),
+    "gwt-ist" => ("Immobile storage and transfer", "IST6"),
     "gwt-adv" => ("Advection", "ADV6"),
     "gwt-dsp" => ("Dispersion", "DSP6"),
     "gwt-ssm" => ("Source and sink mixing", "SSM6"),
