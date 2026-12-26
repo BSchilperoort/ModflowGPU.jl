@@ -297,7 +297,15 @@ T9.23: with `preconditioner = :auto` the inner solves of a transport model whose
 takes over when the iterations of a time step become more than `first`, plus `next` for every outer iteration after the first. The factors of a dozen colours, which the
 solves of a step share, take as long as 15 to 40 iterations with Jacobi (rocm, docs/dev/precision.md).
 """
-const JACOBI_ITERATIONS = (; first = 25, next = 10)
+const JACOBI_ITERATIONS = (; first = 20, next = 10)
+
+"""
+    JACOBI_GOAL
+
+The `InnerGoal` of those solves, tighter than `REPLACED_ILU0_GOAL`: with that one concentrations of models with loose closures were up to 500 times further from
+the exact ones than with `:mc_ilu0`; with this one they are as close (docs/dev/precision.md).
+"""
+const JACOBI_GOAL = InnerGoal(0.001, 1.0e-4)
 
 """
     JacobiStart
@@ -330,7 +338,7 @@ function _jacobi_solve!(state, k::KrylovSettings, solve_with)
     (isnothing(j) || !j.use || k.preconditioner !== :mc_ilu0 || k.goal.factor >= 1) && return nothing
     # (All inner iterations of the step so far were with Jacobi.)
     limit = max(JACOBI_ITERATIONS.first + JACOBI_ITERATIONS.next * (state.kiter - 1) - state.inner, 1)
-    limited = _with(k; preconditioner = :jacobi, precond_options = (;), maxiter = min(k.maxiter, limit))
+    limited = _with(k; preconditioner = :jacobi, precond_options = (;), maxiter = min(k.maxiter, limit), goal = InnerGoal(JACOBI_GOAL.factor, JACOBI_GOAL.reduction, k.goal.dvmin))
     res = solve_with(_with_settings(j.solver.krylov, limited))
     if !(res.status in (:converged, :criterion))
         j.use = false
