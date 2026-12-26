@@ -195,12 +195,19 @@ test_model_selected("transport_high_order") && isfile(RUN_MF6) && @testset "Time
         end
         # Without CONTINUE the run stops there, and the message does not advise another linear solver.
         _edit(s -> replace(s, "  CONTINUE\n" => ""), joinpath(dir, "mfsim.nam"))
-        e = try
+        message() = try
             run_simulation(dir; backend = TEST_BACKEND, precision = :double, outdir = joinpath(tmp, "stop"))
+            ""
         catch e
-            e
+            e isa ModflowGPU.ConvergenceError || rethrow()
+            sprint(showerror, e)
         end
-        @test e isa ModflowGPU.ConvergenceError && occursin("All linear solves converged", sprint(showerror, e)) && !occursin("amg", sprint(showerror, e))
+        stop = message()
+        @test occursin("All linear solves converged", stop) && !occursin("amg", stop)
+        # With too few iterations the linear solves do not converge.
+        _edit(s -> replace(s, "OUTER_MAXIMUM 100" => "OUTER_MAXIMUM 2", r"INNER_MAXIMUM \S+" => "INNER_MAXIMUM 1"), joinpath(dir, "trans.ims"))
+        stop = message()
+        @test occursin("did not converge", stop) && !occursin("All linear solves converged", stop)
     end
 end
 
