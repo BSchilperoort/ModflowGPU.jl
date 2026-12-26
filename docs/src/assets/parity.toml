@@ -4,7 +4,7 @@ commit = "b9b485f"
 date = "2026-12-25"
 mf6_version = "6.8.2"
 presets = ["single", "mixed", "double"]
-transport_commit = "40d3cc7"
+transport_commit = "95c50fc"
 transport_date = "2026-12-26"
 wall_time = 1647.8
 
