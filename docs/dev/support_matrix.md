@@ -67,7 +67,7 @@ Accepted with a different behaviour (logged warnings, not errors):
 ## Transport (T9.1 input, T9.3 and T9.4 engine)
 
 Read into `SimulationSpec.transport` (`GwtSpec`), `.flow_transport` and `.transport_exchanges`.
-The engine runs storage, advection (UPSTREAM, CENTRAL), CNC, SRC, SSM with SPC6, observations and the flow correction, with the
+The engine runs storage, advection (all schemes), CNC, SRC, SSM with SPC6, observations and the flow correction, with the
 flows of a GWF6 model in the simulation, of FMI6 files, or zero; what it does not run yet it rejects
 when the run starts (*engine*: `check_transport_spec`, `simulation_solutions`), and
 `write_simulation` rejects every GWT6 model (`check_no_transport`). The option tables are the `gwt-*`, `utl-spc*` and
