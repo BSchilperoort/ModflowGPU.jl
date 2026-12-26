@@ -93,6 +93,8 @@ _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-w
         "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p10",
         "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c",
     )
+# 38,000 to 267,000 cells and hundreds of outer iterations: minutes per run on the CPU, so only on a GPU (T9.6).
+_is_large(case) = occursin(r"synthetic-valley|hecht-mendez-[bc]$", case)
 # The end time and the number of steps in the TDIS file, instead of 300 s and 60 (ATS makes about 340), for cases in which a
 # difference grows in time, in mf6 too; against mf6 run here.
 # - CENTRAL on the Voronoi grid is unstable: a factor of about 45 in 20 time steps (concentrations up to 5e9 for the square

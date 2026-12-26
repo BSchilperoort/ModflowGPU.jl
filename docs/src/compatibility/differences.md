@@ -205,7 +205,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   The other cells, DIS grids and flows from files do not have this.
 - **XT3D dispersion in `:single` on irregular grids.** Where the neighbours of a cell lie nearly in line but not quite, as in a strip one cell wide of a distorted DISV grid, XT3D gives
   the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
-  random models `:single` was up to 1.4e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
+  random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
   input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3

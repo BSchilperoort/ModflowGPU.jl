@@ -133,6 +133,7 @@ closures, in both programs: with those of the reference runs the concentrations 
 `ex-gwt-stallman` (`TVD`, linear sorption) also has 100 times smaller closures; with those of its reference run the concentrations of MODFLOW 6 are 7e-7 and its budgets 1.5e-5 from the result with smaller ones.
 The listing file has five digits, so its rates are compared to 1e-5 of the total; one unit of the last digit is the 9e-6 of this model.
 `mst01`, `mst03` and `mt3dms-p09` have changing flows in the same simulation and run only with our own flow model.
+`synthetic-valley` and `hecht-mendez-b` and `-c` (38,000 to 267,000 cells) run on the GPU only.
 The autotests with observations also compare those.
 
 ```@eval

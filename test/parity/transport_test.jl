@@ -21,6 +21,7 @@ const _TRANSPORT_CPU = r"adv02[bcd]|triangle_sin2-wave_utvd|voronoi_square-wave_
             @info "Skipping $case: no reference run or mf6 (set REFERENCE_DIR; docs/dev/reference_tooling.md)"
             continue
         end
+        TEST_BACKEND isa CPU && _is_large(case) && continue
         @testset "$case, flow $flow" for flow in flows
             presets = transport_presets(case, occursin(_TRANSPORT_MIXED, case) ? SOLVER_TEST_PRESETS : TEST_PRESETS)
             for_each_precision(; presets) do p
