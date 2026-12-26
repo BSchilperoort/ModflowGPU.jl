@@ -270,9 +270,13 @@ its parity test and results row. All rows also need T9.3.
 - From T9.6: `:single` with XT3D dispersion, 15 of 492 random models with mf6's flows do not converge. Some are two-cycles at about twice the
   floor of the row tolerance: accept cycles within about 4 times that floor. Or try compensated concentrations (`c + c_low`), with the row
   tolerance changed too. Cases: `docs/dev/precision.md`, section T9.6.
+- From T9.23: with XT3D in `:single` the number of outer iterations of some steps is chance (concentrations changed by 1e-7 to 1e-6 at the start
+  of a step give 3 to 50 of 50). Once that is solved, try Jacobi first in `:single` too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
+  (with a looser goal than the final one of T9.23).
+- From the review of T9.23: a small signal on a large background is up to 0.06 off in `:single`, where mf6 is 8.7e-4 off.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
-**T9.23 When to change and keep the preconditioner (S).** Depends: T9.21, T9.8.
+**T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
   (100 to 150 ms on 3-D models of 1M cells). Start with AMG when the previous period switched in its first solve.
 - Time it on the synthetic global model too: there only the first step needs AMG, and it must not get slower.
