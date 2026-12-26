@@ -136,11 +136,12 @@ test_model_selected("transport_xt3d") && @testset "Inner solves that start with 
         end
         for_each_precision() do p
             used, c = steps(p.preset, :auto)
+            p.preset === :single && return @test all(isnothing, used)
             @test used == [true, true, false, false, false, false, true, true]
             @test occursin("INNER SOLVES START WITH Jacobi", read(joinpath(tmp, "$(p.preset)auto", "trans.lst"), String))
             exact = steps(p.preset, :ilu0)
             @test all(isnothing, exact[1])
-            @test maximum(maximum(abs, a .- b) for (a, b) in zip(c, exact[2])) < (p.preset === :single ? 1.0e-4 : 1.0e-6)
+            @test maximum(maximum(abs, a .- b) for (a, b) in zip(c, exact[2])) < 1.0e-6
         end
     end
 end
@@ -151,7 +152,7 @@ test_model_selected("transport_xt3d") && @testset "A step that fails after solve
         dir = random_transport(joinpath(tmp, "m"); seed = 166, grid = :dis, scheme = "TVD", xt3d = "", mst = reaction_mst(; seed = 166, decay = "FIRST_ORDER_DECAY"))
         _edit(s -> replace(s, "BEGIN options\n" => "BEGIN options\n  CONTINUE\n"; count = 1), joinpath(dir, "mfsim.nam"))
         _edit(s -> replace(s, "OUTER_MAXIMUM 500" => "OUTER_MAXIMUM 40", r"(OUTER_DVCLOSE) \S+" => s"\1 1.0e-4"), joinpath(dir, "trans.ims"))
-        for_each_precision(; presets = (:double, :single)) do p
+        for_each_precision(; presets = (:double, :mixed)) do p
             r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, String(p.preset)))
             steps = [x.outer for x in r.steps[2:2:end]]
             first_try(x) = isnothing(x.failed) ? x : first_try(x.failed)

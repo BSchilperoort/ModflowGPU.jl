@@ -167,8 +167,9 @@ than MODFLOW 6:
 - A stress period starts with `:mc_ilu0` again, as `:amg` is slower where it is not needed. But when the first solve of a period needed `:amg`, the next period starts with `:amg`,
   and if `:mc_ilu0` then fails again in the first solve, the next 2, 4 and at most 8 periods do. A period with time steps less than half as long (daily steps after a steady state) starts with `:mc_ilu0`, because storage makes
   the equations easier to solve.
-- In a transport model with `XT3D` (not `XT3D_OFF` or `XT3D_RHS`) solves start with `:jacobi`, because `:mc_ilu0` has about a dozen colours there and a costly set-up. When a time step needs more than 20 iterations
-  (10 more for each further outer iteration), `:mc_ilu0` takes over for the rest of the stress period; if that happens in several periods in a row, the next 1, 2, 4 and at most 8 periods start with `:mc_ilu0`. On an AMD RX 7800 XT with 1 million cells, steps of 100 days took 0.5 to 1 times as long as with `:mc_ilu0` alone.
+- In a transport model with `XT3D` (not `XT3D_OFF` or `XT3D_RHS`), in `:mixed` and `:double`, solves start with `:jacobi`, because `:mc_ilu0` has about a dozen colours there and a costly set-up. When a time step needs more than 20 iterations
+  (10 more for each further outer iteration), `:mc_ilu0` takes over for the rest of the stress period; if that happens in several periods in a row, the next 1, 2, 4 and at most 8 periods start with `:mc_ilu0`. On an AMD RX 7800 XT with 1 million cells, steps of 100 days took 0.6 to 1 times as long as with `:mc_ilu0` alone. A step that does not converge is first repeated without `:jacobi`; where steps are
+  not repeated (see below) it is not used.
 
 On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 2.4 times as long per step
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm to 10 m off, 11 to 34 times (43 to 110 ms). The heads are more than 10 times closer to the exact ones.

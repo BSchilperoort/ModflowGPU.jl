@@ -18,7 +18,7 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
-  tridiagonal solve. Transport with XT3D starts with `:jacobi`. Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
+  tridiagonal solve. Transport with XT3D starts with `:jacobi` (`:mixed` and `:double`). Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
   (transport) takes over, and a time step that does not converge is solved again with it
   (not one that fails on a limiter, sorption or zero-order decay, once that did not help).
   MODFLOW 6 does not do that; the listing file names such steps
