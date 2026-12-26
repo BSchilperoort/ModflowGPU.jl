@@ -153,13 +153,48 @@ test_model_selected("transport_high_order") && isfile(RUN_MF6) && @testset "Cell
 end
 
 test_model_selected("transport_high_order") && @testset "Dry cells of a NEWTON model against mf6, UTVD" begin
-    # With TVD mf6 does not converge. In `:single` the outer iterations end in a cycle of 5e-6 of the concentration (docs/dev/precision.md).
+    # With TVD mf6 does not converge. In `:single` the outer iterations end in a cycle of 5e-6 of the concentration (T9.23, `LIMITER_CYCLE`).
     function make(dir)
         _tm_dry_newton(dir, 14.8)
         _edit(s -> replace(s, "UPSTREAM" => "UTVD"), joinpath(dir, "t.adv"))
         return dir
     end
-    _tm_against_mf6((_...) -> nothing, make, "t"; limits = [:double => (1.0e-7, 1.0e-7)])
+    _tm_against_mf6((_...) -> nothing, make, "t"; limits = (:double => (1.0e-7, 1.0e-7), :single => (1.0e-5, 1.0e-4)))
+end
+
+# T9.23: the limiter stalls the outer iterations in some steps, in mf6 too, while every linear solve converges.
+test_model_selected("transport_high_order") && isfile(RUN_MF6) && @testset "Time steps that do not converge, CONTINUE" begin
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        random_transport(dir; seed = 166, grid = :dis, scheme = "TVD", mst = reaction_mst(; seed = 166, decay = "FIRST_ORDER_DECAY"))
+        _edit(s -> replace(s, "BEGIN options\n" => "BEGIN options\n  CONTINUE\n"; count = 1), joinpath(dir, "mfsim.nam"))
+        _edit(s -> replace(s, "OUTER_MAXIMUM 500" => "OUTER_MAXIMUM 100", r"(OUTER_DVCLOSE) \S+" => s"\1 1.0e-4"), joinpath(dir, "trans.ims"))
+        chmod(dir, 0o755; recursive = true)
+        _run_mf6(dir)
+        stalled = count("Solution 2 did not converge", read(joinpath(dir, "mfsim.lst"), String))
+        for_each_precision(; presets = (:double, :single)) do p
+            out = joinpath(tmp, String(p.preset))
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+            steps = [x.outer for x in r.steps[2:2:end]]
+            failed = filter(x -> !x.converged, steps)
+            dc = dependent_file_difference(joinpath(dir, "trans.ucn"), joinpath(out, "trans.ucn"); time_rtol = 1.0e-5)
+            @info "steps that do not converge, :$(p.preset)" mf6 = stalled ours = length(failed) concentration = dc
+            @test 1 < length(failed) == stalled
+            @test all(x -> x.unsolved == 0, failed)
+            # Only the first is repeated, and the next steps start with the default.
+            @test [!isnothing(x.failed) for x in failed] == (eachindex(failed) .== 1)
+            @test all(x -> x.first_preconditioner === :mc_ilu0, filter(x -> isnothing(x.failed), steps))
+            @test dc < (p.preset === :double ? 1.0e-6 : 1.0e-4)
+        end
+        # Without CONTINUE the run stops there, and the message does not advise another linear solver.
+        _edit(s -> replace(s, "  CONTINUE\n" => ""), joinpath(dir, "mfsim.nam"))
+        e = try
+            run_simulation(dir; backend = TEST_BACKEND, precision = :double, outdir = joinpath(tmp, "stop"))
+        catch e
+            e
+        end
+        @test e isa ModflowGPU.ConvergenceError && occursin("All linear solves converged", sprint(showerror, e)) && !occursin("amg", sprint(showerror, e))
+    end
 end
 
 test_model_selected("transport_high_order") && @testset "UTVD needs the vertices of a DISU grid" begin
