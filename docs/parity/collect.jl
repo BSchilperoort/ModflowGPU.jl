@@ -146,7 +146,8 @@ function transport_rows()
             for p in mod.transport_presets(case, (:single, :mixed, :double))
                 r = withenv(() -> mod.run_transport_case(case, flow, p), "MFGPU_TEST_TIER" => "milestone")
                 limit = mod.transport_limit(case, p, flow)
-                row["passed"] &= r.converged && max(r.conc, r.budget, r.listing) < limit && r.obs < max(limit, mod.observation_rounding(case))
+                row["passed"] &= r.converged && max(r.conc, r.budget) < limit && r.listing < max(limit, 1.0e-5) && # digits as printed
+                    r.obs < max(limit, mod.observation_rounding(case))
                 row["time_steps"] = r.steps
                 res[string(p)] = Dict{String, Any}(
                     "max_dc" => r3(r.conc), "max_budget" => r3(max(r.budget, r.listing)), "outer" => r.iterations[1], "inner" => r.iterations[2],

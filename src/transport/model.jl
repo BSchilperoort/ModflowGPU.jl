@@ -13,8 +13,8 @@
 #
 #     Σ_m (q_nm·w_m + D_nm)·(c_m − c_n) + c_n·Σ_m q_nm + Σ_terms rate_n(c),
 #
-# plus the limited fluxes of TVD and UTVD (`high_order_flux`), from the concentrations of the last iterate, in the residual only,
-# with Σ_m q_nm by compensated summation. The node terms are storage, the sources of each flow
+# with Σ_m q_nm by compensated summation. With TVD and UTVD the residual, but not the matrix, also has
+# the limited fluxes from the last iterate (`high_order_flux`). The node terms are storage, the sources of each flow
 # package and FLOW_IMBALANCE_CORRECTION; storage is
 #
 #     rate = −V_new/Δt·(c − c_old) + (strgss + strgsy)·c_old,

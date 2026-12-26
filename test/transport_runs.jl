@@ -66,7 +66,7 @@ const SHORT_CASES = Dict(
 # Nonlinear sorption: with the closures of the reference runs (1e-9 and 1e-10) the concentrations of mf6 are 4e-7 to 8e-7 and its
 # budgets 6e-7 to 8e-6 from those with 100 times smaller ones, with which ours agree to 3e-8 and 3e-7. mf6 does not converge with 1000 times smaller ones.
 # The same for the limiter and the linear sorption of stallman: concentrations 7e-7 and listing budgets 1.5e-5 from those with 100 times smaller ones, with which
-# ours agree to 3e-8 and 1e-8.
+# ours agree to 3e-8 and to one unit of the last printed digit (9e-6 of the total in all 600 periods).
 _is_tighter(case) = occursin(r"mst05__|mt3dms-p02[ab]$|stallman$", case)
 function _tighten!(dir)
     smaller(s) = (m = match(r"(\S+)\s+(\S+)", s); "$(m[1]) $(0.01 * parse(Float64, m[2]))")

@@ -131,6 +131,7 @@ has the default XT3D dispersion, so it runs with `XT3D_OFF`, against MODFLOW 6 w
 The columns with nonlinear sorption, `mst05`, `mt3dms-p02a` and `p02b`, run with a third of their steps and 100 times smaller
 closures, in both programs: with those of the reference runs the concentrations of MODFLOW 6 itself are up to 8e-7 and its budgets up to 8e-6 from the result with smaller ones.
 `ex-gwt-stallman` (`TVD`, linear sorption) also has 100 times smaller closures; with those of its reference run the concentrations of MODFLOW 6 are 7e-7 and its budgets 1.5e-5 from the result with smaller ones.
+The listing file has five digits, so its rates are compared to 1e-5 of the total; one unit of the last digit is the 9e-6 of this model.
 `mst01` and `mst03` have changing flows in the same simulation and run only with our own flow model.
 The autotests with observations also compare those.
 
