@@ -257,7 +257,7 @@ function workload(dir)
     random_transport(joinpath(dir, "transport_dispersion"); seed = 1, grid = :disu)
     M.run(joinpath(dir, "transport_dispersion"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_dispersion"))
     # T9.6: with XT3D (the directions of DIS, DISV and DISU, water tables and staggered connections), without ADV and with XT3D_RHS.
-    for (name, kw) in (("dis", (;)), ("disv", (; scheme = "TVD")), ("disu", (; scheme = nothing)), ("rhs", (; xt3d = "XT3D_RHS")))
+    for (name, kw) in (("dis", (;)), ("disv", (; scheme = "UPSTREAM")), ("disu", (; scheme = nothing)), ("rhs", (; xt3d = "XT3D_RHS")))
         d = joinpath(dir, "transport_xt3d_$name")
         random_transport(d; seed = 2, grid = name == "rhs" ? :dis : Symbol(name), xt3d = "", kw...)
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_xt3d_$name"))
