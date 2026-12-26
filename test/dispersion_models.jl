@@ -85,14 +85,14 @@ function _rt_grid(g, grid)
 end
 
 """
-    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing) -> dir
+    random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF") -> dir
 
 Write the model of `seed` on a `grid` (`:dis`, `:disv`, `:disu`) of 3 layers of 30 cells: a flow model `flow` (`flow`:
 `:confined`, `:convertible` or `:newton`) with constant heads that fall by 9 m and rise again, wells and recharge, and
 a transport model `trans` with ADV `scheme` (or `nothing`), DSP6 (`dsp`: the text of its file; default: random coefficients with
-XT3D_OFF), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations.
+the option `xt3d`, which is empty for MF6's default XT3D), MST6 (`mst`: the text of its file; default: a random porosity), sources, a constant concentration that moves, and observations.
 """
-function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing)
+function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTREAM", dsp = nothing, mst = nothing, xt3d = "XT3D_OFF")
     mkpath(dir)
     r = MersenneTwister(seed)
     nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
@@ -144,7 +144,7 @@ function random_transport(dir; seed, grid, flow = :convertible, scheme = "UPSTRE
         "trans.mst" => something(mst, none * "BEGIN griddata\n" * _rt_array("porosity", 0.1 .+ field(0.25)) * "END griddata\n"),
         "trans.adv" => "BEGIN options\n  SCHEME $scheme\nEND options\n",
         "trans.dsp" => something(
-            dsp, "BEGIN options\n  XT3D_OFF\nEND options\nBEGIN griddata\n" *
+            dsp, "BEGIN options\n  $xt3d\nEND options\nBEGIN griddata\n" *
                 join(_rt_array(name, field(v)) for (name, v) in ("diffc" => 1.0e-2, "alh" => 20.0, "alv" => 3.0, "ath1" => 2.0, "ath2" => 0.7, "atv" => 0.05)) * "END griddata\n",
         ),
         "trans.ssm" => none * _rt_block("sources", ["  $p AUX c" for p in ("chd-1", "wel-1", "rch-1")]),

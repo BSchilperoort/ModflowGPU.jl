@@ -1,6 +1,6 @@
 # T9.5: dispersion without XT3D (gwt-dsp.f90 with XT3D_OFF): the dispersion ellipse of each cell
 # (`calcdispellipse`) and the conductance of each connection (`calcdispcoef`), both computed on the
-# device when the flows change. The flux `dispcoef·(c_m − c_n)` (`dsp_fc`, `dsp_cq`) is a term of
+# device when the flows change; with XT3D: xt3d.jl. The flux `dispcoef·(c_m − c_n)` (`dsp_fc`, `dsp_cq`) is a term of
 # `transport_formulate_kernel!` and `transport_flowja_kernel!` (model.jl).
 
 """
@@ -138,24 +138,18 @@ struct Dispersion{D <: DispersionTensor, V, F, M}
 end
 Adapt.@adapt_structure Dispersion
 
-function Dispersion(backend::Backend, ::Type{T}, dsp::DspSpec, porosity::Vector{Float64}, conn::Connectivity) where {T}
+# `face`, `normal` and `sill` of the connections of a grid (`Dispersion`), on the host.
+function _dispersion_faces(conn::Connectivity)
     ns = Int(conn.njas)
     face = zeros(Int8, ns)
-    wn, wm = zeros(ns), zeros(ns)
     normal = zeros(2, conn.grid === :dis ? 0 : ns)
     sill = zeros(4, any(==(2), conn.ihc) ? ns : 0)
-    over(a, l) = l > 0 ? a / l : 0.0
     for n in 1:Int(conn.nodes), ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
         m = Int(conn.ja[ii])
         m > n || continue
         j = conn.jas[ii]
         ihc = conn.ihc[j]
-        if ihc == 0
-            wn[j] = over(conn.hwva[j], 0.5 * (conn.top[n] - conn.bot[n]))
-            wm[j] = over(conn.hwva[j], 0.5 * (conn.top[m] - conn.bot[m]))
-            continue
-        end
-        wn[j], wm[j] = over(conn.hwva[j], conn.cl1[j]), over(conn.hwva[j], conn.cl2[j])
+        ihc == 0 && continue
         x, y, _ = _connection_normal(conn, n, m, ihc, j)
         if conn.grid === :dis
             face[j] = y == 0 ? _DISP_X : _DISP_Y
@@ -167,6 +161,22 @@ function Dispersion(backend::Backend, ::Type{T}, dsp::DspSpec, porosity::Vector{
             b, t = max(conn.bot[n], conn.bot[m]), min(conn.top[n], conn.top[m])
             sill[:, j] .= (b - conn.bot[n], t - conn.bot[n], b - conn.bot[m], t - conn.bot[m])
         end
+    end
+    return face, normal, sill
+end
+
+function Dispersion(backend::Backend, ::Type{T}, dsp::DspSpec, porosity::Vector{Float64}, conn::Connectivity) where {T}
+    ns = Int(conn.njas)
+    face, normal, sill = _dispersion_faces(conn)
+    wn, wm = zeros(ns), zeros(ns)
+    over(a, l) = l > 0 ? a / l : 0.0
+    for n in 1:Int(conn.nodes), ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+        m = Int(conn.ja[ii])
+        m > n || continue
+        j = conn.jas[ii]
+        vertical = conn.ihc[j] == 0
+        wn[j] = over(conn.hwva[j], vertical ? 0.5 * (conn.top[n] - conn.bot[n]) : conn.cl1[j])
+        wm[j] = over(conn.hwva[j], vertical ? 0.5 * (conn.top[m] - conn.bot[m]) : conn.cl2[j])
     end
     dev(a) = _device_copy(backend, a)
     return Dispersion(

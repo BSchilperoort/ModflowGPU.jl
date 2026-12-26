@@ -52,9 +52,9 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
   `dispersion_stale` (no coefficients in `dsp` yet), `dry` (the dry cells of `scheme.gdry`: UTVD in Float32);
 - flows: `flow` (the producer: `GwfFlows`, `FmiFlows`, or `nothing` for zero flows) and its
   `field::FlowField`, brought up to date in `start_timestep!`;
-- device: `csr`, `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
-  `scheme` (`UpstreamScheme`, `CentralScheme`, `TvdScheme`, `UtvdScheme`, or `nothing` without ADV6), `dsp` (`Dispersion`, or
-  `nothing` without DSP6), `pore` (mobile
+- device: `csr`, `scsr` (the structure of the matrix: `csr`, or with XT3D also the neighbours of the neighbours), `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
+  `scheme` (`UpstreamScheme`, `CentralScheme`, `TvdScheme`, `UtvdScheme`, or `nothing` without ADV6), `dsp` (`Xt3dDispersion`,
+  `Dispersion` with XT3D_OFF, or `nothing` without DSP6), `pore` (mobile
   pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
@@ -68,6 +68,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const backend::B
     const conn::Connectivity
     const csr::C
+    const scsr::C
     const sys::L
     const flow::Any
     const field::FlowField
@@ -124,13 +125,29 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     scheme isa TvdScheme && T !== Float64 && producer isa FmiFlows && resize!(producer.flowja64, conn.nja)
     sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec, pf, z(0), backend, T, conn) for pf in field.packages]
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
+    dsp, scsr = _dispersion(backend, T, spec, conn, csr, flow, producer)
     return TransportModel(
-        spec, backend, conn, csr, LinearSystem(backend, T, csr), producer, field, CellStatus(backend, T, n),
-        scheme, isnothing(spec.dsp) ? nothing : Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn),
+        spec, backend, conn, csr, scsr, LinearSystem(backend, T, scsr), producer, field, CellStatus(backend, T, n),
+        scheme, dsp,
         _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )
+end
+
+# The dispersion of a model and the structure of its matrix. With XT3D_RHS that is the grid, as in MF6; also on a straight row
+# whose saturations do not change, where the other terms are zero, so that it keeps its direct solve (T9.18).
+function _dispersion(backend, ::Type{T}, spec, conn, csr, flow, producer) where {T}
+    isnothing(spec.dsp) && return nothing, csr
+    spec.dsp.xt3d === :off && return Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn), csr
+    check_xt3d_dispersion(spec, isnothing(flow) ? nothing : _vspec(flow).dis)
+    lagged = spec.dsp.xt3d === :rhs || (_constant_saturation(producer) && _is_straight(conn))
+    dsp = Xt3dDispersion(backend, T, spec.dsp, spec.mst.porosity, conn; lagged)
+    lagged && return dsp, csr
+    ia, ja, isym, jas = _xt3d_structure(conn)
+    dev(x) = _device_copy(backend, x)
+    n = Int(conn.nodes)
+    return dsp, CsrStructure(n, length(ja), dev(ia), dev(ja), dev(jas), dev(isym), dev(ia[1:n]), dev(collect(Int32(1):Int32(n))))
 end
 
 # FlowModelInterface.f90 `fmi_df`.
@@ -171,11 +188,10 @@ end
     check_transport_spec(spec::GwtSpec)
 
 Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
-input is ignored: XT3D for dispersion (T9.6) and IST6 (T9.9).
+input is ignored: IST6 (T9.9).
 """
 function check_transport_spec(spec::GwtSpec)
     no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
-    isnothing(spec.dsp) || spec.dsp.xt3d === :off || no(spec.dsp.file, "DSP6 package with XT3D (MF6 uses it unless the option XT3D_OFF is set)")
     isempty(spec.ist) || no(first(spec.ist).file, "IST6 package")
     return nothing
 end
@@ -486,7 +502,7 @@ end
 # ---------------------------------------------------------------------------------------
 
 @kernel function transport_formulate_kernel!(
-        amat, diag, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(cold), @Const(ibound),
+        amat, diag, res, scale, @Const(sia), @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(cold), @Const(ibound),
         terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny,
     )
     n = @index(Global)
@@ -494,6 +510,7 @@ end
     @inbounds begin
         id = ia[n]
         i2 = ia[n + 1] - Int32(1)
+        sid = sia[n]
         s, r, sc = zero(T), zero(T), zero(T)
         if ibound[n] > Int32(0)
             d = zero(T)
@@ -513,22 +530,26 @@ end
                 end
                 if disp !== nothing
                     # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
-                    g = disp[jas[ii]]
-                    a += g
-                    d -= g
-                    s, r = _sum_add(s, r, -g * (c[m] - cn))
-                    sc += g * (abs(c[m]) + abs(cn))
+                    if disp isa AbstractVector
+                        g = disp[jas[ii]]
+                        a += g
+                        d -= g
+                    end
+                    q, size = dispersion_flux(disp, jas, n, m, ii, c)
+                    s, r = _sum_add(s, r, -q)
+                    sc += size
                 end
                 # `sln_ls` with a symmetric solver: the columns of constant cells.
                 offdiag && (amat[ii] = symmetric && ibound[m] <= Int32(0) ? zero(T) : a)
             end
+            d = _dispersion_diagonal(disp, d, n)
             s, r = _sum_add(s, r, -cn * (qs + qr))
             d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
             abs(d) < tiny && (d = -one(T))
-            amat[id] = d
+            amat[sid] = d
             diag[n] = d
         else
-            amat[id] = one(T)
+            amat[sid] = one(T)
             diag[n] = one(T)
             if offdiag
                 for ii in (id + Int32(1)):i2
@@ -558,9 +579,15 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     # What a limiter takes from the flows and IBOUND changes when the off-diagonal entries do.
     offdiag && _update_scheme!(m, m.scheme)
     set_field!(m.scheme, csr, m.c)
+    # The off-diagonal entries of XT3D have a structure and a kernel of their own.
+    xt3d = m.dsp isa Xt3dDispersion
+    xt3d && offdiag && xt3d_matrix_kernel!(m.backend, _WG)(
+        m.sys.amat, m.scsr.ia, m.scsr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.status.ibound, T(m.eqnsclfac), symmetric, m.dsp.lagged;
+        ndrange = Int(csr.nodes),
+    )
     transport_formulate_kernel!(m.backend, _WG)(
-        m.sys.amat, m.sys.diag, m.res, scale, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp), m.c, m.cold, m.status.ibound,
-        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag, T(1.0e-15); ndrange = Int(csr.nodes),
+        m.sys.amat, m.sys.diag, m.res, scale, m.scsr.ia, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, m.cold, m.status.ibound,
+        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15); ndrange = Int(csr.nodes),
     )
     m.offdiag = true
     return m
@@ -596,9 +623,9 @@ end
 # What the outer iterations (src/solver/picard.jl) ask of a model: this one has no Newton
 # formulation and no wetting (the flow model dries and wets the cells), and its row sums for the
 # Float32 floor of INNER_RCLOSE follow the concentrations.
-_matrix_csr(m::TransportModel) = m.csr
-_matrix_colors(m::TransportModel) = grid_colors(m.conn, m.spec.dis)
-auto_preconditioner(m::TransportModel) = isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :auto : :tridiagonal
+_matrix_csr(m::TransportModel) = m.scsr
+_matrix_colors(m::TransportModel) = m.scsr === m.csr ? grid_colors(m.conn, m.spec.dis) : greedy_colors(Array(m.scsr.ia), Array(m.scsr.ja))
+auto_preconditioner(m::TransportModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
 fallback_preconditioner(::TransportModel, kind::Symbol) = kind === :mc_ilu0 ? :ilu0 : nothing
 timestep_start(::TransportModel, ::PicardSolver) = nothing
 
@@ -637,8 +664,8 @@ ptc_period(::TransportModel) = false
 # Flows and budget
 # ---------------------------------------------------------------------------------------
 
-_coef(::Nothing) = nothing
-_coef(d::Dispersion) = d.coef
+_coef(::Nothing, csr) = nothing
+_coef(d::Dispersion, csr) = d.coef
 
 # `adv_cq` and `dsp_cq`.
 @kernel function transport_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), eqnsclfac)
@@ -654,7 +681,7 @@ _coef(d::Dispersion) = d.coef
             f = _plus_high_order(q * (one(T) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, c)
         end
         if disp !== nothing && ii != ia[n]
-            f += disp[jas[ii]] * (c[m] - c[n])
+            f += first(dispersion_flux(disp, jas, n, m, ii, c))
         end
         out[ii] = f
     end
@@ -688,7 +715,7 @@ function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
     n = Int(csr.nodes)
     set_field!(m.scheme, csr, m.c)
-    transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
+    transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
     node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound; ndrange = n)
     for (term, rate, _) in _reaction_terms(m.reactions, m, 0)
         node_rate_kernel!(b, _WG)(rate, m.flowja, csr.ia, term, m.c, m.cold, ibound; ndrange = n)
