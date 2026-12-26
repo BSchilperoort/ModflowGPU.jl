@@ -17,6 +17,8 @@ test_model_selected("transport_xt3d") && @testset "DoubleSingle" begin
     @test iszero(Float64(sqrt(zero(D)))) && Float32(one(D)) === 1.0f0
 end
 
+_shift_centre(l) = (w = split(l); "  $(w[1]) $(parse(Float64, w[2]) + 7.0)")
+
 # Uneven layers, staggered connections, dry and excluded cells, layers and strips of one cell wide, anisotropic tensors that differ in
 # every cell, and flows that change in every step.
 test_model_selected("transport_xt3d") && @testset "XT3D dispersion on a $grid grid" for grid in (:dis, :disv, :disu)
@@ -25,6 +27,9 @@ test_model_selected("transport_xt3d") && @testset "XT3D dispersion on a $grid gr
     mktempdir() do tmp
         for (name, kw) in (("convertible", (; seed = 2, scheme = "CENTRAL")), ("newton", (; seed = 3, flow = :newton)), ("strips", (; seed = 3, strips = true)))
             dir = random_transport(joinpath(tmp, name); grid, xt3d = "", kw...)
+            # DISU: the direction of a vertical connection follows the cell centres, here with layer 2 shifted.
+            grid === :disu && name == "convertible" &&
+                _edit(s -> replace(s, r"^( +(?:3[1-9]|[45]\d|60) )(\S+)(?= \S+ 4 )"m => l -> _shift_centre(l)), joinpath(dir, "grid.disu"))
             _run_mf6(dir)
             _flow_from_files!(dir, "flow", "trans.fmi")
             for_each_precision(; presets = (:double, :single)) do p
@@ -51,7 +56,8 @@ test_model_selected("transport_xt3d") && @testset "XT3D dispersion on a $grid gr
 end
 
 # The specific discharge of a cell with one or two faces is the ratio of two rounding errors (seed 1: concentrations 1e-2 off with other
-# rounding); in the row that is so in every cell. The one that is saved with the flows is the same.
+# rounding; seed 8 has one with more than three connections, where the order of the sums counts); in the row that is so in every cell. The one that is
+# saved with the flows is the same.
 function _xt3d_same_spdis(p, r, dir, out)
     ours, mf6 = (open_budget_file(joinpath(d, "flow.cbc")) for d in (out, dir))
     records = ModflowGPU.find_budget_records(mf6; text = "DATA-SPDIS")
@@ -60,11 +66,12 @@ function _xt3d_same_spdis(p, r, dir, out)
         a, b = read_budget(ours, i).aux, read_budget(mf6, i).aux
         @test maximum(abs, a .- b) < (p.preset === :single ? 1.0e-4 : 1.0e-9) * maximum(abs, b)
     end
+    return
 end
 test_model_selected("transport_xt3d") && @testset "dispersion with the flow model in memory, DSP6 option '$xt3d'" for xt3d in ("", "XT3D_OFF")
     limits = (:double => (1.0e-8, 1.0e-8), :mixed => (1.0e-8, 1.0e-8), :single => (1.0e-3, 1.0e-3))
     _tm_against_mf6(_xt3d_same_spdis, dir -> random_transport(dir; seed = 1, grid = :disv, flow = :confined, xt3d), "trans"; limits = xt3d == "" ? limits : limits[[1, 3]])
-    _tm_against_mf6(_xt3d_same_spdis, dir -> random_transport(dir; seed = 6, grid = :disu, flow = :confined, xt3d), "trans"; limits = limits[[1, 3]])
+    _tm_against_mf6(_xt3d_same_spdis, dir -> random_transport(dir; seed = 8, grid = :disu, flow = :confined, xt3d), "trans"; limits = limits[[1, 3]])
     _tm_against_mf6(dir -> reversed_row_transport(dir; xt3d), "trans"; limits = limits[[1, 3]]) do p, r, dir, out
         # No cell has neighbours in two directions: the matrix of the row, solved directly.
         @test occursin("BICGSTAB (tridiagonal)", read(joinpath(out, "trans.lst"), String))

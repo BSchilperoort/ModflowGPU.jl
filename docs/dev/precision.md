@@ -1760,7 +1760,7 @@ Concentrations, `:double`, flow model in memory, against mf6 (relative):
 | XT3D (`random_transport`, without NEWTON) | 72 | 1e-2 or less | 1e-10 or less in most, 1.3e-7 at most |
 | XT3D_OFF, DISV and DISU, strips, triangles and many excluded cells (budgets too) | 152 | median 2.2e-4, largest 0.38; 143 above 1e-10, 83 above 1e-4 | median 5.6e-12, largest 0.027; 10 above 1e-10, 2 above 1e-4 |
 | the same in `:single` | 152 | 84 above 1e-4 | 4 above 1e-4 |
-| a DISU row with ANGLDEGX 180 (`reversed_row_transport`), where every cell is such a cell | 1 | 0.1 | 1.5e-13 |
+| a DISU row of equal cells with ANGLDEGX 180 (`reversed_row_transport`), where every cell is such a cell, with and without XT3D | 1 | 8.4e-14: here our operations happened to round as mf6's | 8.4e-14 |
 
 `:mixed` is as `:double`. None of the 152 models is further from mf6 than before (by more than a factor 2 and above 1e-10; `:single` 1e-5).
 mf6 against itself with the vertices moved by 1e-15: up to 4.9e-2. mf6's transport with our flows from files: 2e-13 or less from ours.
@@ -1776,6 +1776,9 @@ mf6 against itself with the vertices moved by 1e-15: up to 4.9e-2. mf6's transpo
 | REWET, flows from files and in memory | 48 | 1.3e-7 / 9.7e-7 | 4 above 1e-4 (5e-4) |
 
 NEWTON models in memory differ by up to 0.1 (one 0.7) because of the flows of their dry cells, as with XT3D_OFF, and as mf6 from itself with a well 1e-13 stronger.
+
+**XT3D_RHS** iterates `A_direct·c = b − A_cross·c_old`, so it converges only where the spectral radius ρ of `A_direct⁻¹·A_cross` is below 1. In 36 random models (`:double`, DIS, DISV and DISU, confined and convertible, seeds 1 to 6) ρ was above 1 in some step of
+10, which all diverged there (`ConvergenceError`), and 0.94 or less in every step of the other 26, which all converged to within 2e-10 of XT3D without it. That is a property of the method, not of the closures or the solver. Shorter steps lower ρ: 0.005 to 0.3 in the first steps, of 5 days.
 
 **What is left in `:single`.** Two thirds of the models that do not converge are NEWTON with CENTRAL (as without XT3D). The others are DISV cells whose neighbours lie nearly in line: `1/√(1 − cos²)` makes cross coefficients up to 1000 times the direct one
 (46,000 against 50). The rounding of the concentrations counts 1000 times as much in the residual. Strips one cell wide on DISV with mf6's flows: `:single` 2e-5 to 1.8e-3 off (1.2e-2 for one on DISU), where mf6 with input rounded to Float32 changes by 7e-7 to 5e-4.
@@ -1802,5 +1805,6 @@ The Float32 coefficients are not the cause: `:double` with the coefficients roun
 Half of the step with XT3D is the factorisation of the MC-ILU0 preconditioner with 12 colours (266,513 cells, `:mixed`, measured with a synchronisation around each part: 42 of 84 ms; applying it 10, SpMV 9, coefficients
 and flows of the step 13, matrix and residual 7). Jacobi needs 15 inner iterations instead of 6, but the step takes 47 ms instead of 84.
 Since the review of T9.6 the factors are kept when the matrix and the scaling are those of the previous setup: the second outer iteration of a linear step no longer factorises. The table is from before that. Again, with steady flow in memory,
-266,800 cells, whole step (flow model too): `:mixed` 86 to 65 ms, `:single` 69 to 48 ms, and with XT3D_OFF 8.1 and 5.9 ms as before; the concentrations are bitwise the same. Steady flow costs as much as transient flow, because the
-flows, and so the coefficients and the matrix, are updated in every step; with flows from files that do not change, and a constant step length, the first factors serve all steps.
+266,800 cells, whole step (flow model too): `:mixed` 86 to 65 ms, `:single` 69 to 48 ms, and with XT3D_OFF 8.1 and 5.9 ms as before; 998,118 cells, `:mixed`: 382 to 269 ms. The concentrations are bitwise the same. Steady flow costs as much as transient flow, because the
+flows, and so the coefficients and the matrix, are updated in every step; with flows from files that do not change, and a constant step length, the first
+factors serve all steps: 265,690 cells, `:mixed` 57 to 21 ms per step, `:single` 50 to 14 ms.

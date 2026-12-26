@@ -90,7 +90,7 @@ const HIGH_ORDER_SCHEMES = [replace(c, r"_(upstream|central)$" => s) for c in AD
 # In the suite: one per scheme and grid; the others, and the long ones, in a milestone run and in the parity table.
 _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-wave_tvd|structured_square-wave_utvd|voronoi_square-wave_tvd|triangle_sin2-wave_utvd", case) :
     case in (
-        "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
+        "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
         "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c",
     )
 # 38,000 to 267,000 cells and hundreds of outer iterations: minutes per run on the CPU, so only on a GPU (T9.6).
