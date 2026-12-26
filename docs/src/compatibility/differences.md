@@ -197,8 +197,16 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   interpolates from the flows through the faces. In a cell with only one horizontal face that is not along the x or y axis, or
   with two whose normals point into the same or opposite quadrants (such as opposite sides, or some corners of triangles, on a
   DISV or DISU grid), that interpolation divides by zero, apart from rounding, and its result is noise. In MODFLOW 6, moving
-  the vertices by 1e-15 of their size changes the specific discharge of such cells by 0.5 % to 35 % or more, and concentrations by 1e-4 to 8e-2 (relative). ModflowGPU differs from it by as much, with the flow model in the same
-  simulation. The other cells, DIS grids and flows from files do not have this.
+  the vertices by 1e-15 of their size changes the specific discharge of such cells by 0.5 % to 35 % or more, and concentrations by up to 5e-2 (relative).
+  With the flow model in the same simulation:
+  - with XT3D (the default), ModflowGPU follows the rounding of the MODFLOW 6 executable for Linux in these cells, so results are equal (concentrations to 2e-7 or better in `:double` for
+    72 random models without dry `NEWTON` cells); another build of MODFLOW 6 can give others. The `DATA-SPDIS` record that our flow model writes has our own rounding, so a transport model that reads it from the file differs;
+  - with `XT3D_OFF`, ModflowGPU differs from MODFLOW 6 by as much as MODFLOW 6 does from itself (1e-4 to 8e-2).
+  The other cells, DIS grids and flows from files do not have this.
+- **XT3D dispersion in `:single` on irregular grids.** Where the neighbours of a cell lie nearly in line but not quite, as in a strip one cell wide of a distorted DISV grid, XT3D gives
+  the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
+  random models `:single` was up to 1.4e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
+  input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.

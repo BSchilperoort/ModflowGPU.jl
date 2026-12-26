@@ -252,3 +252,37 @@ function long_row_transport(dir; n = 1000, layers = 1, flow_limits = (100, 5000)
     )
     return write_files(dir, files)
 end
+
+"""
+    reversed_row_transport(dir; n = 40, xt3d = "", alh = 5.0) -> dir
+
+T9.6: the row of `long_row_transport` as a DISU grid numbered from right to left, so that ANGLDEGX is 180 from every cell to the next: in every cell
+the y-component of the specific discharge is one rounding error divided by another, in MODFLOW 6 too.
+"""
+function reversed_row_transport(dir; n = 40, xt3d = "", alh = 5.0)
+    long_row_transport(dir; n)
+    file(f) = joinpath(dir, f)
+    _edit(s -> replace(s, "XT3D_OFF" => xt3d, "CONSTANT 100.0" => "CONSTANT $alh", "CONSTANT 10.0" => "CONSTANT $(0.1 * alh)"), file("trans.dsp"))
+    rows = [[(i, 1, 0.0, 0.0, 0.0); i > 1 ? [(i - 1, 1, 5.0, 1.0, 0.0)] : []; i < n ? [(i + 1, 1, 5.0, 1.0, 180.0)] : []] for i in 1:n]
+    entries = reduce(vcat, rows)
+    x(i) = 10.0 * (n - i)  # the left side of cell i
+    constants = join("  $name\n    CONSTANT $v\n" for (name, v) in ("top" => 1.0, "bot" => 0.0, "area" => 10.0))
+    write(
+        file("grid.disu"), "BEGIN options\nEND options\n" * _rt_block("dimensions", ["  NODES $n", "  NJA $(length(entries))", "  NVERT $(2n + 2)"]) *
+            "BEGIN griddata\n$(constants)END griddata\n" *
+            _rt_block("connectiondata", [_rt_array("iac", length.(rows)) * join(_rt_array(name, getindex.(entries, d)) for (d, name) in enumerate(("ja", "ihc", "cl12", "hwva", "angldegx")))]) *
+            _rt_block("vertices", ["  $(2i - k) $(x(i - 1)) $k" for i in 1:(n + 1) for k in 1:-1:0]) *
+            _rt_block("cell2d", ["  $i $(x(i) + 5.0) 0.5 4 $(2i + 1) $(2i - 1) $(2i) $(2i + 2)" for i in 1:n]),
+    )
+    foreach(f -> _edit(s -> replace(s, "DIS6 grid.dis" => "DISU6 grid.disu"), file(f)), ("flow.nam", "trans.nam"))
+    renumber(t) = "  $(n + 1 - parse(Int, last(split(t)))) "
+    foreach(f -> _edit(s -> replace(s, r"^ +1 1 \d+ "m => renumber), file(f)), ("flow.chd", "flow.wel", "flow.rch", "trans.cnc"))
+    # What FMI6 needs, and closures as tight as those of `random_transport`.
+    _edit(s -> replace(s, "SAVE_SPECIFIC_DISCHARGE" => "SAVE_SPECIFIC_DISCHARGE\n  SAVE_SATURATION"), file("flow.npf"))
+    _edit(s -> replace(s, "  STO6 flow.sto" => "  STO6 flow.sto\n  OC6 flow.oc"), file("flow.nam"))
+    write(file("flow.oc"), "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
+    _edit(s -> replace(s, "  IC6 trans.ic" => "  IC6 trans.ic\n  FMI6 trans.fmi"), file("trans.nam"))
+    write(file("trans.fmi"), "BEGIN options\nEND options\n")
+    _edit(s -> replace(s, "OUTER_DVCLOSE 1.0e-6" => "OUTER_DVCLOSE 1.0e-9", "1.0e-7" => "1.0e-10", "INNER_MAXIMUM 50" => "INNER_MAXIMUM 500", "OUTER_MAXIMUM 10" => "OUTER_MAXIMUM 100"), file("trans.ims"))
+    return dir
+end

@@ -63,8 +63,9 @@ function _tm_check_matrix(m; symmetric)
     r0, r1 = residual(c0), residual(c0 .+ dc)
     a = Array(m.sys.amat)
     ax = zeros(n)
-    for i in 1:n, k in m.conn.ia[i]:(m.conn.ia[i + 1] - 1)
-        ax[i] += a[k] * dc[m.conn.ja[k]]
+    ia, ja = Array(m.scsr.ia), Array(m.scsr.ja)
+    for i in 1:n, k in ia[i]:(ia[i + 1] - 1)
+        ax[i] += a[k] * dc[ja[k]]
     end
     @test norm((r1 .- r0 .+ ax)[active]) < 1.0e-12 * norm(ax[active])
     @test all(iszero, r1[.!active])
@@ -826,8 +827,6 @@ test_model_selected("transport_unit") && @testset "Unsupported parts of transpor
     nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
     ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
     cases = [
-        ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => ""))),
-        ("DSP6 package with XT3D", [nam("DSP6 trans.dsp")], Dict("trans.dsp" => replace(TRANSPORT_SIM["trans.dsp"], "XT3D_OFF" => "XT3D_RHS"))),
         ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
     ]
     for (what, edits, files) in cases
