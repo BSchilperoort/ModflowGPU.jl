@@ -1698,7 +1698,12 @@ the same within a factor 1.5 or below 1e-9. Transport: only triangle_square-wave
   (0 where Float64 loses the other neighbours next to it: NaN in `gdry`). After that below 1e-5.
 - *Second upstream cell of TVD.* In uniform flow at 45° (adv-schemes, structured) the inflows of a cell differ by 1e-10 to 1e-14. Chosen from Float32 flows the concentrations were 0.08 to 0.18 off;
   chosen on the host from the Float64 flows of the files 3e-7 to 1e-6. With the flow model in memory `:single` has only its Float32 flows.
-- *DISU cells whose neighbours lie nearly in one plane:* a singular value of 1e-15 passes mf6's test (DPREC, absolute), the weights are 1e13, and the rounding of the vertices decides. `:double` follows mf6; Float32 cannot.
+- *DISU cells whose neighbours lie nearly in one plane* (some in nearly every rotated DISU grid with layers): a singular value of 1e-15 passes mf6's test (DPREC, absolute), the weights are 1e13, and the rounding of the
+  vertices decides. `:double` follows mf6. In Float32 the products of weights and distances cancelled to noise: of 27 random UTVD models with mf6's flows 14 did not converge and 3 were off, one other was silently 5.7e-3 off.
+  `scaled_gradient_weights` (Float32, only on grids with such weights) puts the gradient in the singular directions of each cell, where both are of order 1: all converge, concentrations within 8e-5, most below 1e-6
+  (review of T9.7). mf6 itself changes by 2e-6 to 3e-5 on these models when the initial concentrations change by 1e-14.
+- *NEWTON models with dry cells, flow model in memory:* up to 0.1 off, with UPSTREAM as much. The cause is the rounding of the flows in dry cells: mf6 with the flows our transport model used is within 1e-9 of ours in 24 models with
+  TVD, UTVD and UPSTREAM.
 
 **Equations.** mf6's concentrations leave a relative residual of 2e-13 (TVD), 1.4e-12 (UTVD, wetting and drying) and 1.1e-11 (UTVD, DISU) in `:double`, 4e-8 in `:single` (`transport_residual`).
 
@@ -1723,5 +1728,6 @@ Up to 100 s all are within 5.3e-8 and 8.4e-6, so the tests stop there.
 | Arrays of the scheme, MiB | 0 | 33 / 19 | 281 / 163 |
 | Steps of 500 days: ms per step, `:mixed` | 44 | 6200 | 855 |
 
-The weights of UTVD take 1.6 s on the host with 8 threads, once. The outer iterations are those of mf6: on 3 × 100 × 100 cells, 30 steps, equal in every step for TVD and UTVD with steps of 100 days, and within 1 with 500 days.
+The weights of UTVD take 1.6 s on the host with 8 threads, once. The outer iterations are those of mf6: on 3 × 100 × 100 cells, 30 steps, equal in every step for TVD and UTVD with steps of 100 days, and within 1 with 500 days. mf6 stalls in the same steps: on 5 × 60 × 60 cells with smooth conductivities in 19 of 25 steps
+of 500 days, as ours, with the same iterations in the others.
 With steps of 500 days the limiter of TVD stalls from step 20 on (200 outer iterations). `:auto` then repeats the step with `:ilu0`, which cannot help, and stays with it: 20 s per step for the rest of the period (T9.23).

@@ -908,7 +908,7 @@ it. Underscore-prefixed helpers are omitted.
   formulation and `calc_flows!`). In Float32 `_update_scheme!` (model.jl) makes on the host what Float32 rounds otherwise: the second
   upstream cells for flows from files (`FmiFlows.flowja64`) and `UtvdScheme.gdry` (dry cells). Tests: transport (unit/high_order_test.jl, parity), kernel_hygiene.
 - **transport/gradient.jl** (T9.7; SingularValueDecomposition.f90, PseudoInverse.f90, LeastSquaresGradient.f90): host, Float64: `gradient_weights(conn, d)`,
-  `connection_vectors(conn)`, `dry_gradients!(gdry, conn, d, dry)`, `_pinv!` (bitwise as the Intel build of mf6: do not replace it by LAPACK). Tests: transport.
+  `scaled_gradient_weights(conn, d)` (Float32, where weights are large), `connection_vectors(conn)`, `dry_gradients!(gdry, conn, d, dry)`, `_pinv!` (bitwise as the Intel build of mf6: do not replace it by LAPACK). Tests: transport.
 - **transport/dispersion.jl** (T9.5; gwt-dsp.f90 with XT3D_OFF): `DispersionTensor` (input, and `d`/`dir`: the dispersion ellipse per
   cell; for XT3D too), `dispersion_ellipse!` (`calcdispellipse`), `dispersion_normal` (`hyeff`), `Dispersion` (`coef`: DISPCOEF per
   symmetric connection, geometry), `dispersion_coefficients!(dsp, field, csr)` (`calcdispcoef`, from `start_timestep!` when the flows

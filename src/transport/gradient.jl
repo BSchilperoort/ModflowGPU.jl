@@ -311,6 +311,40 @@ function _cell_gradient_weights!(R, ro, w::_SvdWork, conn::Connectivity, d, n)
 end
 
 """
+    scaled_gradient_weights(conn::Connectivity, d) -> (R, e)
+
+The gradient of `gradient_weights` in the singular directions of each cell, for Float32: weights `R` `(3, nja)` of at most 1 and, instead of `d`,
+the vectors `e` `(6, njas)` in those directions, of the lower- (rows 1:3) and the higher-numbered cell; `Σ_a (R·Δc)[a]·e[a]` is `∇c·d`. Where the neighbours
+of a cell lie in one plane but for rounding (a rotated DISU grid), the weights of `gradient_weights` are 1e13 and `d` is 1e-15 in that direction. Host, Float64.
+"""
+function scaled_gradient_weights(conn::Connectivity, d::Matrix{Float64})
+    R, e = zeros(3, conn.nja), zeros(6, conn.njas)
+    n = Int(conn.nodes)
+    kmax = maximum(i -> Int(conn.ia[i + 1] - conn.ia[i]) - 1, 1:n; init = 0)
+    Threads.@threads for cells in _chunks(n)
+        w, x = _SvdWork(kmax), zeros(3, kmax)
+        for i in cells
+            o = Int(conn.ia[i])
+            m = Int(conn.ia[i + 1]) - 1 - o
+            _cell_gradient_weights!(x, 0, w, conn, d, i)
+            for a in 1:(m > 0 ? 3 : 0)
+                for k in 1:m
+                    R[a, o + k] = sum(l -> w.S[l, a] * w.U[k, l], 1:m) / LinearAlgebra.norm(view(d, :, conn.jas[o + k]))
+                end
+                s = maximum(abs, view(R, a, (o + 1):(o + m)))
+                s == 0.0 && continue
+                for k in 1:m
+                    R[a, o + k] /= s
+                    j = conn.jas[o + k]
+                    e[(i < conn.ja[o + k] ? 0 : 3) + a, j] = s * (w.V[a, 1] * d[1, j] + w.V[a, 2] * d[2, j] + w.V[a, 3] * d[3, j])
+                end
+            end
+        end
+    end
+    return R, e
+end
+
+"""
     dry_gradients!(gdry, conn::Connectivity, d, dry) -> gdry
 
 What the dry neighbours (`dry`, a `Bool` per cell; concentration −1e30) of a cell `n` add to `∇c·d` over each of its

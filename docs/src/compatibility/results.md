@@ -146,7 +146,8 @@ over their first 40 seconds.
 With `TVD` and `UTVD` on the triangular grid, and `UTVD` for the step wave on the Voronoi grid, differences also grow with time, because the limiter
 switches on and off behind the front. These seven cases are compared over the first 100 of their 300 seconds, about 100 time steps.
 Over the full 300 seconds the largest difference in `:double` is 4.6e-5 of the largest concentration (sine wave, `UTVD`) and at most 4.8e-7
-in the others. Two runs of MODFLOW 6 with different closures of the linear solver (`INNER_RCLOSE` absolute, or relative to the first residual) also differ by 4.6e-5 in that case.
+in the others. Two runs of MODFLOW 6 with different closures of the linear solver (`INNER_RCLOSE` absolute, or relative to the first residual) also differ by 4.6e-5 in that case, and with the second one
+ModflowGPU agrees to 2.1e-7 over the full time in all seven cases.
 In `:single` the difference over the full time is up to 5.2e-2 (step wave, `UTVD`, on the triangles) and 2.2e-4 on the Voronoi grid.
 
 ### Feature test models

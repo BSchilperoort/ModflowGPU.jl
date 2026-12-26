@@ -40,6 +40,7 @@ upstream cell. The grid, made on the host in Float64: per entry of `ja` the weig
 cell and `wlow`, `cl1 / (cl1 + cl2)`. Of the concentrations (`set_field!`, MF6's `set_field` in every `adv_fc` and `adv_cq`): the
 gradients `grad` `(3, nodes)` (CachedGradient.f90) and `lo` and `hi`, the smallest and largest concentration of a
 cell and its neighbours (LocalCellExtrema.f90). As in MF6 these take the 1e30 of dry neighbours too.
+In Float32, on a grid where weights are large, `R` and `d` are those of `scaled_gradient_weights`.
 `gdry` `(2, njas)`, not in Float64 (0 × 0): the part of the dry neighbours of the lower- (row 1) and the higher-numbered cell in
 the difference `∇c·d`, from the host (`dry_gradients!`); `grad` is then that of the other neighbours.
 """
@@ -102,7 +103,8 @@ end
         b = c[idn] - cup
         abs(b) < oftype(b, 100 * eps(Float64)) && return z  # DSAME
         j = jas[ii]
-        g = s.grad[1, iup] * s.d[1, j] + s.grad[2, iup] * s.d[2, j] + s.grad[3, iup] * s.d[3, j]
+        o = size(s.d, 1) == 6 && iup > idn ? 3 : 0
+        g = s.grad[1, iup] * s.d[o + 1, j] + s.grad[2, iup] * s.d[o + 2, j] + s.grad[3, iup] * s.d[o + 3, j]
         if size(s.gdry, 2) > 0
             gd = s.gdry[iup < idn ? 1 : 2, j]
             g = isnan(gd) ? z : g + gd
@@ -208,6 +210,8 @@ function central_weights(conn::Connectivity)
     return w
 end
 
+_offdiagonals(conn) = (ii for n in 1:conn.nodes for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1))
+
 # The scheme of the ADV6 package of `spec`, on the device.
 function advection_scheme(backend::Backend, ::Type{T}, adv::Union{Nothing, AdvSpec}, conn::Connectivity) where {T}
     isnothing(adv) && return nothing
@@ -221,7 +225,10 @@ function advection_scheme(backend::Backend, ::Type{T}, adv::Union{Nothing, AdvSp
         conn.njas > 0 && isempty(conn.xc) && throw(MF6InputError(adv.file, 0, "Cannot calculate unit vector components for DISU grid if VERTEX data are not specified"))
         d = connection_vectors(conn)
         gdry = T === Float64 ? z(0, 0) : z(2, Int(conn.njas))
-        return UtvdScheme(dev(gradient_weights(conn, d)), dev(d), gdry, dev(conn.cl1 ./ (conn.cl1 .+ conn.cl2)), z(3, n), z(n), z(n))
+        R = gradient_weights(conn, d)
+        # Weights that are large for the distances: Float32 cannot resolve them.
+        T !== Float64 && any(ii -> maximum(abs, view(R, :, ii)) * LinearAlgebra.norm(view(d, :, conn.jas[ii])) > 100, _offdiagonals(conn)) && ((R, d) = scaled_gradient_weights(conn, d))
+        return UtvdScheme(dev(R), dev(d), gdry, dev(conn.cl1 ./ (conn.cl1 .+ conn.cl2)), z(3, n), z(n), z(n))
     end
     return UpstreamScheme()
 end

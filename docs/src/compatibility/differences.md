@@ -229,7 +229,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. An `OUTER_DVCLOSE` of at least 1e-6 of the largest concentration helps in most cases.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
-  ModflowGPU with its own flow model finds 1e-12 of the other flows: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
+  ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
   model differs from itself by up to 3.9e-4 in the same way. The same holds where two inflows are equal but for rounding, as in a uniform flow at 45° to the grid.
   With the flows of MODFLOW 6 from files the difference is below 1e-9.
 - **More than one solution (`UTVD`).** A cell that gets water from one neighbour only can have two concentrations that both satisfy the equations of the limiter. Which one

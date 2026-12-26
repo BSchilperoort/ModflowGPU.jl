@@ -44,7 +44,10 @@ test_model_selected("transport_high_order") && @testset "Gradients on a $grid gr
             R = gradient_weights(conn, d)
             c = [10 + 3 * sin(2.0 * n) for n in 1:conn.nodes]
             copyto!(m.c, T.(c))
-            ModflowGPU.set_field!(m.scheme, m.csr, m.c)
+            m.delt = 1.0
+            ModflowGPU.calc_flows!(m)  # it must not take the gradients of the last formulation
+            (T === Float64 || grid === :disu) && @test size(m.scheme.d, 1) == (T === Float64 ? 3 : 6)
+            vectors = Float64.(Array(m.scheme.d))
             grad, lo, hi = (Float64.(Array(x)) for x in (m.scheme.grad, m.scheme.lo, m.scheme.hi))
             full = 0
             for n in 1:conn.nodes
@@ -55,7 +58,13 @@ test_model_selected("transport_high_order") && @testset "Gradients on a $grid gr
                 to(k) = (conn.ja[k] > n ? 1 : -1) .* d[:, conn.jas[k]]
                 dirs = reduce(hcat, to.(ii))
                 g = R[:, ii] * (c[conn.ja[ii]] .- c[n])
-                @test isapprox(grad[:, n], g; atol = 1.0e3 * eps(T) * (1 + maximum(abs, g)))
+                # The gradient along the connections; mf6's own rounding where the neighbours nearly lie in a plane (weights of 1e13 on the DISU grid).
+                noise = 100 * eps(Float64) * maximum(abs, R[:, ii]) * maximum(abs, dirs)
+                for (k, i) in enumerate(ii)
+                    o = size(vectors, 1) == 6 && conn.ja[i] < n ? 3 : 0
+                    along = sum(a -> grad[a, n] * vectors[o + a, conn.jas[i]], 1:3) * (conn.ja[i] > n ? 1 : -1)
+                    @test along ≈ sum(g .* dirs[:, k]) atol = 1.0e3 * eps(T) * 10 + 10 * noise
+                end
                 # With neighbours in three directions the gradient of a linear field would be exact, but the singular value decomposition of mf6
                 # stops early: up to 2.5 % off here, as in libmf6.so.
                 singular = svdvals(dirs ./ sqrt.(sum(abs2, dirs; dims = 1)))
@@ -107,13 +116,13 @@ function _ho_reverses(dir)
     return any(i -> minimum(x -> x[i], q) < -1.0e-3 && maximum(x -> x[i], q) > 1.0e-3, eachindex(first(q)))
 end
 
-# `true`: with the flows of mf6 from files. DISU with TVD and Freundlich sorption, UTVD next to dry cells in Float32 (the 1e30 of a dry cell cancels in the gradient of a neighbour).
+# `true`: with the flows of mf6 from files. DISU with TVD and Freundlich sorption, UTVD in cells whose neighbours lie in one plane but for rounding (`scaled_gradient_weights`), UTVD next to dry cells in Float32 (the 1e30 of a dry cell cancels in the gradient of a neighbour).
 const _HO_MODELS = (
     ("TVD", :disu, :convertible, 7, "FREUNDLICH", "", false),
     ("TVD", :dis, :convertible, 8, "LINEAR", "FIRST_ORDER_DECAY", true),
     ("UTVD", :dis, :convertible, 6, "", "", false),
     ("UTVD", :disv, :convertible, 3, "LANGMUIR", "FIRST_ORDER_DECAY", true),
-    ("UTVD", :disu, :confined, 12, "", "FIRST_ORDER_DECAY", false),
+    ("UTVD", :disu, :confined, 8, "", "FIRST_ORDER_DECAY", false),
 )
 
 test_model_selected("transport_high_order") && @testset "Random models against mf6: $scheme $grid $flow $sorption $decay" for (scheme, grid, flow, seed, sorption, decay, files) in _HO_MODELS
