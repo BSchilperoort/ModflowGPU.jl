@@ -162,3 +162,18 @@ test_model_selected("transport_xt3d") && @testset "A step that fails after solve
         end
     end
 end
+
+# T9.23 review: with loose closures the solves with Jacobi stop at `JACOBI_GOAL`. With goals of 0.05 and 0.1 (those of `:mc_ilu0`) the concentrations are 3.3e-8 off,
+# with 0.001 and 1e-4 2.3e-12, with 0.001 and 1e-6 1.1e-13, as with `:mc_ilu0` alone.
+test_model_selected("transport_xt3d") && @testset "Loose closures and solves with Jacobi" begin
+    mktempdir() do tmp
+        dir = random_transport(joinpath(tmp, "m"); seed = 1, grid = :dis, flow = :confined, xt3d = "")
+        run(p, pc) = run_simulation(dir; backend = TEST_BACKEND, precision = p, outdir = joinpath(tmp, "out"), preconditioner = pc)
+        exact = run(:double, :ilu0).heads
+        _edit(s -> replace(s, r"DVCLOSE \S+" => "DVCLOSE 0.1", r"RCLOSE \S+" => "RCLOSE 0.1"), joinpath(dir, "trans.ims"))
+        for_each_precision(; presets = (:double, :mixed)) do p
+            r = run(p.preset, :auto)
+            @test maximum(abs, r.heads .- exact) < 1.0e-12 * maximum(abs, exact)
+        end
+    end
+end

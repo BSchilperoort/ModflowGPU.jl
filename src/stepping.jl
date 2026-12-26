@@ -216,7 +216,7 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
 T9.20: `fallback`, the outer solver with `fallback_preconditioner` (`nothing` until a time step needs it), and `fallkper`, the
 stress period in which it is in use (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
-`stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped (`_sln_ca!`), and `jacobi`, a `JacobiStart` or `nothing`.
+`stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped, so the next ones are repeated once (`_sln_ca!`), and `jacobi`, a `JacobiStart` or `nothing`.
 """
 mutable struct SolutionRun
     const model::NumericalModel
@@ -779,8 +779,8 @@ solved again from the start of the step with another preconditioner (the same
 two), which stays in use until the end of the stress period; if that fails too, with each of them and inner solves that
 stop at the closures of IMS. The listing file names the
 step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own. When a transport step fails although
-all its linear solves converged (T9.23: a limiter, sorption, zero-order decay, XT3D_RHS), this is done until it has failed once, and the
-next steps do not keep the other preconditioner.
+all its linear solves converged (T9.23: a limiter, sorption, zero-order decay, XT3D_RHS), and all this has failed once, the later ones are repeated
+only once, with `:ilu0`, and the next steps do not keep it.
 
 # Example
 ```julia
@@ -896,8 +896,9 @@ _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.step
 # with the preconditioner that worked. Not in an adaptive period, where the step is made shorter first (`do_time_step`),
 # nor in the Picard loop of a solution group (`fallback = false`).
 # T9.23: when the outer iterations of a transport model fail on its nonlinearity (`_nonlinear_failure`), as they do in MF6, this hardly ever
-# helps (1 of 573 steps of random models). Such a step is repeated only until that has failed once in the simulation, and after
-# that the next steps start with the preconditioner they would have without the repetition: `:ilu0` is slow.
+# helps (1 of 573 steps of random models). Once that has failed in the simulation, such a step is repeated only with `:ilu0` and the closures of
+# IMS, the last of the tries: with CONTINUE the run goes on from what that leaves, which is the closest to what MF6 goes on from. After a step that
+# fails, the next starts with the preconditioner it would have without the repetition: `:ilu0` is slow.
 function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     prepare_solve(s, k)
     sol = s.sols[k]
@@ -921,26 +922,21 @@ function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     end
     if !converged && fallback
         nonlinear = _nonlinear_failure(sol)
-        fallback = !(nonlinear && sol.stuck)
-    end
-    if !converged && fallback
         failed = OuterResult(sol.outer)
         sol.fallkper > 0 || (sol.fallback = sol.outer.second)
-        if sol.fallkper > 0
-            sol.fallkper = 0
-        else
-            isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other))
-            sol.fallkper = step.kper
+        isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other))
+        if !(nonlinear && sol.stuck)
+            sol.fallkper = sol.fallkper > 0 ? 0 : step.kper
+            new = active_solver(sol).settings.krylov.preconditioner
+            @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
+            restart_timestep!(sol.model, sol.solver, start)
+            _start_outer!(s, sol, failed)
+            converged = _outer_iterations!(s, k)
         end
-        new = active_solver(sol).settings.krylov.preconditioner
-        @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
-        restart_timestep!(sol.model, sol.solver, start)
-        _start_outer!(s, sol, failed)
-        converged = _outer_iterations!(s, k)
         # T9.21: then as before the `InnerGoal`, each preconditioner alone with the closures of IMS. Cells that dry and
         # rewet can go on doing that with accurate corrections and settle with those of MF6's test.
         for kind in (sol.solver.settings.krylov.preconditioner, other)
-            (converged || kind === :tridiagonal) && continue
+            (converged || kind === :tridiagonal || nonlinear && sol.stuck && kind !== other) && continue
             failed = OuterResult(sol.outer)
             sol.fallkper = kind === other ? step.kper : 0
             restart_timestep!(sol.model, sol.solver, start)
