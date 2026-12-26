@@ -267,6 +267,9 @@ its parity test and results row. All rows also need T9.3.
   Float32 heads cannot resolve such small recharge.
 - From T9.21: `:single` transport on a loosely solved flow field. One model (reference not confirmed) went from 0.97 to 28 off in
   concentration, where mf6 is 0.92 off.
+- From T9.6: `:single` with XT3D dispersion, 15 of 492 random models with mf6's flows do not converge. Some are two-cycles at about twice the
+  floor of the row tolerance: accept cycles within about 4 times that floor. Or try compensated concentrations (`c + c_low`), with the row
+  tolerance changed too. Cases: `docs/dev/precision.md`, section T9.6.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
 **T9.23 When to change and keep the preconditioner (S).** Depends: T9.21, T9.8.
@@ -279,6 +282,8 @@ its parity test and results row. All rows also need T9.3.
 - From T9.7: the same when the limiter of TVD stalls the outer loop (1M cells, steps of 500 days, from step 20): `:auto` repeats the step with
   `:ilu0` and keeps it, 20 s per step. mf6 stalls in the same steps. Consider a floor of 3 to 5 `eps` times the largest concentration for OUTER_DVCLOSE in
   `:single` with TVD and UTVD (cycles of about 5 units in the last digit).
+- From T9.6: on XT3D matrices (12 colours) the MC-ILU0 factorisation takes 21 ms per linear step at 267k cells. Jacobi made the step 1.8 times
+  faster before the factors were kept between outer iterations; compare again, at 1M cells and with TVD too, and let `:auto` choose.
 - Done when: no new failures or models that are off in a sweep that includes REWET, coupled models, ATS, nonlinear sorption, TVD and UTVD.
 
 **T9.21 Accuracy of flow with loose closures (M; done 2026-12-25).** Depends: T9.20. Approved by the owner on 2026-12-24, also that the last
@@ -336,7 +341,7 @@ digits of flow models that converge now change: "We always want the results to b
 - From T9.4: run `src01`, `ssm01` and `ssm01_gp` with their DSP6.
 - Done when: they meet section 4.2; the assembly test passes on DIS, DISV and DISU.
 
-**T9.6 Dispersion with XT3D (L).** Depends: T9.5.
+**T9.6 Dispersion with XT3D (L; done 2026-12-26).** Depends: T9.5.
 - XT3D is MF6's default for dispersion. The 2-D and 3-D examples mostly use it.
 - From T9.5: run `dsp01b`, `dsp02a`, `dsp03b`, `dsp04b`, `dsp05`, `ssm01` and `ssm01_gp` with XT3D as well.
 - From T9.8: add `mt3dms-p10`. As the later of T9.6 and T9.7: add `hecht-mendez-b` and `-c` and `moc3d-p02tg`, and run `ssm01`, `ssm01_gp`, `ssm01fmi`
@@ -403,6 +408,7 @@ digits of flow models that converge now change: "We always want the results to b
   merged one, as `GwfModel` has. GWT models whose flow models share a solution already run.
 - Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
   `ats_gwtgwt`, `gwtgwt_oldexg`.
+- From T9.6: run `dsp06` whole (several GWT models in one IMS; now its pairs a and b run separately).
 - From T9.7: port how mf6 treats connections with mask 0 on exchanges in the high-order part of TVD and UTVD.
 - Done when: they pass, and a split model equals the single model in the autotests that
   compare the two.

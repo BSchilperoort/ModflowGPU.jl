@@ -3,6 +3,9 @@
 Findings from reading the MF6 Fortran (`reference/modflow6`, 6.8.2 source) that the port
 depends on. Each section names the routines it is based on.
 
+When the mf6 version changes: count the singular `calc_spdis` cells again (`docs/dev/precision.md`, T9.6), since their result rests on the
+rounding of the 6.8.2 executable for Linux.
+
 ## Constant heads (CHD), MF6 >= 6.4
 
 Routines: `chd_rp`, `chd_ad`, `chd_fc`, `chd_cq`, `calc_chd_rate`, `chd_bd`
