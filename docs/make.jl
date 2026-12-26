@@ -40,7 +40,7 @@ makedocs(;
         prettyurls = get(ENV, "CI", "false") == "true",
         # The search index passed Documenter's 500 KiB warning level (T6.21 review).
         search_size_threshold_warn = 1024 * 1024,
-        # The table of the transport cases makes the results page 120 KiB (T9.7); the build fails at 200 KiB.
+        # The table of the transport cases makes the results page 133 KiB (T9.6); the build fails at 200 KiB.
         size_threshold_warn = 160 * 1024,
     ),
     pages = [
