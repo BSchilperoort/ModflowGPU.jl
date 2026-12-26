@@ -234,7 +234,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   Of 178 random models with closures of 1e-9 (DIS, DISV and DISU, with drying cells, sorption and decay) MODFLOW 6 did not solve 82; ModflowGPU in `:double` solved two of
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
   In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
-  or at `OUTER_MAXIMUM`, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
+  or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
   that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and

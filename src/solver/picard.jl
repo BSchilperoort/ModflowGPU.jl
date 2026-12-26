@@ -71,7 +71,7 @@ const FLOAT32_CLOSURES = (;
     LIMITER_CYCLE
 
 T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
-iterations (or at OUTER_MAXIMUM), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
+iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
 concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
 (docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this.
 """
@@ -630,7 +630,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     state.dvfloor = min(st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
     state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
-    if T === Float32 && _limits_flux(m) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter)
+    if T === Float32 && _limits_flux(m) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
         state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
     end
     if !isfinite(hncg) || !isfinite(hmax)
