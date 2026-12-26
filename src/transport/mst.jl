@@ -352,6 +352,8 @@ _restart_reactions!(::Nothing) = nothing
 _restart_reactions!(r::MobileReactions) = (r.first = true; nothing)
 
 _limits_decay(r) = !isnothing(r) && r.order == 2
+# T9.23: whether the terms are not linear in the concentrations of the step.
+_nonlinear(r) = _limits_decay(r) || !isnothing(r) && r.iso isa Union{LangmuirIsotherm, FreundlichIsotherm}
 
 @inline function _sorbed_concentration(n, out, iso, c, ibound)
     @inbounds out[n] = ibound[n] > Int32(0) ? sorbed(iso, n, c[n]) : zero(eltype(out))

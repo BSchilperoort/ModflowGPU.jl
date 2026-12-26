@@ -116,3 +116,64 @@ test_model_selected("transport_xt3d") && @testset "XT3D input MF6 rejects: $what
         isfile(RUN_MF6) && @test occursin(plain(e.msg), plain(_run_mf6_output(dir)))
     end
 end
+
+# T9.23: `:auto` starts with Jacobi, `:mc_ilu0` takes over in the period with long steps, and the period after that starts with it.
+test_model_selected("transport_xt3d") && @testset "Inner solves that start with Jacobi" begin
+    mktempdir() do tmp
+        dir = long_row_transport(joinpath(tmp, "m"); n = 48, layers = 8, flow_limits = (10, 200))
+        _edit(s -> replace(s, "  XT3D_OFF\n" => ""), joinpath(dir, "trans.dsp"))
+        _edit(s -> replace(s, "NPER 1" => "NPER 4", "4.0e5 2 1.0" => "1.0e-3 2 1.0\n  4.0e5 2 1.0\n  1.0e-3 2 1.0\n  1.0e-3 2 1.0"), joinpath(dir, "sim.tdis"))
+        # The solves with Jacobi and the concentrations after each step.
+        function steps(preset, pc)
+            s = initialize(dir; backend = TEST_BACKEND, precision = preset, outdir = joinpath(tmp, "$preset$pc"), preconditioner = pc)
+            sol = last(s.sols)
+            r = map(1:8) do _
+                @test ModflowGPU.update(s)
+                (isnothing(sol.jacobi) ? nothing : sol.jacobi.use, ModflowGPU.dependent_values(sol.model))
+            end
+            finalize_simulation(s)
+            return first.(r), last.(r)
+        end
+        for_each_precision() do p
+            used, c = steps(p.preset, :auto)
+            p.preset === :single && return @test all(isnothing, used)
+            @test used == [true, true, false, false, false, false, true, true]
+            @test occursin("INNER SOLVES START WITH Jacobi", read(joinpath(tmp, "$(p.preset)auto", "trans.lst"), String))
+            exact = steps(p.preset, :ilu0)
+            @test all(isnothing, exact[1])
+            @test maximum(maximum(abs, a .- b) for (a, b) in zip(c, exact[2])) < 1.0e-6
+        end
+    end
+end
+
+# T9.23: a step that does not converge is repeated without Jacobi first, so all that follows is as without it.
+test_model_selected("transport_xt3d") && @testset "A step that fails after solves with Jacobi" begin
+    mktempdir() do tmp
+        dir = random_transport(joinpath(tmp, "m"); seed = 166, grid = :dis, scheme = "TVD", xt3d = "", mst = reaction_mst(; seed = 166, decay = "FIRST_ORDER_DECAY"))
+        _edit(s -> replace(s, "BEGIN options\n" => "BEGIN options\n  CONTINUE\n"; count = 1), joinpath(dir, "mfsim.nam"))
+        _edit(s -> replace(s, "OUTER_MAXIMUM 500" => "OUTER_MAXIMUM 40", r"(OUTER_DVCLOSE) \S+" => s"\1 1.0e-4"), joinpath(dir, "trans.ims"))
+        for_each_precision(; presets = (:double, :mixed)) do p
+            r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(tmp, String(p.preset)))
+            steps = [x.outer for x in r.steps[2:2:end]]
+            first_try(x) = isnothing(x.failed) ? x : first_try(x.failed)
+            repeated = filter(x -> !isnothing(x.failed), steps)
+            @test !isempty(repeated) && first_try(first(repeated)).preconditioner === :jacobi
+            @test occursin("REPEATED WITH PRECONDITIONER mc_ilu0: NO CONVERGENCE WITH jacobi", read(joinpath(tmp, String(p.preset), "trans.lst"), String))
+        end
+    end
+end
+
+# T9.23 review: with loose closures the solves with Jacobi stop at `JACOBI_GOAL`. With goals of 0.05 and 0.1 (those of `:mc_ilu0`) the concentrations are 3.3e-8 off,
+# with 0.001 and 1e-4 2.3e-12, with 0.001 and 1e-6 1.1e-13, as with `:mc_ilu0` alone.
+test_model_selected("transport_xt3d") && @testset "Loose closures and solves with Jacobi" begin
+    mktempdir() do tmp
+        dir = random_transport(joinpath(tmp, "m"); seed = 1, grid = :dis, flow = :confined, xt3d = "")
+        run(p, pc) = run_simulation(dir; backend = TEST_BACKEND, precision = p, outdir = joinpath(tmp, "out"), preconditioner = pc)
+        exact = run(:double, :ilu0).heads
+        _edit(s -> replace(s, r"DVCLOSE \S+" => "DVCLOSE 0.1", r"RCLOSE \S+" => "RCLOSE 0.1"), joinpath(dir, "trans.ims"))
+        for_each_precision(; presets = (:double, :mixed)) do p
+            r = run(p.preset, :auto)
+            @test maximum(abs, r.heads .- exact) < 1.0e-12 * maximum(abs, exact)
+        end
+    end
+end

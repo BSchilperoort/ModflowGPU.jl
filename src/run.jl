@@ -117,6 +117,11 @@ function _convergence_hint(s::Simulation)
     unique!(tried)
     what = String[]
     s.T === Float32 && push!(what, "precision = :mixed")
+    # T9.23: another linear solver does not help.
+    if !isnothing(s.stepres[k]) && _nonlinear_failure(s.sols[k].model, s.stepres[k].outer)
+        append!(what, ["shorter time steps", "a larger OUTER_DVCLOSE or OUTER_MAXIMUM"])
+        return "All linear solves converged, but not the outer iterations of the limiter (TVD, UTVD), the sorption, the zero-order decay or XT3D_RHS. What may help: " * join(what, ", ")
+    end
     (st.krylov.preconditioner === :amg || :amg in tried) || push!(what, "preconditioner = :amg")
     # The perched flow is in the row of the cell below only: the matrix is not symmetric.
     st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
@@ -259,6 +264,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     if k.goal.factor < 1
         @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
     end
+    _starts_with_jacobi(k, _vmodel(m)) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
     T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).

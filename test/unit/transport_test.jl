@@ -235,6 +235,36 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     end
 end
 
+# T9.23: every stress period of this cross section needs `:amg`. A period starts with it when the one before needed it in its first solve; every now and
+# then `:mc_ilu0` is tried again.
+test_model_selected("transport_unit") && @testset "The preconditioner at the start of a stress period" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 200))
+        _edit(s -> _drop_lines(s, r"GWT6|IMS6 trans"), joinpath(dir, "mfsim.nam"))
+        period(k, text) = "BEGIN period $k\n$(text)END period\n"
+        function periods(lines...; storage)
+            _edit(s -> replace(s, r"NPER \d+" => "NPER $(length(lines))", r"BEGIN perioddata.*END perioddata"s => "BEGIN perioddata\n  $(join(lines, "\n  "))\nEND perioddata"), joinpath(dir, "sim.tdis"))
+            _edit(s -> first(split(s, "BEGIN period")) * join(period(k, "  $v\n") for (k, v) in storage), joinpath(dir, "flow.sto"))
+            # Another recharge in every period, or the heads would be right already.
+            _edit(s -> first(split(s, "BEGIN period")) * join(period(k, join("  1 1 $j $((1 + k % 3) * 0.1 / 48) 1.0\n" for j in 1:48)) for k in eachindex(lines)), joinpath(dir, "flow.rch"))
+        end
+        run(p; kw...) = [(x.step.kper, x.outer) for x in run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = joinpath(dir, "out"), kw...).steps]
+        for_each_precision(; presets = (:double, :single)) do p
+            periods(fill("1.0 2 1.0", 7)...; storage = (1 => "STEADY-STATE",))
+            r = run(p)
+            @test all(x -> last(x).converged && last(x).preconditioner === :amg, r)
+            tried = (1, 3, 6)  # and at 11, 20, 29, ...
+            @test [k for (k, x) in r if x.first_preconditioner === :mc_ilu0] == collect(tried)
+            @test all(x.switched == (k in tried && i % 2 == 1 ? 1 : 0) for (i, (k, x)) in enumerate(r))
+            # Short transient steps do not need it, and the next steady state still starts with it.
+            periods("1.0 1 1.0", "1.0e-6 2 1.0", "1.0 1 1.0"; storage = (1 => "STEADY-STATE", 2 => "TRANSIENT", 3 => "STEADY-STATE"))
+            r = run(p)
+            @test [x.first_preconditioner for (_, x) in r] == [:mc_ilu0, :mc_ilu0, :mc_ilu0, :amg]
+            @test [x.preconditioner for (_, x) in r] == [:amg, :mc_ilu0, :mc_ilu0, :amg]
+        end
+    end
+end
+
 # T9.20: a time step that is repeated gives the bits of one that is not, also when cells dried and rewetted in the first try.
 test_model_selected("transport_unit") && @testset "Repeating a time step" begin
     mktempdir() do tmp

@@ -68,6 +68,16 @@ const FLOAT32_CLOSURES = (;
 )
 
 """
+    LIMITER_CYCLE
+
+T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
+iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
+concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
+(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this.
+"""
+const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
+
+"""
     PicardSettings
 
 Outer-iteration settings of one solution (host, Float64): `dvclose` (OUTER_DVCLOSE),
@@ -145,7 +155,8 @@ concentrations, as in MF6), `rounding_residual` (T9.16, Float32: the residual th
 converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), `backtracking` (one `BacktrackRecord` per outer iteration with
 BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a), `preconditioner` (T9.20: the one used) and `failed` (T9.20: the result of the first try of
 this time step, with another preconditioner, when that did not converge and the step was repeated; else `nothing`), and `switched`
-(T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0).
+(T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0), and
+`unsolved` (T9.23: how many outer iterations had an inner solve that did not meet the closures of IMS or the reduction of the relative RCLOSE options).
 """
 struct OuterResult
     converged::Bool
@@ -161,6 +172,7 @@ struct OuterResult
     failed::Union{Nothing, OuterResult}
     switched::Int
     first_preconditioner::Symbol
+    unsolved::Int
 end
 
 """
@@ -278,6 +290,70 @@ function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
     return m
 end
 
+"""
+    JACOBI_ITERATIONS
+
+T9.23: with `preconditioner = :auto` the inner solves of a transport model whose matrix has the XT3D neighbours start with Jacobi (`JacobiStart`), and `:mc_ilu0`
+takes over when the iterations of a time step become more than `first`, plus `next` for every outer iteration after the first. The factors of a dozen colours, which the
+solves of a step share, take as long as 15 to 40 iterations with Jacobi (rocm, docs/dev/precision.md). Not in `:single`: there the outer iterations
+of XT3D can stall on rounding, and which steps do depends on the last digits.
+"""
+const JACOBI_ITERATIONS = (; first = 20, next = 10)
+
+"""
+    JACOBI_GOAL
+
+The `InnerGoal` of those solves, tighter than `REPLACED_ILU0_GOAL`: with that one concentrations of models with loose closures were up to 500 times further from
+the exact ones than with `:mc_ilu0`; with this one they are as close (docs/dev/precision.md).
+"""
+const JACOBI_GOAL = InnerGoal(0.001, 1.0e-6)
+
+"""
+    JacobiStart
+
+The first attempt of inner solves with Jacobi (`JACOBI_ITERATIONS`) of one solution, in a simulation with `preconditioner = :auto`: `solver`, the outer solver with it;
+`use`: until a solve needs `:mc_ilu0`, which then does the rest of the period alone; `failed`, how many periods in a row
+that happened, and `left`, how many periods start without Jacobi because of it (1, 2, 4 and then 8). A time step that does not converge is repeated without
+Jacobi (`_sln_ca!`), so it is not used where steps are not repeated (adaptive periods, MXITER above 1, a loop over `solve` of the user).
+"""
+mutable struct JacobiStart
+    const solver::PicardSolver
+    use::Bool
+    failed::Int
+    left::Int
+end
+
+_starts_with_jacobi(k::KrylovSettings, m::NumericalModel) = k.preconditioner === :mc_ilu0 && k.goal.factor < 1 && _wide_matrix(m)
+JacobiStart(ps::PicardSolver, m::NumericalModel) = _starts_with_jacobi(ps.settings.krylov, m) ? JacobiStart(with_preconditioner(ps, :jacobi), false, 0, 0) : nothing
+
+_start_period!(::Nothing) = nothing
+function _start_period!(j::JacobiStart)
+    j.use && (j.failed = 0)
+    j.use = j.left == 0
+    j.use || (j.left -= 1)
+    return j
+end
+
+# The solve with Jacobi, or `nothing` when it is not tried; not good enough when it did not get to its goal.
+function _jacobi_solve!(state, k::KrylovSettings, solve_with)
+    j = state.jacobi
+    (isnothing(j) || !j.use || k.preconditioner !== :mc_ilu0 || k.goal.factor >= 1) && return nothing
+    # (All inner iterations of the step so far were with Jacobi.)
+    limit = max(JACOBI_ITERATIONS.first + JACOBI_ITERATIONS.next * (state.kiter - 1) - state.inner, 1)
+    limited = _with(k; preconditioner = :jacobi, precond_options = (;), maxiter = min(k.maxiter, limit), goal = InnerGoal(JACOBI_GOAL.factor, JACOBI_GOAL.reduction, k.goal.dvmin))
+    res = solve_with(_with_settings(j.solver.krylov, limited))
+    res.status in (:converged, :criterion) ? (state.quick = true) : _stop!(j)
+    return res
+end
+
+function _stop!(j::JacobiStart)
+    j.use || return j
+    j.use = false
+    j.failed += 1
+    j.left = min(2^(j.failed - 1), 8)
+    return j
+end
+
 # What the outer iterations ask of a model (T9.3; a transport model: src/transport/model.jl).
 _matrix_csr(m::GwfModel) = m.scsr
 function _matrix_colors(m::GwfModel)
@@ -296,6 +372,12 @@ _wets(m::GwfModel) = !isnothing(m.wd)
 # Whether the row sums for the floor of INNER_RCLOSE of a transport model in Float64 change within a time step.
 _scale_changes(m::GwfModel) = !isnothing(m.npf.cv) || !isnothing(m.xt3d)
 _dxmax_function(::GwfModel) = _dxmax_term
+
+# T9.23: whether the residual has a limited flux of the last iteration (TVD, UTVD), and whether it has that or another nonlinear term of a
+# transport model (sorption isotherms, zero-order decay, XT3D_RHS).
+_limits_flux(::NumericalModel) = false
+_lags(::NumericalModel) = false
+_wide_matrix(::NumericalModel) = false  # T9.23: a transport model with the neighbours of XT3D in its matrix
 
 # The largest |x|, and x[1] (`dependent_scale`).
 @inline _dscale_term(::Type{Ta}, i, x) where {Ta} = @inbounds (Ta(x[i]), i == 1 ? Ta(x[i]) : zero(Ta), zero(Ta), zero(Ta))
@@ -385,7 +467,8 @@ record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
 (`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
-preconditioner at the start, and `switched` (see `OuterResult`).
+preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
+`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi.
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
 """
@@ -413,14 +496,19 @@ mutable struct OuterState{TR}
     second::Union{Nothing, PicardSolver}
     const first::Symbol
     switched::Int
+    unsolved::Int
+    smallest::Float64
+    since::Int
+    jacobi::Union{Nothing, JacobiStart}
+    quick::Bool
 end
 
 OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false,
 )
 
-OuterResult(s::OuterState) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), s.krylov.settings.preconditioner, s.failed, s.switched, s.first)
+OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
 
 """
     outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel, kstp) -> Bool
@@ -535,11 +623,16 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, confirm, kw)
     end
     state.inner += res.iterations
+    state.unsolved += !(res.converged || res.status === :criterion)
     hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
     state.dvfloor = min(st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
+    state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
+    if T === Float32 && _limits_flux(m) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
+        state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
+    end
     if !isfinite(hncg) || !isfinite(hmax)
         # The linear solve diverged (NaN or Inf): the step cannot converge.
         @warn "Outer iteration $it: the correction or the heads are not finite (the linear solver diverged); stopping the outer iterations of this time step"
@@ -590,7 +683,16 @@ end
 # Once per step the first may take over again: AMG is slow on some Newton matrices (ex-gwf-nwt-p03b).
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
-    (confirm || isnothing(state.other)) && return solve_with(krylov)
+    confirm && return solve_with(krylov)
+    quick = _jacobi_solve!(state, krylov.settings, solve_with)
+    isnothing(quick) && return _switching_solve!(state, ps, m, krylov, solve_with)
+    quick.status in (:converged, :criterion) && return quick
+    res = _switching_solve!(state, ps, m, krylov, solve_with)
+    return KrylovResult(res.converged, quick.iterations + res.iterations, res.status, res.dvmax, res.rmax, res.l2norm0, res.l2norm)
+end
+
+function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
+    isnothing(state.other) && return solve_with(krylov)
     k = krylov.settings
     limit = min(k.maxiter, _switch_iterations(m))
     res = solve_with(limit == k.maxiter ? krylov : _with_settings(krylov, _with(k; maxiter = limit)))

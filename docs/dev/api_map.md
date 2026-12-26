@@ -778,6 +778,9 @@ it. Underscore-prefixed helpers are omitted.
   T9.21 (`preconditioner = :auto` only): `KrylovSettings.goal::InnerGoal` (precond/precond.jl: `REPLACED_ILU0_GOAL`, `inner_goal`; tested by `_goal_testcnvg` in krylov.jl, status `:accepted`),
   how far inner solves go on after the closures; `_inner_solve!`, another preconditioner takes over within a solve (`AUTO_ITERATIONS`, `AUTO_AMG_OPTIONS`, `OuterState.other` / `.second`,
   `OuterResult.switched` / `.first_preconditioner`), kept for the stress period by `finalize_solve`. Tests: krylov, transport ("A vertical cross section").
+  T9.23: `LIMITER_CYCLE` (Float32, TVD and UTVD: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
+  meet the closures), `_limits_flux(model)`, `_lags(model)`; in stepping.jl `AmgStart`, `_start_period!`, `_record_start!` (periods that start with `:amg`) and `_nonlinear_failure`,
+  `SolutionRun.stuck` (which failed steps are not repeated); `JacobiStart`, `JACOBI_ITERATIONS`, `_jacobi_solve!`: solves of XT3D transport that start with Jacobi. Tests: transport ("Inner solves that start with Jacobi", "The preconditioner at the start of a stress period", "Time steps that do not converge, CONTINUE").
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
   update, `PicardSolver.ptc`; `FLOAT32_CLOSURES.dvclose_head_cap` (the head-resolution

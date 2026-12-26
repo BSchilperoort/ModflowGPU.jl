@@ -18,8 +18,9 @@ chosen with the `preconditioner` keyword of [`run_simulation`](@ref) and
 - `:auto` (the default) is `:mc_ilu0`: ILU0 in a multicolour order (red–black on DIS
   grids, a greedy colouring on DISV and DISU grids), so that each colour runs in parallel.
   Where no cell has more than two neighbours (rows of cells without branches) it is a direct
-  tridiagonal solve. Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
-  (transport) takes over, and a time step that does not converge is solved again with it.
+  tridiagonal solve. Transport with XT3D starts with `:jacobi` (`:mixed` and `:double`). Where a linear solve needs too many iterations, `:amg` (flow) or `:ilu0`
+  (transport) takes over, and a time step that does not converge is solved again with it
+  (one that fails on a limiter, sorption or zero-order decay only once, with `:ilu0`, after all this has failed in the run).
   MODFLOW 6 does not do that; the listing file names such steps
   (see the [GPU guide](../gpu.md#Preconditioner));
 - `:ilu0` (MODFLOW 6's ILU0 in natural order, slow on a GPU), `:amg` (smoothed-aggregation
@@ -232,8 +233,9 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   converge slowly, and with tight closures they may not converge: the limiter then jumps between two states. MODFLOW 6 has the same iterations and stops in the same way.
   Of 178 random models with closures of 1e-9 (DIS, DISV and DISU, with drying cells, sorption and decay) MODFLOW 6 did not solve 82; ModflowGPU in `:double` solved two of
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
-  In `:single` some models stop with a `ConvergenceError` that `:double` solves (one of the 96, and models with dry `NEWTON` cells and `UTVD`): the iterations end in a cycle of about 5 units in the last digit of the
-  concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. An `OUTER_DVCLOSE` of at least 1e-6 of the largest concentration helps in most cases.
+  In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
+  or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
+  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
   ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
@@ -342,7 +344,7 @@ Float32, which MODFLOW 6 cannot:
   about 1e7, the limit of Float32; the next outer iteration starts from what is left.
 - **Transport models** have no fixed floors, as concentrations have no natural size:
   `OUTER_DVCLOSE` and `INNER_DVCLOSE` are at least the rounding of the largest concentration
-  (about 1e-7 of it); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
+  (about 1e-7 of it; 5 times that for a step with `TVD` or `UTVD` that [cycles](@ref limiter-iterations)); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
   change. The floors also hold in `:double` (about 2e-16 of it), where it only
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
   Concentrations beyond the range of Float32 (about 3e38) stop a `:single` run with an error; use `:double` or `:mixed`.
