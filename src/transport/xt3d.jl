@@ -515,7 +515,7 @@ end
 end
 
 # The off-diagonal entries of the matrix with advection and XT3D (`xt3d_amatpc_nbrs`, `xt3d_amatpcx_nbrnbrs`) on the structure `sia`, `sja`.
-@kernel function xt3d_matrix_kernel!(amat, @Const(sia), @Const(sja), @Const(jas), @Const(flowja), scheme, x, @Const(ibound), eqnsclfac, symmetric::Bool, lagged::Bool)
+@kernel function xt3d_matrix_kernel!(amat, @Const(sia), @Const(sja), @Const(jas), @Const(flowja), scheme, x, @Const(ibound), eqnsclfac, lagged::Bool)
     i = @index(Global)
     T = eltype(amat)
     @inbounds begin
@@ -550,11 +550,6 @@ end
                     amat[_sorted_position(sia, sja, n, x.ja[i0])] -= g
                 end
                 amat[_sorted_position(sia, sja, n, m)] += a
-            end
-            if symmetric
-                for ii in (sia[n] + Int32(1)):(sia[n + 1] - Int32(1))
-                    ibound[sja[ii]] <= Int32(0) && (amat[ii] = zero(T))
-                end
             end
         end
     end

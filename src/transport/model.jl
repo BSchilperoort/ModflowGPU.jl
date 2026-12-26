@@ -582,7 +582,7 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     # The off-diagonal entries of XT3D have a structure and a kernel of their own.
     xt3d = m.dsp isa Xt3dDispersion
     xt3d && offdiag && xt3d_matrix_kernel!(m.backend, _WG)(
-        m.sys.amat, m.scsr.ia, m.scsr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.status.ibound, T(m.eqnsclfac), symmetric, m.dsp.lagged;
+        m.sys.amat, m.scsr.ia, m.scsr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.status.ibound, T(m.eqnsclfac), m.dsp.lagged;
         ndrange = Int(csr.nodes),
     )
     transport_formulate_kernel!(m.backend, _WG)(
