@@ -70,6 +70,7 @@ T9.8, T9.11, T9.22, T9.24.
 - Deliver: GWE6-GWE6 on the exchange code of T9.10, and MF6's error for models with a
   different DENSITY_WATER.
 - Use cases: autotests `gwegwe_exchng_with_comp2gwt`, `split_analyt`.
+- From the T9.10 review: the same cell pair in two exchanges is an `MF6UnsupportedError` in the GWF exchange, while mf6 runs it. Support it for GWF, GWT and GWE.
 - Random models: energy in the *exchanges* family of T9.24.
 - Done when: a split model equals the single model within section 4.2.
 

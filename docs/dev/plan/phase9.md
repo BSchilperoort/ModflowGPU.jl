@@ -274,6 +274,10 @@ its parity test and results row. All rows also need T9.3.
   - A small signal on a large background is up to 0.06 off, where mf6 is 8.7e-4 off (T9.23). Compensated concentrations may solve this too, and temperatures need the answer (T10.1).
   - Dry cells of an in-memory NEWTON flow model (T9.19): UPSTREAM 94 of 174 with recharge of 1e-9 or 1e-12 of the usual one, 4 of 160 with more; CENTRAL 118 of 291. Float32 heads cannot
     resolve such small recharge. Find the cause for CENTRAL; for the tiny recharge apply decision 16.
+  - Wrong without a message (T9.10; first in this part): with ATS, `:single` can end beyond the limit of decision 16 and report success: seeds 3, 36 and 95 of `t910r_sweep.jl` (7.9, 0.014 and 0.0013 of the
+    largest concentration) and seed 156 of `t910_sweep.jl` (immobile domain, 0.012). Detect it and stop with an error that names `:mixed`, or solve it.
+  - The closure floor eps·max|c| (T9.10): a linear model toggles by just more than it and never converges (seed 193 of `t910r_sweep.jl`). Not understood: seed 1 of `t910_sweep.jl` (Freundlich, UTVD), and
+    seed 73 (Freundlich), which stops in `:double` on rocm and, with input changed by 1e-15, on CPU in 2 of 10 cases, mf6 in none.
 - Closed here: transport on a loosely solved flow field (T9.21) and zero-order decay in IST6 (T9.9), each one or two models, get no work of their own unless the sweep finds them off by the measure of PLAN.md section 4.
   Jacobi for XT3D in `:single` went to T9.12, the check of rearranged formulas to the rules above.
 - **End:** one implementation round and its review. What is left then is a documented limit in `differences.md`, with an error that points to `:mixed`. No further solver card in this phase, unless `:double` or
@@ -422,7 +426,7 @@ digits of flow models that converge now change: "We always want the results to b
   is needed, or remove it. In Newton models with drying cells, compare through FMI flows.
 - Done when: they meet section 4.2 for both domains.
 
-**T9.10 GWT–GWT exchanges (L).** Depends: T9.6, T9.7, T9.8.
+**T9.10 GWT–GWT exchanges (L; done 2026-12-27).** Depends: T9.6, T9.7, T9.8.
 - Read: `Exchange/exg-gwtgwt.f90`, `exg-gwfgwt.f90` (`gwfconn2gwtconn`),
   `Model/Connection/GwtGwtConnection.f90`, `GwtInterfaceModel.f90`.
 - Deliver: GWT6-GWT6 exchanges with ADV_SCHEME, DSP_XT3D_OFF and DSP_XT3D_RHS, on top of the
@@ -498,6 +502,7 @@ digits of flow models that converge now change: "We always want the results to b
   Compare them over a short time or by integral measures, and say so on the results page.
 - From T9.0: the tight mf6 runs of the Elder, Goswami and rotate models take 12–24 minutes
   each. Do not repeat them with `--force` on the whole set.
+- From T9.10: add `henry_gwtgwt` to `EXCHANGE_CASES`.
 - Random models: add BUY to the flow and transport families of T9.24. Flow and transport depend on each other here, so an error in one feeds the other: compare heads and concentrations.
 - Docs: BUY in the supported packages, and a gallery page for the Henry problem.
 - Done when: the Henry and salt lake cases meet section 4.2 for heads and concentrations.

@@ -161,6 +161,7 @@ T9.7, T9.11.
 - Deliver: the shared core, in which each reach, lake, well or UZF cell adds a row to the
   transport matrix (T12.1), then SFT, LKT, MWT, UZT and MVT on it; flows from memory or from the
   packages' budget files (FMI6); concentration and budget files; observations.
+- From T9.10: MVT6 on a GWT6-GWT6 exchange.
 - From T9.2: the budget files of these packages in FMI6 give an `MF6UnsupportedError` until this
   card.
 - Use cases: `ex-gwt-prudic2004t2`, `ex-gwt-mt3dsupp82`, `ex-gwt-uzt-2d-a` and `-b`; autotests
