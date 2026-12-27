@@ -83,6 +83,15 @@ test_model_selected("transport_immobile") && @testset "Random models against mf6
     end
 end
 
+test_model_selected("transport_immobile") && @testset "A domain in equilibrium with the mobile one against mf6" begin
+    # With a ZETAIM of 1e4 to 3e7 the exchange is rounding in Float64, that of mf6's `get_hcofrhs` (the more exact form is 5e-8 off).
+    make(dir) = random_transport(
+        dir; seed = 1, grid = :dis, flow = :confined, dsp = _RX_DIFFUSION, mst = reaction_mst(; seed = 1, sorption = "LINEAR"),
+        ist = [immobile_ist(; seed = 1, sorption = "LINEAR", zeta = 1.0e8)],
+    )
+    _tm_against_mf6((p, r, dir, out) -> _im_compare(p, dir, out, ["trans.ist1"], 1.0e-6), make, "trans"; limits = [:double => (1.0e-9, 1.0e-9)])
+end
+
 test_model_selected("transport_immobile") && @testset "Immobile domains of cells that rewet, against mf6" begin
     # The immobile concentration of a cell that was dry is 0.
     ist = immobile_ist(; seed = 3, sorption = "LINEAR", decay = "ZERO_ORDER_DECAY", n = 24)

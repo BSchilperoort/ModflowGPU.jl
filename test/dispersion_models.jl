@@ -215,7 +215,7 @@ end
 T9.9: the text of IST6 file number `i` for `n` cells with random parameters, options as for `reaction_mst`, all output files (`trans.ist<i>.*`) and at most `volfrac` of
 the volume. Some cells have no exchange (ZETAIM 0), some with `empty` no immobile domain (VOLFRAC 0) but exchange (mf6 stops with 0/0 where such a cell is dry in a NEWTON model), some start without mass.
 """
-function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, empty = true, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
+function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volfrac = 0.4, zeta = 1.0, empty = true, n = _RT_NCOL * _RT_NROW * _RT_NLAY)
     r = MersenneTwister(1000 * i + seed)
     field(lo, hi) = lo .+ (hi - lo) .* rand(r, n)
     some(v, x, first, step) = (v[first:step:n] .= x; v)
@@ -225,7 +225,7 @@ function immobile_ist(i = 1; seed, sorption = "", decay = "", factor = 1.0, volf
     isempty(decay) || push!(lines, "  $decay")
     isempty(sorption) || append!(lines, ["  SORPTION $sorption", "  SORBATE FILEOUT trans.ist$i.csrb"])
     arrays = _rt_array("porosity", field(0.1, 0.5)) * _rt_array("volfrac", some(field(0.1 * volfrac, volfrac), empty ? 0.0 : 0.1 * volfrac, 4, 23)) *
-        _rt_array("zetaim", some(10.0 .^ field(-4.0, -0.5), 0.0, 9, 23)) * _rt_array("cim", some(field(0.0, 12.0), 0.0, 2, 7))
+        _rt_array("zetaim", some(zeta .* 10.0 .^ field(-4.0, -0.5), 0.0, 9, 23)) * _rt_array("cim", some(field(0.0, 12.0), 0.0, 2, 7))
     isempty(decay) || (arrays *= _rt_array("decay", rate(0.3)))
     if !isempty(sorption)
         kd = field(0.02, 0.4)
