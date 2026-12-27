@@ -15,7 +15,7 @@
 #     rate into the mobile domain = d9·(cim − c) = k·(cim_old − c) − s,     k = d9·g/f,  s = d9·h/f
 #     cim − cim_old = (d9·(c − cim_old) − h)/f,
 #
-# MF6's `hcof·c − rhs` and `get_ddconc` without their cancellations. k and s are made once per solve (`start_immobile!`).
+# MF6's `hcof·c − rhs` and `get_ddconc` without their cancellations. In Float64 k and s have the rounding of `get_hcofrhs`, and the products the order of `get_ddterm`. k and s are made once per solve (`start_immobile!`).
 
 """
     effective_kd(iso, n, c) -> Kd
@@ -58,7 +58,8 @@ struct ImmobileBalance{I, V, T}
     iso::I
     order::Int32
     pore::V
-    exchange::V
+    volume::V
+    zeta::V
     bulk::V
     decay::V
     decay_sorbed::V
@@ -73,7 +74,7 @@ Adapt.@adapt_structure ImmobileBalance
     d3, d5, d6, d7, d8 = z, z, z, z, z
     @inbounds begin
         d1 = b.pore[n] * b.rdelt
-        d9 = b.exchange[n] * b.sat[n]
+        d9 = b.volume[n] * b.sat[n] * b.zeta[n]
         # The rate of the first iteration stays in the later ones, as the concentration does: `last` is not used.
         if b.order == Int32(1)
             d5 = b.pore[n] * b.decay[n]
@@ -99,7 +100,7 @@ end
     ImmobileDomain
 
 One IST6 package on the device (`TransportModel.immobile`): `iso` (the isotherm or `nothing`), `order` of the decay, `pore` (volume of immobile voids),
-`exchange` (ZETAIM times the volume of the cell), `bulk` (solid mass of the domain), the decay rates, the concentrations `cim` and `cimold`, `k` and `s` of the
+`volume` (of the cell), `zeta` (ZETAIM), `bulk` (solid mass of the domain), the decay rates, the concentrations `cim` and `cimold`, `k` and `s` of the
 exchange in this solve (header of src/transport/ist.jl), and the mass rates of `calc_flows!`: `rate` (into the mobile domain), `storage`, `storage_sorbed`,
 `rate_decay`, `rate_decay_sorbed`. Vectors that the options do not need are empty. `invalid`: as in `MobileReactions`; `empty`: cells without
 immobile voids, in which MF6 may divide by zero; `sensitive`: whether the Freundlich coefficient is negative somewhere (`SENSITIVE_CLOSURE`).
@@ -109,7 +110,8 @@ struct ImmobileDomain{I, V}
     iso::I
     order::Int32
     pore::V
-    exchange::V
+    volume::V
+    zeta::V
     bulk::V
     decay::V
     decay_sorbed::V
@@ -138,8 +140,8 @@ function ImmobileDomain(backend::Backend, ::Type{T}, ist::IstSpec, conn::Connect
     # `get_freundlich_kd` also has ε^(a − 1).
     valid(kf, a) = _valid_freundlich(kf, a) && isfinite(freundlich_offset(kf, a)^(a - 1))
     return ImmobileDomain(
-        ist, iso, Int32(ist.decay_order), dev(true, () -> volume .* theta), dev(true, () -> volume .* ist.zetaim[u]),
-        dev(sorbs, () -> volume .* ist.volfrac[u] .* ist.bulk_density[u]), dev(decays, () -> ist.decay[u]), dev(sorbs && decays, () -> ist.decay_sorbed[u]),
+        ist, iso, Int32(ist.decay_order), dev(true, () -> volume .* theta), dev(true, () -> volume), dev(true, () -> ist.zetaim[u]),
+        dev(sorbs, () -> ist.volfrac[u] .* ist.bulk_density[u] .* volume), dev(decays, () -> ist.decay[u]), dev(sorbs && decays, () -> ist.decay_sorbed[u]),
         isnothing(ist.cim) ? z() : dev(true, () -> ist.cim[u]), z(), z(), z(), z(), z(), z(sorbs), z(decays), z(sorbs && decays),
         ist.sorption === :freundlich ? findall(i -> !valid(ist.distcoef[i], ist.sp2[i]), u) : Int[], findall(iszero, theta),
         ist.sorption === :freundlich && any(<(1), ist.sp2[u]),
@@ -147,7 +149,7 @@ function ImmobileDomain(backend::Backend, ::Type{T}, ist::IstSpec, conn::Connect
 end
 
 ImmobileBalance(d::ImmobileDomain, sat, delt::T) where {T} =
-    ImmobileBalance(d.iso, d.order, d.pore, d.exchange, d.bulk, d.decay, d.decay_sorbed, sat, delt, one(T) / delt)
+    ImmobileBalance(d.iso, d.order, d.pore, d.volume, d.zeta, d.bulk, d.decay, d.decay_sorbed, sat, delt, one(T) / delt)
 
 """
     mobile_fraction(spec::GwtSpec) -> Vector{Float64} or nothing
@@ -179,6 +181,10 @@ _mobile_spec(mst::MstSpec, f::Vector{Float64}) = MstSpec(;
             w = d9 / (g + d9)
             kn = w * g
             sn = w * ((d5 + d6) * cim + d7 + d8)
+            if z isa Float64  # `get_hcofrhs` as it stands: with a large ZETAIM its rounding is the largest difference from MF6
+                kn = d9 - d9 * d9 / (g + d9)
+                sn = kn * cim - ((d1 + d3) * cim - d7 - d8) * d9 / (g + d9)
+            end
         end
         k[n] = kn
         s[n] = sn
