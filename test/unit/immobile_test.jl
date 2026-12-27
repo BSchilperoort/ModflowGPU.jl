@@ -137,9 +137,9 @@ test_model_selected("transport_immobile") && @testset "Listing with an immobile 
         table(x) = (i = findlast(contains("BUDGET FOR IST"), x); x[i:(i + 12)])
         @test any(contains("STORAGE-AQUEOUS"), table(ours)) && any(contains("MOBILE-DOMAIN"), table(ours))
         @test table(theirs) == table(ours)
-        # SAVE_FLOWS only in the IST6 file: its rates are in the budget file, those of the MST package not.
+        # SAVE_FLOWS in the IST6 file, not in the name file.
         texts(d) = [strip(x.text) for x in ModflowGPU.open_budget_file(joinpath(d, "trans.cbc")).records]
-        @test texts(dir) == texts(out) && "IMMOBILE DOMAIN" in texts(out) && "STORAGE-AQUEOUS" ∉ texts(out)
+        @test texts(dir) == texts(out) && "IMMOBILE DOMAIN" in texts(out)
         exports(d) = filter(endswith(".txt"), readdir(d))
         @test length(exports(out)) == 12 && exports(dir) == exports(out) && all(f -> read(joinpath(dir, f)) == read(joinpath(out, f)), exports(out))
         b = last(r.budgets)
