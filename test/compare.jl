@@ -86,18 +86,18 @@ end
 """
 Largest difference of the terms of `ref` and `ours` (`key => (in, out)`, the first `n`
 entries of a key being the time step and, T9.9, the budget), relative to the total inflow of `ref` in that time
-step. A term missing on one side counts as zero.
+step, or its total outflow if that is larger. A term missing on one side counts as zero.
 """
 function _term_difference(ref, ours; n = 2)
-    total = Dict{Any, Float64}()
-    for (k, (qin, _)) in ref
-        total[k[1:n]] = get(total, k[1:n], 0.0) + qin
+    totals = Dict{Any, NTuple{2, Float64}}()
+    for (k, q) in ref
+        totals[k[1:n]] = get(totals, k[1:n], (0.0, 0.0)) .+ q
     end
     d = 0.0
     for k in union(keys(ref), keys(ours))
         a, b = get(ref, k, (0.0, 0.0)), get(ours, k, (0.0, 0.0))
         diff = max(abs(a[1] - b[1]), abs(a[2] - b[2]))
-        s = get(total, k[1:n], 0.0)
+        s = maximum(get(totals, k[1:n], 0.0))
         d = max(d, s > 0 ? diff / s : diff)
     end
     return d
@@ -108,7 +108,8 @@ end
 
 Largest difference of the budget terms (mass or energy rates per package and time step)
 of two budget files, relative to the total inflow of `ref` in that time step (section
-4.2).
+4.2), or to the total outflow if that is larger: the file of a model with an exchange that is not
+saved lacks the mass that comes in over it (T9.10).
 """
 budget_file_difference(ref::AbstractString, ours::AbstractString) =
     _term_difference(budget_totals(ref), budget_totals(ours))

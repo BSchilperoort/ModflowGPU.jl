@@ -282,19 +282,21 @@ Base.show(io::IO, p::BoundaryPackage{K, T}) where {K, T} =
 # ---------------------------------------------------------------------------------------
 
 """
-    highest_active(conn::Connectivity, n, ibound) -> Int
+    highest_active(conn::Connectivity, n, ibound, lastuser = conn.nodesuser) -> Int
 
 The highest active cell at or below reduced node `n` (`highest_active` in
 DiscretizationBase.f90): follow the vertical connections (`ihc == 0`) downward from `n`
-while `ibound` is 0. Returns the bottom cell of the column when all are inactive.
+while `ibound` is 0. Returns the bottom cell of the column when all are inactive. T9.10: in the
+connectivity of a multi-model solution, `lastuser` is the last user node of the model: MF6
+follows the connections of the model, not those of an exchange with a model below.
 """
-function highest_active(conn::Connectivity, n::Integer, ibound::AbstractVector{<:Integer})
+function highest_active(conn::Connectivity, n::Integer, ibound::AbstractVector{<:Integer}, lastuser::Integer = conn.nodesuser)
     n = Int(n)
     while true
         next = 0
         for ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
             m = conn.ja[ii]
-            if conn.ihc[conn.jas[ii]] == 0 && m > n
+            if conn.ihc[conn.jas[ii]] == 0 && m > n && conn.nodeuser[m] <= lastuser
                 next = m
                 break
             end
@@ -848,10 +850,11 @@ end
 # cell below; sets `pkg.moved` when one did.
 function _move_records!(pkg::BoundaryPackage, ibound)
     nodes = pkg.nodelist_host
+    lastuser = pkg.uoffset + prod(pkg.grid.mshape)
     for i in 1:pkg.nbound
         nd = nodes[i]
         if nd > 0 && ibound[nd] == 0
-            nodes[i] = highest_active(pkg.conn, nd, ibound)
+            nodes[i] = highest_active(pkg.conn, nd, ibound, lastuser)
             pkg.moved |= nodes[i] != nd
         end
     end

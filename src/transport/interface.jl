@@ -61,22 +61,8 @@ function _HaloExchange(ex)
     return _HaloExchange(ex, at1, at2)
 end
 
-# `addModelNeighbors` for the depths that occur (1 and 2): the exchange itself, then those of the owner, then those of the neighbour to other models.
-function _halo_exchanges(exchanges, ie, owner, depth)
-    out = [ie]
-    depth < 2 && return out
-    ex = exchanges[ie]
-    neighbor = ex.m1 == owner ? ex.m2 : ex.m1
-    for (model, mask) in ((owner, owner), (neighbor, neighbor))
-        for (i, e) in enumerate(exchanges)
-            other = e.m1 == model ? e.m2 : e.m2 == model ? e.m1 : 0
-            (other == 0 || other == mask) && continue
-            i in out || push!(out, i)
-        end
-    end
-    return out
-end
-
+# `halo`: the exchanges over which neighbours are found. For GWF-GWF those are also the other exchanges of the two models, but for GWT-GWT MF6 6.8.2 takes
+# only the exchange itself: `createModelHalo` runs before `gwtgwtcon_df` sets the stencil depth (`gwfGwfConnection_ctor` sets it before).
 struct _GridBuilder
     sides::Vector{TransportSide}
     model::Vector{Int32}  # the model of each node of the solution
@@ -229,7 +215,7 @@ function interface_grid(sides::Vector{TransportSide}, model::Vector{Int32}, exch
     owner = side == 1 ? ex.m1 : ex.m2
     int, exg = _stencil_depths(ex.spec, sides[owner].spec)
     near, far = side == 1 ? (ex.g1, ex.g2) : (ex.g2, ex.g1)
-    b = _GridBuilder(sides, model, halo[_halo_exchanges(exchanges, ie, owner, exg)], owner)
+    b = _GridBuilder(sides, model, halo[ie:ie], owner)
     boundary = [_add_neighbors!(b, _CellTree(near[i]), max(2 * int - 1, exg), far[i], true) for i in eachindex(near)]
     connected = [_add_neighbors!(b, _CellTree(far[i]), exg, near[i], false) for i in eachindex(near)]
     # `registerInterfaceCells`, `sortInterfaceGrid`.
