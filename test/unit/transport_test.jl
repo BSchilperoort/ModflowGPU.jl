@@ -235,6 +235,34 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     end
 end
 
+# T9.25: the last try of a time step stops at the closures of IMS; its result counts only when it is near the solution of its equations.
+test_model_selected("transport_unit") && @testset "The result of the last try of a time step" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
+        for_each_precision() do p
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            ModflowGPU.prepare_time_step(s)
+            for k in 1:2
+                @test ModflowGPU._sln_ca!(s, k)
+                sol = s.sols[k]
+                x = ModflowGPU._dependent(sol.model)
+                solved = Array(x)
+                @test ModflowGPU._confirmed!(sol, 1) && Array(x) == solved
+                # 2 cm or 2 % of the largest concentration off in the middle: a smooth error, of which the residual is small.
+                error = [0.02 * sinpi((j - 0.5) / 48) for j in 1:48, _ in 1:8]
+                copyto!(x, eltype(x).(solved .+ vec(error)))
+                @test !ModflowGPU._confirmed!(sol, 1) && !sol.outer.converged
+                # Within the limits.
+                copyto!(x, eltype(x).(solved .+ vec(error) ./ 100))
+                @test ModflowGPU._confirmed!(sol, 1)
+                copyto!(x, solved)
+                sol.outer.converged = true
+            end
+            finalize_simulation(s)
+        end
+    end
+end
+
 # T9.23: every stress period of this cross section needs `:amg`. A period starts with it when the one before needed it in its first solve; every now and
 # then `:mc_ilu0` is tried again.
 test_model_selected("transport_unit") && @testset "The preconditioner at the start of a stress period" begin
@@ -497,8 +525,9 @@ test_model_selected("transport_unit") && @testset "Flows below dry NEWTON cells"
         for (name, make) in makes
             dir = make(joinpath(tmp, name))
             for_each_precision() do p
-                # Not the default: its heads are so close to the exact ones that no rounding flows are left (T9.21).
-                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0)
+                # With the closures of the model the heads are so close to the exact ones that no rounding flows are left (T9.21, T9.25).
+                closures = (; outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-7, inner_rclose = 1.0e-7)
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0, closures)
                 taken, kept = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s)), 1:(name == "disu" ? 2 : 8))
                 @info "flows below dry cells, $name, :$(p.preset)" taken kept
                 p.T === Float64 && @test taken > 0  # in :single the heads can be equal

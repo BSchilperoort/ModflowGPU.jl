@@ -380,12 +380,12 @@ end
             mktempdir() do tmp
                 ref = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, outdir = tmp, write_output = false, preconditioner = :jacobi)
                 @test ref.converged
-                # the default (:auto) is mc_ilu0; its inner solves go on further (T9.21)
+                # the default (:auto) is mc_ilu0
                 ra = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
                 rm = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0)
                 @test all(s -> s.outer.preconditioner === :mc_ilu0, ra.steps)
-                @test sum(s -> s.outer.inner, ra.steps) > sum(s -> s.outer.inner, rm.steps)
-                @test maximum(abs, ra.heads .- rm.heads) < (p.T == Float64 ? 1.0e-7 : 1.0e-3)
+                # T9.25: the inner solves go on as far as with :auto.
+                @test sum(s -> s.outer.inner, ra.steps) == sum(s -> s.outer.inner, rm.steps) && ra.heads == rm.heads
                 for kind in (_NEW_PRECONDITIONERS..., :amg)
                     # T9.17: with the INNER_RCLOSE of this model, 1e-10, Chebyshev in Float32 needs 550,000 inner
                     # iterations (:mixed 1,000 per solve too); before, it converged at the floor of the largest row.

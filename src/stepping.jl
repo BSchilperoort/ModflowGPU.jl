@@ -966,10 +966,10 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
     _inner_solve!(check, ps, m, check.krylov, false, kw)
     (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, Int(m.conn.nodes), m.δ, _ibound(m), _dependent(m))
     size = m isa GwfModel ? 1.0 : _mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), _dependent(m), m.res, m.sys.diag, _ibound(m))[1]
-    haskey(ENV, "T925_CHECK") && println("CONFIRM ", typeof(m).name.name, " ", change, " ", change / state.dvclose, " ", size)
     # (NaN: not confirmed.)
-    abs(change) <= max(CONFIRMED.closures * state.dvclose * state.dscale, CONFIRMED.size * abs(size)) || (state.converged = false)
-    return state.converged
+    ok = abs(change) <= max(CONFIRMED.closures * state.dvclose * state.dscale, CONFIRMED.size * abs(size))
+    state.converged &= ok
+    return ok
 end
 
 """
