@@ -683,8 +683,8 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.6 Dispersion with XT3D (**done** 2026-12-26)
   - T9.7 TVD and UTVD (**done** 2026-12-26)
   - T9.8 Decay and sorption (**done** 2026-12-26)
-  - T9.9 Immobile domain (IST6) (next)
-  - T9.10 GWT–GWT exchanges
+  - T9.9 Immobile domain (IST6) (**done** 2026-12-27)
+  - T9.10 GWT–GWT exchanges (next)
   - T9.11 Stepping API, BMI, builder and writer
   - T9.12 Performance and global groundwater age
   - T9.13 User manual and gallery for GWT
@@ -752,7 +752,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.8, T9.15–T9.21 and T9.23 are done. Next: T9.9, T9.10, then T9.11.
+- T9.0–T9.9, T9.15–T9.21 and T9.23 are done. Next: T9.10, T9.11, then T9.22.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.

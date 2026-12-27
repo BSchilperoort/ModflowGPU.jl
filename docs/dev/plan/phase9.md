@@ -274,6 +274,10 @@ its parity test and results row. All rows also need T9.3.
   of a step give 3 to 50 of 50). Once that is solved, try Jacobi first in `:single` too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
   (with a looser goal than the final one of T9.23).
 - From the review of T9.23: a small signal on a large background is up to 0.06 off in `:single`, where mf6 is 8.7e-4 off.
+- From the review of T9.9: two random models with mf6's NEWTON flows and TVD or UTVD that mf6 solves stop with a ConvergenceError in `:double` too,
+  also without IST6: find the difference. `:single` with zero-order decay in IST6: two models went from 2.3e-4 to 1.2e-2 and from 7.5e-6 to 1.3e-4.
+- From the review of T9.9: ifort rearranges formulas. Check other transport formulas whose result is mostly rounding against the executable of
+  mf6, not only its source.
 - Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
 
 **T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
@@ -392,7 +396,7 @@ digits of flow models that converge now change: "We always want the results to b
   New: an age test on a small synthetic model against mf6.
 - Done when: they meet section 4.2, budgets included.
 
-**T9.9 Immobile domain (IST6) (M).** Depends: T9.8.
+**T9.9 Immobile domain (IST6) (M; done 2026-12-27).** Depends: T9.8.
 - Read: `gwt-ist.f90` (`ist_fc`, `ist_cq`, `get_ddterm`, `get_hcofrhs`).
 - Deliver: one or more IST packages, with their own sorption and decay, the CIM file and the
   separate IST budget.
@@ -412,6 +416,7 @@ digits of flow models that converge now change: "We always want the results to b
   merged one, as `GwfModel` has. GWT models whose flow models share a solution already run.
 - Use cases: `gwtgwt-p10`; autotests `adv01_gwtgwt`–`adv03_gwtgwt`, `dsp01_gwtgwt`,
   `ats_gwtgwt`, `gwtgwt_oldexg`.
+- From T9.9: `exchange` of a `TransportModel` sums its immobile domains; a merged model needs those of every part.
 - From T9.6: run `dsp06` whole (several GWT models in one IMS; now its pairs a and b run separately).
 - From T9.7: port how mf6 treats connections with mask 0 on exchanges in the high-order part of TVD and UTVD.
 - Done when: they pass, and a split model equals the single model in the autotests that
