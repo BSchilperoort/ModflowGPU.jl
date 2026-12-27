@@ -4,7 +4,7 @@ commit = "146bb6c"
 date = "2026-12-26"
 mf6_version = "6.8.2"
 presets = ["single", "mixed", "double"]
-transport_commit = "5cc5151"
+transport_commit = "52da9cc"
 transport_date = "2026-12-27"
 wall_time = 3266.4
 
@@ -13123,7 +13123,7 @@ time_steps = 14
 
     [transport.results.cpu.double]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13131,7 +13131,7 @@ time_steps = 14
 
     [transport.results.cpu.mixed]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13147,7 +13147,7 @@ time_steps = 14
 
     [transport.results.rocm.double]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13155,7 +13155,7 @@ time_steps = 14
 
     [transport.results.rocm.mixed]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13176,7 +13176,7 @@ time_steps = 14
 
     [transport.results.cpu.double]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13184,7 +13184,7 @@ time_steps = 14
 
     [transport.results.cpu.mixed]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13200,7 +13200,7 @@ time_steps = 14
 
     [transport.results.rocm.double]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13208,7 +13208,7 @@ time_steps = 14
 
     [transport.results.rocm.mixed]
     inner = 42
-    max_budget = 8.79e-14
+    max_budget = 7.14e-14
     max_dc = 2.85e-16
     mf6_inner = 20
     mf6_outer = 28
@@ -13229,7 +13229,7 @@ time_steps = 200
 
     [transport.results.cpu.double]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13237,7 +13237,7 @@ time_steps = 200
 
     [transport.results.cpu.mixed]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13253,7 +13253,7 @@ time_steps = 200
 
     [transport.results.rocm.double]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13261,7 +13261,7 @@ time_steps = 200
 
     [transport.results.rocm.mixed]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13282,7 +13282,7 @@ time_steps = 200
 
     [transport.results.cpu.double]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13290,7 +13290,7 @@ time_steps = 200
 
     [transport.results.cpu.mixed]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13306,7 +13306,7 @@ time_steps = 200
 
     [transport.results.rocm.double]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13314,7 +13314,7 @@ time_steps = 200
 
     [transport.results.rocm.mixed]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13335,7 +13335,7 @@ time_steps = 200
 
     [transport.results.cpu.double]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13343,7 +13343,7 @@ time_steps = 200
 
     [transport.results.cpu.mixed]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13359,7 +13359,7 @@ time_steps = 200
 
     [transport.results.rocm.double]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13367,7 +13367,7 @@ time_steps = 200
 
     [transport.results.rocm.mixed]
     inner = 600
-    max_budget = 3.97e-14
+    max_budget = 3.99e-14
     max_dc = 3.32e-14
     mf6_inner = 600
     mf6_outer = 400
@@ -13388,7 +13388,7 @@ time_steps = 200
 
     [transport.results.cpu.double]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13396,7 +13396,7 @@ time_steps = 200
 
     [transport.results.cpu.mixed]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13412,7 +13412,7 @@ time_steps = 200
 
     [transport.results.rocm.double]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13420,7 +13420,7 @@ time_steps = 200
 
     [transport.results.rocm.mixed]
     inner = 600
-    max_budget = 6.95e-14
+    max_budget = 6.97e-14
     max_dc = 2.39e-13
     mf6_inner = 600
     mf6_outer = 400
@@ -13455,6 +13455,14 @@ time_steps = 200
     mf6_outer = 755
     outer = 755
 
+    [transport.results.cpu.single]
+    inner = 3051
+    max_budget = 0.000371
+    max_dc = 8.35e-5
+    mf6_inner = 8930
+    mf6_outer = 755
+    outer = 1625
+
     [transport.results.rocm.double]
     inner = 1323
     max_budget = 3.54e-8
@@ -13470,6 +13478,14 @@ time_steps = 200
     mf6_inner = 8930
     mf6_outer = 755
     outer = 755
+
+    [transport.results.rocm.single]
+    inner = 3047
+    max_budget = 0.000371
+    max_dc = 8.35e-5
+    mf6_inner = 8930
+    mf6_outer = 755
+    outer = 1623
 [[transport]]
 flow = "memory"
 name = "ist03__ist03b"
@@ -13492,6 +13508,14 @@ time_steps = 200
     mf6_outer = 755
     outer = 755
 
+    [transport.results.cpu.single]
+    inner = 3050
+    max_budget = 0.000371
+    max_dc = 8.58e-5
+    mf6_inner = 8930
+    mf6_outer = 755
+    outer = 1625
+
     [transport.results.rocm.double]
     inner = 1323
     max_budget = 3.54e-8
@@ -13507,6 +13531,14 @@ time_steps = 200
     mf6_inner = 8930
     mf6_outer = 755
     outer = 755
+
+    [transport.results.rocm.single]
+    inner = 3038
+    max_budget = 0.000371
+    max_dc = 8.58e-5
+    mf6_inner = 8930
+    mf6_outer = 755
+    outer = 1619
 [[transport]]
 flow = "fmi"
 name = "ist03__ist03c"
@@ -13886,16 +13918,16 @@ time_steps = 500
 
     [transport.results.cpu.double]
     inner = 1500
-    max_budget = 5.95e-14
-    max_dc = 1.67e-14
+    max_budget = 5.98e-14
+    max_dc = 1.68e-14
     mf6_inner = 1991
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.cpu.mixed]
     inner = 1500
-    max_budget = 5.95e-14
-    max_dc = 1.67e-14
+    max_budget = 5.98e-14
+    max_dc = 1.68e-14
     mf6_inner = 1991
     mf6_outer = 1000
     outer = 1000
@@ -13910,16 +13942,16 @@ time_steps = 500
 
     [transport.results.rocm.double]
     inner = 1500
-    max_budget = 5.95e-14
-    max_dc = 1.67e-14
+    max_budget = 5.98e-14
+    max_dc = 1.68e-14
     mf6_inner = 1991
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.rocm.mixed]
     inner = 1500
-    max_budget = 5.95e-14
-    max_dc = 1.67e-14
+    max_budget = 5.98e-14
+    max_dc = 1.68e-14
     mf6_inner = 1991
     mf6_outer = 1000
     outer = 1000
@@ -13939,23 +13971,23 @@ time_steps = 500
 
     [transport.results.cpu.double]
     inner = 1500
-    max_budget = 5.05e-13
-    max_dc = 8.23e-14
+    max_budget = 4.25e-13
+    max_dc = 6.36e-14
     mf6_inner = 1500
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.cpu.mixed]
     inner = 1500
-    max_budget = 5.05e-13
-    max_dc = 8.23e-14
+    max_budget = 4.25e-13
+    max_dc = 6.36e-14
     mf6_inner = 1500
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.cpu.single]
     inner = 1500
-    max_budget = 7.76e-7
+    max_budget = 1.07e-5
     max_dc = 2.34e-7
     mf6_inner = 1500
     mf6_outer = 1000
@@ -13963,23 +13995,23 @@ time_steps = 500
 
     [transport.results.rocm.double]
     inner = 1500
-    max_budget = 5.05e-13
-    max_dc = 8.23e-14
+    max_budget = 4.25e-13
+    max_dc = 6.36e-14
     mf6_inner = 1500
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.rocm.mixed]
     inner = 1500
-    max_budget = 5.05e-13
-    max_dc = 8.23e-14
+    max_budget = 4.25e-13
+    max_dc = 6.36e-14
     mf6_inner = 1500
     mf6_outer = 1000
     outer = 1000
 
     [transport.results.rocm.single]
     inner = 1500
-    max_budget = 7.76e-7
+    max_budget = 1.07e-5
     max_dc = 2.34e-7
     mf6_inner = 1500
     mf6_outer = 1000
@@ -13993,7 +14025,7 @@ time_steps = 100
     [transport.results.cpu.double]
     inner = 300
     max_budget = 1.25e-14
-    max_dc = 2.51e-14
+    max_dc = 2.49e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
@@ -14001,23 +14033,23 @@ time_steps = 100
     [transport.results.cpu.mixed]
     inner = 300
     max_budget = 1.25e-14
-    max_dc = 2.51e-14
+    max_dc = 2.49e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.cpu.single]
-    inner = 358
-    max_budget = 3.61e-7
+    inner = 360
+    max_budget = 3.71e-7
     max_dc = 4.67e-7
     mf6_inner = 300
     mf6_outer = 200
-    outer = 229
+    outer = 230
 
     [transport.results.rocm.double]
     inner = 300
     max_budget = 1.25e-14
-    max_dc = 2.51e-14
+    max_dc = 2.49e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
@@ -14025,18 +14057,18 @@ time_steps = 100
     [transport.results.rocm.mixed]
     inner = 300
     max_budget = 1.25e-14
-    max_dc = 2.51e-14
+    max_dc = 2.49e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.rocm.single]
-    inner = 358
-    max_budget = 3.61e-7
+    inner = 360
+    max_budget = 3.71e-7
     max_dc = 4.67e-7
     mf6_inner = 300
     mf6_outer = 200
-    outer = 229
+    outer = 230
 [[transport]]
 flow = "fmi"
 name = "ex-gwt-mt3dsupp632b"
@@ -14045,51 +14077,51 @@ time_steps = 100
 
     [transport.results.cpu.double]
     inner = 300
-    max_budget = 9.42e-15
-    max_dc = 2.45e-14
+    max_budget = 9.18e-15
+    max_dc = 2.4e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.cpu.mixed]
     inner = 300
-    max_budget = 9.42e-15
-    max_dc = 2.45e-14
+    max_budget = 9.18e-15
+    max_dc = 2.4e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.cpu.single]
-    inner = 360
+    inner = 362
     max_budget = 5.68e-5
     max_dc = 2.93e-7
     mf6_inner = 300
     mf6_outer = 200
-    outer = 230
+    outer = 231
 
     [transport.results.rocm.double]
     inner = 300
-    max_budget = 9.42e-15
-    max_dc = 2.45e-14
+    max_budget = 9.18e-15
+    max_dc = 2.4e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.rocm.mixed]
     inner = 300
-    max_budget = 9.42e-15
-    max_dc = 2.45e-14
+    max_budget = 9.18e-15
+    max_dc = 2.4e-14
     mf6_inner = 300
     mf6_outer = 200
     outer = 200
 
     [transport.results.rocm.single]
-    inner = 360
+    inner = 362
     max_budget = 5.68e-5
     max_dc = 2.93e-7
     mf6_inner = 300
     mf6_outer = 200
-    outer = 230
+    outer = 231
 [[transport]]
 flow = "fmi"
 name = "ex-gwt-mt3dsupp632c"
@@ -14099,7 +14131,7 @@ time_steps = 100
     [transport.results.cpu.double]
     inner = 300
     max_budget = 1.01e-13
-    max_dc = 1.0e-13
+    max_dc = 1.01e-13
     mf6_inner = 325
     mf6_outer = 200
     outer = 200
@@ -14107,23 +14139,23 @@ time_steps = 100
     [transport.results.cpu.mixed]
     inner = 300
     max_budget = 1.01e-13
-    max_dc = 1.0e-13
+    max_dc = 1.01e-13
     mf6_inner = 325
     mf6_outer = 200
     outer = 200
 
     [transport.results.cpu.single]
-    inner = 372
+    inner = 374
     max_budget = 2.0e-5
-    max_dc = 1.37e-7
+    max_dc = 1.24e-7
     mf6_inner = 325
     mf6_outer = 200
-    outer = 236
+    outer = 237
 
     [transport.results.rocm.double]
     inner = 300
     max_budget = 1.01e-13
-    max_dc = 1.0e-13
+    max_dc = 1.01e-13
     mf6_inner = 325
     mf6_outer = 200
     outer = 200
@@ -14131,18 +14163,18 @@ time_steps = 100
     [transport.results.rocm.mixed]
     inner = 300
     max_budget = 1.01e-13
-    max_dc = 1.0e-13
+    max_dc = 1.01e-13
     mf6_inner = 325
     mf6_outer = 200
     outer = 200
 
     [transport.results.rocm.single]
-    inner = 372
+    inner = 374
     max_budget = 2.0e-5
-    max_dc = 1.37e-7
+    max_dc = 1.24e-7
     mf6_inner = 325
     mf6_outer = 200
-    outer = 236
+    outer = 237
 [[transport]]
 flow = "memory"
 name = "dsp06__dsp06a"
