@@ -133,7 +133,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
         spec, backend, conn, csr, scsr, LinearSystem(backend, T, scsr), producer, field, CellStatus(backend, T, n),
         scheme, dsp,
         _device_copy(backend, T.(volume .* mst.porosity[conn.nodeuser])), MobileReactions(backend, T, mst, conn),
-        ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm(z(isempty(spec.ist) ? 0 : n), z(isempty(spec.ist) ? 0 : n)),
+        ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm((z(isempty(spec.ist) ? 0 : n) for _ in 1:3)...),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )

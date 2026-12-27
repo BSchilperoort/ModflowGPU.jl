@@ -934,7 +934,7 @@ it. Underscore-prefixed helpers are omitted.
   `_next_iteration!` (limits the zero-order rates once per formulation; `_backtracking!` of a transport model formulates twice as MF6 does),
   `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport (unit/reactions_test.jl, parity), kernel_hygiene.
 - **transport/ist.jl** (T9.9; gwt-ist.f90): `ImmobileDomain` (`m.immobile`, one per IST6 package), `effective_kd` (MF6's Kd, not S/c), `immobile_terms` (`get_ddterm`), `mobile_fraction` and
-  `_mobile_spec` (porosity and bulk density of the mobile domain, `get_volfracm`), `advance_immobile!` (`ist_ad`), `start_immobile!` (`k` and `s` of the exchange, constant during a solve), `ImmobileTerm` (`node_term`, `ist_fc`),
+  `_mobile_spec` (porosity and bulk density of the mobile domain, `get_volfracm`), `advance_immobile!` (`ist_ad`), `start_immobile!` (`k` and `s` of the exchange, constant during a solve), `ImmobileTerm` (`m.exchange`, the sum over the domains; `node_term`, `ist_fc`),
   `immobile_flows!` (`ist_cq`: new immobile concentrations, budget rates). Its budget is `ModelBudget.immobile`. Tests: transport (unit/immobile_test.jl, parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
   <: NumericalModel` (spec, conn, csr, sys, `flow` producer and `field::FlowField`, `status::CellStatus`,

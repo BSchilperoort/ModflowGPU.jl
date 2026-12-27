@@ -168,24 +168,29 @@ _mobile_spec(mst::MstSpec, f::Vector{Float64}) = MstSpec(;
     bulk_density = isnothing(mst.bulk_density) ? nothing : f .* mst.bulk_density,
 )
 
-@kernel function immobile_exchange_kernel!(k, s, total, first::Bool, b, @Const(cimold), @Const(cold), @Const(ibound))
+@kernel function immobile_exchange_kernel!(k, s, total, first::Bool, b, @Const(cimold), @Const(ibound))
     n = @index(Global)
     @inbounds begin
         z = zero(eltype(k))
-        kn, sn, r = z, z, z
+        kn, sn, cim = z, z, cimold[n]
         if ibound[n] > Int32(0)
-            cim = cimold[n]
             d1, d3, d5, d6, d7, d8, d9 = immobile_terms(b, n, cim)
             g = d1 + d3 + d5 + d6
             w = d9 / (g + d9)
             kn = w * g
             sn = w * ((d5 + d6) * cim + d7 + d8)
-            r = kn * (cim - cold[n]) - sn
         end
         k[n] = kn
         s[n] = sn
-        total.k[n] = first ? kn : total.k[n] + kn
-        total.r[n] = first ? r : total.r[n] + r
+        # Σ k·(cim_old − c) − s = kt·(ct − c) + r, with ct the cim_old of a domain with a large k.
+        kt, ct, r = first ? (z, cim, z) : (total.k[n], total.c[n], total.r[n])
+        if abs(kn) > abs(kt)
+            r += kt * (ct - cim)
+            ct = cim
+        end
+        total.k[n] = kt + kn
+        total.c[n] = ct
+        total.r[n] = r + kn * (cim - ct) - sn
     end
 end
 
@@ -205,7 +210,7 @@ function start_immobile!(m)
     T = eltype(m)
     for (i, d) in enumerate(m.immobile)
         _check_freundlich(m, d.invalid, d.spec)
-        immobile_exchange_kernel!(m.backend, _WG)(d.k, d.s, m.exchange, i == 1, ImmobileBalance(d, m.field.sat, T(m.delt)), d.cimold, m.cold, m.status.ibound; ndrange = length(d.k))
+        immobile_exchange_kernel!(m.backend, _WG)(d.k, d.s, m.exchange, i == 1, ImmobileBalance(d, m.field.sat, T(m.delt)), d.cimold, m.status.ibound; ndrange = length(d.k))
         isempty(d.empty) || _check_empty(m, d)
     end
     return m
@@ -225,21 +230,22 @@ function _check_empty(m, d::ImmobileDomain)
 end
 
 """
-    ImmobileTerm(k, r)
+    ImmobileTerm(k, c, r)
 
-The exchange with all immobile domains in the equation of the mobile domain (`ist_fc`): `Σ k·(cim_old − c) − s = Σk·(c_old − c) + r`, `r = Σ k·(cim_old − c_old) − s`,
-with c_old the old mobile concentration. The `k` of several domains may cancel (Freundlich), and their separate products with c would leave rounding that keeps the outer
-iterations of `:single` going.
+The exchange with all immobile domains in the equation of the mobile domain (`ist_fc`): `Σ k·(cim_old − c) − s`, written as `k·(c_ref − c) + r` with the sum of the `k` and
+c_ref the `cim_old` of one of the domains (with one domain `r = −s`). The `k` of several domains may cancel (Freundlich), and their separate products with c would leave rounding
+that keeps the outer iterations of `:single` going.
 """
 struct ImmobileTerm{V}
     k::V
+    c::V
     r::V
 end
 Adapt.@adapt_structure ImmobileTerm
 
 @inline function node_term(t::ImmobileTerm, n, c, cold)
-    @inbounds k, r = t.k[n], t.r[n]
-    return -k, k * (cold - c) + r, abs(k) * (abs(cold) + abs(c)) + abs(r)
+    @inbounds k, ref, r = t.k[n], t.c[n], t.r[n]
+    return -k, k * (ref - c) + r, abs(k) * (abs(ref) + abs(c)) + abs(r)
 end
 
 _immobile_terms(m) = isempty(m.immobile) ? () : (m.exchange,)

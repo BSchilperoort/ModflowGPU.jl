@@ -133,7 +133,7 @@ closures, in both programs: with those of the reference runs the concentrations 
 `ex-gwt-stallman` (`TVD`, linear sorption) also has 100 times smaller closures; with those of its reference run the concentrations of MODFLOW 6 are 7e-7 and its budgets 1.5e-5 from the result with smaller ones.
 The listing file has five digits, so its rates are compared to 1e-5 of the total; one unit of the last digit is the 9e-6 of this model.
 Models with immobile domains (`ist01` to `ist03`, `moc3d01zodc` and `d`, `mt3dms-p02d` to `p02f`, `mt3dsupp632`) have the concentrations of the immobile domain in the same column; `p02d` to `p02f` also run for 500 steps.
-`ist03b` has 100 times smaller closures, a limit of 1e-5 and no `:single` run, because its Freundlich sorption in the immobile domain is very sensitive to rounding (see [Differences](@ref immobile-freundlich)).
+`ist03b` has 100 times smaller closures and limits of 1e-5 and, in `:single`, 5e-4, because its Freundlich sorption in the immobile domain is very sensitive to small changes (see [Differences](@ref immobile-freundlich)).
 `mst01`, `mst03` and `mt3dms-p09` have changing flows in the same simulation and run only with our own flow model.
 `synthetic-valley` and `hecht-mendez-b` and `-c` (38,000 to 267,000 cells) run on the GPU only.
 The autotests with observations also compare those.

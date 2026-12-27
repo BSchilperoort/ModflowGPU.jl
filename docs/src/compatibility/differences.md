@@ -256,9 +256,10 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **[Freundlich sorption with `SP2` below 1 in an immobile domain](@id immobile-freundlich).** The distribution coefficient that MODFLOW 6 computes for the immobile domain (IST6) is not the sorbed over the
   dissolved concentration, but `DISTCOEF·((c + ε)^(SP2 − 1) − ε^(SP2 − 1))`, which is negative when `SP2` is below 1. The immobile domain can then act as if it had no or a negative volume:
   concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
-  changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
-  and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). `:single` cannot follow this: the
-  difference is up to 0.1, and some models stop with a `ConvergenceError`. With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
+  changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). At a concentration of about 3e-9 the equation of that domain is divided by zero. In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
+  and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
+  outer iterations get closer, and after 10 iterations without progress 5 times the usual smallest value, as with `TVD`. `ist03b` then agrees to 9e-5 (relative; sorbed concentrations 3e-4), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
+  With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
 - **Immobile domains in random test models.** 263 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6, 187 on the CPU and 76 on an AMD GPU.
   In `:double` 252 agree to 1e-8 (relative; concentrations of both domains, sorbed concentrations and budgets), in `:mixed` 250 to 7e-8. The others all have zero-order
   decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
