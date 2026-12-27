@@ -22,6 +22,8 @@ before starting.
   (including the local GPU test summary for anything touching kernels, solver or assembly),
   deviations from MF6, and open issues.
 - Never commit anything under `reference/` (gitignored), or any input data.
+- **New worktree:** first copy the owner's manifest, `cp /home/bart/git/mf-gpu/Manifest.toml .`, and do
+  not run `Pkg.update` or `Pkg.resolve`. Without it Julia installs other versions (and an 11 GB ROCm).
 
 ## Commands
 
@@ -29,9 +31,9 @@ before starting.
 julia --project -e 'using Pkg; Pkg.test()'                    # CPU tests (this is what CI runs)
 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # GPU tests, local machine only
 MFGPU_TEST_GROUPS=connectivity,npf julia --project=test test/runtests.jl # only these test groups
-MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl       # full CPU suite in 8 worker processes
+MFGPU_TEST_JOBS=7 julia --project=test test/runtests.jl       # full CPU suite in 7 worker processes
 MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl # full GPU suite, 6 workers share the GPU
-MFGPU_TEST_TIER=fast MFGPU_TEST_GROUPS=<groups> MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl # fast tier plus the card's groups, about 3 min
+MFGPU_TEST_TIER=fast MFGPU_TEST_GROUPS=<groups> MFGPU_TEST_JOBS=7 julia --project=test test/runtests.jl # fast tier plus the card's groups, about 3 min
 julia --project=@runic -m Runic --inplace .                   # format (or `runic --inplace .`)
 julia --project=benchmark benchmark/hardware.jl rocm          # hardware baseline (T0.4), also `cpu`
 ```
@@ -40,8 +42,14 @@ julia --project=benchmark benchmark/hardware.jl rocm          # hardware baselin
 (`test/parallel.jl`, `test/worker.jl`), with the long groups split by model or part, and prints
 a combined summary with test counts. It exits with an error if any unit fails or crashes, or if
 no test ran (logs: `MFGPU_TEST_LOGDIR`); the summary says when a run was not the full suite. Use
-N=8 on CPU and N=6 on rocm. Full suite on this machine (8 cores, 61 GB) on 2026-12-23, after
-T9.3c: CPU 6 min (299,331 checks, 21 GB), rocm 10 min (261,426 checks, 22 GB, and 2 GB on the
+N=7 on CPU and N=6 on rocm (tests may start one extra process).
+
+**At most 8 Julia processes at any moment**, for all agents together and with the processes that tests start; the owner's own
+sessions do not count. Check `free -g` first: about 3 GB per process plus 10 GB to spare. Too many processes
+used up the memory and stopped the owner's editor on 2026-12-25. Run full suites one after the other, with nothing next to them.
+
+Full suite on this machine (8 cores, 61 GB) on 2026-12-23, after
+T9.3c, with N=8 on CPU: CPU 6 min (299,331 checks, 21 GB), rocm 10 min (261,426 checks, 22 GB, and 2 GB on the
 GPU). A normal run leaves out what adds little: tests that never use the device on rocm, and
 `:double` of the four largest models. Its workers also compile less, with bitwise the same results.
 `MFGPU_TEST_TIER=milestone` runs everything, compiled as for users (CPU 9 min, 306,167 checks;
@@ -64,6 +72,9 @@ above works without extra setup. CI (`.github/workflows/`) runs only the CPU tes
   - A card that touches the engine (kernels, solver, assembly, boundaries, input parsing) also runs
     the full CPU and rocm suites once before merging. A change to shared test helpers or the test
     driver needs the full CPU suite.
+  - Engine cards also run the standard set of random models (T9.24, once merged) before review.
+    Scripts for random models stay in the repository (`validation/sweep/`), not in a temporary folder.
+  - Collect the parity table (`docs/parity/collect.jl`) once per card, on the reviewed commit.
   - Other cards need no full run; CI runs after the push. CI has no `reference/`, so it checks
     almost nothing against MF6.
   - Milestones: both full suites with `MFGPU_TEST_TIER=milestone`, with

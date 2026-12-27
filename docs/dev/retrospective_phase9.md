@@ -77,8 +77,8 @@ messages), the plan commits, the phase files and `docs/dev/precision.md`. (r) = 
    models for its new packages, not another round of old ones. → T9.24, and one line in each card that builds on it.
 2. **At most one robustness card per phase: changed.** A fixed maximum creates a second T9.22. What went wrong is a card per symptom. → A second finding in the same
    part of the code first gets a diagnosis, then one card for the cause. A robustness card has a fixed list and a defined end.
-3. **Decide in advance how close is close enough for extreme `:single` models: yes, and it is the owner's decision** (PLAN.md section 8, "Still open"). T9.22 cannot
-   end without it.
+3. **Decide in advance how close is close enough for extreme `:single` models: yes, and it is the owner's decision.** Decided on 2026-12-27: within 10 times mf6's error (PLAN.md
+   section 8, decision 16).
 
 ## What the same mechanism would do next
 

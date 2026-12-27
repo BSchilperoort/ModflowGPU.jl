@@ -189,7 +189,7 @@ Fast tier, CPU, 8 workers: 165 s, 75,520 checks (81,001 − 5,511 + 30).
 Milestone runs:
 
 ```sh
-MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=8 julia --project=test test/runtests.jl
+MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=7 julia --project=test test/runtests.jl
 MFGPU_TEST_TIER=milestone MFGPU_TEST_JOBS=6 MFGPU_TEST_BACKEND=rocm julia --project=test test/runtests.jl
 ```
 

@@ -263,8 +263,8 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.22 Transport that stops where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24, and for part 2 the owner's
-decision on `:single` (PLAN.md section 8, "Still open").
+**T9.22 Transport that stops where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24. The limit for
+`:single` in part 2 is decided (PLAN.md section 8, decision 16).
 - Scope: the parts below and what T9.24, T9.11 and T9.14 find in the solver. Start with one sweep on current `main`: the counts below are from before T9.23, and some may be solved.
 - **Part 1, `:double` and `:mixed`.** Two random models with mf6's NEWTON flows and TVD or UTVD stop with a ConvergenceError where mf6 converges, also without IST6
   (review of T9.9). Find the difference and match mf6.
@@ -273,12 +273,12 @@ decision on `:single` (PLAN.md section 8, "Still open").
     (3 to 50 of 50). Compare accepting such cycles within about 4 times the floor with compensated concentrations (`c + c_low`) and their row tolerance. Cases: `docs/dev/precision.md`, section T9.6.
   - A small signal on a large background is up to 0.06 off, where mf6 is 8.7e-4 off (T9.23). Compensated concentrations may solve this too, and temperatures need the answer (T10.1).
   - Dry cells of an in-memory NEWTON flow model (T9.19): UPSTREAM 94 of 174 with recharge of 1e-9 or 1e-12 of the usual one, 4 of 160 with more; CENTRAL 118 of 291. Float32 heads cannot
-    resolve such small recharge. Find the cause for CENTRAL; for the tiny recharge apply the owner's decision.
+    resolve such small recharge. Find the cause for CENTRAL; for the tiny recharge apply decision 16.
 - Closed here: transport on a loosely solved flow field (T9.21) and zero-order decay in IST6 (T9.9), each one or two models, get no work of their own unless the sweep finds them off by the measure of PLAN.md section 4.
   Jacobi for XT3D in `:single` went to T9.12, the check of rearranged formulas to the rules above.
 - **End:** one implementation round and its review. What is left then is a documented limit in `differences.md`, with an error that points to `:mixed`. No further solver card in this phase, unless `:double` or
   `:mixed` gives wrong results.
-- Done when: part 1 converges and agrees with mf6; the sweep has no other failures in `:double` and `:mixed` where mf6 converges; `:single` meets the owner's decision or its limits are documented; both full suites pass.
+- Done when: part 1 converges and agrees with mf6; the sweep has no other failures in `:double` and `:mixed` where mf6 converges; `:single` meets decision 16 or its limits are documented; both full suites pass.
 
 **T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over

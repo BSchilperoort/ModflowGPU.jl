@@ -529,7 +529,12 @@ compared with a tight mf6 run (T9.21). With the closures of the user, a model is
 10 times that of mf6 with the same input. Where mf6 changes its own result by as much (other closures or ordering, input
 changed by 1e-14), it is not off but *undetermined*. Random models (T9.24) must have no new failures where mf6 converges, and at most 1 % that are off,
 in `:double` and `:mixed`; the report lists each of those with its cause. This is a minimum: between options
-the one closest to mf6 is taken, also within the limit. The limit for `:single` waits for the owner (section 8, "Still open").
+the one closest to mf6 is taken, also within the limit.
+
+For `:single` on random models (owner, section 8, decision 16) the error may be the largest of the limit of section 4, 10 times that of mf6, and
+10 times the change of mf6 when its input is rounded to Float32. Beyond that `:single` must stop with an error that names `:mixed`,
+never give a wrong result silently. A kind of model where more than 2 % stop gets one diagnosis, then a fix or a documented limit.
+The examples, autotests and synthetic models keep the criteria above in every preset.
 
 T5.1 measured that gap on the Indus (monthly periods): at `outer_dvclose = 5`
 MF6 stops up to 1.9 m from its own tight-closure heads, while the GPU engine
@@ -831,7 +836,7 @@ Short form; the reasons and measurements are in
 12. **New models (2026-12-22):** support GWT first, then GWE, then PRT. Multi-GPU is parked,
     because it cannot be worked on with one GPU.
 13. **BUY and VSC are in scope (2026-12-22)**, as T9.14 and T10.6 for the list packages, and
-    T12.8 for SFR, LAK and MAW.
+    T12.5 for SFR, LAK and MAW.
 14. **Porosity of the global age run (2026-12-22):** use a stand-in value for now. Real data
     is available but not important for the current work. T9.12 uses a uniform 0.2, as a
     setting that a map can replace. The specific yield in `global_data` is not used: it has a
@@ -839,16 +844,12 @@ Short form; the reasons and measurements are in
 15. **SFR, LAK, MAW, UZF and MVR are in scope (2026-12-22)**, with their solute and heat
     packages, as phase 12. They were left out at first because their calculations are
     sequential or very branchy, and the coupling with mGV does not need them.
+16. **`:single` on extreme models (2026-12-27):** within 10 times the error of mf6, as defined in section 4 ("Ordinary
+    closures"). `:double` and `:mixed` do not change. Not chosen: as close as `:double` (no defined end; needs two-number heads), and
+    testing the examples only.
 
 Still open:
 
-- **How close must `:single` be on extreme models?** Not decided; T9.22 needs it, and phases 10 and 12 will use it. The examples, autotests and synthetic models keep the
-  criteria of section 4 in every option, and `:double` and `:mixed` do not change.
-  - *A. As `:double`:* every random model that mf6 solves must converge and be within the limits. No defined end: some models have flows 1e-9 of the others, which Float32 heads
-    cannot hold. It would need compensated (two-number) heads and concentrations, with their cost in memory and time.
-  - *B. As good as Float32 input allows (recommended):* the error may be the largest of the limit of section 4, 10 times that of mf6, and 10 times the change of mf6 when its input is rounded to
-    Float32. Beyond that `:single` must stop with an error that names `:mixed`, never give a wrong result silently. A kind of model where more than 2 % stop gets one diagnosis, then a fix or a documented limit.
-  - *C. Examples only:* no work on random models in `:single`, except wrong results without a message.
 - **Multi-GPU hardware:** which machine T7.5 could use.
 - The open questions about the global flow run and ModflowCoupling: `docs/dev/history.md`
   section 6.
