@@ -389,7 +389,7 @@ in nearly dry cells where the inflow is below INNER_RCLOSE (mf6 is off by 0.38 i
 
 `:single`: 23 wrong, 14 that stop, 2 over the time limit.
 - GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
-- Accepted too early: transport 24 and 120 (heads off by 6030 and 670 m), 88 (just below the limit), 192, flow 11 and 137. With tighter closures flow 11 is right and 137 and 192 stop with a message (m). Transport 200 (i).
+- Accepted too early: transport 24 and 120 (heads off by 6030 and 670 m), 88 (just below the limit), 192 and 200, flow 11 and 137. With tighter closures flow 11 is right, and flow 137 and transport 192 and 200 stop with a message (m).
 - Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i).
 - REWET: transport 34, 40 cells dry in one only. Not examined: transport 122; 149 is at the limit of a model where mf6 is off by 0.5 itself.
 - Stops: flow 67, 143; transport 4, 8, 28, 32, 51, 66, 80, 81, 140, 184, 186; exchanges 85. Over the time limit: transport 10, 36.
