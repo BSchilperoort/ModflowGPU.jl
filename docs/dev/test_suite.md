@@ -311,7 +311,7 @@ julia --project=test validation/sweep/run.jl keep transport 120 /tmp/sweep/model
 
 `run.jl` without a command lists the options (processes, time limit per model, memory and disk that must stay free). Run the same command again after a stop: the models in the output file are
 skipped. An engine of another commit needs its own worktree, with `Manifest.toml` copied into it; the models and the comparison are always those of the checkout that `run.jl` is in.
-A sweep that is killed leaves its folder `sweep_*` in `tmp`.
+A sweep that is killed leaves its folder `sweep_*` in `tmp`; the next sweep with the same `tmp` removes it.
 
 **Verdicts.** All saved steps and the end time are compared with a run of mf6 with tight closures: heads, concentrations (also immobile and sorbed), which cells are dry, and the terms of all budget files.
 
@@ -324,6 +324,16 @@ A sweep that is killed leaves its folder `sweep_*` in `tmp`.
 | mf6 fails too, only mf6 fails | mf6 does not converge with this input |
 | no tight run | mf6 converges, but not with closures of 1e-5 or less: nothing to compare with |
 
+How the errors are measured:
+- Heads in m; concentrations relative to the largest absolute value in the file of the tight run, over all steps; every budget term relative to the total of its step. The limit is 1e-3 for each, in every preset;
+  the number of cells that are dry in only one of the two must be 0, or at most 10 times that of mf6.
+- Steps are compared at equal times. Without ATS both must have saved the same steps. With ATS the steps can differ, because their length depends on the number of outer iterations; `steps=` in the output is then the
+  number of steps that were *not* compared. The ends of the periods always are.
+- A model where one cell has a concentration far above all others (mf6 does that in nearly dry NEWTON cells) has a scale that hides errors elsewhere.
+
+Under the table of a sweep are the **largest errors that pass**, and the models whose limit is 1 m or 100 % because mf6 itself is that far off. Read them: a pass says that the engine is not much worse than mf6, not that it is
+right.
+
 What mf6 says about a model is kept in the cache: one file per model with the arrays of the tight run (0.1 MB on average), used only if the input, mf6 and `REFERENCE_VERSION` are the same.
 
 **The same seed is the same model.** A draw depends only on the family, the seed and the *name* of the draw (`draws.jl`), not on what was drawn before, so a new option leaves the others
@@ -332,15 +342,17 @@ them, those models can change. The output has a hash of every input, and `compar
 
 **Adding to it** (nothing in `run.jl`, `worker.jl`, `sweep.jl` or `verdict.jl` needs to change):
 - *An option:* a draw with a new name in the function of the family, with `from` the first seed that may have it, for example
-  `buy = pick(d, "buy", (false, true); from = 127)`, then change the input files with `add_option` or `change`. Seeds before `from` get the first value. Extend the range of the family in `standard.jl`.
+  `buy = pick(d, "buy", (false, true); from = 201)`, then change the input files with `add_option` or `change`. Seeds before `from` get the first value. Extend the range of the family in `standard.jl`, and leave out the new seeds that mf6 cannot solve.
+  `flow_model` makes flow and transport models: there `from` depends on `d.family` (see `flow_packages`), or models of the other family change.
+  Use a name that no other draw of the family has (`grep '"name"'`): two draws with one name have the same random number.
   Never change the values of an existing draw, or the seeds of the standard set that others have reported.
 - *A family:* a function `(dir, d::Draws) -> description` that writes the input, a line in `FAMILIES` (families.jl) and its seeds in `standard.jl`.
 - *A new kind of output* (temperature, stage, tracks in a grid-like binary file): a line in `FIELD_FILES` (reference.jl) and, for a new kind of result, one in `LIMITS` (verdict.jl).
   A change in the comparison or the reference runs needs another `REFERENCE_VERSION`.
 - *Another way to run the engine* (for example a BMI loop): `Sweep.judge(family, seed; engine)` takes any function with the arguments of `run_engine`.
 
-**What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). A third of the models with exchanges and a quarter of the transport
-models fail in mf6 or have no tight run; these say little about the engine. Errors below 10 times that of mf6 are not seen: with loose closures that can be much. The largest model has 7000 cells.
+**What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
+out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much. The largest model has 7000 cells.
 
 ### Standard set on main (engine 220248e294, 2026-12-27)
 342 models, 1026 runs on the CPU in 13.5 min with 6 workers and an empty cache (37 MB afterwards), at most about 24 GB of memory for all Julia processes on the machine. The rocm part (seeds 1 to 24 of each

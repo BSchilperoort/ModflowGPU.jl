@@ -8,7 +8,7 @@ function flow_size(d, shape)
     n(name, a, b) = a + floor(Int, (b - a + 1) * unit(d, name))
     shape === :plan && return n("ncol", 20, 70), n("nrow", 20, 70), 1
     shape === :section && return n("ncol", 40, 200), 1, n("nlay", 4, 16)
-    shape === :strip && return n("ncol", 60, 300), n("nrow", 1, 8), 1  # one row: a long row
+    shape === :strip && return n("ncol", 60, 300), chance(d, "long_row", 1 / 3) ? 1 : n("nrow", 1, 8), 1
     shape === :box && return n("ncol", 10, 26), n("nrow", 10, 26), n("nlay", 2, 6)
     return n("ncol", 10, 26), n("nrow", 10, 26), n("nlay", 1, 4)
 end
@@ -159,16 +159,24 @@ function flow_packages(d, g, (nc, nr, nl), kind, special, (; h1, h2, dh, kmean, 
     factors = (1.0, pick(d, "well_factor", (0.0, 1.5)), 0.7, 1.3, 0.2, 1.5, 1.0)
     wel = [[(j, i, k, round(q * f; sigdigits = 3), 0.0) for (j, i, k, q) in wells if active(j, i, k)] for f in factors]
     out = Any["chd" => [chd], "wel" => wel[1:np], "rch" => rch]
+    from = d.family == "flow" ? 131 : 201  # the first seeds of two options that were added later
     if right === :ghb
         # Large conductances: the heads of the cells follow the GHB to the last digits.
         conductance = logbetween(d, "ghb", 1.0, 1.0e4) * pick(d, "ghb_large", (1.0, 1.0, 1.0e4))
+        # Later seeds: mostly as large as that of the aquifer: otherwise the results hardly depend on it.
+        chance(d, "ghb_middle", 0.7; from) && (conductance = round(Q / (nr * (nl + 1 - top) * max(dh, 0.05 * dz)) * logbetween(d, "ghb", 0.1, 10.0); sigdigits = 3))
         push!(out, "ghb" => [[(nc, i, k, "$h2 $conductance", 0.0) for k in top:nl for i in 1:nr]])
     end
-    if chance(d, "rivers", 0.3)
+    if chance(d, "rivers", 0.3) || chance(d, "more_rivers", 0.4; from)
+        # Later seeds: rivers whose bottom is above the head of the aquifer in every other row.
+        losing(i) = isodd(i) && chance(d, "losing", 0.7; from)
         conductance = round(g.delr[1] * g.delc[1] * logbetween(d, "river_leakance", 1.0e-3, 1.0); sigdigits = 3)
         j = pick(d, "river_col", 2:(nc - 1))
         above(x, j, i, margin) = round(max(x, bottom(j, i, top) + margin); sigdigits = 7)
-        push!(out, "riv" => [[(j, i, top, "$(above(h1 - 0.1 * dh, j, i, 0.02)) $conductance $(above(h1 - 0.5 * dh - 0.1, j, i, 0.01))", 0.0) for i in 1:nr if active(j, i, top)]])
+        stage_and_bottom(i) = losing(i) ? (h1 + 0.2 * dh + 0.2, h1 + 0.1 * dh + 0.1) : (h1 - 0.1 * dh, h1 - 0.5 * dh - 0.1)
+        # The leakage of a losing river does not depend on the head: a part of the flow through the model.
+        leakance(i) = losing(i) ? round(0.5 * Q / nr / (0.1 * dh + 0.1); sigdigits = 3) : conductance
+        push!(out, "riv" => [[(j, i, top, "$(above(stage_and_bottom(i)[1], j, i, 0.02)) $(leakance(i)) $(above(stage_and_bottom(i)[2], j, i, 0.01))", 0.0) for i in 1:nr if active(j, i, top)]])
         drains = [(pick(d, "drain_col$i", 2:nc), i) for i in 1:nr]
         push!(out, "drn" => [[(j, i, top, "$(above(h1 - unit(d, "drain", i) * dh, j, i, 0.01)) $(conductance / 3)", 0.0) for (j, i) in drains if active(j, i, top)]])
     end

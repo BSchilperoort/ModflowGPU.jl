@@ -1230,9 +1230,9 @@ How to use it, add an option or a family, and the results on main: `docs/dev/tes
 
 - **run.jl**: the command line (`run`, `table`, `compare`, `keep`); hands the models out to worker processes (**worker.jl**). Does not load ModflowGPU.
 - **draws.jl**: `Draws(family, seed)` with `pick`, `chance`, `between`, `logbetween`, `normal`: random numbers by name, independent of the order.
-- **families.jl** (`FAMILIES`: flow, transport, exchanges), **flow_model.jl** (`flow_model`: large models), **ims.jl** (`draw_ims`, `set_ims`): the generators, on those of the tests. **standard.jl**: `STANDARD_SEEDS`.
-- **reference.jl**: `reference` (tight run of mf6, its own error and changes; cached), `errors`, `FIELD_FILES`. **verdict.jl**: `verdict`, `LIMITS`.
-- **sweep.jl**: module `Sweep`; `judge(family, seed; presets, backend, cache, tmp, engine)`. **tables.jl**: `print_table`, `print_comparison`.
+- **families.jl** (`FAMILIES`: flow, transport, exchanges), **flow_model.jl** (`flow_model`: large models), **ims.jl** (`draw_ims`, `set_ims`): the generators, on those of the tests. **standard.jl**: `STANDARD_SEEDS`, `standard_seeds`.
+- **reference.jl**: `reference` (tight run of mf6, its own error and changes; cached), `errors`, `FIELD_FILES`, `REFERENCE_VERSION`. **verdict.jl**: `verdict`, `LIMITS`.
+- **sweep.jl**: module `Sweep`; `judge(family, seed; presets, backend, cache, tmp, engine)`. **tables.jl**: `print_table`, `print_passing`, `print_comparison`.
 
 ## Benchmarks (`benchmark/`, workspace project)
 

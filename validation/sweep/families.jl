@@ -62,6 +62,15 @@ function long_transport(dir, d)
         long_row_transport(dir; n, layers, delr)
     end
     change(s -> replace(s, r"SCHEME \w+" => "SCHEME $scheme"), dir, "trans.adv")
+    if kind in (:row, :section)
+        # Half of the seeds keep the 2 steps of 2e5 days and the dispersivity of 100 m of the tests: nearly steady, a hard matrix, but concentrations near 1 nearly
+        # everywhere. In the others the front (0.75 m/d) goes through a part of the row.
+        time, alh = round(n * delr / 0.75 * logbetween(d, "span", 0.1, 1.5); sigdigits = 3), round(delr * logbetween(d, "alh", 0.5, 50.0); sigdigits = 3)
+        if chance(d, "front", 0.5)
+            change(s -> replace(s, "4.0e5 2 1.0" => "$time $(pick(d, "steps", 4:10)) 1.2"), dir, "sim.tdis")
+            change(s -> replace(s, "CONSTANT 100.0" => "CONSTANT $alh", "CONSTANT 10.0" => "CONSTANT $(alh / 10)"), dir, "trans.dsp")
+        end
+    end
     kind === :reversed || change(s -> add_option(s, "OC6 flow.oc", "packages"), dir, "flow.nam")
     write(joinpath(dir, "flow.oc"), "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"))
