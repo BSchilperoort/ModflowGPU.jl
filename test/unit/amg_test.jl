@@ -202,6 +202,18 @@ end
             r3 = solve!(δ, short, to_test_device(T.(a2)), b)
             @test !r3.converged && (stats.skipped, stats.updates, stats.builds) == (1, 1, 1)
             @test solve!(δ, solver, to_test_device(T.(a2)), b).converged && stats.builds == 2
+            # T9.25: a solve that STRICT ends (MF6: solved, but the outer iterations go on) is not solved again with a new hierarchy.
+            solver = KrylovSolver(TEST_BACKEND, csr, st; Ts = p.Ts, Tp = p.Tp)
+            solve!(δ, solver, to_test_device(T.(a1)), b)
+            stats = amg_stats(solver)
+            strict(goal) = ModflowGPU._with_settings(solver, ModflowGPU._with(solver.settings; icnvgopt = 1, dvclose = 1.0e-2, rclose = 1.0e-2, goal))
+            r4 = solve!(δ, strict(ModflowGPU.InnerGoal()), to_test_device(T.(a2)), b)
+            @test r4.status === :criterion && !r4.converged && (stats.updates, stats.builds) == (1, 1)
+            # The same when it runs out of iterations before its goal.
+            short = strict(ModflowGPU.InnerGoal(1.0e-30, 1.0e-30))
+            short = ModflowGPU._with_settings(short, ModflowGPU._with(short.settings; maxiter = r4.iterations))
+            r5 = solve!(δ, short, to_test_device(T.(a2)), b)
+            @test r5.status === :accepted && !r5.converged && stats.builds == 1
         end
 
         @testset "options: Jacobi smoother, plain aggregation, single level" begin

@@ -186,11 +186,9 @@ test_model_selected("transport_high_order") && isfile(RUN_MF6) && @testset "Time
             @info "steps that do not converge, :$(p.preset)" mf6 = stalled ours = length(failed) concentration = dc
             @test 1 < length(failed) == stalled
             @test all(x -> x.unsolved == 0, failed)
-            # The first is repeated with everything, the others only with MF6's ILU0, and all steps start with the default.
-            tries(x) = isnothing(x.failed) ? [x] : [tries(x.failed); x]
-            @test [length(tries(x)) for x in failed] == [i == 1 ? 4 : 2 for i in eachindex(failed)]
-            @test all(x -> x.preconditioner === :ilu0, failed)
-            @test all(x -> first(tries(x)).first_preconditioner === :mc_ilu0, steps)
+            # Each is repeated once, with MF6's ILU0, and all steps start with the default.
+            @test all(x -> x.preconditioner === :ilu0 && !isnothing(x.failed) && isnothing(x.failed.failed), failed)
+            @test all(x -> something(x.failed, x).first_preconditioner === :mc_ilu0, steps)
             @test dc < (p.preset === :double ? 1.0e-6 : 1.0e-4)
         end
         # Without CONTINUE the run stops there, and the message does not advise another linear solver.

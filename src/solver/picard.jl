@@ -281,8 +281,8 @@ With `preconditioner = :auto`: the preconditioners that may take over in a time 
 this model. On a row the direct solve fails only where cells cut off by dry cells make the matrix singular.
 """
 takeover(::GwfModel, first::Symbol, kind::Symbol) = first === :tridiagonal ? (kind === first ? (:mc_ilu0,) : (first,)) : kind === :mc_ilu0 ? (:amg, :mc_ilu0) : (:mc_ilu0,)
-_transport_takeover(first::Symbol, kind::Symbol) = first === :tridiagonal ? () : Tuple(k for k in _CHAIN() if k !== kind)
-_CHAIN() = Tuple(Symbol.(split(get(ENV, "T925_CHAIN", "amg,ilu0"), ",")))
+# Transport: `:amg` alone does not solve some matrices of SCHEME CENTRAL, where MF6's ILU0 does; `:ilu0` first is slower and leaves larger errors (docs/dev/precision.md).
+_transport_takeover(first::Symbol, kind::Symbol) = first === :tridiagonal ? () : kind === :amg ? (:ilu0,) : kind === :ilu0 ? (:amg,) : (:amg, :ilu0)
 
 # What a try of a time step changes and `restart_timestep!` puts back, taken after `start_timestep!`.
 timestep_start(m::GwfModel, ps::PicardSolver) = (;

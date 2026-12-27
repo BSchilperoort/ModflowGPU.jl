@@ -48,8 +48,8 @@ const PRECONDITIONERS = (:jacobi, :chebyshev, :mc_sgs, :mc_ilu0, :ilu0, :amg)
 What `preconditioner = :auto` (the default of `run_simulation`, `initialize` and
 `KrylovSettings(ims)`) selects: `:mc_ilu0`, the fastest preconditioner in the T4.4
 benchmark on every model, precision and backend (steady state and transient steps;
-docs/dev/precision.md). T9.21: with `:auto` its inner solves go on to `REPLACED_ILU0_GOAL`, and another preconditioner takes over
-when they need too many iterations (`AUTO_ITERATIONS`).
+docs/dev/precision.md). T9.21: another preconditioner takes over when its inner solves need too many iterations (`takeover`, `AUTO_ITERATIONS`; the whole
+path: docs/dev/precision.md, "The decision path of `:auto`").
 """
 const DEFAULT_PRECONDITIONER = :mc_ilu0
 
@@ -81,7 +81,7 @@ _convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.redu
 """
     REPLACED_ILU0_GOAL
 
-The `InnerGoal` with which `preconditioner = :auto` replaces MF6's ILU0 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
+The `InnerGoal` with which our preconditioners replace those of MF6 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
 alone let a solve stop after one iteration that changes little; MF6's ILU0 often nearly solves the system in it.
 """
 const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
@@ -89,16 +89,16 @@ const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
 """
     inner_goal(kind::Symbol) -> InnerGoal
 
-The `InnerGoal` of the inner solves with `preconditioner = :auto` while it uses `kind`: `REPLACED_ILU0_GOAL`, and MF6's
-test for its own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
+The `InnerGoal` of the inner solves with preconditioner `kind`: `REPLACED_ILU0_GOAL`, and MF6's test for the direct solve (`:tridiagonal`). T9.25: also for one that the user
+chose and for MF6's own ILU0 (`:ilu0`); with the closures of IMS alone heads were up to 6 km off without a message.
 """
-inner_goal(kind::Symbol) = kind in (get(ENV, "T925_ILUGOAL", "0") == "1" ? (:tridiagonal,) : (:ilu0, :tridiagonal)) ? InnerGoal() : REPLACED_ILU0_GOAL
+inner_goal(kind::Symbol) = kind === :tridiagonal ? InnerGoal() : REPLACED_ILU0_GOAL
 
 """
     AUTO_ITERATIONS
 
 With `preconditioner = :auto` a flow solve that has not reached its goal after this many inner iterations (or INNER_MAXIMUM, if smaller) is
-done with `:amg` instead, and back when that takes as many (T9.21; `_switch_iterations`). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
+done with `:amg` instead, and back when that takes as many (T9.21; `takeover`, `_switch_iterations`). Seven iterations of AMG, about one solve, take as long as 40 to 80 of `:mc_ilu0` on 1 million cells.
 """
 const AUTO_ITERATIONS = 100
 

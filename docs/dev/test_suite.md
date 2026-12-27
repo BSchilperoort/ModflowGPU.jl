@@ -313,6 +313,9 @@ julia --project=test validation/sweep/run.jl keep transport 120 /tmp/sweep/model
 skipped. An engine of another commit needs its own worktree, with `Manifest.toml` copied into it; the models and the comparison are always those of the checkout that `run.jl` is in.
 A sweep that is killed leaves its folder `sweep_*` in `tmp`; the next sweep with the same `tmp` removes it.
 
+The families are `flow`, `transport`, `exchanges` and `sections` (T9.25: nearly steady vertical sections of 300 to 1000 columns and 3 to 12 layers, flow with tight and transport mostly with SIMPLE closures; the solver of transport is what they test).
+`preconditioner=amg` (or another one) runs the engine as if the user had chosen it. The note of a model says when steps were repeated (`repeated steps: 2 ilu0`): results to look at.
+
 **Verdicts.** All saved steps and the end time are compared with a run of mf6 with tight closures: heads, concentrations (also immobile and sorbed), which cells are dry, and the terms of all budget files.
 
 | Verdict | Meaning |

@@ -187,7 +187,7 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
     make(dir) = long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
     _tm_against_mf6(make, "trans"; limits) do p, r, dir, out
-        for (k, name, kind) in ((1, "flow", :amg), (2, "trans", :ilu0))
+        for (k, name, kind) in ((1, "flow", :amg), (2, "trans", :amg))
             a, b = (x.outer for x in r.steps[k:2:end])
             @test (a.first_preconditioner, a.preconditioner, a.switched, a.failed) == (:mc_ilu0, kind, 1, nothing)
             @test (b.first_preconditioner, b.preconditioner, b.switched, b.failed) == (kind, kind, 0, nothing)
@@ -524,14 +524,13 @@ test_model_selected("transport_unit") && @testset "Repeating a transport step wi
                 for (i, s) in enumerate(sims)
                     ModflowGPU._sln_ca!(s, 1)
                     sol = s.sols[2]
-                    step == 1 && (sol.fallback = ModflowGPU.with_preconditioner(sol.solver, :ilu0))
                     period = s.steps[s.istep].kper
-                    sol.fallkper = i == 1 ? period : 0
+                    ModflowGPU._start_with!(sol, i == 1 ? :ilu0 : :mc_ilu0, period)
                     ModflowGPU.prepare_solve(s, 2)
                     if i == 2
                         start = ModflowGPU.timestep_start(sol.model, sol.solver)
                         ModflowGPU.solve(s, 2)
-                        sol.fallkper = period
+                        ModflowGPU._start_with!(sol, :ilu0, period)
                         ModflowGPU.restart_timestep!(sol.model, sol.solver, start)
                         ModflowGPU._start_outer!(s, sol)
                     end

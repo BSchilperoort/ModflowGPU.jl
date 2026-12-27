@@ -11,6 +11,7 @@ Commands of validation/sweep/run.jl (options are `name=value`):
       families=flow,transport,exchanges       default: all
       seeds=1:40 or seeds=3,7,12              default: the standard set of each family (standard.jl)
       presets=double,mixed,single  backend=cpu
+      preconditioner=auto                     another one: as if the user chose it for every solution
       jobs=6                                  worker processes (this process comes on top of them)
       limit=120                               seconds for one model in all presets with its reference runs (300 more for the first of a worker, which compiles)
       memory=13                               GB that must be free before a worker starts: 3 for the worker, the rest is a reserve
@@ -47,7 +48,7 @@ end
 
 "A worker process and the pipe to it."
 function start_worker(o, log)
-    cmd = `$(Base.julia_cmd()) --project=$(project_of(o.engine)) --startup-file=no --threads=1 -O1 $(joinpath(@__DIR__, "worker.jl")) $(o.backend) $(o.cache) $(o.tmp)`
+    cmd = `$(Base.julia_cmd()) --project=$(project_of(o.engine)) --startup-file=no --threads=1 -O1 $(joinpath(@__DIR__, "worker.jl")) $(o.backend) $(o.cache) $(o.tmp) $(o.preconditioner)`
     cmd = addenv(cmd, "REFERENCE_DIR" => get(ENV, "REFERENCE_DIR", joinpath(HERE, "reference")), "TMPDIR" => o.tmp)
     return open(pipeline(cmd; stderr = log), "r+")
 end
@@ -131,11 +132,11 @@ function sweep(options)
     isdir("/proc/self") && remove_leftovers(tmp)
     top = mktempdir(tmp; prefix = "sweep_$(getpid())_")
     o = (;
-        engine, cache = abspath(cache), tmp = top, backend = get_option("backend", "cpu"), jobs = parse(Int, get_option("jobs", "6")),
+        engine, cache = abspath(cache), tmp = top, backend = get_option("backend", "cpu"), preconditioner = get_option("preconditioner", "auto"), jobs = parse(Int, get_option("jobs", "6")),
         limit = parse(Float64, get_option("limit", "120")), memory = parse(Float64, get_option("memory", "13")), disk = parse(Float64, get_option("disk", "6")),
     )
     isempty(options) || error("unknown option $(first(keys(options))); see the help")
-    header = "# engine $(version(engine)) backend $(o.backend)"
+    header = "# engine $(version(engine)) backend $(o.backend)$(o.preconditioner == "auto" ? "" : " preconditioner $(o.preconditioner)")"
     if isfile(out)
         readline(out) == header || error("$out is of another version of the engine or another backend: $(readline(out)), not $header")
     else

@@ -96,6 +96,10 @@ function flow_model(dir, d::Draws; transport = false)
         "sim.tdis" => (special === :ats ? "BEGIN options\n  ATS6 FILEIN sim.ats\nEND options\n" : none) * _rt_block("dimensions", ["  NPER $np"]) * _rt_block("perioddata", ["  $len $(steps[p]) 1.2" for p in 1:np]),
         "flow.ims" => draw_ims(d, "flow"; newton = kind === :newton || special === :perched),
     )
+    # Later seeds: limits that our solver, which needs more iterations than mf6, meets more often (T9.25).
+    if chance(d, "few_iterations", 0.5; from = transport ? 401 : 241)
+        files["flow.ims"] = set_ims(files["flow.ims"], ["OUTER_MAXIMUM" => pick(d, "few_outer", (15, 25, 40)), "INNER_MAXIMUM" => pick(d, "few_inner", (20, 50, 100))])
+    end
     special === :ats && (files["sim.ats"] = _rt_block("dimensions", ["  MAXATS 1"]) * _rt_block("perioddata", ["  $np $(len / 5) $(len / 1.0e4) $len 1.5 4.0"]))
     for (name, cols) in zip(names, parts)
         part = columns(g, cols)

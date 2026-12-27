@@ -495,7 +495,7 @@ Inner solver settings (host): `method` (`:cg` or `:bicgstab`, IMS LINEAR_ACCELER
 SCALING_METHOD), `preconditioner` (one of `PRECONDITIONERS`: `:jacobi`, `:chebyshev`,
 `:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`; a ModflowGPU option, not in IMS) and `precond_options` (a
 NamedTuple of keywords for its constructor, see `build_preconditioner`), and `goal` (T9.21, `InnerGoal`: how far
-a solve goes on after it has met the closures; from an `ImsSpec` `inner_goal` for `:auto`, else MF6's test).
+a solve goes on after it has met the closures; from an `ImsSpec` `inner_goal`, else MF6's test).
 
 From an `ImsSpec` (with its COMPLEXITY defaults already applied by the loader), IMS's
 preconditioner (`resolve_ipc`: ILU0, MILU0 when RELAXATION_FACTOR > 0, ILUT/MILUT when
@@ -573,8 +573,7 @@ _log_id(msg::AbstractString) = Symbol(msg)
 
 function KrylovSettings(ims::ImsSpec; preconditioner::Symbol = :auto, precond_options::NamedTuple = (;))
     pc = ims_preconditioner(ims.preconditioner_levels, ims.relaxation_factor)
-    # T9.21: a preconditioner that the user chose gets MF6's test: with a tighter goal some solves run out of iterations.
-    goal = preconditioner === :auto ? inner_goal(resolve_preconditioner(:auto)) : InnerGoal()
+    goal = inner_goal(preconditioner)
     if preconditioner === :auto
         preconditioner = resolve_preconditioner(preconditioner)
         msg = "IMS preconditioner $(uppercase(String(pc))) is replaced by $preconditioner (multicolour ILU0: red–black on DIS grids, greedy colouring on DISV and DISU and with XT3D; the default, see the `preconditioner` option)"
@@ -1260,9 +1259,8 @@ function solve!(
         result = KrylovResult(result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax, result.l2norm0, result.l2norm)
     end
     _precond_record!(solver.precond, result)
-    # A confirming solve (T9.16: no test on the change) ends with :criterion when it succeeds.
-    confirmed = !isnothing(tol) && st.dvclose == 0 && result.status === :criterion
-    if !result.converged && !confirmed && _precond_retry!(solver.precond)
+    # A solve that a criterion of MF6 stopped (STRICT, the relative ones, a confirming solve (T9.16)) got where it should (T9.25: before, AMG solved those again).
+    if !result.converged && !(result.status in (:criterion, :accepted)) && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.
         @timed_section :precond_setup precond_setup!(solver.precond, solver, amat)

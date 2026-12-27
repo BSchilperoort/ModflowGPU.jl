@@ -434,10 +434,11 @@ _tight(T, method; kw...) = KrylovSettings(;
                 @test !m.converged && m.status === :maxiter
             end
         end
-        # `:auto` only: a preconditioner that the user chose has MF6's test.
+        # T9.25: also with a preconditioner that the user chose, but not with a direct solve.
         ims = only(only(ModflowGPU.load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde")).solution_groups).solutions)
         @test KrylovSettings(ims).goal == ModflowGPU.REPLACED_ILU0_GOAL
-        @test KrylovSettings(ims; preconditioner = :mc_ilu0).goal == ModflowGPU.InnerGoal()
+        @test KrylovSettings(ims; preconditioner = :mc_ilu0).goal == KrylovSettings(ims; preconditioner = :ilu0).goal == ModflowGPU.REPLACED_ILU0_GOAL
+        @test KrylovSettings(ims; preconditioner = :tridiagonal).goal == ModflowGPU.InnerGoal()
 
         # GPU backend vs the CPU backend (PLAN.md section 4): same iterations, δ within
         # 1e-10 relative (:double) or 1e-4 (:single).

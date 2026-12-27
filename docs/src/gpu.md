@@ -135,10 +135,10 @@ chosen with the `preconditioner` keyword:
 
 | `preconditioner` | What it is | When to use it |
 | --- | --- | --- |
-| `:auto` (default) | `:mc_ilu0`, and `:amg` or `:ilu0` where a solve needs too many iterations (see below) | almost always |
+| `:auto` (default) | `:mc_ilu0`, and `:amg` (transport: then `:ilu0`) where a solve needs too many iterations (see below) | almost always |
 | `:mc_ilu0` | ILU0 in multicolour order | the fastest over a whole run on every benchmark model, backend and precision |
 | `:amg` | algebraic multigrid | badly conditioned steady states, models that do not converge with `:mc_ilu0` (needs about 20 % more memory) |
-| `:ilu0` | ILU0 in natural order, as in MODFLOW 6 | transport on vertical cross sections and long narrow grids; slow on a GPU, as it runs in hundreds or thousands of short passes |
+| `:ilu0` | ILU0 in natural order, as in MODFLOW 6 | transport with `SCHEME CENTRAL` that `:amg` does not solve; slow on a GPU, as it runs in hundreds or thousands of short passes |
 | `:jacobi` | diagonal scaling | least memory; needs many more iterations |
 | `:mc_sgs`, `:chebyshev` | multicolour Gauss–Seidel, Chebyshev polynomial | for experiments |
 
@@ -156,7 +156,7 @@ than MODFLOW 6:
 
 - Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
-- When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model `:ilu0` does, when the closures of IMS are not met within INNER_MAXIMUM.
+- When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it.
   The rest of the stress period uses that preconditioner, unless it turns out slower. In `:single`, models with cells that can dry or rewet change only at INNER_MAXIMUM. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 
 ```
@@ -173,23 +173,23 @@ than MODFLOW 6:
 
 On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 2.4 times as long per step
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm to 10 m off, 11 to 34 times (43 to 110 ms). The heads are more than 10 times closer to the exact ones.
-A preconditioner that you choose yourself is never replaced, and its inner solves stop at the closures of IMS.
+A preconditioner that you choose yourself is never replaced. Its inner solves go on in the same way (not those of a direct solve), so a step can fail with `:mc_ilu0` or `:ilu0`
+that `:auto` solves.
 
-With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved again from its start with the other
-preconditioner: `:amg` for a flow model (`:mc_ilu0` on a row of cells), `:ilu0` for a transport model. The limits and closures of the IMS file apply
-to each try. If that fails too, the step is tried with each of the two alone and inner solves that stop at the closures of IMS (cells that
-dry and rewet sometimes settle only then). The rest of the stress period starts with the preconditioner that was tried last. The listing file has a line for each repetition:
+With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MODFLOW 6 does it: with `:ilu0`, and
+inner solves that stop at the closures of IMS (cells that dry and rewet sometimes settle only then). The result is accepted only when solving its equations further would change no head by more than 10 times OUTER_DVCLOSE
+or 1 mm (no concentration by more than 0.1 % of the largest one). The rest of the stress period then starts with `:ilu0`. The listing file has a line for it:
 
 ```
- TIME STEP REPEATED WITH PRECONDITIONER amg: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS
+ TIME STEP REPEATED WITH PRECONDITIONER ilu0: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS
 ```
 
 If one of these lines is there in every stress period, the run is faster with that `preconditioner` from the start, provided it suits both the
 flow and the transport model (`:amg` can fail on transport with the CENTRAL scheme).
 
 A transport step can also fail while all its linear solves converge: with the limiter of `TVD` or `UTVD`, Langmuir or Freundlich sorption, zero-order decay or `XT3D_RHS`, the outer iterations
-themselves may not converge, in MODFLOW 6 too. Another preconditioner hardly ever helps then. ModflowGPU repeats such a step as above until that has failed once in the run. Later steps that fail like this
-are repeated once, with `:ilu0`, the preconditioner of MODFLOW 6. The step after a failed one starts with the preconditioner it would have had. With the `CONTINUE` option the run goes on, as in MODFLOW 6.
+themselves may not converge, in MODFLOW 6 too. The repetition hardly ever helps then.
+The step after a failed one starts with the preconditioner it would have had. With the `CONTINUE` option the run goes on, as in MODFLOW 6.
 
 A step is never repeated in a stress period with adaptive time steps
 (ATS6 makes the step shorter), with MXITER above 1, when you choose a preconditioner yourself, or when your own code calls `solve`.
