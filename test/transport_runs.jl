@@ -1,9 +1,9 @@
-# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5, T9.7 to T9.9; used by
+# Runs of the transport cases against MF6's own output (T9.3, T9.4, T9.5, T9.7 to T9.10; used by
 # test/parity/transport_test.jl and docs/parity/collect.jl). A case is a reference run
-# (`reference/runs/<case>/tight`) of one GWT model; it runs with the flows
+# (`reference/runs/<case>/tight`) of one or more GWT models; it runs with the flows
 # - `:fmi`: MF6's, read through FMI6 (the adv-schemes runs do that themselves, the others get
 #   an FMI6 package and lose their flow model), or
-# - `:memory`: of our flow model in the same simulation.
+# - `:memory`: of our flow models in the same simulation.
 
 const TRANSPORT_AUTOTESTS = [
     "autotest-$g" for g in (
@@ -20,8 +20,8 @@ const SOURCE_AUTOTESTS = [
             "obs01__gwt_obs01a", "obs02__obs02_default", "obs02__obs02_digits", "dvscale__dvscale",
         )
 ]
-# Against mf6 run here: mst05 is shorter; dsp06 has two flow and two transport models in one solution each (T9.10): each pair (`a`, `b`) alone.
-_is_adapted(case) = occursin(r"autotest-(mst05__|dsp06__|ist03__ist03b)", case)
+# Against mf6 run here: mst05 is shorter.
+_is_adapted(case) = occursin(r"autotest-(mst05__|ist03__ist03b)", case)
 # T9.5: DSP6 with XT3D_OFF.
 const DISPERSION_CASES = [
     "autotest-dsp01__dsp01a", "autotest-dsp02__dsp02b", "autotest-dsp03__dsp03a", "autotest-dsp04__dsp04a", "autotest-dsp05_noadv__dsp05a_noadv",
@@ -30,7 +30,7 @@ const DISPERSION_CASES = [
 # T9.6: DSP6 with XT3D, MF6's default. ssm01fmi above and moc3d01_zod below have it too.
 const XT3D_CASES = [
     "autotest-dsp01__dsp01b", "autotest-dsp02__dsp02a", "autotest-dsp03__dsp03b", "autotest-dsp04__dsp04b", "autotest-dsp05_noadv__dsp01b_noadv",
-    "autotest-dsp06__dsp06a", "autotest-dsp06__dsp06b", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04b", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p05",
+    "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04b", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p05",
     "ex-gwt-mt3dms-p07", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10", "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg",
     "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c",
 ]
@@ -50,6 +50,17 @@ const IMMOBILE_CASES = [
     ["autotest-$g" for g in ("ist01__ist01", "ist02__ist02", "ist03__ist03a", "ist03__ist03b", "ist03__ist03c", "moc3d01_zod__moc3d01zodc", "moc3d01_zod__moc3d01zodd")]
     ["ex-gwt-mt3dms-p02$x" for x in "def"]; ["ex-gwt-mt3dsupp632$x" for x in "abc"]
 ]
+# T9.10: several GWT models in one solution, with GWT6-GWT6 exchanges, and dsp06 without: two flow and two transport models that have nothing to do with each
+# other. Not henry_gwtgwt (BUY6, T9.14), and those with MVT6 or SFT6 (T12.9).
+const EXCHANGE_CASES = [
+    [
+        "autotest-$g" for g in (
+                [["adv0$(k)_gwtgwt__adv0$k$(x)_gwtgwt" for k in 1:2 for x in "abcd"]; "adv03_gwtgwt__adv03_gwtgwt"; "ats_gwtgwt__ats01_gwtgwt"; "dsp01_gwtgwt__dsp01_gwtgwt"]...,
+                "gwtgwt_oldexg__gwtgwt_oldexg", "dsp06__dsp06",
+            )
+    ]
+    "ex-gwt-gwtgwt-p10"
+]
 # T9.7: the TVD (c) and UTVD (d) schemes; `HIGH_ORDER_SCHEMES` below has those of adv-schemes.
 const HIGH_ORDER_CASES = [
     [
@@ -62,8 +73,8 @@ const HIGH_ORDER_CASES = [
 ]
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
 _from_files(case) = occursin(r"mt3dms-p02[a-f]$|keating$|supp63|dsp05|mst0[4-8]|ex-gwt-moc3d|valley|hecht", case)
-# The flows change in time, and `_use_flow_files!` saves the first (dsp06: its files are in directories of their own).
-_in_memory(case) = occursin(r"mst0[13]__|stallman|dsp06|p09$", case)
+# The flows change in time, and `_use_flow_files!` saves the first.
+_in_memory(case) = case in EXCHANGE_CASES || occursin(r"mst0[13]__|stallman|p09$", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
 # - p02c: 500 of the 1500 steps (also p02a, p02b, p02d to p02f and, 50 of 150, mst05: at the end the rates of mf6 are what its closures leave). Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
 #   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
@@ -96,7 +107,8 @@ const HIGH_ORDER_SCHEMES = [replace(c, r"_(upstream|central)$" => s) for c in AD
 _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-wave_tvd|structured_square-wave_utvd|voronoi_square-wave_tvd|triangle_sin2-wave_utvd", case) :
     case in (
         "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
-        "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c",
+        "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c", "ex-gwt-gwtgwt-p10",
+        ("autotest-$(x)_gwtgwt__$(x)$(y)_gwtgwt" for (x, y) in (("adv01", "b"), ("adv01", "c"), ("adv02", "a"), ("adv02", "b"), ("adv02", "d")))...,
     )
 # 38,000 to 267,000 cells and hundreds of outer iterations: minutes per run on the CPU, so only on a GPU (T9.6).
 _is_large(case) = occursin(r"synthetic-valley|hecht-mendez-[bc]$", case)
@@ -108,14 +120,14 @@ _is_large(case) = occursin(r"synthetic-valley|hecht-mendez-[bc]$", case)
 #   RELATIVE_RCLOSE and mf6 without are 4.6e-5 apart at 300 s (sin2-wave, UTVD), as ours is, and 2e-7 or less in the first 100 s.
 stable_time(case) = occursin(r"voronoi.*central", case) ? (40.0, 8) : occursin(r"schemes__(triangle.*tvd|voronoi_step.*utvd)", case) ? (100.0, 20) : nothing
 
-"The cases of T9.3 to T9.9 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
+"The cases of T9.3 to T9.10 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases(; full = milestone_run()) = filter(
     ((c, _),) -> full || !_is_milestone(c), [
         [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
         [(c, (occursin("ssm01fmi", c) ? :fmi : :memory,)) for c in SOURCE_AUTOTESTS]
         [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
         [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES; IMMOBILE_CASES] if !_in_memory(c)]
-        [(c, (:memory,)) for c in [XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES] if _in_memory(c)]
+        [(c, (:memory,)) for c in [XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES; EXCHANGE_CASES] if _in_memory(c)]
     ]
 )
 
@@ -146,7 +158,7 @@ observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0
 listing_rounding(case, preset) = preset === :single && occursin(r"ist0[23]", case) ? 3.0e-4 : 1.0e-5
 
 # With an absolute INNER_RCLOSE of 1e-10 mf6 does not converge in these (closures.toml).
-transport_reference(case) = joinpath(REFERENCE_DIR, "runs", replace(case, r"(dsp06__dsp06)[ab]$" => s"\1"), occursin(r"mt3dms-(p06|p10)$|ssm01fmi", case) ? "tight-relative" : "tight")
+transport_reference(case) = joinpath(REFERENCE_DIR, "runs", case, occursin(r"mt3dms-(p06|p10)$|ssm01fmi|gwtgwt-p10$", case) ? "tight-relative" : "tight")
 
 _edit(f, path) = write(path, f(read(path, String)))
 _drop_lines(txt, pattern) = join(filter(l -> !occursin(pattern, l), split(txt, '\n')), '\n')
@@ -202,7 +214,6 @@ function transport_rundir(f, case, flow::Symbol)
                 src = run
             end
         else
-            occursin("dsp06", case) && _keep_pair!(run, last(case))
             nam, name = _transport_model_entry(run)
             if _is_adapted(case)
                 _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
@@ -233,12 +244,6 @@ function _save_immobile!(dir)
         _edit(s -> replace(s, r"(BEGIN packages *\n)"i => s"\1  OC6 trans.oc\n"), file("trans.nam"))
     end
     return _run_mf6(dir)
-end
-
-# Only the flow and transport model `pair` (`a` or `b`) of dsp06.
-function _keep_pair!(dir, pair)
-    other = pair == 'a' ? "b" : "a"
-    return _edit(s -> replace(_drop_lines(s, Regex("^\\s*gw[ft]6\\S*\\s.*dsp06$other", "i")), Regex("(ims6.*)gw[ft]_dsp06$other", "i") => s"\1"), joinpath(dir, "mfsim.nam"))
 end
 
 function _run_mf6(dir)
@@ -293,7 +298,7 @@ end
     run_transport_case(case, flow, precision; backend, keywords...) -> NamedTuple
 
 Run `case` and compare with MF6: `conc` and `budget` (the largest differences of the
-concentration and budget files), `immobile` (of the immobile concentrations, 0 without IST6), `sorbate` (of the SORBATE file, 0 without one), `obs` (of the observation files), `listing` (of the listing budgets; digits as printed), and the outer and
+concentration and budget files of the transport models), `immobile` (of the immobile concentrations, 0 without IST6), `sorbate` (of the SORBATE file, 0 without one), `obs` (of the observation files), `listing` (of the listing budgets; digits as printed), and the outer and
 inner iterations of the transport solution of ours and of mf6. `outdir`: where to write
 (default: a temporary directory).
 """
@@ -302,22 +307,25 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         out = isnothing(outdir) ? joinpath(dir, "ours") : outdir
         mkpath(out)
         r = ModflowGPU.run(dir; backend, precision, outdir = out, kw...)
-        m = last(r.models)
-        nsol = length(r.models)
+        # The models of mfsim.nam: the flow models and the transport models, the last solution of a step being that of transport.
+        sim = read(joinpath(dir, "mfsim.nam"), String)
+        gwt = uppercase.(m[1] for m in eachmatch(r"^\s*gwt6\s+\S+\s+(\S+)"im, sim))
+        trans, flows = filter(m -> uppercase(m.name) in gwt, r.models), filter(m -> !(uppercase(m.name) in gwt), r.models)
+        nsol = length(collect(eachmatch(r"^\s*ims6\s"im, sim)))
         mine = r.steps[nsol:nsol:end]
         its = sum(s -> s.outer.iterations, mine), sum(s -> s.outer.inner, mine)
         # With ATS_PERCEL the step lengths follow the flows, in :single to Float32 rounding.
         time_rtol = precision === :single ? 1.0e-5 : 1.0e-12
-        # dsp06 has its listing files in the directories of the models.
-        file(p) = (f = joinpath(ref, basename(p)); isfile(f) ? f : joinpath(ref, first(splitext(basename(p))), basename(p)))
+        # The files are where those of mf6 are, or without the directory of the model.
+        file(p) = (f = joinpath(ref, relpath(p, out)); isfile(f) ? f : joinpath(ref, basename(p)))
         dif(f, p; k...) = isempty(p) ? 0.0 : f(file(p), p; k...)
+        worst(f, models, field; k...) = maximum(m -> dif(f, getfield(m, field); k...), models; init = 0.0)
         return (;
-            r.converged, conc = dif(dependent_file_difference, m.head_file; time_rtol), budget = dif(budget_file_difference, m.budget_file),
+            r.converged, conc = worst(dependent_file_difference, trans, :head_file; time_rtol), budget = worst(budget_file_difference, trans, :budget_file),
             immobile = maximum(f -> dependent_file_difference(joinpath(ref, f), joinpath(out, f); time_rtol), filter(endswith(".ist.ucn"), readdir(ref)); init = 0.0),
             sorbate = maximum(f -> dependent_file_difference(joinpath(ref, f), joinpath(out, f); time_rtol), filter(endswith(".csrb"), readdir(ref)); init = 0.0),
-            obs = maximum(f -> observation_file_difference(file(f), f), r.obs_files; init = 0.0), listing = _zero_budget(case) ? 0.0 : dif(listing_budget_difference, m.listing_file), iterations = its, steps = length(mine),
-            mf6 = mf6_solution_iterations(ref), flows = nsol == 1 ? 0.0 :
-                dif(dependent_file_difference, first(r.models).head_file; scale = :range, time_rtol),
+            obs = maximum(f -> observation_file_difference(file(f), f), r.obs_files; init = 0.0), listing = _zero_budget(case) ? 0.0 : worst(listing_budget_difference, trans, :listing_file), iterations = its, steps = length(mine),
+            mf6 = mf6_solution_iterations(ref), flows = worst(dependent_file_difference, flows, :head_file; scale = :range, time_rtol),
         )
     end
 end

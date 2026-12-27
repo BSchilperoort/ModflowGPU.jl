@@ -526,9 +526,11 @@ end
     i = @index(Global)
     @inbounds flowja[to[i]] = sgn === nothing ? q[from[i]] : sgn[i] * q[from[i]]
 end
-@kernel function interface_concentrations_kernel!(out, @Const(cells), @Const(c))
+# The interface models of MF6 also count the dry cells in XT3D, with their concentration -1e30. Their weights are zero, because no mass moves through a
+# face with a dry cell, but only up to rounding, and MF6 diverges where it is not exactly zero. With 0 for the concentration the result is that without rounding.
+@kernel function interface_concentrations_kernel!(out, @Const(cells), @Const(c), @Const(ibound))
     i = @index(Global)
-    @inbounds out[i] = c[cells[i]]
+    @inbounds out[i] = ibound[cells[i]] == Int32(0) ? zero(eltype(out)) : c[cells[i]]
 end
 
 function _update_interface!(m::TransportSolution, g::InterfaceGroup)
@@ -597,7 +599,7 @@ function formulate!(m::TransportSolution{T}; symmetric::Bool = false, terms::Boo
     isempty(m.start) || fill!(m.start, zero(T))
     for g in m.groups
         csr, f = g.csr, g.field
-        interface_concentrations_kernel!(b, _WG)(g.c, g.cells, m.c; ndrange = length(g.c))
+        interface_concentrations_kernel!(b, _WG)(g.c, g.cells, m.c, m.ibound; ndrange = length(g.c))
         offdiag && T !== Float64 && _update_dry!(g.scheme, g.conn, g.c, g.dry)
         set_field!(g.scheme, csr, g.c)
         xt3d, x = g.dsp isa Xt3dDispersion, _coef(g.dsp, csr)

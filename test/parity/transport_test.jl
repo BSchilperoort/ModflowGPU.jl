@@ -10,9 +10,9 @@ using ModflowGPU: initialize, open_head_file, read_head, finalize_simulation, pr
     finalize_solve, finalize_time_step
 
 # `:mixed` differs from `:double` in the preconditioner only.
-const _TRANSPORT_MIXED = r"adv02[bd]|adv04c|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b|p04b|p09|ist03b|supp632b"
+const _TRANSPORT_MIXED = r"adv02[bd]|adv04c|p01a|triangle_sin2-wave_central|tsp_adv_ats__|src02_hawd|ssm04|dvscale|dsp04|p01b|p01d|mst08b|p04b|p09|ist03b|supp632b|dsp06"
 # Compared with the CPU backend on a GPU.
-const _TRANSPORT_CPU = r"adv02[bcd]|triangle_sin2-wave_utvd|voronoi_square-wave_tvd|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb|dsp06a|p04b|p07|p09|ist03b|zodd|supp632b"
+const _TRANSPORT_CPU = r"adv02[bcd]|triangle_sin2-wave_utvd|voronoi_square-wave_tvd|disu01|p01a|triangle_sin2-wave_central|dtadj0|src02_hawd|ssm04|dsp03|p01b|p01d|mst05|zodb|dsp06|p04b|p07|p09|ist03b|zodd|supp632b|adv01d_gwtgwt|dsp01_gwtgwt"
 
 @testset "Transport cases against mf6" begin
     for (case, flows) in transport_cases()
@@ -40,7 +40,7 @@ const _TRANSPORT_CPU = r"adv02[bcd]|triangle_sin2-wave_utvd|voronoi_square-wave_
                     if !(TEST_BACKEND isa CPU) && p.preset !== :mixed && occursin(_TRANSPORT_CPU, case)
                         c = run_transport_case(case, flow, p.preset; backend = CPU(), outdir = joinpath(tmp, "cpu"))
                         @test c.steps == r.steps
-                        for f in filter(endswith(".ucn"), readdir(joinpath(tmp, "cpu")))
+                        for f in [relpath(joinpath(d, x), joinpath(tmp, "cpu")) for (d, _, xs) in walkdir(joinpath(tmp, "cpu")) for x in xs if endswith(x, ".ucn")]
                             d = dependent_file_difference(joinpath(tmp, "cpu", f), joinpath(tmp, "ours", f); time_rtol = 1.0e-5)
                             @test d < (p.preset === :double ? 1.0e-10 : 1.0e-5)
                         end

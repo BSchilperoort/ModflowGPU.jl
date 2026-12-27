@@ -48,7 +48,7 @@ function _gx_connections(a, b, side)
             push!(rows, (ids..., 0, d..., ox * oy, 0.0, sum(d)))
             continue
         end
-        same ? ka == kb : oz > 0.05 || continue
+        (same ? ka == kb : oz > 0.05) || continue
         ihc = same ? 1 : 2
         if side === :right
             ja == na[1] && jb == 1 && oy > 1 || continue
