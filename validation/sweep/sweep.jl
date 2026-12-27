@@ -59,26 +59,31 @@ text(x) = replace(string(x), r"\s+" => " ")
 line(o::Outcome) = join((text(getfield(o, f)) for f in fieldnames(Outcome)), '\t')
 
 """
-    judge(family, seed; presets, backend, cache, tmp, engine = run_engine) -> Vector{Outcome}
+    judge(family, seed; presets, backend, cache, tmp, engine = run_engine, report = identity) -> Vector{Outcome}
 
-Make a model in the folder `tmp`, take or make its reference, and run and judge the engine in each preset. Everything written to `tmp` is removed.
+Make a model in the folder `tmp`, take or make its reference, and run and judge the engine in each preset; `report` gets a line
+`model <hash> <description>` when the reference is there, and the line of each outcome at once. Everything written to
+`tmp` is removed.
 """
-function judge(family, seed; presets = (:double, :mixed, :single), backend = CPU(), cache = nothing, tmp = tempdir(), engine = run_engine)
+function judge(family, seed; presets = (:double, :mixed, :single), backend = CPU(), cache = nothing, tmp = tempdir(), engine = run_engine, report = identity)
     return mktempdir(tmp) do top
         dir = joinpath(top, "model")
         description = FAMILIES[family](dir, Draws(family, seed))
         input = readdir(dir)
         ref = reference(dir, "$family-$seed", cache)
+        report("model\t$(text(ref.hash))\t$(text(description))")
         largest = Errors()
         foreach(e -> isnothing(e) || mergewith!(max, largest, e), values(ref.changed))
         map(collect(presets)) do preset
             out = mkpath(joinpath(top, "out"))
             r = engine(dir, out, input; backend, preset)
             v, e, note = verdict(ref, r, preset)
+            note = join(filter(!isempty, unique([note, r.message])), ": ")
             hash = isnothing(r.results) ? zero(UInt64) : results_hash(r.results)
             rm(out; recursive = true)
-            o = Outcome(family, seed, preset, v, ref.hash, hash, e, ref.own, largest, something(ref.float32, Errors()), r.iterations, (r.seconds, ref.seconds), description, isempty(note) ? r.message : note)
-            isempty(note) || isempty(r.message) || note == r.message ? o : Outcome((getfield(o, f) for f in fieldnames(Outcome)[1:(end - 1)])..., "$note: $(r.message)")
+            o = Outcome(family, seed, preset, v, ref.hash, hash, e, ref.own, largest, something(ref.float32, Errors()), r.iterations, (r.seconds, ref.seconds), description, note)
+            report(line(o))
+            o
         end
     end
 end

@@ -98,7 +98,7 @@ function errors(ref::Results, run::Results)
 end
 
 "Whether mf6 runs the model in `dir` to its end and every step converges (with CONTINUE it ends normally in any case)."
-function mf6_converges(dir; seconds = 60)
+function mf6_converges(dir; seconds = 30)
     out = read(pipeline(ignorestatus(Cmd(`timeout $seconds $RUN_MF6`; dir)); stderr = devnull), String)
     occursin("Normal termination", out) || return false
     occursin(r"^\s*CONTINUE"im, read(joinpath(dir, "mfsim.nam"), String)) || return true
@@ -109,7 +109,7 @@ end
 each_ims(f) = dir -> foreach(file -> _edit(f, file), filter(endswith(".ims"), readdir(dir; join = true)))
 tight(outer) = each_ims(
     s -> set_ims(
-        s, ["OUTER_DVCLOSE" => outer, "OUTER_MAXIMUM" => 500, "INNER_MAXIMUM" => 1000, "INNER_DVCLOSE" => outer / 10, "INNER_RCLOSE" => 10 * outer],
+        s, ("OUTER_DVCLOSE" => outer, "OUTER_MAXIMUM" => 500, "INNER_MAXIMUM" => 1000, "INNER_DVCLOSE" => outer / 10, "INNER_RCLOSE" => 10 * outer),
     ),
 )
 """
@@ -129,7 +129,7 @@ last_digits(x) = x * (1 + 1.0e-14 * (2 * unit(Draws("shake", 0), repr(x)) - 1))
 const CHANGES = [
     "closures x 0.5" => each_ims(s -> scale_closures(s, 0.5)),
     # With ILUT: mf6's ILU0 often does not converge on a reordered matrix.
-    "RCM ordering" => each_ims(s -> set_ims(s, ["REORDERING_METHOD" => "RCM", "PRECONDITIONER_LEVELS" => 5, "PRECONDITIONER_DROP_TOLERANCE" => 1.0e-4])),
+    "RCM ordering" => each_ims(s -> set_ims(s, ("REORDERING_METHOD" => "RCM", "PRECONDITIONER_LEVELS" => 5, "PRECONDITIONER_DROP_TOLERANCE" => 1.0e-4))),
     "input x (1 + 1e-14)" => each_real(last_digits),
 ]
 const FLOAT32_CHANGE = each_real(x -> Float64(Float32(x)))
@@ -188,7 +188,7 @@ function make_reference(dir, h)
     seconds = @elapsed own = run(identity)
     isnothing(own) && return Reference(h, :fails, none, Errors(), Dict(), nothing, seconds)
     best = nothing
-    for outer in (1.0e-9, 1.0e-7, 1.0e-6)
+    for outer in (1.0e-9, 1.0e-7, 1.0e-6, 1.0e-5)
         best = run(tight(outer))
         isnothing(best) || break
     end

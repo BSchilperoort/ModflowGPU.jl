@@ -1,4 +1,4 @@
-# A worker process of run.jl: takes lines `family seed presets` from stdin, answers with the lines of the outcomes and then `done` with its memory in GB.
+# A worker process of run.jl: takes lines `family seed presets` from stdin, answers with a line per outcome and then `done` with its memory in GB.
 include("sweep.jl")
 
 function serve(input, output, backend_name, cache, tmp)
@@ -12,13 +12,13 @@ function serve(input, output, backend_name, cache, tmp)
     println(output, "ready"); flush(output)
     for l in eachline(input)
         family, seed, presets = split(l)
-        lines = try
-            Sweep.line.(Base.invokelatest(Sweep.judge, String(family), parse(Int, seed); presets = Symbol.(split(presets, ',')), backend, cache, tmp))
+        report(line) = (println(output, line); flush(output))
+        try
+            Base.invokelatest(Sweep.judge, String(family), parse(Int, seed); presets = Symbol.(split(presets, ',')), backend, cache, tmp, report)
         catch e  # of the tool itself: the generator or the comparison
             showerror(stderr, e, catch_backtrace()); println(stderr)
-            ["failed\t$family\t$seed\t$(Sweep.one_line(e))"]
+            println(output, "failed\t$family\t$seed\t$(Sweep.one_line(e))")
         end
-        foreach(l -> println(output, l), lines)
         GC.gc()
         backend_name == "rocm" && @eval AMDGPU.reclaim()
         memory = isfile("/proc/self/statm") ? parse(Int, split(read("/proc/self/statm", String))[2]) * 4096 / 2^30 : 0.0

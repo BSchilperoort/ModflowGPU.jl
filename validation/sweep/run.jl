@@ -12,7 +12,7 @@ Commands of validation/sweep/run.jl (options are `name=value`):
       seeds=1:40 or seeds=3,7,12              default: the standard set of each family (standard.jl)
       presets=double,mixed,single  backend=cpu
       jobs=6                                  worker processes (this process comes on top of them)
-      limit=300                               seconds for one model in all presets with its reference runs (300 more for the first of a worker, which compiles)
+      limit=120                               seconds for one model in all presets with its reference runs (300 more for the first of a worker, which compiles)
       memory=13                               GB that must be free before a worker starts: 3 for the worker, the rest is a reserve
       disk=6                                  GB that must stay free on the disks of cache and tmp
       tmp=<folder>                            for temporary files (default: the system's); what the sweep made there is removed
@@ -44,73 +44,69 @@ function start_worker(o, log)
 end
 
 """
-Hand out `models` to `o.jobs` workers and call `keep(lines)` with the answers. A model that takes longer than the limit loses its worker, and so does
-a worker that uses more than 5 GB.
+Hand out `models` to `o.jobs` workers and call `keep(line)` with every answer. A preset that takes a model over the limit, or in which the process ends, gets
+that as its verdict; the other presets of the model are tried again by a new worker. A worker that uses more than 5 GB is replaced.
+Returns why it stopped early, or an empty text.
 """
 function hand_out(models, o, keep)
-    queue, running, reason = Channel{Tuple{String, Int, String}}(Inf), Ref(0), Ref("")
-    foreach(m -> put!(queue, m), models)
-    close(queue)
+    queue, running, reason = copy(models), Ref(0), Ref("")
     starting = ReentrantLock()  # one at a time, so that the next one sees the memory of the last
-    function wait_for_memory()
+    function start(log)
         while gigabytes(Sys.free_memory()) < o.memory
             running[] == 0 && (reason[] = "only $(round(gigabytes(Sys.free_memory()); digits = 1)) GB of memory is free")
-            isempty(reason[]) || return false
+            isempty(reason[]) || return nothing
             sleep(5)
         end
-        return true
+        worker = start_worker(o, log)
+        running[] += 1
+        readline(worker) == "ready" && return worker
+        reason[] = "a worker did not start: " * last(read(log, String), 1500)
+        return nothing
+    end
+    function finish(worker)
+        close(worker.in)
+        timedwait(() -> !process_running(worker), 20) === :ok || kill(worker, Base.SIGKILL)
+        running[] -= 1
+        return nothing
     end
     function serve(n)
         worker, log = nothing, joinpath(o.tmp, "worker$n.log")
-        stop!() = isnothing(worker) || (close(worker.in); timedwait(() -> !process_running(worker), 20) === :ok || kill(worker, Base.SIGKILL); worker = nothing; running[] -= 1)
-        for (family, seed, presets) in queue
-            isempty(reason[]) || break
+        while !isempty(queue) && isempty(reason[])
             if any(d -> gigabytes(diskstat(d).available) < o.disk, (o.cache, o.tmp))
                 reason[] = "less than $(o.disk) GB of disk is free"
                 break
             end
-            fresh = isnothing(worker)  # it compiles most of the engine with its first model
-            if fresh
-                ready = lock(starting) do
-                    wait_for_memory() || return false
-                    worker = start_worker(o, log)
-                    running[] += 1
-                    ok = readline(worker) == "ready"
-                    ok || (reason[] = "a worker did not start: " * last(read(log, String), 1500))
-                    return ok
-                end
-                ready || break
-            end
-            println(worker, "$family $seed $presets")
-            lines, finished, slow = String[], false, Ref(false)
-            timer = Timer(_ -> (slow[] = true; kill(worker, Base.SIGKILL)), o.limit + (fresh ? 300 : 0))
-            memory = 0.0
-            while !eof(worker)
+            fresh = isnothing(worker)  # it compiles most of the engine with its first models
+            fresh && (worker = lock(() -> start(log), starting))
+            (isnothing(worker) || isempty(queue)) && break
+            family, seed, presets = popfirst!(queue)
+            println(worker, "$family $seed $(join(presets, ','))")
+            left, slow, memory, model = copy(presets), Ref(false), nothing, ["", "0", ""]
+            limit = Timer(_ -> (slow[] = true; kill(worker, Base.SIGKILL)), o.limit + (fresh ? 300 : 0))
+            while isnothing(memory) && !eof(worker)
                 l = readline(worker)
-                startswith(l, "done\t") && (finished = true; memory = parse(Float64, split(l, '\t')[2]); break)
-                push!(lines, l)
+                if startswith(l, "done\t")
+                    memory = parse(Float64, split(l, '\t')[2])
+                elseif startswith(l, "model\t")
+                    model = split(l, '\t')
+                else
+                    popfirst!(left); keep(l)
+                end
             end
-            close(timer)
-            if finished
-                keep(lines)
-            else
-                # The presets are not known apart: the whole model gets the verdict.
+            close(limit)
+            if isnothing(memory)  # the process ended
                 what, why = slow[] ? ("time limit", "more than $(o.limit) s") : ("error", "the process ended: " * replace(last(read(log, String), 200), r"\s+" => " "))
-                keep([join((family, seed, p, what, 0, 0, "-", "-", "-", "-", "0/0", "0/0", "", why), '\t') for p in split(presets, ',')])
-                wait(worker)
-                worker = nothing
-                running[] -= 1
+                isempty(left) || keep(join((family, seed, popfirst!(left), what, model[2], 0, "-", "-", "-", "-", "0/0", "0/0", model[3], why), '\t'))
+                isempty(left) || push!(queue, (family, seed, left))
+                worker = finish(worker)
+            elseif memory > 5
+                worker = finish(worker)
             end
-            memory > 5 && stop!()
         end
-        return stop!()
+        return isnothing(worker) || finish(worker)
     end
-    try
-        @sync for n in 1:o.jobs
-            @async serve(n)
-        end
-    catch e
-        reason[] = sprint(showerror, e)
+    @sync for n in 1:o.jobs
+        @async serve(n)
     end
     return reason[]
 end
@@ -122,11 +118,11 @@ function sweep(options)
     isdir(cache) || error("run needs cache=<folder>, a folder that exists")
     standard = Dict(STANDARD_SEEDS)
     families, seeds = String.(split(get_option("families", join(first.(STANDARD_SEEDS), ',')), ',')), get_option("seeds", "")
-    presets = split(get_option("presets", "double,mixed,single"), ',')
+    presets = String.(split(get_option("presets", "double,mixed,single"), ','))
     top = mktempdir(abspath(get_option("tmp", tempdir())); prefix = "sweep_")
     o = (;
         engine, cache = abspath(cache), tmp = top, backend = get_option("backend", "cpu"), jobs = parse(Int, get_option("jobs", "6")),
-        limit = parse(Float64, get_option("limit", "300")), memory = parse(Float64, get_option("memory", "13")), disk = parse(Float64, get_option("disk", "6")),
+        limit = parse(Float64, get_option("limit", "120")), memory = parse(Float64, get_option("memory", "13")), disk = parse(Float64, get_option("disk", "6")),
     )
     isempty(options) || error("unknown option $(first(keys(options))); see the help")
     header = "# engine $(version(engine)) backend $(o.backend)"
@@ -137,28 +133,28 @@ function sweep(options)
     end
     done = read_outcomes(out)
     # The families in turn, so that a sweep that is stopped has some of each.
-    models = [(k, f, s, join((p for p in presets if !haskey(done, (f, s, String(p)))), ',')) for f in families for (k, s) in enumerate(isempty(seeds) ? standard[f] : seeds_of(seeds))]
+    models = [(k, f, s, [p for p in presets if !haskey(done, (f, s, p))]) for f in families for (k, s) in enumerate(isempty(seeds) ? standard[f] : seeds_of(seeds))]
     models = [m[2:4] for m in sort!(models; by = first, alg = MergeSort) if !isempty(m[4])]
     println("$header: $(length(models)) models, $(o.jobs) workers, results in $out")
-    t, n, failed = time(), Ref(0), String[]
+    t, n, total, failed = time(), Ref(0), sum(m -> length(m[3]), models; init = 0), String[]
     reason = open(out, "a") do io
         filesize(out) > 0 && !endswith(read(out, String), "\n") && println(io)  # a line cut off by a stop
-        hand_out(models, o, function (lines)
-            n[] += 1
-            for l in lines
-                startswith(l, "failed\t") ? push!(failed, l) : println(io, l)
+        hand_out(
+            models, o, function (l)
+                startswith(l, "failed\t") && return push!(failed, l)
+                println(io, l); flush(io)
                 f = split(l, '\t')
-                f[4] in ("agrees", "mf6 fails too") || println("  ", first(join(f[[1, 2, 3, 4, 7, end]], ' '), 300))
+                f[4] in ("WRONG", "does not converge", "error", "time limit") && println("  ", first(join(f[[1, 2, 3, 4, 7, end]], ' '), 300))
+                n[] += 1
+                n[] % 50 == 0 && println("$(n[]) of $total runs, $(round(Int, time() - t)) s")
+                return flush(stdout)
             end
-            flush(io)
-            n[] % 20 == 0 && println("$(n[]) of $(length(models)) models, $(round(Int, time() - t)) s")
-            flush(stdout)
-        end)
+        )
     end
     rm(top; recursive = true, force = true)
     outcomes = filter(((k, _),) -> k[1] in families && k[3] in presets, read_outcomes(out))
     print_table(stdout, outcomes, VERDICTS)
-    println("\n$(n[]) models in $(round((time() - t) / 60; digits = 1)) min with $(o.jobs) workers.")
+    println("\n$(n[]) runs in $(round((time() - t) / 60; digits = 1)) min with $(o.jobs) workers.")
     foreach(l -> println("The tool failed on ", l), failed)
     isempty(reason) || println("STOPPED EARLY: $reason. Run the same command again to go on.")
     return isempty(reason) && isempty(failed)

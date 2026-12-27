@@ -122,7 +122,7 @@ function flow_model(dir, d::Draws; transport = false)
     exchanges = String[]
     if length(parts) == 2
         a, b = parts
-        rows = ["  $(_gx_cell((; grid, thick = g.thick[a, :, :]), length(a), i, k)) $(_gx_cell((; grid, thick = g.thick[b, :, :]), 1, i, k)) 1 $(g.delr[last(a)] / 2) $(g.delr[first(b)] / 2) $(g.delc[i]) $(mod(rad2deg(g.θ), 360)) $((g.delr[last(a)] + g.delr[first(b)]) / 2)" for k in 1:nl for i in 1:nr]
+        rows = ["  $(_gx_cell((; grid, thick = g.thick[a, :, :]), length(a), i, k)) $(_gx_cell((; grid, thick = g.thick[b, :, :]), 1, i, k)) 1 $(g.delr[last(a)] / 2) $(g.delr[first(b)] / 2) $(g.delc[i]) $(mod(rad2deg(g.θ), 360)) $((g.delr[last(a)] + g.delr[first(b)]) / 2)" for k in 1:nl for i in 1:nr if g.idomain[last(a), i, k] == g.idomain[first(b), i, k] == 1]
         files["flow.gwfgwf"] = "BEGIN options\n  AUXILIARY ANGLDEGX CDIST\n$(isempty(newton) ? "" : "  NEWTON\n")END options\n" * _rt_block("dimensions", ["  NEXG $(length(rows))"]) * _rt_block("exchangedata", rows)
         push!(exchanges, "  GWF6-GWF6 flow.gwfgwf flow1 flow2")
     end

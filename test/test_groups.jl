@@ -50,6 +50,7 @@ const TEST_GROUPS = [
     "bmi" => ["unit/bmi_test.jl", "unit/mf6model_test.jl"],
     "builder" => ["unit/builder_test.jl"],
     "synthetic" => ["unit/synthetic_test.jl", "parity/synthetic_test.jl"],
+    "sweep" => ["unit/sweep_test.jl"],  # T9.24: the tool of validation/sweep, not the sweep itself
     # GPU only (skips with a message on other backends): no `double` in :single kernels.
     "kernel_hygiene" => ["gpu/kernel_hygiene_test.jl"],
 ]

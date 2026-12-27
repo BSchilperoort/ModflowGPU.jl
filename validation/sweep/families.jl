@@ -31,6 +31,7 @@ function small_transport(dir, d)
     end
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"; newton = flow === :newton))
     write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true))
+    chance(d, "short_steps", 0.5) && shorter_steps(dir)
     if files  # the flow of mf6 with these settings
         input = readdir(dir)
         mf6_converges(dir) ? _flow_from_files!(dir, "flow", "trans.fmi") : (files = false)
@@ -42,6 +43,9 @@ function small_transport(dir, d)
     end
     return "small $grid $flow$(strips ? " strips" : "")$(rewet ? " rewet" : "")$(files ? " fmi" : ats ? " ats" : "") | $(something(scheme, "noadv")) $dispersion $sorption $decay$(nist > 0 ? " IST$nist" : "")"
 end
+
+"Time steps of 25 days instead of up to 150: the limiters of TVD and UTVD and the nonlinear reactions then converge more often, in mf6 too."
+shorter_steps(dir) = change(s -> replace(s, r"^  300.0 \d+ 1.3"m => "  300.0 12 1.0", r"^  400.0 \d+ 1.3"m => "  400.0 16 1.0"), dir, "sim.tdis")
 
 "Long rows, cross sections, groundwater age, and a DISU row numbered from right to left (test/dispersion_models.jl)."
 function long_transport(dir, d)
@@ -106,6 +110,7 @@ function exchange_family(dir, d)
     )
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"; newton = flow === :newton || flow_xt3d))
     write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true))
+    chance(d, "short_steps", 0.5) && shorter_steps(dir)
     name = layout isa Val ? string(typeof(layout).parameters[1]) : string(layout)
     return "$name $(join(unique(grids), "+")) $flow$(flow_xt3d ? " flowxt3d" : "")$(ats ? " ats" : "") | $(noadv ? "noadv" : join(unique(pick(d, "scheme$n", schemes) for n in 1:4), "+")) exg=$(something(exg_scheme, "default")) $(join(dispersion, "+")) $sorption $decay$(nist > 0 ? " IST$nist" : "")"
 end
