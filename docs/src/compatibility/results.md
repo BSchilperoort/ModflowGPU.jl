@@ -134,6 +134,7 @@ The listing file has five digits, so its rates are compared to 1e-5 of the total
 Models with immobile domains (`ist01` to `ist03`, `moc3d01zodc` and `d`, `mt3dms-p02d` to `p02f`, `mt3dsupp632`) have the concentrations of the immobile domain in the same column; `p02d` to `p02f` also run for 500 steps.
 `ist03b` has 100 times smaller closures and limits of 1e-5 and, in `:single`, 5e-4, because its Freundlich sorption in the immobile domain is very sensitive to small changes (see [Differences](@ref immobile-freundlich)).
 `mst01`, `mst03` and `mt3dms-p09` have changing flows in the same simulation and run only with our own flow model.
+So do the cases with several transport models in one solution (`dsp06`, `gwtgwt_oldexg`, `ex-gwt-gwtgwt-p10` and those with `_gwtgwt`, which have `GWT6-GWT6` exchanges).
 `synthetic-valley` and `hecht-mendez-b` and `-c` (38,000 to 267,000 cells) run on the GPU only.
 The autotests with observations also compare those.
 
