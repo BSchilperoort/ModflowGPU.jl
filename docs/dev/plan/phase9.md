@@ -267,7 +267,7 @@ its parity test and results row. All rows also need T9.3.
 is decided (PLAN.md section 8, decision 16).
 - Scope: the list below and what T9.11 and T9.14 find in the solver. Part 1 (`:double` and `:mixed`) is T9.25 since 2026-12-27. Start with the standard set of T9.24 on current `main`: some counts below are from
   before T9.23 and T9.25.
-- From T9.24, 23 of 390 models WRONG without a message and 15 that stop or take too long (seeds in `docs/dev/test_suite.md`):
+- From T9.24, 23 of 390 models WRONG without a message and 16 that stop or take too long (seeds in `docs/dev/test_suite.md`):
   - A large conductance (GHB, CHD) times the resolution of a Float32 head, budget only: 9 models, and flow 129 (inferred). Other closures and preconditioners do not help. Compute that flow from the offset heads or detect it.
   - Accepted too early: transport 24, 120, 192, 200, flow 11, 137. See first what T9.25 leaves of them.
   - Float32 flows times large concentrations (groundwater age): transport 72, 92, 100, 160. REWET: transport 34. Not examined: transport 122.
