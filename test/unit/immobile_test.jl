@@ -113,13 +113,14 @@ test_model_selected("transport_immobile") && @testset "Repeated solves with an i
 end
 
 test_model_selected("transport_immobile") && @testset "Listing with an immobile domain against mf6" begin
-    # The budget table of the domain comes before that of the model, without package names, and CIM before CONCENTRATION.
-    files = _tm_files("trans.nam" => ("  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION LAST"))
+    # The budget table of the domain comes before that of the model, without package names, and CIM before CONCENTRATION and also, without it, at the end of a period.
+    files = _tm_files("trans.nam" => ("  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION STEPS 1"))
     files["trans.ist"] = replace(immobile_ist(; seed = 5, n = 45), "  SAVE_FLOWS" => "  SAVE_FLOWS\n  EXPORT_ARRAY_ASCII")
     _tm_against_mf6(dir -> write_files(mkpath(dir), files), "trans"; limits = [:double => (1.0e-6, 1.0e-6)]) do p, r, dir, out
         theirs, ours = (readlines(joinpath(d, "trans.lst")) for d in (dir, out))
         titles(x) = filter(l -> occursin(r"BUDGET FOR|(CIM|CONCENTRATION) IN LAYER", l), x)
         @test strip.(titles(theirs)) == strip.(titles(ours))
+        @test count(contains("CIM IN LAYER"), ours) > count(contains("CONCENTRATION IN LAYER"), ours) > 0
         table(x) = (i = findlast(contains("BUDGET FOR IST"), x); x[i:(i + 12)])
         @test any(contains("STORAGE-AQUEOUS"), table(ours)) && any(contains("MOBILE-DOMAIN"), table(ours))
         @test table(theirs) == table(ours)

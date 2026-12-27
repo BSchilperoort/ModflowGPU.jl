@@ -297,10 +297,11 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     save_head, print_head = oc_selected(oc, :save, rtype, step), oc_selected(oc, :print, rtype, step)
     heads = (save_head || print_head) ? dependent_values(m) : nothing
     save_head && write_heads(out, m, step, heads)
-    print_head && write_immobile_listing(io, m, step)
+    # set_print_flag: also at the end of a period and after a failed step (without CONTINUE); not for the heads or concentrations themselves (`oc_ot`).
+    always = step.endofperiod || (!r.converged && !sim.continue_on_nonconvergence)
+    (print_head || always) && write_immobile_listing(io, m, step)
     print_head && write_head_listing(io, m, step, heads)
-    # set_print_flag: also at the end of a period and after a failed step (without CONTINUE).
-    if oc_selected(oc, :print, "BUDGET", step) || step.endofperiod || (!r.converged && !sim.continue_on_nonconvergence)
+    if oc_selected(oc, :print, "BUDGET", step) || always
         rows(x) = [(t.name, t.package, t.cum_in, t.cum_out, t.rate_in, t.rate_out) for t in x.terms]
         labels = _budget_labels(_vspec(m))
         foreach(x -> write_listing_budget(io, step.kstp, step.kper, rows(x); labels.title, labels.unit, zone = x.model, labeled = false), b.immobile)

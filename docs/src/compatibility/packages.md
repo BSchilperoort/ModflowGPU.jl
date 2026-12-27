@@ -441,7 +441,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| Exchanges between transport models (`GWT6-GWT6`) | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

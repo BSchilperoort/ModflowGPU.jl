@@ -127,16 +127,17 @@ transport_cases(; full = milestone_run()) = filter(
 # p08 (T9.6) too: 2.2e-7 with mf6's flows, 1.0e-4 with ours in Float32 and in :mixed 1.8e-7.
 # The largest differences of src02_ha are in a cell of which 1e-4 is saturated, in the step in which the water table leaves
 # it: its volume of water follows the rounding of the head.
+# ist03b, `:single`: the sorbed immobile concentrations, whose slope against the dissolved ones is 10 near zero (concentrations and budgets are within 1e-4).
 function transport_limit(case, preset, flow)
-    preset === :single || return endswith(case, "ist03b") ? 1.0e-5 : 1.0e-6  # ist03b: see `transport_presets`
+    preset === :single && endswith(case, "ist03b") && return 5.0e-4
+    preset === :single || return endswith(case, "ist03b") ? 1.0e-5 : 1.0e-6  # ist03b: mf6 with 10 times larger closures is 9e-6 off
     flow === :memory && endswith(case, "adv02b") && return 2.0e-3
     flow === :memory && endswith(case, "mt3dms-p08") && return 3.0e-4
     return flow === :memory && occursin("src02_ha", case) ? 1.0e-3 : 1.0e-4
 end
 
-# obs02: concentrations of 1e-120 and 1e130, not in the range of Float32. ist03b (Freundlich in the immobile domain): mf6 itself is off by 0.04 of 0.16 in the immobile
-# concentrations with closures of 1e-8 instead of 1e-9 (docs/src/compatibility/differences.md).
-transport_presets(case, presets) = occursin(r"obs02|ist03b", case) ? filter(!=(:single), presets) : presets
+# Concentrations of 1e-120 and 1e130: not in the range of Float32.
+transport_presets(case, presets) = occursin("obs02", case) ? filter(!=(:single), presets) : presets
 
 # The digits mf6 prints in the observation file.
 observation_rounding(case) = endswith(case, "obs02_digits") ? 1.0e-5 : 0.0

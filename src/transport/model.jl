@@ -55,7 +55,7 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - device: `csr`, `scsr` (the structure of the matrix: `csr`, or with XT3D also the neighbours of the neighbours), `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
   `scheme` (`UpstreamScheme`, `CentralScheme`, `TvdScheme`, `UtvdScheme`, or `nothing` without ADV6), `dsp` (`Xt3dDispersion`,
   `Dispersion` with XT3D_OFF, or `nothing` without DSP6), `pore` (mobile
-  pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), `immobile` (an `ImmobileDomain` per IST6 package), the concentrations `c` and
+  pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), `immobile` (an `ImmobileDomain` per IST6 package) and `exchange` (with all of them), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
   FLOW_IMBALANCE_CORRECTION);
@@ -78,6 +78,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const pore::V
     const reactions::Any
     const immobile::Vector{ImmobileDomain}
+    const exchange::ImmobileTerm{V}
     const packages::Vector{BoundaryPackage}
     const srctop::Vector{Union{Nothing, HighestSaturated}}
     const sources::Vector{SsmPackage}
@@ -132,7 +133,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
         spec, backend, conn, csr, scsr, LinearSystem(backend, T, scsr), producer, field, CellStatus(backend, T, n),
         scheme, dsp,
         _device_copy(backend, T.(volume .* mst.porosity[conn.nodeuser])), MobileReactions(backend, T, mst, conn),
-        ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist],
+        ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm(z(isempty(spec.ist) ? 0 : n), z(isempty(spec.ist) ? 0 : n)),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )
@@ -654,6 +655,7 @@ _scale_changes(::TransportModel) = true
 _limits_flux(m::TransportModel) = m.scheme isa Union{TvdScheme, UtvdScheme}
 # The immobile domains (T9.9) do not: they are linear in this solve, whatever their isotherm and decay (src/transport/ist.jl).
 _lags(m::TransportModel) = _limits_flux(m) || _nonlinear(m.reactions) || m.dsp isa Xt3dDispersion && m.spec.dsp.xt3d === :rhs
+_closure_scale(m::TransportModel) = any(d -> d.sensitive, m.immobile) ? SENSITIVE_CLOSURE.scale : 1.0
 _wide_matrix(m::TransportModel{T}) where {T} = T === Float64 && m.scsr !== m.csr
 _dxmax_function(::TransportModel) = _dxmax_wet_term
 ptc_period(::TransportModel) = false

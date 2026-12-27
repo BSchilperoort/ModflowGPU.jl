@@ -94,7 +94,7 @@ function write_heads(o::ModelOutput, m::TransportModel, step::TimeStep, heads::V
     return invoke(write_heads, Tuple{ModelOutput, Any, TimeStep, Vector{Float64}}, o, m, step, heads)
 end
 
-# `ist_ot_dv`: with OC PRINT CONCENTRATION, before the concentrations of the model.
+# `ist_ot_dv`: before the concentrations of the model, with OC PRINT CONCENTRATION and always at the end of a period.
 write_immobile_listing(io::IO, m, step::TimeStep) = nothing
 write_immobile_listing(io::IO, m::TransportModel, step::TimeStep) =
     foreach(d -> write_head_listing(io, m, step, immobile_concentrations(d), "CIM"), m.immobile)

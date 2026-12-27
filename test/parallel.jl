@@ -74,6 +74,14 @@ const UNIT_SECONDS = Dict(
 )
 const DEFAULT_SECONDS = 20.0
 
+"""
+T9.9: the Julia processes that a unit of a group starts besides its worker: a run of the driver with 2 workers, or a pass in a
+process of its own. These units go first, and meanwhile fewer workers are started, so that all together there are no more
+than `MFGPU_TEST_JOBS` and the driver itself (from 4 jobs on). Not counted: the libmf6 oracle, which a worker calls for a few seconds.
+"""
+const EXTRA_PROCESSES = Dict("driver" => 3, "kernel_hygiene" => 1)
+extra_processes(u, backend) = u.group == "kernel_hygiene" && backend == "cpu" ? 0 : get(EXTRA_PROCESSES, u.group, 0)
+
 "Measured seconds per backend and unit of the full runs that passed (not committed)."
 const UNIT_TIMES_FILE = joinpath(dirname(TEST_GROUPS_FILE), "unit_times.toml")
 
@@ -192,7 +200,20 @@ function run_parallel_tests(jobs::Int)
     logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir(; cleanup = false)
     @info "Running $(length(units)) test units in $jobs parallel workers (logs: $logdir)"
 
-    queue = copy(units)
+    queue = sort(units; by = u -> -extra_processes(u, backend))  # stable: then the longest first
+    used, busy, changed = 0, 0, Threads.Condition()
+    # Wait until `n` more processes fit, or no unit is running that could make room.
+    function reserve(n)
+        lock(changed) do
+            while used + n > jobs && busy > 0
+                wait(changed)
+            end
+            used += n
+            busy += 1
+        end
+        return nothing
+    end
+    release(n; unit = true) = lock(() -> (used -= n; busy -= unit; notify(changed)), changed)
     results = Dict{String, NamedTuple}()
     warnings = Set{String}()
     bad_ends = String[]  # workers that failed after their last unit
@@ -208,6 +229,8 @@ function run_parallel_tests(jobs::Int)
         end
         while !isempty(queue)
             u = popfirst!(queue)
+            extra = extra_processes(u, backend)
+            reserve(extra + isnothing(worker))
             if isnothing(worker)
                 nstarts += 1
                 worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
@@ -225,8 +248,10 @@ function run_parallel_tests(jobs::Int)
                 wait(worker)
                 crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
                 worker = nothing
+                release(1; unit = false)
                 r = (; counts = zeros(Int, 4), seconds = time() - t, memory = NaN)
             end
+            release(extra)
             ok = isempty(crash) && r.counts[2] == r.counts[3] == 0
             results[u.name] = (; r..., ok, crash, worker = k, logs = isempty(crash) ? [log] : [worker_log, log])
             mark = sprint((io, m) -> printstyled(io, m; color = ok ? :green : :red, bold = true), ok ? "[ok]   " : "[FAIL] "; context = stderr)
@@ -236,9 +261,10 @@ function run_parallel_tests(jobs::Int)
                 println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
                 stop(worker)
                 worker = nothing
+                release(1; unit = false)
             end
         end
-        isnothing(worker) || stop(worker)
+        isnothing(worker) || (stop(worker); release(1; unit = false))
         return nothing
     end
     @sync foreach(k -> @async(serve(k)), 1:jobs)

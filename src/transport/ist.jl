@@ -102,7 +102,7 @@ One IST6 package on the device (`TransportModel.immobile`): `iso` (the isotherm 
 `exchange` (ZETAIM times the volume of the cell), `bulk` (solid mass of the domain), the decay rates, the concentrations `cim` and `cimold`, `k` and `s` of the
 exchange in this solve (header of src/transport/ist.jl), and the mass rates of `calc_flows!`: `rate` (into the mobile domain), `storage`, `storage_sorbed`,
 `rate_decay`, `rate_decay_sorbed`. Vectors that the options do not need are empty. `invalid`: as in `MobileReactions`; `empty`: cells without
-immobile voids, in which MF6 may divide by zero.
+immobile voids, in which MF6 may divide by zero; `sensitive`: whether the Freundlich coefficient is negative somewhere (`SENSITIVE_CLOSURE`).
 """
 struct ImmobileDomain{I, V}
     spec::IstSpec
@@ -124,6 +124,7 @@ struct ImmobileDomain{I, V}
     rate_decay_sorbed::V
     invalid::Vector{Int}
     empty::Vector{Int}
+    sensitive::Bool
 end
 
 function ImmobileDomain(backend::Backend, ::Type{T}, ist::IstSpec, conn::Connectivity) where {T}
@@ -141,6 +142,7 @@ function ImmobileDomain(backend::Backend, ::Type{T}, ist::IstSpec, conn::Connect
         dev(sorbs, () -> volume .* ist.volfrac[u] .* ist.bulk_density[u]), dev(decays, () -> ist.decay[u]), dev(sorbs && decays, () -> ist.decay_sorbed[u]),
         isnothing(ist.cim) ? z() : dev(true, () -> ist.cim[u]), z(), z(), z(), z(), z(), z(sorbs), z(decays), z(sorbs && decays),
         ist.sorption === :freundlich ? findall(i -> !valid(ist.distcoef[i], ist.sp2[i]), u) : Int[], findall(iszero, theta),
+        ist.sorption === :freundlich && any(<(1), ist.sp2[u]),
     )
 end
 
@@ -166,18 +168,24 @@ _mobile_spec(mst::MstSpec, f::Vector{Float64}) = MstSpec(;
     bulk_density = isnothing(mst.bulk_density) ? nothing : f .* mst.bulk_density,
 )
 
-@kernel function immobile_exchange_kernel!(k, s, b, @Const(cimold), @Const(ibound))
+@kernel function immobile_exchange_kernel!(k, s, total, first::Bool, b, @Const(cimold), @Const(cold), @Const(ibound))
     n = @index(Global)
-    @inbounds if ibound[n] > Int32(0)
-        cold = cimold[n]
-        d1, d3, d5, d6, d7, d8, d9 = immobile_terms(b, n, cold)
-        g = d1 + d3 + d5 + d6
-        w = d9 / (g + d9)
-        k[n] = w * g
-        s[n] = w * ((d5 + d6) * cold + d7 + d8)
-    else
-        k[n] = zero(eltype(k))
-        s[n] = zero(eltype(s))
+    @inbounds begin
+        z = zero(eltype(k))
+        kn, sn, r = z, z, z
+        if ibound[n] > Int32(0)
+            cim = cimold[n]
+            d1, d3, d5, d6, d7, d8, d9 = immobile_terms(b, n, cim)
+            g = d1 + d3 + d5 + d6
+            w = d9 / (g + d9)
+            kn = w * g
+            sn = w * ((d5 + d6) * cim + d7 + d8)
+            r = kn * (cim - cold[n]) - sn
+        end
+        k[n] = kn
+        s[n] = sn
+        total.k[n] = first ? kn : total.k[n] + kn
+        total.r[n] = first ? r : total.r[n] + r
     end
 end
 
@@ -195,9 +203,9 @@ end
 
 function start_immobile!(m)
     T = eltype(m)
-    for d in m.immobile
+    for (i, d) in enumerate(m.immobile)
         _check_freundlich(m, d.invalid, d.spec)
-        immobile_exchange_kernel!(m.backend, _WG)(d.k, d.s, ImmobileBalance(d, m.field.sat, T(m.delt)), d.cimold, m.status.ibound; ndrange = length(d.k))
+        immobile_exchange_kernel!(m.backend, _WG)(d.k, d.s, m.exchange, i == 1, ImmobileBalance(d, m.field.sat, T(m.delt)), d.cimold, m.cold, m.status.ibound; ndrange = length(d.k))
         isempty(d.empty) || _check_empty(m, d)
     end
     return m
@@ -216,20 +224,25 @@ function _check_empty(m, d::ImmobileDomain)
     )
 end
 
-"The exchange with an immobile domain in the equation of the mobile domain (`ist_fc`)."
+"""
+    ImmobileTerm(k, r)
+
+The exchange with all immobile domains in the equation of the mobile domain (`ist_fc`): `Σ k·(cim_old − c) − s = Σk·(c_old − c) + r`, `r = Σ k·(cim_old − c_old) − s`,
+with c_old the old mobile concentration. The `k` of several domains may cancel (Freundlich), and their separate products with c would leave rounding that keeps the outer
+iterations of `:single` going.
+"""
 struct ImmobileTerm{V}
     k::V
-    s::V
-    cimold::V
+    r::V
 end
 Adapt.@adapt_structure ImmobileTerm
 
 @inline function node_term(t::ImmobileTerm, n, c, cold)
-    @inbounds k, s, cim = t.k[n], t.s[n], t.cimold[n]
-    return -k, k * (cim - c) - s, abs(k) * (abs(cim) + abs(c)) + abs(s)
+    @inbounds k, r = t.k[n], t.r[n]
+    return -k, k * (cold - c) + r, abs(k) * (abs(cold) + abs(c)) + abs(r)
 end
 
-_immobile_terms(m) = (ImmobileTerm(d.k, d.s, d.cimold) for d in m.immobile)
+_immobile_terms(m) = isempty(m.immobile) ? () : (m.exchange,)
 
 @kernel function immobile_flow_kernel!(rate, storage, storage_sorbed, decay, decay_sorbed, cim, flowja, @Const(ia), b, @Const(k), @Const(s), @Const(cimold), @Const(c), @Const(ibound))
     n = @index(Global)

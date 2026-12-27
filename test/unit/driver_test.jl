@@ -144,7 +144,8 @@ if TEST_BACKEND isa CPU
     end
 
     @testset "Test driver: results, exit codes and tiers" begin
-        r = Dict(asyncmap(((name, env),) -> name => _drv_run(env...), _DRV_CASES; ntasks = 4))
+        # One at a time: each is up to 3 processes (`EXTRA_PROCESSES`).
+        r = Dict(name => _drv_run(env...) for (name, env) in _DRV_CASES)
         # Shows the output of a run when a check of it fails.
         function check(f, name)
             ok = f(r[name])
