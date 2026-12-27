@@ -528,7 +528,8 @@ these runs to `reference/runs/<example>/tight/` and keeps the unpatched run in
 compared with a tight mf6 run (T9.21). With the closures of the user, a model is *off* when its error is above 1e-3 and more than
 10 times that of mf6 with the same input. Where mf6 changes its own result by as much (other closures or ordering, input
 changed by 1e-14), it is not off but *undetermined*. Random models (T9.24) must have no new failures where mf6 converges, and at most 1 % that are off,
-in `:double` and `:mixed`. The limit for `:single` waits for the owner (section 8, "Still open").
+in `:double` and `:mixed`; the report lists each of those with its cause. This is a minimum: between options
+the one closest to mf6 is taken, also within the limit. The limit for `:single` waits for the owner (section 8, "Still open").
 
 T5.1 measured that gap on the Indus (monthly periods): at `outer_dvclose = 5`
 MF6 stops up to 1.9 m from its own tight-closure heads, while the GPU engine
@@ -768,7 +769,7 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.9, T9.15–T9.21 and T9.23 are done. Next: T9.10, T9.11, then T9.22.
+- T9.0–T9.9, T9.15–T9.21 and T9.23 are done. Next: T9.10, T9.24, then T9.11.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0, T9.2 and T9.24, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.
