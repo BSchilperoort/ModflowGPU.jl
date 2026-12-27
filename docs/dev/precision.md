@@ -2007,6 +2007,8 @@ So one try is enough, and it is the one that is closest to MF6; it also replaces
 the final heads or concentrations once more, with `:amg` and else `:ilu0`, up to `REPLACED_ILU0_GOAL`. The change is the distance to the solution of the current equations: in the models of the table that are off in the heads it is the real error to two digits (transport 120: 408 m, `:mc_ilu0` 670 m). The step has converged only if
 it is at most 10 times OUTER_DVCLOSE, or 1 mm, or 1e-3 of the largest concentration (`CONFIRMED`; the measures of the sweep tool). The ratio to OUTER_DVCLOSE alone does not separate right from wrong: with OUTER_DVCLOSE 1e-9 a change of 1e-5 m is 10,000 times as much.
 The change is not applied, because cells that dry and rewet could start doing that again.
+The check is sometimes too strict: transport 1438 (`:mixed`, REWET, mf6 converges only with its own loose closures) now stops at a change of 0.122 m with a limit of 0.10 m, although the accepted result would be 0.04 m from a run with tight closures. A larger factor is not better founded:
+between 10 and 30 times OUTER_DVCLOSE there are right results and results that are far off (in the models of the table below, with the closures of IMS: 3 of 9 with `:mc_ilu0` and 1 of 19 with `:ilu0` are off by more than 1e-2 and more than three times mf6).
 
 **A preconditioner that the user chose** now has the goal too (T9.21 left it with the closures of IMS, for the same bits as before). 234 models (30 sections, 87 transport, 117 flow; `:double`), closures of IMS → with the goal:
 
@@ -2025,3 +2027,16 @@ Without the goal for `:ilu0` it does not stop, but one section is then undetermi
 **A solve that gets worse on its way to the goal** (transport 66, `:mixed`; the diagonal of the flow matrix spans eight orders of magnitude). BiCGSTAB met the closures of IMS, went on to the goal and diverged: the residual rose from 6e-5 to 13, with corrections of 16 m, and that iterate was
 accepted because the closures had been met before. Now the solver keeps the iterate that met them first (`KrylovSolver.saved`, one more vector) and returns it when the last one does not meet them and has a larger residual (vectors in Float32 have the rule of T9.17 instead). The
 hierarchy of `:amg` is also not rebuilt any more, and the system solved again, after a solve that only STRICT ended: that is a solved system. 66 now runs to the end.
+
+**Cost** on rocm, `:mixed`, 1M cells, ms of the first and of the next steps and GiB, before → after. Models that do not switch take the same iterations and time:
+
+| Model | first | next | memory |
+| --- | --- | --- | --- |
+| plan view, UPSTREAM | 1120 → 1135 | 18.7 → 18.8 | 1.44 → 1.46 |
+| box, TVD | 1496 → 1489 | 83.7 → 83.8 | 1.71 → 1.73 |
+| section, UPSTREAM | 1117 → 1063 | 42.3 → 42.4 | 1.42 → 1.43 |
+| box, flow only | 1252 → 1266 | 19.4 → 19.2 | 0.78 → 0.79 |
+| plan view, nearly steady transport (switches) | 5586 → 7033 | 3980 → 4615 | 1.54 → 1.74 |
+| box, nearly steady transport (switches) | 4235 → 3648 | 1949 → 4156 | 1.81 → 2.05 |
+
+The last two solve further than before (the goal, also with `:ilu0`). A nearly steady section of 1M cells takes more than 10 min for 3 steps on both: `:ilu0` has 10,099 levels there.
