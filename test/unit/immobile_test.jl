@@ -86,6 +86,16 @@ test_model_selected("transport_immobile") && @testset "Random models against mf6
     end
 end
 
+test_model_selected("transport_immobile") && @testset "Outer iterations of :single with a negative Freundlich coefficient" begin
+    # The balances of three domains and the storage nearly cancel; without `LIMITER_CYCLE` a time step does not converge.
+    sorbs = (; seed = 10, sorption = "FREUNDLICH", decay = "FIRST_ORDER_DECAY", factor = 0.1)
+    make(dir) = random_transport(
+        dir; seed = 10, grid = :disu, flow = :confined, scheme = "CENTRAL", dsp = _RX_DIFFUSION, mst = reaction_mst(; sorbs...),
+        ist = [immobile_ist(i; sorbs..., volfrac = 0.8 / 3) for i in 1:3],
+    )
+    _tm_against_mf6((p, r, dir, out) -> _im_compare(p, dir, out, ["trans.ist$i" for i in 1:3], 1.0e-4), make, "trans"; limits = [:single => (1.0e-4, 1.0e-4)])
+end
+
 test_model_selected("transport_immobile") && @testset "A domain in equilibrium with the mobile one against mf6" begin
     # With a ZETAIM of 1e3 to 3e6 the exchange is rounding in Float64, that of mf6's `get_hcofrhs` (the more exact form is 1e-8 off), and so are the terms of the BUDGETCSV.
     make(dir) = random_transport(
