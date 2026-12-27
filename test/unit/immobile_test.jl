@@ -126,7 +126,8 @@ end
 
 test_model_selected("transport_immobile") && @testset "Listing with an immobile domain against mf6" begin
     # The budget table of the domain comes before that of the model, without package names, and CIM before CONCENTRATION and also, without it, at the end of a period.
-    files = _tm_files("trans.nam" => ("  SAVE_FLOWS\n" => "", "  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION STEPS 1"))
+    files = _tm_files("trans.nam" => ("  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION STEPS 1"))
+    files["trans.nam"] = replace(files["trans.nam"], r"BEGIN options.*?END options"s => "BEGIN options\nEND options")
     files["trans.ist"] = replace(immobile_ist(; seed = 5, n = 45), "  SAVE_FLOWS" => "  SAVE_FLOWS\n  EXPORT_ARRAY_ASCII")
     _tm_against_mf6(dir -> write_files(mkpath(dir), files), "trans"; limits = [:double => (1.0e-6, 1.0e-6)]) do p, r, dir, out
         theirs, ours = (readlines(joinpath(d, "trans.lst")) for d in (dir, out))
