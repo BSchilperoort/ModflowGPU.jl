@@ -235,7 +235,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
   In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
   or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
-  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
+  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). The same rule holds for models with an [immobile domain with Freundlich sorption](@ref immobile-freundlich) and `SP2` below 1. A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
   ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
@@ -251,7 +251,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   closures as large as those of `:single`. Use `:mixed` there.
 
 - **Freundlich sorption with `SP2` above 1 in `:single`.** With a small `DISTCOEF` the offset in the formula of MODFLOW 6 is then so large that the sorbed mass is
-  mostly rounding in Float64. `:double` and `:mixed` have the same rounding; `:single` computes the formula more accurately. In a model where little else
+  mostly rounding in Float64. `:double` and `:mixed` have the rounding of the MODFLOW 6 executable for Linux; `:single` computes the formula more accurately. In a model where little else
   happens the budget term `STORAGE-SORBED` differed by up to 1.7 % of the total, and concentrations by 3e-5.
 - **[Freundlich sorption with `SP2` below 1 in an immobile domain](@id immobile-freundlich).** The distribution coefficient that MODFLOW 6 computes for the immobile domain (IST6) is not the sorbed over the
   dissolved concentration, but `DISTCOEF·((c + ε)^(SP2 − 1) − ε^(SP2 − 1))`, which is negative when `SP2` is below 1. The immobile domain can then act as if it had no or a negative volume:

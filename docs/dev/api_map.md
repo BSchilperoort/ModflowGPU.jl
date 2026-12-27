@@ -781,6 +781,7 @@ it. Underscore-prefixed helpers are omitted.
   T9.23: `LIMITER_CYCLE` (Float32, TVD and UTVD: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
   meet the closures), `_limits_flux(model)`, `_lags(model)`; in stepping.jl `AmgStart`, `_start_period!`, `_record_start!` (periods that start with `:amg`) and `_nonlinear_failure`,
   `SolutionRun.stuck` (which failed steps are not repeated); `JacobiStart`, `JACOBI_ITERATIONS`, `_jacobi_solve!`: solves of XT3D transport that start with Jacobi. Tests: transport ("Inner solves that start with Jacobi", "The preconditioner at the start of a stress period", "Time steps that do not converge, CONTINUE").
+  T9.9: `SENSITIVE_CLOSURE`, `_closure_scale(model)`: smaller floors of the closures in Float32 for a transport model with an immobile domain whose Freundlich coefficient is negative; `LIMITER_CYCLE` holds for those too.
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
   update, `PicardSolver.ptc`; `FLOAT32_CLOSURES.dvclose_head_cap` (the head-resolution
@@ -933,7 +934,7 @@ it. Underscore-prefixed helpers are omitted.
   sorption: arrays, the limited rates of the last iteration, budget rates), `_reaction_terms(r, m, iteration)` (0: the budget),
   `_next_iteration!` (limits the zero-order rates once per formulation; `_backtracking!` of a transport model formulates twice as MF6 does),
   `check_isotherm` (where MF6 crashes), `sorbed_concentrations` (SORBATE). Tests: transport (unit/reactions_test.jl, parity), kernel_hygiene.
-- **transport/ist.jl** (T9.9; gwt-ist.f90): `ImmobileDomain` (`m.immobile`, one per IST6 package), `effective_kd` (MF6's Kd, not S/c), `immobile_terms` (`get_ddterm`), `mobile_fraction` and
+- **transport/ist.jl** (T9.9; gwt-ist.f90): `ImmobileDomain` (`m.immobile`, one per IST6 package), `effective_kd` (MF6's Kd, not S/c), `immobile_terms` (`get_ddterm`; Float64 keeps the order of its products and the rounding of `get_hcofrhs`), `mobile_fraction` and
   `_mobile_spec` (porosity and bulk density of the mobile domain, `get_volfracm`), `advance_immobile!` (`ist_ad`), `start_immobile!` (`k` and `s` of the exchange, constant during a solve), `ImmobileTerm` (`m.exchange`, the sum over the domains; `node_term`, `ist_fc`),
   `immobile_flows!` (`ist_cq`: new immobile concentrations, budget rates). Its budget is `ModelBudget.immobile`. Tests: transport (unit/immobile_test.jl, parity), kernel_hygiene.
 - **transport/model.jl** (T9.3; gwt.f90, gwt-mst.f90, tsp-ssm.f90, tsp-fmi.f90): `TransportModel{T,S}
