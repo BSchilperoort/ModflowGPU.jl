@@ -687,6 +687,7 @@ _scale_changes(::TransportSolution) = true
 _cannot_converge(m::TransportSolution) = m.unsolvable
 _limits_flux(m::TransportSolution) = any(_limits_flux, m.parts) || any(g -> g.scheme isa HighOrderScheme, m.groups)
 _lags(m::TransportSolution) = _limits_flux(m) || any(_lags, m.parts)
+_formulation_state(m::TransportSolution) = Tuple(v for p in m.parts for v in _formulation_state(p))
 _closure_scale(m::TransportSolution) = minimum(_closure_scale, m.parts)
 _wide_matrix(m::TransportSolution{T}) where {T} = T === Float64 && m.extended
 _dxmax_function(::TransportSolution) = _dxmax_wet_term

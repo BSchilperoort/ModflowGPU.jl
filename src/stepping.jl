@@ -960,10 +960,13 @@ end
 # rewet could go on doing that.
 function _confirmed!(sol::SolutionRun, kstp::Integer)
     m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
+    kept = _formulation_state(m)
+    before = copy.(kept)
     formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
     check = OuterState(ps; others = [:ilu0], sol.solvers)
     kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
-    _inner_solve!(check, ps, m, check.krylov, false, kw)
+    res = _inner_solve!(check, ps, m, check.krylov, false, kw)
+    copyto!.(kept, before)
     (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, Int(m.conn.nodes), m.δ, _ibound(m), _dependent(m))
     size = m isa GwfModel ? 1.0 : _mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), _dependent(m), m.res, m.sys.diag, _ibound(m))[1]
     # (NaN: not confirmed.)

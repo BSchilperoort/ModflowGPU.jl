@@ -722,6 +722,7 @@ _scale_changes(::TransportModel) = true
 _limits_flux(m::TransportModel) = m.scheme isa Union{TvdScheme, UtvdScheme}
 # The immobile domains (T9.9) do not: they are linear in this solve, whatever their isotherm and decay (src/transport/ist.jl).
 _lags(m::TransportModel) = _limits_flux(m) || _nonlinear(m.reactions) || m.dsp isa Xt3dDispersion && m.spec.dsp.xt3d === :rhs
+_formulation_state(m::TransportModel) = isnothing(m.reactions) ? () : (m.reactions.last, m.reactions.last_sorbed)
 _closure_scale(m::TransportModel) = any(d -> d.sensitive, m.immobile) ? SENSITIVE_CLOSURE.scale : 1.0
 _wide_matrix(m::TransportModel{T}) where {T} = T === Float64 && m.scsr !== m.csr
 _dxmax_function(::TransportModel) = _dxmax_wet_term

@@ -280,7 +280,7 @@ end
 With `preconditioner = :auto`: the preconditioners that may take over in a time step that starts with `kind`, in this order (T9.25). `first` is the one of `:auto` for
 this model. On a row the direct solve fails only where cells cut off by dry cells make the matrix singular.
 """
-takeover(::GwfModel, first::Symbol, kind::Symbol) = first === :tridiagonal ? (kind === first ? (:mc_ilu0,) : (first,)) : kind === :mc_ilu0 ? (:amg, :mc_ilu0) : (:mc_ilu0,)
+takeover(::GwfModel, first::Symbol, kind::Symbol) = first === :tridiagonal ? (kind === first ? (:mc_ilu0,) : (first,)) : kind === :mc_ilu0 ? (:amg, :mc_ilu0, :ilu0) : kind === :ilu0 ? (:amg, :mc_ilu0) : (:mc_ilu0, :ilu0)
 # Transport: `:amg` alone does not solve some matrices of SCHEME CENTRAL, where MF6's ILU0 does; `:ilu0` first is slower and leaves larger errors (docs/dev/precision.md).
 _transport_takeover(first::Symbol, kind::Symbol) = first === :tridiagonal ? () : kind === :amg ? (:ilu0,) : kind === :ilu0 ? (:amg,) : (:amg, :ilu0)
 
@@ -398,6 +398,8 @@ _limits_flux(::NumericalModel) = false
 # T9.10: whether MF6 cannot converge in this time step (concentrations of 1e20 and more, `TransportSolution`).
 _cannot_converge(::NumericalModel) = false
 _lags(::NumericalModel) = false
+# T9.25: the vectors that a formulation changes and `calc_flows!` or the transport model reads (the saturations; the rates of zero-order decay), for `_confirmed!`.
+_formulation_state(m::GwfModel) = isnothing(m.npf.cv) ? () : (m.npf.cv.sat,)
 _wide_matrix(::NumericalModel) = false  # T9.23: a transport model with the neighbours of XT3D in its matrix
 
 # The largest |x|, and x[1] (`dependent_scale`).
@@ -726,30 +728,36 @@ _solver!(solvers::Dict{Symbol, PicardSolver}, ps::PicardSolver, kind::Symbol) = 
 function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
     isempty(state.others) && return solve_with(krylov)
     k = krylov.settings
+    tried = [k.preconditioner]
+    # The next one of this solve. MF6's ILU0 is slow on a GPU: for flow only where nothing else gets near the solution, and the others need not be quick then.
+    next() = findfirst(!in(tried), state.others)
+    slow(i) = m isa GwfModel && state.others[i] === :ilu0
     # Fewer iterations while another one can take over in this solve.
-    others() = !isempty(state.others) && state.others[1] !== k.preconditioner
-    limited(s::KrylovSolver) = !others() ? s : _with_settings(s, _with(s.settings; maxiter = min(s.settings.maxiter, _switch_iterations(m, s.settings.preconditioner))))
+    limited(s::KrylovSolver) = (i = next(); isnothing(i) || slow(i)) ? s : _with_settings(s, _with(s.settings; maxiter = min(s.settings.maxiter, _switch_iterations(m, s.settings.preconditioner))))
+    # The closures of IMS can be met by a first iteration that solves nothing.
+    close(r) = r.status === :accepted && r.l2norm <= k.goal.reduction * r.l2norm0
     res = solve_with(limited(krylov))
     (_reached(res) || !isfinite(res.l2norm0)) && return res
     # The closures of IMS are met: good enough, except where AMG can do better.
-    res.status === :accepted && state.others[1] !== :amg && return res
-    best, best_l2norm, iterations, last = krylov, res.l2norm, res.iterations, k.preconditioner
-    while others()
-        new = _solver!(state.solvers, ps, popfirst!(state.others))
+    close(res) && first(state.others) !== :amg && return res
+    best, bestres, iterations = krylov, res, res.iterations
+    while (i = next(); !isnothing(i) && !(slow(i) && close(bestres)))
+        kind = popat!(state.others, i)
+        new = _solver!(state.solvers, ps, kind)
+        push!(tried, kind)
         k2 = new.settings.krylov
         with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
         res = solve_with(limited(_with_settings(new.krylov, with_new(k))))
         iterations += res.iterations
         # (The norm may be NaN: the one before broke down.)
-        if _reached(res) || res.converged || (isfinite(res.l2norm) && !(res.l2norm >= best_l2norm))
-            best, best_l2norm = _with_settings(new.krylov, with_new(k)), res.l2norm
+        if _reached(res) || res.converged && !bestres.converged || (isfinite(res.l2norm) && !(res.l2norm >= bestres.l2norm))
+            best, bestres = _with_settings(new.krylov, with_new(k)), res
             state.krylov = _with_settings(new.krylov, with_new(state.krylov.settings))
             state.switched = state.kiter
         end
-        last = new.settings.krylov.preconditioner
         _reached(res) && break
     end
-    if last !== best.settings.preconditioner
+    if last(tried) !== best.settings.preconditioner
         # The last one did not come closest: the correction of the best.
         res = solve_with(best)
         iterations += res.iterations
