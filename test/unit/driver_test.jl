@@ -83,7 +83,7 @@ const _DRV_CASES = [
     isempty(examples) && append!(examples, keys(TOML.parsefile(joinpath(@__DIR__, "..", "..", "validation", "examples.toml"))["examples"]))
     known = Dict(
         "run" => [examples; collect(RUN_PARITY_TEST_MODELS); "rad_disu_confined"; "capture_saved"],
-        "transport" => [first.(transport_cases()); "transport_unit"; "transport_reactions"; "transport_high_order"; "transport_xt3d"; "transport_residual"],
+        "transport" => [first.(transport_cases()); "transport_unit"; "transport_reactions"; "transport_immobile"; "transport_high_order"; "transport_xt3d"; "transport_residual"],
     )
     files = Dict(TEST_GROUPS)
     for entries in values(TEST_TIERS), entry in entries
@@ -144,7 +144,8 @@ if TEST_BACKEND isa CPU
     end
 
     @testset "Test driver: results, exit codes and tiers" begin
-        r = Dict(asyncmap(((name, env),) -> name => _drv_run(env...), _DRV_CASES; ntasks = 4))
+        # One at a time: each is up to 3 processes (`EXTRA_PROCESSES`).
+        r = Dict(name => _drv_run(env...) for (name, env) in _DRV_CASES)
         # Shows the output of a run when a check of it fails.
         function check(f, name)
             ok = f(r[name])

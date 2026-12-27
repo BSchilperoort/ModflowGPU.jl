@@ -41,6 +41,10 @@ test_model_selected("transport_reactions") && @testset "Isotherms" begin
         @test sorbed(iso, 1, T(5)) == 0 == sorbed_change(iso, 1, T(5), T(3))
         @test sorbed_derivative(iso, 1, T(5)) ≈ 10 rtol = 1.0e-4
     end
+    # A sorbed concentration that the mf6 executable (Intel Fortran) wrote: Kf times one unit in the last digit of ε^a. As written in
+    # FreundlichIsotherm.f90, the difference of two products, it is 128.
+    iso = FreundlichIsotherm(KernelAbstractions.CPU(), Float64, [0.019234577451180027], [1.1564100421368653])
+    @test sorbed(iso, 1, 14.326042230432494) ≈ 157.56965848006678 rtol = 1.0e-14
 end
 
 test_model_selected("transport_reactions") && @testset "The limit of the zero-order decay" begin

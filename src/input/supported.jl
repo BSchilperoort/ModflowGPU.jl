@@ -23,7 +23,7 @@
 # (read and written since T6.7: src/input/obs.jl, src/output/obs.jl).
 # GWT models (T9.1): the tables have every option the specs hold (src/spec/transport.jl), so
 # that strict loading reads them. What the engine does not run yet it rejects when a run
-# starts (`check_transport_spec`, T9.3). Not in the tables (rejected): the NETCDF options, as
+# starts (`simulation_solutions`, T9.3). Not in the tables (rejected): the NETCDF options, as
 # for GWF.
 # Time series (T6.3): TS6 files and list values given as time-series names (`TsRef`, in
 # any column whose DFN entry allows a time series, auxiliary variables included), TAS6

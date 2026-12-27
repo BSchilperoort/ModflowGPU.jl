@@ -174,6 +174,7 @@ include("transport/dispersion.jl")
 include("transport/xt3d.jl")
 include("transport/spc.jl")
 include("transport/mst.jl")
+include("transport/ist.jl")
 include("transport/model.jl")
 include("transport/output.jl")
 

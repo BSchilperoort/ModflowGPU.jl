@@ -239,6 +239,11 @@ the `driver` group (test/unit/driver_test.jl), `coverage: false` in CI. All (m),
   after a crash, or always ends with exit code 0 (each tried). In the last case a parallel run of
   the whole suite still ends with 0 and reports the
   failure in its summary only, as the broken driver runs the test itself.
+- **Number of Julia processes** (T9.9): never more than `MFGPU_TEST_JOBS` and the driver itself (from 4 jobs on; with fewer, the `driver` unit
+  still takes 4). `EXTRA_PROCESSES` (test/parallel.jl) has the processes that a unit starts besides its worker: `driver` 3 (its runs of the driver, one at a time, have up to
+  2 workers), `kernel_hygiene` 1 (on a GPU). These units go first and fewer workers start until they are done. Before, they came on top of the workers: about 19 processes at 8 jobs.
+  The unit takes 58 s instead of 21 s. The libmf6 oracle of the `assembly` tests, a
+  process of a few seconds, is not counted. A new test that starts Julia gets an entry there.
 - **Milestone runs** (`MFGPU_TEST_FAST_COMPILE=0`): only they and serial runs use the CPU kernels
   without bounds checks that users get.
 

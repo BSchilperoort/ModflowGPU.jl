@@ -673,14 +673,14 @@ end
 
 # ats02 of T6.16 with the retries of its review (test/unit/ats_test.jl `_ats02_retry`): period
 # 2 fails twice with cells that rewet in the failed tries.
-function _tm_retry(dir)
+function _tm_retry(dir; kw...)
     cp(joinpath(@__DIR__, "..", "models", "ats", "ats02"), dir)
     chmod(dir, 0o755; recursive = true)
     f(ext) = joinpath(dir, "gwf_ats02a.$ext")
     _edit(s -> replace(s, "OUTER_MAXIMUM  50" => "OUTER_MAXIMUM  12"), f("ims"))
     _edit(s -> replace(s, r"^  1  1.0  1.0e-5  2.0"m => "  1  10.0  1.0e-5  10.0"), f("ats"))
     _edit(s -> replace(s, r"10.0  1  1.0\nEND"i => "0.5  1  1.0\nEND"), f("tdis"))
-    return add_transport!(dir, "gwf_ats02a", "gwf_ats02a.tdis"; strt = [[1.0], [2.0], [4.0], [8.0], [16.0]], sorption = false)
+    return add_transport!(dir, "gwf_ats02a", "gwf_ats02a.tdis"; strt = [[1.0], [2.0], [4.0], [8.0], [16.0]], sorption = false, kw...)
 end
 
 test_model_selected("transport_unit") && @testset "Retry of a failed time step against mf6" begin
@@ -854,17 +854,6 @@ test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
 end
 
 test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
-    nam(line) = "trans.nam" => ("  OC6" => "  $line\n  OC6")
-    ist = "BEGIN options\nEND options\nBEGIN griddata\n  porosity\n    CONSTANT 0.3\n  volfrac\n    CONSTANT 0.25\n  zetaim\n    CONSTANT 0.05\nEND griddata\n"
-    cases = [
-        ("IST6 package", [nam("IST6 trans.ist")], Dict("trans.ist" => ist)),
-    ]
-    for (what, edits, files) in cases
-        e = _tm_error(merge(_tm_files(edits...), files))
-        ok = e isa MF6UnsupportedError && occursin(what, e.msg)
-        ok || @info "not rejected as expected" what e
-        @test ok
-    end
     e = _tm_error(gwtgwt_files())
     @test e isa MF6UnsupportedError && occursin("GWT6-GWT6", e.msg)
 end

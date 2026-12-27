@@ -21,7 +21,7 @@
 #
 # MF6's `V_old/Δt·c_old − V_new/Δt·c` with V_old = V_new + (strgss + strgsy)·Δt (`gwfsatold`).
 #
-# A new process is one more node term (`node_term`: sorption and decay (mst.jl), SRC, IST, energy storage)
+# A new process is one more node term (`node_term`: sorption and decay (mst.jl), SRC, IST (ist.jl), energy storage)
 # or, between cells, one more term in the loop over the connections of
 # `transport_formulate_kernel!` and in `transport_flowja_kernel!`.
 
@@ -55,7 +55,7 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - device: `csr`, `scsr` (the structure of the matrix: `csr`, or with XT3D also the neighbours of the neighbours), `sys`, `status` (IBOUND: 1 active, 0 dry, −1 constant concentration),
   `scheme` (`UpstreamScheme`, `CentralScheme`, `TvdScheme`, `UtvdScheme`, or `nothing` without ADV6), `dsp` (`Xt3dDispersion`,
   `Dispersion` with XT3D_OFF, or `nothing` without DSP6), `pore` (mobile
-  pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), the concentrations `c` and
+  pore volumes at full saturation), `reactions` (`MobileReactions`: decay and sorption, or `nothing`), `immobile` (an `ImmobileDomain` per IST6 package) and `exchange` (with all of them), the concentrations `c` and
   `cold` (at the start of the step), `res`, `δ`, and the mass rates of `calc_flows!`: `flowja`
   (`nja`, the residual on the diagonal), `storage` and `correction` (empty without
   FLOW_IMBALANCE_CORRECTION);
@@ -77,6 +77,8 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const dsp::Any
     const pore::V
     const reactions::Any
+    const immobile::Vector{ImmobileDomain}
+    const exchange::ImmobileTerm{V}
     const packages::Vector{BoundaryPackage}
     const srctop::Vector{Union{Nothing, HighestSaturated}}
     const sources::Vector{SsmPackage}
@@ -104,7 +106,6 @@ end
 are read from the files of FMI6 (relative to `simdir`), or are zero.
 """
 function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothing, simdir::AbstractString = "") where {T <: AbstractFloat}
-    check_transport_spec(spec)
     conn = _transport_grid(spec, flow)
     csr = CsrStructure(backend, conn)
     spdis = !isnothing(spec.dsp)  # only for dispersion
@@ -125,11 +126,14 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     scheme isa TvdScheme && T !== Float64 && producer isa FmiFlows && resize!(producer.flowja64, conn.nja)
     sources = isnothing(spec.ssm) ? SsmPackage[] : [_ssm_package(spec, pf, z(0), backend, T, conn) for pf in field.packages]
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
-    dsp, scsr = _dispersion(backend, T, spec, conn, csr, flow, producer)
+    # Pore volumes and bulk densities of the mobile domain: a part of the cell with IST6.
+    mst = _mobile_spec(spec.mst, mobile_fraction(spec))
+    dsp, scsr = _dispersion(backend, T, spec, mst.porosity, conn, csr, flow, producer)
     return TransportModel(
         spec, backend, conn, csr, scsr, LinearSystem(backend, T, scsr), producer, field, CellStatus(backend, T, n),
         scheme, dsp,
-        _device_copy(backend, T.(volume .* spec.mst.porosity[conn.nodeuser])), MobileReactions(backend, T, spec.mst, conn),
+        _device_copy(backend, T.(volume .* mst.porosity[conn.nodeuser])), MobileReactions(backend, T, mst, conn),
+        ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm((z(isempty(spec.ist) ? 0 : n) for _ in 1:3)...),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
     )
@@ -137,12 +141,12 @@ end
 
 # The dispersion of a model and the structure of its matrix. With XT3D_RHS that is the grid, as in MF6; also on a straight row
 # whose saturations do not change, where the other terms are zero, so that it keeps its direct solve (T9.18).
-function _dispersion(backend, ::Type{T}, spec, conn, csr, flow, producer) where {T}
+function _dispersion(backend, ::Type{T}, spec, porosity, conn, csr, flow, producer) where {T}
     isnothing(spec.dsp) && return nothing, csr
-    spec.dsp.xt3d === :off && return Dispersion(backend, T, spec.dsp, spec.mst.porosity, conn), csr
+    spec.dsp.xt3d === :off && return Dispersion(backend, T, spec.dsp, porosity, conn), csr
     check_xt3d_dispersion(spec, isnothing(flow) ? nothing : _vspec(flow).dis)
     lagged = spec.dsp.xt3d === :rhs || (_constant_saturation(producer) && _is_straight(conn))
-    dsp = Xt3dDispersion(backend, T, spec.dsp, spec.mst.porosity, conn; lagged)
+    dsp = Xt3dDispersion(backend, T, spec.dsp, porosity, conn; lagged)
     lagged && return dsp, csr
     ia, ja, isym, _ = _xt3d_structure(conn)
     dev(x) = _device_copy(backend, x)
@@ -183,18 +187,6 @@ function _same_geometry(a::D, b::D) where {D <: AbstractDisSpec}
     skip = (:file, :grb_file, :nogrb, :length_units, :xorigin, :yorigin, :angrot, :spherical)
     # A spherical grid (T7.2) comes with the flow model.
     return all(f -> f in skip || isequal(getfield(a, f), getfield(b, f)), fieldnames(D))
-end
-
-"""
-    check_transport_spec(spec::GwtSpec)
-
-Throw an `MF6UnsupportedError` for what the engine does not have yet, so that nothing in the
-input is ignored: IST6 (T9.9).
-"""
-function check_transport_spec(spec::GwtSpec)
-    no(file, what) = unsupported(isempty(file) ? spec.name : file, "$what (GWT model '$(spec.name)')")
-    isempty(spec.ist) || no(first(spec.ist).file, "IST6 package")
-    return nothing
 end
 
 Base.eltype(::TransportModel{T}) where {T} = T
@@ -287,12 +279,13 @@ Start time step `step` (`gwt_ad`): the concentrations become the old ones (0 in 
 a `retry` of a failed ATS step the old ones are taken again, so a cell that dried in the failed
 try then has 0 and does not rewet), the flows of the step (`fmi_ad`: `update_flow!`,
 `set_active_status!`), the concentrations of SPC6 per flow record (`ssm_ad`), the cells of the sources
-with HIGHEST_SATURATED (`src_cf`) and the constant concentrations (`cnc_ad`). `last`: the last step of the
+with HIGHEST_SATURATED (`src_cf`), the constant concentrations (`cnc_ad`) and the immobile domains (`ist_ad`). `last`: the last step of the
 simulation.
 """
 function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::Bool = false)
     m.delt = step.delt
     _restart_reactions!(m.reactions)
+    advance_immobile!(m; retry)
     advance_concentration_kernel!(m.backend, _WG)(m.c, m.cold, m.status.ibound, retry; ndrange = Int(m.conn.nodes))
     isnothing(m.flow) || update_flow!(m.flow, step, last)
     changed = set_active_status!(m.status, m.c, m.field, m.csr.ia, m.csr.ja)
@@ -318,6 +311,7 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
             move_to_highest_saturated!(st, pkg, m.field.sat)
         end
     end
+    start_immobile!(m)
     return m
 end
 
@@ -488,7 +482,7 @@ _storage_term(m::TransportModel{T}) where {T} = StorageTerm(m.pore, m.field.sat,
 function _node_terms(m::TransportModel{T}, iteration::Integer) where {T}
     correction = isempty(m.correction) ? () : (CorrectionTerm(m.field.flowja, m.csr.ia, T(m.eqnsclfac)),)
     loads = (LoadTerm(p.bound, p.nodeptr, p.noderec) for p in m.packages if boundary_kind(p) === :SRC && p.nbound > 0)
-    return (_storage_term(m), map(first, _reaction_terms(m.reactions, m, iteration))..., correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads...)
+    return (_storage_term(m), map(first, _reaction_terms(m.reactions, m, iteration))..., correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads..., _immobile_terms(m)...)
 end
 
 @inline _add_node_terms(::Tuple{}, n, c, cold, d, s, r, sc) = (d, s, r, sc)
@@ -659,7 +653,9 @@ _newton_ur(::TransportModel) = false
 _wets(::TransportModel) = false
 _scale_changes(::TransportModel) = true
 _limits_flux(m::TransportModel) = m.scheme isa Union{TvdScheme, UtvdScheme}
+# The immobile domains (T9.9) do not: they are linear in this solve, whatever their isotherm and decay (src/transport/ist.jl).
 _lags(m::TransportModel) = _limits_flux(m) || _nonlinear(m.reactions) || m.dsp isa Xt3dDispersion && m.spec.dsp.xt3d === :rhs
+_closure_scale(m::TransportModel) = any(d -> d.sensitive, m.immobile) ? SENSITIVE_CLOSURE.scale : 1.0
 _wide_matrix(m::TransportModel{T}) where {T} = T === Float64 && m.scsr !== m.csr
 _dxmax_function(::TransportModel) = _dxmax_wet_term
 ptc_period(::TransportModel) = false
@@ -713,7 +709,7 @@ end
 
 The mass rates of the step from the final concentrations (`gwt_cq`): `flowja` over the
 connections (`adv_cq`, `dsp_cq`) with the residual of each cell on the diagonal, and the rates of storage, decay and sorption,
-the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages and the constant concentrations.
+the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages, the constant concentrations and the immobile domains.
 """
 function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
@@ -742,6 +738,7 @@ function calc_flows!(m::TransportModel{T}) where {T}
             boundary_flowja_kernel!(b, _WG)(m.flowja, csr.ia, pkg.simvals, pkg.nodeptr, pkg.noderec; ndrange = n)
         end
     end
+    immobile_flows!(m)
     diagsum_kernel!(b, _WG)(m.flowja, csr.ia; ndrange = n)
     return m
 end
@@ -758,6 +755,7 @@ function _budget_terms(m::TransportModel)
     append!(t, [(s.flows.text, "SSM_$(s.flows.name)", s.flows.nbound, s.rate, nothing) for s in m.sources])
     isempty(m.correction) || push!(t, ("FLOW-CORRECTION", "", n, m.correction, nothing))
     append!(t, [(String(strip(budget_text(p))), uppercase(p.spec.name), p.nbound, _budget_rates(p)...) for p in m.packages])
+    append!(t, [("IMMOBILE DOMAIN", _immobile_name(d), n, d.rate, nothing) for d in m.immobile])
     return t
 end
 
@@ -765,33 +763,54 @@ function BudgetAccumulator(m::TransportModel{T}) where {T}
     t = _budget_terms(m)
     # Flow packages read from files may grow (`_set_package!`): `model_budget!` splits them.
     len = max(Int(m.conn.nodes), maximum((length(p.nodelist_host) for p in m.packages); init = 0))
-    return BudgetAccumulator(String[x[1] for x in t], String[x[2] for x in t], zeros(length(t)), zeros(length(t)), Reducer(m.backend, len, accumulation_type(m.backend, T)))
+    # After the terms of the model those of the budget of each immobile domain.
+    names = String[x[1] for x in t]
+    packages = String[x[2] for x in t]
+    for d in m.immobile
+        append!(names, first.(_immobile_budget_terms(d)), ("MOBILE-DOMAIN",))
+        append!(packages, fill(_immobile_name(d), _NIMMOBILE))
+    end
+    return BudgetAccumulator(names, packages, zeros(length(names)), zeros(length(names)), Reducer(m.backend, len, accumulation_type(m.backend, T)))
 end
 
 """
     model_budget!(acc::BudgetAccumulator, m::TransportModel, step::TimeStep) -> ModelBudget
 
 The mass budget of the step after `calc_flows!` (`gwt_bd`: `mst_bd`, `ssm_bd`, `fmi_bd`,
-`cnc_bd`, `bnd_bd` of SRC).
+`cnc_bd`, `bnd_bd` of SRC, `ist_bd`), with those of the immobile domains in `immobile`.
 """
 function model_budget!(acc::BudgetAccumulator, m::TransportModel, step::TimeStep)
     terms = BudgetTerm[]
     nmax = Int(m.conn.nodes)
+    function term(i, name, package, rin, rout)
+        acc.cum_in[i] += rin * step.delt
+        acc.cum_out[i] += rout * step.delt
+        return BudgetTerm(name, package, rin, rout, acc.cum_in[i], acc.cum_out[i])
+    end
+    parts(n, a) = _mapreduce!(acc.reducer, m.backend, _inout_term, _SUM4, n, a)
     for (i, (name, package, n, a, b)) in enumerate(_budget_terms(m))
         rin = rout = 0.0
         if isnothing(b)
             for k in 1:nmax:n
                 len = min(nmax, n - k + 1)
-                x, y, _, _ = _mapreduce!(acc.reducer, m.backend, _inout_term, _SUM4, len, k == 1 ? a : view(a, k:(k + len - 1)))
+                x, y, _, _ = parts(len, k == 1 ? a : view(a, k:(k + len - 1)))
                 rin += x
                 rout += y
             end
         elseif n > 0
             rin, rout, _, _ = _mapreduce!(acc.reducer, m.backend, _sum2_term, _SUM4, n, a, b)
         end
-        acc.cum_in[i] += rin * step.delt
-        acc.cum_out[i] += rout * step.delt
-        push!(terms, BudgetTerm(name, package, rin, rout, acc.cum_in[i], acc.cum_out[i]))
+        push!(terms, term(i, name, package, rin, rout))
     end
-    return ModelBudget(step.kstp, step.kper, terms, m.spec.name)
+    # `ist_ot_bdsummary`.
+    n = length(terms)
+    immobile = map(enumerate(m.immobile)) do (j, d)
+        name = _immobile_name(d)
+        exchange = terms[n - length(m.immobile) + j]
+        i = n + (j - 1) * _NIMMOBILE
+        rows = [term(i + l, what, name, parts(length(a), a)[1:2]...) for (l, (what, a)) in enumerate(_immobile_budget_terms(d))]
+        push!(rows, term(i + _NIMMOBILE, "MOBILE-DOMAIN", name, exchange.rate_out, exchange.rate_in))
+        ModelBudget(step.kstp, step.kper, rows, name)
+    end
+    return ModelBudget(step.kstp, step.kper, terms, m.spec.name, immobile)
 end

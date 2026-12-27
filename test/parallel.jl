@@ -44,7 +44,7 @@ const GROUP_SPLITS = Dict(
     ],
     "flow_field" => ["unit" => "flow_field_unit"],
     "transport" => [
-        "unit" => "transport_unit,transport_residual", "reactions" => "transport_reactions", "high_order" => "transport_high_order",
+        "unit" => "transport_unit,transport_residual", "reactions" => "transport_reactions", "immobile" => "transport_immobile", "high_order" => "transport_high_order",
         # T9.6: and the cases against mf6.
         "xt3d" => "transport_xt3d,autotest-dsp01__dsp01b,autotest-dsp02__dsp02a,autotest-dsp03__dsp03b,autotest-dsp04__dsp04b,autotest-dsp05_noadv__dsp01b_noadv," *
             "autotest-dsp06__dsp06a,autotest-dsp06__dsp06b,ex-gwt-mt3dms-p04a,ex-gwt-mt3dms-p04b,ex-gwt-mt3dms-p05,ex-gwt-mt3dms-p07",
@@ -67,12 +67,20 @@ const UNIT_SECONDS = Dict(
     "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
     "xt3d_var[rest]" => 170.0, "xt3d_var[newton]" => 170.0, "xt3d_var[gnc]" => 55.0, "assembly" => 150.0,
     "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
-    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 200.0, "transport[sources]" => 150.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0, "transport[high_order]" => 40.0, "transport[xt3d]" => 120.0,
+    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 200.0, "transport[sources]" => 150.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0, "transport[immobile]" => 50.0, "transport[high_order]" => 40.0, "transport[xt3d]" => 120.0,
     "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
     "arraygrid" => 45.0, "bmi" => 40.0, "npf" => 60.0, "transport_input" => 40.0, "picard" => 40.0, "stepping" => 40.0, "exchange" => 35.0,
     "riv_drn_evt" => 30.0, "run[fast1]" => 150.0, "run[fast2]" => 130.0, "transport[fast]" => 110.0,
 )
 const DEFAULT_SECONDS = 20.0
+
+"""
+T9.9: the Julia processes that a unit of a group starts besides its worker: a run of the driver with 2 workers, or a pass in a
+process of its own. These units go first, and meanwhile fewer workers are started, so that all together there are no more
+than `MFGPU_TEST_JOBS` and the driver itself (from 4 jobs on). Not counted: the libmf6 oracle, which a worker calls for a few seconds.
+"""
+const EXTRA_PROCESSES = Dict("driver" => 3, "kernel_hygiene" => 1)
+extra_processes(u, backend) = u.group == "kernel_hygiene" && backend == "cpu" ? 0 : get(EXTRA_PROCESSES, u.group, 0)
 
 "Measured seconds per backend and unit of the full runs that passed (not committed)."
 const UNIT_TIMES_FILE = joinpath(dirname(TEST_GROUPS_FILE), "unit_times.toml")
@@ -192,7 +200,20 @@ function run_parallel_tests(jobs::Int)
     logdir = keep_logs ? abspath(mkpath(logdir)) : mktempdir(; cleanup = false)
     @info "Running $(length(units)) test units in $jobs parallel workers (logs: $logdir)"
 
-    queue = copy(units)
+    queue = sort(units; by = u -> -extra_processes(u, backend))  # stable: then the longest first
+    used, busy, changed = 0, 0, Threads.Condition()
+    # Wait until `n` more processes fit, or no unit is running that could make room.
+    function reserve(n)
+        lock(changed) do
+            while used + n > jobs && busy > 0
+                wait(changed)
+            end
+            used += n
+            busy += 1
+        end
+        return nothing
+    end
+    release(n; unit = true) = lock(() -> (used -= n; busy -= unit; notify(changed)), changed)
     results = Dict{String, NamedTuple}()
     warnings = Set{String}()
     bad_ends = String[]  # workers that failed after their last unit
@@ -208,6 +229,8 @@ function run_parallel_tests(jobs::Int)
         end
         while !isempty(queue)
             u = popfirst!(queue)
+            extra = extra_processes(u, backend)
+            reserve(extra + isnothing(worker))
             if isnothing(worker)
                 nstarts += 1
                 worker_log = joinpath(logdir, "worker_$k.$nstarts.log")
@@ -225,8 +248,10 @@ function run_parallel_tests(jobs::Int)
                 wait(worker)
                 crash = "worker ended with exit code $(worker.exitcode), signal $(worker.termsignal)"
                 worker = nothing
+                release(1; unit = false)
                 r = (; counts = zeros(Int, 4), seconds = time() - t, memory = NaN)
             end
+            release(extra)
             ok = isempty(crash) && r.counts[2] == r.counts[3] == 0
             results[u.name] = (; r..., ok, crash, worker = k, logs = isempty(crash) ? [log] : [worker_log, log])
             mark = sprint((io, m) -> printstyled(io, m; color = ok ? :green : :red, bold = true), ok ? "[ok]   " : "[FAIL] "; context = stderr)
@@ -236,9 +261,10 @@ function run_parallel_tests(jobs::Int)
                 println(stderr, "       worker $k is replaced: it uses more than $(round(limit; digits = 1)) GB")
                 stop(worker)
                 worker = nothing
+                release(1; unit = false)
             end
         end
-        isnothing(worker) || stop(worker)
+        isnothing(worker) || (stop(worker); release(1; unit = false))
         return nothing
     end
     @sync foreach(k -> @async(serve(k)), 1:jobs)

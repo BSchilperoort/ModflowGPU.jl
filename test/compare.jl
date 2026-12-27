@@ -84,20 +84,20 @@ function budget_totals(path::AbstractString)
 end
 
 """
-Largest difference of the terms of `ref` and `ours` (`key => (in, out)`, the first two
-entries of a key being the time step), relative to the total inflow of `ref` in that time
+Largest difference of the terms of `ref` and `ours` (`key => (in, out)`, the first `n`
+entries of a key being the time step and, T9.9, the budget), relative to the total inflow of `ref` in that time
 step. A term missing on one side counts as zero.
 """
-function _term_difference(ref, ours)
-    total = Dict{Tuple{Int, Int}, Float64}()
+function _term_difference(ref, ours; n = 2)
+    total = Dict{Any, Float64}()
     for (k, (qin, _)) in ref
-        total[(k[1], k[2])] = get(total, (k[1], k[2]), 0.0) + qin
+        total[k[1:n]] = get(total, k[1:n], 0.0) + qin
     end
     d = 0.0
     for k in union(keys(ref), keys(ours))
         a, b = get(ref, k, (0.0, 0.0)), get(ours, k, (0.0, 0.0))
         diff = max(abs(a[1] - b[1]), abs(a[2] - b[2]))
-        s = get(total, (k[1], k[2]), 0.0)
+        s = get(total, k[1:n], 0.0)
         d = max(d, s > 0 ? diff / s : diff)
     end
     return d
@@ -117,22 +117,22 @@ budget_file_difference(ref::AbstractString, ours::AbstractString) =
     listing_budget_difference(ref, ours) -> Float64
 
 As `budget_file_difference`, for the rates of the budget tables of two model listing
-files (VOLUME, MASS or ENERGY budgets), limited by the digits MF6 prints. `Inf` if the
+files (VOLUME, MASS or ENERGY budgets; T9.9: also those of immobile domains), limited by the digits MF6 prints. `Inf` if the
 files have different tables.
 """
 function listing_budget_difference(ref::AbstractString, ours::AbstractString)
     function terms(path)
-        out = Dict{Tuple{Int, Int, String, String}, Tuple{Float64, Float64}}()
+        out = Dict{Tuple{Int, Int, String, String, String}, Tuple{Float64, Float64}}()
         tables = ModflowGPU.read_listing_budgets(path)
         for b in tables, t in b.terms
-            key = (b.kper, b.kstp, t.name, t.package)
+            key = (b.kper, b.kstp, b.zone, t.name, t.package)
             a = get(out, key, (0.0, 0.0))
             out[key] = (a[1] + t.rate_in, a[2] + t.rate_out)
         end
-        return [(b.kper, b.kstp, b.title) for b in tables], out
+        return [(b.kper, b.kstp, b.title, b.zone) for b in tables], out
     end
     (ta, a), (tb, b) = terms(ref), terms(ours)
-    return ta == tb ? _term_difference(a, b) : Inf
+    return ta == tb ? _term_difference(a, b; n = 3) : Inf
 end
 
 const TRACK_INTEGERS = (:kper, :kstp, :imdl, :iprp, :irpt, :ilay, :icell, :izone, :istatus, :ireason)

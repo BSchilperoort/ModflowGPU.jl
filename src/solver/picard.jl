@@ -73,9 +73,23 @@ const FLOAT32_CLOSURES = (;
 T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
 iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
 concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
-(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this.
+(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this. T9.9: also with the immobile domains of `SENSITIVE_CLOSURE`, whose
+negative volumes can leave a diagonal far smaller than the terms it is the sum of.
 """
 const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
+
+"""
+    SENSITIVE_CLOSURE
+
+T9.9, a transport model in Float32 with an immobile domain in which MF6's Freundlich distribution coefficient is negative (SP2 below 1): the floors of OUTER_DVCLOSE and
+INNER_DVCLOSE and of the tolerance of a row are `scale` times those of `FLOAT32_CLOSURES`, until the largest correction has not become smaller for `iterations` outer iterations.
+At concentrations around 1e-9 the balance of such a domain is divided by nearly zero, so an error of `eps(Float32)·max|c|` where the solute arrives stays for the rest of the run
+(ist03b: 0.1 of 0.16). Float32 itself holds small concentrations as accurately as large ones.
+"""
+const SENSITIVE_CLOSURE = (; scale = 0.01, iterations = 3)
+
+# What the floors of the closures are multiplied with (SENSITIVE_CLOSURE).
+_closure_scale(::NumericalModel) = 1.0
 
 """
     PicardSettings
@@ -581,9 +595,10 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         state.noise_floor = true
     end
     dvfloor = state.dvfloor
+    fine = T === Float32 && state.since < SENSITIVE_CLOSURE.iterations ? _closure_scale(m) : 1.0
     if st.relative
         size = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, ibound)
-        dvfloor = st.dvclose_head_factor * eps(T) * max(abs(size[1]), abs(size[2]))
+        dvfloor = fine * st.dvclose_head_factor * eps(T) * max(abs(size[1]), abs(size[2]))
     end
     if state.noise_floor || st.relative
         kdv = max(st.krylov.dvclose * ds, dvfloor)
@@ -627,10 +642,10 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
-    state.dvfloor = min(st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
+    state.dvfloor = min(fine * st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
     state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
-    if T === Float32 && _limits_flux(m) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
+    if T === Float32 && (_limits_flux(m) || _closure_scale(m) < 1) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
         state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
     end
     if !isfinite(hncg) || !isfinite(hmax)

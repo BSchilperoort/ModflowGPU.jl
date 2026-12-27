@@ -262,12 +262,14 @@ function workload(dir)
         random_transport(d; seed = 2, grid = name == "rhs" ? :dis : Symbol(name), xt3d = "", kw...)
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_xt3d_$name"))
     end
-    # T9.8: decay and sorption: the isotherms and both orders of decay, and the SORBATE file.
+    # T9.8: decay and sorption: the isotherms and both orders of decay, and the SORBATE file. T9.9: also in an immobile domain; one without either.
     for (sorption, decay) in (("LINEAR", "ZERO_ORDER_DECAY"), ("FREUNDLICH", "ZERO_ORDER_DECAY"), ("LANGMUIR", "FIRST_ORDER_DECAY"))
         d = joinpath(dir, "transport_$sorption")
-        random_transport(d; seed = 1, grid = :dis, mst = reaction_mst(; seed = 1, sorption, decay, factor = 0.1))
+        random_transport(d; seed = 1, grid = :dis, mst = reaction_mst(; seed = 1, sorption, decay, factor = 0.1), ist = [immobile_ist(; seed = 1, sorption, decay, factor = 0.1)])
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_$sorption"))
     end
+    random_transport(joinpath(dir, "transport_immobile"); seed = 1, grid = :dis, ist = [immobile_ist(; seed = 1)])
+    M.run(joinpath(dir, "transport_immobile"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_immobile"))
     # T9.18: the direct solve of a row of cells.
     long_row_transport(joinpath(dir, "transport_row"); n = 20)
     M.run(joinpath(dir, "transport_row"); backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_row"))

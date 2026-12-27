@@ -138,6 +138,11 @@ As in MODFLOW 6:
   enters with concentration zero, gives the age of the groundwater. Zero-order decay stops at zero concentration, with the limit of
   MODFLOW 6 (see [Differences](@ref zero-order-limit) for what that means for the results). A Freundlich isotherm needs `DISTCOEF` and `SP2` other than 0 and
   `SP2` other than 1 in active cells: MODFLOW 6 crashes on those (use `LINEAR` for an exponent of 1), ModflowGPU gives an error;
+- `IST6` is an immobile domain, and a model can have several. Each has its own porosity, volume fraction (`VOLFRAC`), exchange rate (`ZETAIM`), starting concentration (`CIM`),
+  sorption and decay (of the same kinds as in `MST6`: MODFLOW 6 gives an error otherwise), files of its concentrations (`CIM`) and sorbed concentrations (`SORBATE`), and budget: a table of its own in the
+  listing file and `BUDGETCSV`. The exchange is `IMMOBILE DOMAIN` in the budget of the model. The volume fractions together are left out of the mobile domain. MODFLOW 6 computes
+  the immobile concentrations after the time step is solved, with sorption and zero-order decay from the concentrations at its start, so large time steps are less accurate. It creates
+  the `BUDGET` file and leaves it empty; so does ModflowGPU. Avoid Freundlich sorption with `SP2` below 1 in an immobile domain (see [Differences](@ref immobile-freundlich));
 - a source of a flow package has the concentration of its auxiliary variable (`AUX`, `AUXMIXED`
   in the `SOURCES` block of SSM6) or of an SPC6 file (`FILEINPUT` block, also with `MIXED`), and
   zero without one. SPC6 files are lists by record number, with time series, or arrays for RCH and
@@ -159,7 +164,7 @@ In the stepping API and BMI a transport model has the addresses `"<model>/X"` (c
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
 These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: IST6, `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+they are added: `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
 
 ## Several solutions
 
@@ -436,7 +441,7 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| The rest of groundwater transport (GWT): immobile domains, exchanges | planned, first; input is read, but cannot be run yet |
+| Exchanges between transport models (`GWT6-GWT6`) | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

@@ -235,7 +235,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
   In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
   or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
-  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
+  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). The same rule holds for models with an [immobile domain with Freundlich sorption](@ref immobile-freundlich) and `SP2` below 1. A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
   ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
@@ -251,8 +251,22 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   closures as large as those of `:single`. Use `:mixed` there.
 
 - **Freundlich sorption with `SP2` above 1 in `:single`.** With a small `DISTCOEF` the offset in the formula of MODFLOW 6 is then so large that the sorbed mass is
-  mostly rounding in Float64. `:double` and `:mixed` have the same rounding; `:single` computes the formula more accurately. In a model where little else
+  mostly rounding in Float64. `:double` and `:mixed` have the rounding of the MODFLOW 6 executable for Linux; `:single` computes the formula more accurately. In a model where little else
   happens the budget term `STORAGE-SORBED` differed by up to 1.7 % of the total, and concentrations by 3e-5.
+- **[Freundlich sorption with `SP2` below 1 in an immobile domain](@id immobile-freundlich).** The distribution coefficient that MODFLOW 6 computes for the immobile domain (IST6) is not the sorbed over the
+  dissolved concentration, but `DISTCOEF·((c + ε)^(SP2 − 1) − ε^(SP2 − 1))`, which is negative when `SP2` is below 1. The immobile domain can then act as if it had no or a negative volume:
+  concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
+  changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). At a concentration of about 3e-9 the equation of that domain is divided by zero. In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
+  and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
+  outer iterations get closer, and after 10 iterations without progress 5 times the usual smallest value, as with `TVD`. `ist03b` then agrees to 9e-5 (relative; sorbed concentrations 3e-4), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
+  With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
+- **Immobile domains in random test models.** 198 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6. In `:double` 190 agree to 1e-8, in `:mixed` 190 to 1e-7 (relative;
+  concentrations of both domains, sorbed concentrations and budgets). The other 8 all have zero-order decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
+  [limit of the zero-order decay](@ref zero-order-limit): MODFLOW 6 also changes its own results on the same 8 models when only its preconditioner, its closures or
+  the last digits of the initial concentrations change, by up to 0.031 and 0.051. In `:single` 3 models stopped with a `ConvergenceError` (2 with zero-order decay, 1 with Langmuir sorption and `CENTRAL`), and 9 more differ by more than 1e-4,
+  6 of them with zero-order decay.
+- **Immobile domains without voids.** In a cell with `POROSITY` or `VOLFRAC` 0, no sorption, and `ZETAIM` 0 (or, in a `NEWTON` model, a dry cell), MODFLOW 6 divides zero by zero and stops with a
+  floating-point exception. ModflowGPU stops with an `MF6InputError` that names the cell.
 
 ## XT3D
 
@@ -364,6 +378,7 @@ Float32, which MODFLOW 6 cannot:
 | Binary grid file (`.dis.grb`, `.disv.grb`, `.disu.grb`) | written unless `NOGRB` | the same file (version 1; a `CRS` option is not written to it) |
 | Model listing file (`.lst`) | full report | a short version, see below |
 | Simulation listing file (`mfsim.lst`) | written | not written |
+| Sorbed concentrations (IST6 `SORBATE`) without `SORPTION` | whatever is in memory (it reads beyond an array of one value) | 0 |
 | Observation output (OBS6) | written every time step | the same files, CSV or `BINARY`; values as MODFLOW 6 prints them (16 significant digits) |
 | CSV files (`BUDGETCSV`, `CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`, `AUTO_FLOW_REDUCE_CSV`) | written | the same files, see below |
 
@@ -378,7 +393,7 @@ ModflowGPU writes a short model listing file with:
   stress period and after a step that did not converge (as MODFLOW 6 does), so they can be
   read with [`read_listing_budgets`](@ref) like MODFLOW 6's;
 - the heads or concentrations, when OC prints them, 10 values per line in `%12.4E`;
-  `HEAD PRINT_FORMAT` and `CONCENTRATION PRINT_FORMAT` are not applied;
+  `HEAD PRINT_FORMAT`, `CONCENTRATION PRINT_FORMAT` and `CIM PRINT_FORMAT` (IST6) are not applied;
 - the cell conversions of a model with convertible cells (`CELL CONVERSIONS FOR ITER.=...`,
   the cells that became dry or wet), as MODFLOW 6 writes them, before the iteration count
   of the step (those of the starting heads after the header; with ATS6 also those of a

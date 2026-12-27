@@ -24,7 +24,7 @@ The mass flows of the time step in the budget file, in MF6's order (`gwt_ot_flow
 STORAGE-AQUEOUS, DECAY-AQUEOUS, STORAGE-SORBED and DECAY-SORBED (arrays over the user nodes) with MST SAVE_FLOWS, FLOW-JA-FACE with SAVE_FLOWS
 of the model, FLOW-CORRECTION with FMI SAVE_FLOWS, the list SOURCE-SINK MIX of the records of
 every flow package with SSM SAVE_FLOWS (`id2` the number of the record in its package) and the
-lists of the boundary packages. SAVE_FLOWS of the model holds for every package.
+lists of the boundary packages and the immobile domains (IMMOBILE DOMAIN, every cell). SAVE_FLOWS of the model holds for every package.
 """
 function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows = nothing)
     io = o.budget
@@ -69,15 +69,32 @@ function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows
             Float64.(Array(pkg.simvals))[keep], _record_aux(pkg)[:, keep], pkg.spec.auxnames,
         )
     end
+    # `ist_ot_model_flows`: every cell, also with rate 0.
+    for d in m.immobile
+        spec.save_flows || d.spec.save_flows || continue
+        q = Float64.(Array(d.rate))
+        list(" IMMOBILE DOMAIN", d.spec.name, conn.nodeuser, conn.nodeuser, q, zeros(0, length(q)), String[])
+    end
     return nothing
 end
 
-# `gwt_ot_dv`: with the concentrations also those of the sorbed mass (`mst_ot_dv`).
+# `gwt_ot_dv`: with the concentrations also those of the sorbed mass (`mst_ot_dv`) and the
+# immobile domains.
 function write_heads(o::ModelOutput, m::TransportModel, step::TimeStep, heads::Vector{Float64})
+    record(io, a, text) = write_head_record(io, o.layout, a; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = m.conn.nodeuser, text)
     if !isnothing(o.sorbate)
         # Without sorption MF6 has one value, 0.
-        s = isnothing(m.reactions) || isnothing(m.reactions.iso) ? zeros(length(heads)) : sorbed_concentrations(m)
-        write_head_record(o.sorbate, o.layout, s; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = m.conn.nodeuser, text = "         SORBATE")
+        record(o.sorbate, sorbed_concentrations(m), "         SORBATE")
+    end
+    # `ist_ot_dv`.
+    for (files, d) in zip(o.immobile, m.immobile)
+        isnothing(files.cim) || record(files.cim, immobile_concentrations(d), "CIM")
+        isnothing(files.sorbate) || record(files.sorbate, sorbed_concentrations(m, d.iso, d.cim), "         SORBATE")
     end
     return invoke(write_heads, Tuple{ModelOutput, Any, TimeStep, Vector{Float64}}, o, m, step, heads)
 end
+
+# `ist_ot_dv`: before the concentrations of the model, with OC PRINT CONCENTRATION and always at the end of a period.
+write_immobile_listing(io::IO, m, step::TimeStep) = nothing
+write_immobile_listing(io::IO, m::TransportModel, step::TimeStep) =
+    foreach(d -> write_head_listing(io, m, step, immobile_concentrations(d), "CIM"), m.immobile)

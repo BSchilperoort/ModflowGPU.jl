@@ -55,6 +55,7 @@ const FILE_NAMES = [
     "gwt-ic" => ("Initial concentrations", "IC6"),
     "gwt-fmi" => ("Flow model interface", "FMI6"),
     "gwt-mst" => ("Mobile storage and transfer", "MST6"),
+    "gwt-ist" => ("Immobile storage and transfer", "IST6"),
     "gwt-adv" => ("Advection", "ADV6"),
     "gwt-dsp" => ("Dispersion", "DSP6"),
     "gwt-ssm" => ("Source and sink mixing", "SSM6"),
@@ -65,9 +66,8 @@ const FILE_NAMES = [
     "gwt-oc" => ("Output control (GWT)", "OC6"),
 ]
 
-# Transport packages and options that are read but do not run yet (`check_transport_spec`,
-# `simulation_solutions`): not in the table. Remove an entry with the card that adds it.
-const NOT_RUN = Set(["gwt-ist", "exg-gwtgwt"])
+# Transport packages and options that are read but do not run yet (`simulation_solutions`): not in the table. Remove an entry with the card that adds it.
+const NOT_RUN = Set(["exg-gwtgwt"])
 const NOT_RUN_OPTIONS = Dict{String, Vector{String}}()
 const RUN_VALUES = Dict{Tuple{String, String}, Vector{String}}()
 
