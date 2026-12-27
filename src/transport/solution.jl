@@ -113,7 +113,7 @@ end
 The transport models of one IMS solution as one model for the outer iterations: the `parts` (`TransportModel`s), `setup` (`TransportSetup`), the matrix (`sys`, `scsr`; `conn` has its host
 structure; `extended`: with the neighbours of neighbours of XT3D), the vectors `c`, `cold`, `res`, `δ` and `ibound` of all models, the interface models `groups`,
 `start` (the values of `RowStart`), `added` (the entries of the matrix that get values of the interface models: `ptr`, `source`, `target`, `row`, `column`) and `flows`,
-per GWT-GWT exchange the water flows of its GWF-GWF exchange. `outflows`: per exchange its group and the entries of the exchange in the interface model of model 1.
+per GWT-GWT exchange the water flows of its GWF-GWF exchange. `unsolvable`: `_cannot_converge` (from `failed`, on the device). `outflows`: per exchange its group and the entries of the exchange in the interface model of model 1.
 """
 mutable struct TransportSolution{T <: AbstractFloat, B <: Backend, C <: CsrStructure, L <: LinearSystem{T}, V <: AbstractVector{T}, VI, M} <: NumericalModel
     const parts::Vector{TransportModel}
@@ -135,6 +135,8 @@ mutable struct TransportSolution{T <: AbstractFloat, B <: Backend, C <: CsrStruc
     const flows::Vector{Any}
     const outflows::Vector{Tuple{Int, VI, VI}}
     const packages::Vector{BoundaryPackage}
+    const failed::VI
+    unsolvable::Bool
     kper::Int
     offdiag::Bool
     offdiag_id::Int
@@ -207,7 +209,7 @@ function TransportSolution(
         parts, setup, backend, (; nodes = n, ia, ja), scsr, extended, sys, c, cold, res, δ, ibound, igroups, values, start,
         map(dev, _added_entries(setup, groups, ia, ja)), Vector{Any}(collect(Any, exchangeflows)),
         Tuple{Int, VI, VI}[_exchange_entries(setup, ie, groups, group_of, dev) for ie in eachindex(setup.exchanges)],
-        BoundaryPackage[pkg for p in parts for pkg in p.packages], 0, false, 0,
+        BoundaryPackage[pkg for p in parts for pkg in p.packages], KernelAbstractions.zeros(backend, Int32, 1), false, 0, false, 0,
     )
 end
 
@@ -507,6 +509,7 @@ function start_timestep!(m::TransportSolution, step::TimeStep, last::Bool; retry
     foreach(p -> start_timestep!(p, step, last; retry), m.parts)
     if !m.offdiag || any(p -> !p.offdiag, m.parts)
         m.offdiag = false
+        m.unsolvable = false
         foreach(g -> _update_interface!(m, g), m.groups)
     end
     return m
@@ -526,11 +529,41 @@ end
     i = @index(Global)
     @inbounds flowja[to[i]] = sgn === nothing ? q[from[i]] : sgn[i] * q[from[i]]
 end
-# The interface models of MF6 also count the dry cells in XT3D, with their concentration -1e30. Their weights are zero, because no mass moves through a
-# face with a dry cell, but only up to rounding, and MF6 diverges where it is not exactly zero. With 0 for the concentration the result is that without rounding.
-@kernel function interface_concentrations_kernel!(out, @Const(cells), @Const(c), @Const(ibound))
+@kernel function interface_concentrations_kernel!(out, @Const(cells), @Const(c))
     i = @index(Global)
-    @inbounds out[i] = ibound[cells[i]] == Int32(0) ? zero(eltype(out)) : c[cells[i]]
+    @inbounds out[i] = c[cells[i]]
+end
+# The interface models of MF6 also count the dry cells in XT3D, with their concentration of -1e30. Often their weights are zero, but only up to rounding, and MF6 then diverges
+# where the rounding is not exactly zero. Here such a weight is zero. With a weight that is more than rounding MF6 gets concentrations of 1e20 and more and
+# cannot converge: `failed[1]` becomes 1 (`_cannot_converge`). Not for a cell that dried in a time step that ATS repeats, which keeps its old concentration.
+@kernel function dry_weights_kernel!(cross, diag, failed, @Const(coef), @Const(ptr), @Const(ia), @Const(ja), @Const(jas), @Const(cells), @Const(ibound), @Const(c), lagged::Bool, mask)
+    n = @index(Global)
+    T = eltype(cross)
+    @inbounds begin
+        k = ia[n + 1] - ia[n] - Int32(1)
+        dry = false
+        for il in Int32(1):k
+            dry |= ibound[cells[ja[ia[n] + il]]] == Int32(0)
+        end
+        for il0 in Int32(1):(dry ? k : Int32(0))
+            p = ptr[n] + (il0 - Int32(1)) * k - Int32(1)
+            ii = ia[n] + il0
+            size = abs(coef[jas[ii]])  # 0 next to a dry cell
+            for il in Int32(1):k
+                il == il0 || (size += abs(cross[p + il]))
+            end
+            for il in Int32(1):k
+                (il == il0 || ibound[cells[ja[ia[n] + il]]] != Int32(0)) && continue
+                x = cross[p + il]
+                if abs(x) > sqrt(eps(T)) * size
+                    _computes(mask, ii) && c[cells[ja[ia[n] + il]]] == DHDRY(T) && (failed[1] = Int32(1))
+                    continue
+                end
+                cross[p + il] = zero(T)
+                lagged || !_computes(mask, ii) || (diag[n] += x)
+            end
+        end
+    end
 end
 
 function _update_interface!(m::TransportSolution, g::InterfaceGroup)
@@ -546,13 +579,22 @@ function _update_interface!(m::TransportSolution, g::InterfaceGroup)
         interface_flows_kernel!(b, _WG)(f.flowja, to, from, m.flows[ie], sgn; ndrange = length(to))
     end
     second_upstream!(g.scheme, g.csr, f.flowja, g.ibound)
-    _interface_coefficients!(g, g.dsp)
+    _interface_coefficients!(m, g, g.dsp)
     return g
 end
-_interface_coefficients!(g::InterfaceGroup, ::Nothing) = nothing
-_interface_coefficients!(g::InterfaceGroup, dsp::Dispersion) = dispersion_coefficients!(dsp, g.field, g.csr)
+_interface_coefficients!(m, g::InterfaceGroup, ::Nothing) = nothing
+_interface_coefficients!(m, g::InterfaceGroup, dsp::Dispersion) = dispersion_coefficients!(dsp, g.field, g.csr)
 # IBOUND and `ibdgwfsat0` of an interface model are always 1: XT3D counts the dry cells.
-_interface_coefficients!(g::InterfaceGroup, dsp::Xt3dDispersion) = dispersion_coefficients!(dsp, g.field, g.csr; wet = g.wet, mask = g.mask)
+function _interface_coefficients!(m, g::InterfaceGroup, dsp::Xt3dDispersion)
+    csr = g.csr
+    dispersion_coefficients!(dsp, g.field, csr; wet = g.wet, mask = g.mask)
+    fill!(m.failed, Int32(0))
+    dry_weights_kernel!(m.backend, _WG)(
+        dsp.cross, dsp.diag, m.failed, dsp.coef, dsp.ptr, csr.ia, csr.ja, csr.jas, g.cells, m.ibound, m.c, dsp.lagged, g.mask; ndrange = Int(csr.nodes),
+    )
+    m.unsolvable |= Array(m.failed)[1] != 0
+    return nothing
+end
 
 _update_dry!(scheme, conn, c, last) = nothing
 
@@ -599,7 +641,7 @@ function formulate!(m::TransportSolution{T}; symmetric::Bool = false, terms::Boo
     isempty(m.start) || fill!(m.start, zero(T))
     for g in m.groups
         csr, f = g.csr, g.field
-        interface_concentrations_kernel!(b, _WG)(g.c, g.cells, m.c, m.ibound; ndrange = length(g.c))
+        interface_concentrations_kernel!(b, _WG)(g.c, g.cells, m.c; ndrange = length(g.c))
         offdiag && T !== Float64 && _update_dry!(g.scheme, g.conn, g.c, g.dry)
         set_field!(g.scheme, csr, g.c)
         xt3d, x = g.dsp isa Xt3dDispersion, _coef(g.dsp, csr)
@@ -642,6 +684,7 @@ _drains(::TransportSolution) = false
 _newton_ur(::TransportSolution) = false
 _wets(::TransportSolution) = false
 _scale_changes(::TransportSolution) = true
+_cannot_converge(m::TransportSolution) = m.unsolvable
 _limits_flux(m::TransportSolution) = any(_limits_flux, m.parts) || any(g -> g.scheme isa HighOrderScheme, m.groups)
 _lags(m::TransportSolution) = _limits_flux(m) || any(_lags, m.parts)
 _closure_scale(m::TransportSolution) = minimum(_closure_scale, m.parts)

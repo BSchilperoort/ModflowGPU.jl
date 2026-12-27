@@ -105,6 +105,7 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 # mf6 with their own solver settings, but not here with the defaults (docs/dev/precision.md).
 function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
+    _cannot_converge(s.sols[k].model) && return "XT3D counts the concentration -1e30 of a dry cell next to a GWT6-GWT6 exchange, as MODFLOW 6 does. What may help: XT3D_OFF in the DSP6 packages, or the models as one"
     st = active_solver(s.sols[k]).settings
     r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
     tried = Symbol[]

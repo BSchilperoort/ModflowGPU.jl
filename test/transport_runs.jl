@@ -316,8 +316,12 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
         its = sum(s -> s.outer.iterations, mine), sum(s -> s.outer.inner, mine)
         # With ATS_PERCEL the step lengths follow the flows, in :single to Float32 rounding.
         time_rtol = precision === :single ? 1.0e-5 : 1.0e-12
-        # The files are where those of mf6 are, or without the directory of the model.
-        file(p) = (f = joinpath(ref, relpath(p, out)); isfile(f) ? f : joinpath(ref, basename(p)))
+        # The files are where those of mf6 are, or without the directory of the model (the listings).
+        function file(p)
+            f = joinpath(ref, relpath(p, out))
+            isfile(f) && return f
+            return only(joinpath(d, basename(p)) for (d, _, fs) in walkdir(ref) if basename(p) in fs && !startswith(d, out))
+        end
         dif(f, p; k...) = isempty(p) ? 0.0 : f(file(p), p; k...)
         worst(f, models, field; k...) = maximum(m -> dif(f, getfield(m, field); k...), models; init = 0.0)
         return (;

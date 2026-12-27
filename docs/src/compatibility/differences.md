@@ -207,6 +207,15 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
   random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
   input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
+- **Dry cells next to a `GWT6-GWT6` exchange with XT3D.** For the connections at an exchange MODFLOW 6 also counts the neighbours that are dry, with their concentration of
+  -1e30. Where such a cell has a weight the concentrations get to 1e20 and more and MODFLOW 6 cannot converge: it stops, or with ATS repeats the step with a shorter one. ModflowGPU does the same, but
+  sees it after one outer iteration; with `CONTINUE` its concentrations then are those before the step. Often the weight is zero, but only up to rounding, and MODFLOW 6 can then fail on 1e-16 times 1e30.
+  ModflowGPU takes such a weight as exactly zero, so it can solve a model that MODFLOW 6 does not. Without XT3D there is no difference. If a run stops here, use `XT3D_OFF`.
+- **XT3D at a `GWT6-GWT6` exchange.** The interface model of MODFLOW 6 computes with the coordinates of the cell centres, also for DIS grids. Where the neighbours of a cell lie nearly in
+  one plane the weights of XT3D depend on the rounding of those coordinates: in three random models a change of the vertices or cell sizes by 1e-15 of their value changed the
+  concentrations of MODFLOW 6 by 8e-5 to 1.4e-2 (relative). ModflowGPU in `:double` was within 1e-6, 1e-6 and 9e-5 of MODFLOW 6 on these three.
+- **DSP6 with other parameters across a `GWT6-GWT6` exchange.** Where only one of the two models has `DIFFC`, or only one has dispersivities, MODFLOW 6 reads outside its arrays and its results are not
+  defined. ModflowGPU stops with an [`MF6UnsupportedError`](@ref); give the model without them zeros.
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.

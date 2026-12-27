@@ -36,7 +36,7 @@ Several models in one solution can have convertible cells and `NEWTON`, and a si
 can have several IMS solutions (see
 [Supported packages](@ref "Several models and GWF–GWF exchanges")). Input that uses
 something unsupported is rejected with an error that names it, never silently ignored. The
-exchanges between transport models, the energy and particle tracking models and the stream, lake, multi-aquifer well and
+the energy and particle tracking models and the stream, lake, multi-aquifer well and
 unsaturated-zone packages are planned; subsidence (CSUB) is out of scope. See [Supported packages](compatibility/packages.md).
 
 ## When to use it

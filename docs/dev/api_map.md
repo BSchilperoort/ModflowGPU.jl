@@ -948,7 +948,14 @@ it. Underscore-prefixed helpers are omitted.
   `CorrectionTerm`, `SourceTerm` (`source_record`: `ssm_term`), `LoadTerm` (T9.4, SRC), listed in `_node_terms(m, iteration)` in MF6's order (T9.8: with those of mst.jl); a new
   process is a new term there. The accessors of the outer loop (`_matrix_csr`, `_dependent`,
   `_ibound`, `_newton`, `_wets`, ...) are here for a transport model, in solver/picard.jl for GWF.
+  T9.10: `part` (`SolutionPart`; `nothing` alone in its solution) and `MatrixRows`, `RowStart`: a model whose vectors and rows are part of a `TransportSolution`.
   Tests: transport (unit and parity), kernel_hygiene.
+- **transport/interface.jl** (T9.10; host, Float64; SpatialModelConnection.f90, GridConnection.f90, GridSorting.f90, GwtGwtConnection.f90 `setGridExtent`): the interface models of
+  GWT6-GWT6 exchanges: `TransportSide`, `InterfaceGrid`, `interface_grid`, `interface_grids(sides, exchanges)` (the grids in MF6's order and the masks of the models), `interface_xt3d`,
+  `check_transport_exchanges` (MF6's errors). Tests: transport (unit/transport_exchange_test.jl).
+- **transport/solution.jl** (T9.10): several transport models in one solution: `TransportSolution <: NumericalModel` (`parts`, the merged matrix and vectors), `TransportSetup`, `InterfaceGroup` (the interface
+  models with one scheme and kind of dispersion as one grid on the device), `formulate!` (interface rows first, the models go on from their sums), `interface_*_kernel!`, `ExchangeFlows(m)` (the mass flows of the exchanges,
+  as in GWF: budgets, observations, tables). Tests: transport (unit/transport_exchange_test.jl, parity), kernel_hygiene.
 - **transport/output.jl** (T9.3): the budget file (`write_budget`: FLOW-JA-FACE, STORAGE-AQUEOUS, T9.8 DECAY-AQUEOUS, STORAGE-SORBED,
   DECAY-SORBED, T9.9 IMMOBILE DOMAIN; the SORBATE and CIM files are written with the concentrations),
   SSM lists `SSM_<package>`, FLOW-CORRECTION, CNC) and the listing lines of a transport model. Tests: transport.
@@ -1129,7 +1136,8 @@ it. Underscore-prefixed helpers are omitted.
   `long_row_transport(dir; n, layers, flow_limits, delr)`, a nearly steady row of cells or cross section.
   T9.9: `random_transport(...; ist)` with `immobile_ist(i; seed, sorption, decay, factor, volfrac, empty, n)`, one text per IST6 package.
   T9.6: `random_transport(...; xt3d, strips)`, `reversed_row_transport(dir)` (a DISU row with ANGLDEGX 180).
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) T9.8 (`REACTION_CASES`) and T9.9 (`IMMOBILE_CASES`, `_save_immobile!`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; `_keep_pair!`: one pair of dsp06; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
+- **transport_exchange_models.jl** (T9.10): `random_transport_exchange(dir; seed, layout, grids, flow, exg_scheme, exg_options, model, ...)`: two or three GWF and GWT models (DIS, DISV, DISU) beside, below or in front of each other (`GX_LAYOUTS`) with exchanges.
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) T9.8 (`REACTION_CASES`) and T9.9 (`IMMOBILE_CASES`, `_save_immobile!`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; T9.10 `EXCHANGE_CASES`; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
