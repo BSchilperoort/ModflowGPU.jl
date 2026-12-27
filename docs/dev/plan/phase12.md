@@ -18,8 +18,15 @@ adds the packages that carry solute and heat through them.
 - The GPU gain is in the aquifer. A few hundred stream reaches or one lake are too little work
   for a GPU, so the aim there is that they do not slow the model down. UZF is different: it has
   up to one column per surface cell, and the columns are independent.
-- T12.0–T12.7 need nothing from phases 9–11, apart from the autotest script of T9.0. They can
-  move forward if the owner wants them earlier.
+- T12.0–T12.7 need nothing from phases 9–11, apart from the autotest script of T9.0 and the tool of
+  T9.24. They can move forward if the owner wants them earlier; part 2 of T12.5 then waits for T9.14 and T10.6.
+
+**Rules for every card of this phase** (from the retrospective of phase 9)
+- **State.** A flow step can be repeated from its start: by ATS, and since T9.20 with another preconditioner. Everything a package
+  carries from step to step (stages, well heads, storage, waves, water in the mover) must be restored then. Test
+  that a forced repeat is bitwise equal to a run that takes the second preconditioner from the start (as in the review of T9.20).
+- **Random models.** Add the package to the families of T9.24, with NEWTON, drying cells, several models and ATS, and
+  with ordinary closures, also for the package's own settings.
 
 **Which cards an example needs** (all need T12.0; all run with mf6 6.8.2)
 
@@ -39,7 +46,7 @@ adds the packages that carry solute and heat through them.
 
 ---
 
-**T12.0 Input and reference runs (M).** Depends: nothing (T9.0 for the autotest script).
+**T12.0 Input and reference runs (M).** Depends: nothing (T9.0 for the autotest script, T9.24 for the random models).
 - Read: `gwf-sfr.dfn`, `gwf-lak.dfn`, `gwf-maw.dfn`, `gwf-uzf.dfn`, `gwf-mvr.dfn`,
   `utl-sfrtab.dfn`, `utl-laktab.dfn`; the `*_source_*` and `*_check_*` routines of each package.
 - Deliver: definitions, specs and loader for the five packages, with their table files, time
@@ -47,6 +54,9 @@ adds the packages that carry solute and heat through them.
   runs of the examples above; autotest inputs. The engine still rejects the packages.
 - Note: each package has its own closure settings (for example MAXIMUM_STAGE_CHANGE). The
   `tight` runs must tighten those too.
+- Random models: a first generator per package for the tool of T9.24, with mf6 against itself (other closures, input changed by
+  1e-14). This shows before any code is written where mf6's own results are undetermined, and so which criteria are
+  realistic for stages, well heads and waves.
 - Done when: all examples and autotest inputs load, and invalid input gives MF6's messages.
 
 **T12.1 Extra unknowns in the matrix, and MAW6 (L).** Depends: T12.0.
@@ -55,7 +65,9 @@ adds the packages that carry solute and heat through them.
 - Deliver:
   1. Rows and columns for package unknowns after the cells of a model: matrix structure,
      colouring for the preconditioner, residual, convergence and scaling. The bitwise results of
-     models without such packages must not change.
+     models without such packages must not change. `:auto` uses five preconditioners by now (MC-ILU0 with its red–black
+     colouring, AMG, the direct solve of rows of cells, and for transport ILU0 in natural order and Jacobi; T9.18–T9.23). Each must handle such rows or be
+     left out for them on purpose: a well with many cells breaks the red–black colouring, and a row of cells with a well is no longer a chain.
   2. MAW with all conductance equations (CONDEQN), well storage, flowing wells, rate scaling,
      shut-off and head limits, FLOW_CORRECTION, NON_VERTICAL_WELLS, Newton terms, head and
      budget files and observations.
@@ -99,11 +111,20 @@ adds the packages that carry solute and heat through them.
   `gwf_lak_multi_table`, `gwf_lakobs01`/`02`, `gwf_ts_lak01`, `gwf_ats_lak01`.
 - Done when: they meet PLAN.md section 4, with stages compared like heads.
 
-**T12.5 Implicit lakes (M).** Depends: T12.1, T12.4.
+**T12.5 Implicit lakes; density and viscosity in SFR, LAK and MAW (M).** Depends: T12.1, T12.2, T12.4, T9.14,
+T10.6 (the last two for part 2 only).
+
+Part 1, implicit lakes:
 - Read: `gwf-lak.f90` (`lak_ac`, `lak_mc`, `lak_nur`), `submodules/gwf-lak-implicit.f90`.
 - Deliver: the IMPLICIT option, which makes each lake stage an unknown of the matrix (T12.1).
 - Use cases: autotests `gwf_lak_implicit`, `gwf_lak_implicit_existing`, `gwf_lak_implicit_dev`.
-- Done when: they meet PLAN.md section 4.
+
+Part 2, density and viscosity (was T12.8):
+- Read: the `*_activate_density`, `*_activate_viscosity` and `*_calculate_density_exchange`
+  routines of the three packages.
+- Use cases: autotests `gwf_buy_sfr01`, `gwf_buy_lak01`/`02`, `gwf_buy_maw01`, `gwf_vsc03_sfr`,
+  `gwf_vsc04_lak`, `gwf_vsc06_maw`.
+- Done when: both parts meet PLAN.md section 4.
 
 **T12.6 Unsaturated zone flow (UZF6) (L).** Depends: T12.0.
 - Read: `gwf-uzf.f90` (`uzf_solve`, `uzf_fc`, `uzf_fn`, `uzf_ad`, `uzf_cc`),
@@ -131,13 +152,7 @@ adds the packages that carry solute and heat through them.
   `gwf_exgmvr01`/`02`.
 - Done when: all flow examples of this phase meet PLAN.md section 4.
 
-**T12.8 Density and viscosity in SFR, LAK and MAW (S).** Depends: T12.1, T12.2, T12.4, T9.14,
-T10.6.
-- Read: the `*_activate_density`, `*_activate_viscosity` and `*_calculate_density_exchange`
-  routines of the three packages.
-- Use cases: autotests `gwf_buy_sfr01`, `gwf_buy_lak01`/`02`, `gwf_buy_maw01`, `gwf_vsc03_sfr`,
-  `gwf_vsc04_lak`, `gwf_vsc06_maw`.
-- Done when: they meet PLAN.md section 4.
+**T12.8 Density and viscosity in SFR, LAK and MAW.** Merged into T12.5 on 2026-12-27: both are small additions to the finished packages.
 
 **T12.9 Solute in streams, lakes, wells and the unsaturated zone (L).** Depends: T12.7, T9.6,
 T9.7, T9.11.
@@ -153,7 +168,7 @@ T9.7, T9.11.
   `gwt_mvt01`–`gwt_mvt05`, `gwt_prudic2004t2fmi`.
 - Done when: they meet PLAN.md section 4.2.
 
-**T12.10 Heat in the same packages (M).** Depends: T12.9, T10.3.
+**T12.10 Heat in the same packages (M).** Depends: T12.9, T10.2.
 - Read: `Model/GroundWaterEnergy/gwe-sfe.f90`, `gwe-lke.f90`, `gwe-mwe.f90`, `gwe-uze.f90`.
 - Deliver: SFE, LKE, MWE, UZE and MVE on the core of T12.9, with conduction through the bed or
   well wall.
@@ -161,7 +176,7 @@ T9.7, T9.11.
   `gwe_mwe_conduction`, `gwe_uze00`, `gwe_mve`, and `gwe_drycell_cnd4`.
 - Done when: they meet PLAN.md section 4.2.
 
-**T12.11 Interfaces, performance, user manual and gallery (M).** Depends: T12.5, T12.8, T12.10.
+**T12.11 Interfaces, performance, user manual and gallery (M).** Depends: T12.3, T12.5, T12.10.
 - Deliver: stepping addresses as in libmf6 (autotests `gwf_libmf6_sfr01`, `_lak01`, `_maw01`,
   `_uzf01` show which are used), builder functions, `write_simulation`; benchmarks of `sagehen`,
   `ex-gwt-synthetic-valley` and UZF at `global5m` against serial mf6, with the share of time in
