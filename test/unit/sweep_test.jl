@@ -51,7 +51,7 @@ end
     more = Sweep.EngineRun(:converged, "", Sweep.Results(Dict("flow.hds" => [(0.5, [9.0, 1.0e30]), (1.0, [0.0, 1.0e30])]), Dict()), (1, 1), 0.0)
     @test _sw_verdict(_sw_reference(0.0; ats = true), more, :double) == "agrees"
     @test _sw_verdict(_sw_reference(0.0), more, :double) == "WRONG"
-    budgets(times...; q = 1.0) = Sweep.Results(Dict(), Dict("flow.cbc" => [(t, Dict(("CHD", "") => (1.0, 0.0), ("WEL", "") => (0.0, q))) for t in times]))
+    budgets(times...; q = 1.0) = Sweep.Results(Dict(), Dict("flow.cbc" => [(t, Dict((0, 0, "CHD", "") => (1.0, 0.0), (0, 0, "WEL", "") => (0.0, q))) for t in times]))
     @test Sweep.errors(budgets(0.5, 1.0), budgets(1.0))[:steps] == Sweep.errors(budgets(1.0), budgets(0.5, 1.0))[:steps] == 1
     @test Sweep.errors(budgets(1.0), budgets(1.0; q = 0.9))[:budget] ≈ 0.1
     # The limits of `:single` are not tighter than those of `:double`; an infinite head is not a dry cell; no results at all are not an agreement.
