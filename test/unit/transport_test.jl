@@ -235,7 +235,7 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     end
 end
 
-# T9.25: the last try of a time step stops at the closures of IMS; its result counts only when it is near the solution of its equations.
+# T9.25: the last try of a time step stops at the closures of IMS; its result counts only when it is near the solution of its equations, or gets there with the solves of the check.
 test_model_selected("transport_unit") && @testset "The result of the last try of a time step" begin
     mktempdir() do dir
         long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
@@ -248,16 +248,32 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
                 x = ModflowGPU._dependent(sol.model)
                 solved = Array(x)
                 @test ModflowGPU._confirmed!(sol, 1) && Array(x) == solved
-                # 2 cm or 2 % of the largest concentration off in the middle: a smooth error, of which the residual is small.
+                near = max(sol.outer.dvclose, ModflowGPU.CONFIRMED.size)
+                # 2 cm or 2 % of the largest concentration off in the middle: a smooth error, of which the residual is small. The check corrects it.
                 error = [0.02 * sinpi((j - 0.5) / 48) for j in 1:48, _ in 1:8]
                 copyto!(x, eltype(x).(solved .+ vec(error)))
-                @test !ModflowGPU._confirmed!(sol, 1) && !sol.outer.converged
-                # Within the limits.
+                @test ModflowGPU._confirmed!(sol, 1) && sol.outer.converged && maximum(abs, Array(x) .- solved) <= near
+                # Within the limits: it stays as it is.
                 copyto!(x, eltype(x).(solved .+ vec(error) ./ 100))
-                @test ModflowGPU._confirmed!(sol, 1)
+                off = Array(x)
+                @test ModflowGPU._confirmed!(sol, 1) && Array(x) == off
                 copyto!(x, solved)
                 sol.outer.converged = true
             end
+            finalize_simulation(s)
+        end
+        # Cells that can dry are not corrected: the step has not converged, and the heads and saturations are those of the try.
+        _edit(t -> replace(t, "icelltype\n    CONSTANT 0" => "icelltype\n    CONSTANT 1"), joinpath(dir, "flow.npf"))
+        for_each_precision() do p
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            ModflowGPU.prepare_time_step(s)
+            @test ModflowGPU._sln_ca!(s, 1)
+            sol = s.sols[1]
+            x, sat = sol.model.h, sol.model.npf.cv.sat
+            copyto!(x, eltype(x).(Array(x) .+ [0.02 * sinpi((j - 0.5) / 48) for _ in 1:8 for j in 1:48]))
+            off = Array(x)
+            fill!(sat, eltype(sat)(0.5))
+            @test !ModflowGPU._confirmed!(sol, 1) && !sol.outer.converged && Array(x) == off && all(==(0.5), Array(sat))
             finalize_simulation(s)
         end
     end

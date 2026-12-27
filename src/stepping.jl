@@ -960,22 +960,34 @@ function _sln_ca!(s::Simulation, k::Integer; repeat::Bool = true)
     return converged
 end
 
-# T9.25: the closures of IMS alone can accept heads that are far from the solution. After the last try, whether solving the equations of the final heads
-# (or concentrations) further, with `:amg` or `:ilu0`, would change none by more than `CONFIRMED`; else the step has not converged. The change is not applied: cells that dry and
-# rewet could go on doing that.
+# T9.25: the closures of IMS alone can accept heads that are far from the solution. After the last try: solve the equations of the final heads (or concentrations)
+# further, with `:amg` or `:ilu0`. The change is the distance to their solution, in random models to two digits. When it is above the closures, it is applied and the equations are solved again, up to
+# `CONFIRMED.passes` times; but not where cells can dry or rewet, because they could go on doing that. The step has converged if the last change is within `CONFIRMED`; if not, the result of the try is put back.
 function _confirmed!(sol::SolutionRun, kstp::Integer)
     m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
-    kept = _formulation_state(m)
-    before = copy.(kept)
-    formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
+    x, n = _dependent(m), Int(m.conn.nodes)
+    kept = (_formulation_state(m)..., x)
+    first = copy.(kept)
     check = OuterState(ps; others = [:ilu0], sol.solvers)
-    kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
-    res = _inner_solve!(check, ps, m, check.krylov, false, kw)
-    copyto!.(kept, before)
-    (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, Int(m.conn.nodes), m.δ, _ibound(m), _dependent(m))
-    size = m isa GwfModel ? 1.0 : _mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), _dependent(m), m.res, m.sys.diag, _ibound(m))[1]
-    # (NaN: not confirmed.)
-    ok = abs(change) <= max(CONFIRMED.closures * state.dvclose * state.dscale, CONFIRMED.size * abs(size))
+    closure, ok = state.dvclose * state.dscale, false
+    for pass in 1:CONFIRMED.passes
+        before = copy.(kept)
+        formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
+        kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
+        res = _inner_solve!(check, ps, m, check.krylov, false, kw)
+        (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, _ibound(m), x)
+        size = m isa GwfModel ? 1.0 : abs(_mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, _ibound(m))[1])
+        near = max(closure, CONFIRMED.size * size)
+        far = max(near, m isa GwfModel ? CONFIRMED.closures * closure : min(CONFIRMED.closures * closure, CONFIRMED.concentration * size))
+        solved = isfinite(change) && (res.converged || _reached(res))
+        ok = solved && abs(change) <= far
+        if !solved || abs(change) <= near || _wets(m) || pass == CONFIRMED.passes
+            copyto!.(kept, before)
+            break
+        end
+        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true)
+    end
+    ok || copyto!.(kept, first)
     state.converged &= ok
     return ok
 end
@@ -983,10 +995,10 @@ end
 """
     CONFIRMED
 
-How far the result of the last try of a time step may be from the solution of its equations (`_confirmed!`): `closures` times OUTER_DVCLOSE, or `size` times
-the largest concentration, or in heads `size` m.
+How far the result of the last try of a time step may be from the solution of its equations (`_confirmed!`): OUTER_DVCLOSE, or `size` times the largest concentration (heads: `size` m). Where the
+iterations of the check do not get there, `closures` times OUTER_DVCLOSE, for concentrations at most `concentration` times the largest one. `passes`: the most iterations of the check.
 """
-const CONFIRMED = (; closures = 10.0, size = 1.0e-3)
+const CONFIRMED = (; closures = 10.0, size = 1.0e-3, concentration = 1.0e-2, passes = 5)
 
 # T9.23: whether the outer iterations of the current step failed on what the residual takes from the last iteration
 # (`_lags`): every inner solve met its closures, and the correction is still too large.
