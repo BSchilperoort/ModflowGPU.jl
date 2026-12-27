@@ -45,9 +45,12 @@ const GROUP_SPLITS = Dict(
     "flow_field" => ["unit" => "flow_field_unit"],
     "transport" => [
         "unit" => "transport_unit,transport_residual", "reactions" => "transport_reactions", "immobile" => "transport_immobile", "high_order" => "transport_high_order",
+        # T9.10: with the cases of several models.
+        "exchange" => "transport_exchange,autotest-adv01_gwtgwt__adv01a_gwtgwt,autotest-adv01_gwtgwt__adv01d_gwtgwt,autotest-adv02_gwtgwt__adv02c_gwtgwt,autotest-adv03_gwtgwt__adv03_gwtgwt," *
+            "autotest-ats_gwtgwt__ats01_gwtgwt,autotest-dsp01_gwtgwt__dsp01_gwtgwt,autotest-gwtgwt_oldexg__gwtgwt_oldexg,autotest-dsp06__dsp06",
         # T9.6: and the cases against mf6.
         "xt3d" => "transport_xt3d,autotest-dsp01__dsp01b,autotest-dsp02__dsp02a,autotest-dsp03__dsp03b,autotest-dsp04__dsp04b,autotest-dsp05_noadv__dsp01b_noadv," *
-            "autotest-dsp06__dsp06a,autotest-dsp06__dsp06b,ex-gwt-mt3dms-p04a,ex-gwt-mt3dms-p04b,ex-gwt-mt3dms-p05,ex-gwt-mt3dms-p07",
+            "ex-gwt-mt3dms-p04a,ex-gwt-mt3dms-p04b,ex-gwt-mt3dms-p05,ex-gwt-mt3dms-p07",
         # The advection and source autotests; `rest`: the other cases.
         "sources" => "autotest-adv01__adv01a,autotest-adv01__adv01b,autotest-adv02__adv02a,autotest-adv02__adv02b,autotest-adv03__adv03a,autotest-adv03__adv03b," *
             "autotest-adv04__adv04a,autotest-adv04__adv04b,autotest-disu01__disu01a,autotest-tsp_adv_ats__gwtadvats01,autotest-tsp_adv_ats_dtadj__advdtadj0gwt," *
@@ -67,7 +70,7 @@ const UNIT_SECONDS = Dict(
     "run[nwt-p02]" => 190.0, "run[lgrv-gr]" => 190.0, "run[hwell-a]" => 160.0, "run[rest]" => 90.0, "run[mixed]" => 40.0,
     "xt3d_var[rest]" => 170.0, "xt3d_var[newton]" => 170.0, "xt3d_var[gnc]" => 55.0, "assembly" => 150.0,
     "kernel_hygiene[rest]" => 180.0, "kernel_hygiene[float32acc]" => 180.0,  # on rocm; nothing to do on the CPU
-    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 200.0, "transport[sources]" => 150.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0, "transport[immobile]" => 50.0, "transport[high_order]" => 40.0, "transport[xt3d]" => 120.0,
+    "flow_field[rest]" => 120.0, "flow_field[unit]" => 45.0, "input_lists" => 90.0, "transport[rest]" => 200.0, "transport[sources]" => 150.0, "transport[unit]" => 60.0, "transport[reactions]" => 50.0, "transport[immobile]" => 50.0, "transport[high_order]" => 40.0, "transport[xt3d]" => 120.0, "transport[exchange]" => 150.0,
     "tv" => 80.0, "krylov" => 60.0, "multimodel[rest]" => 60.0, "disv_disu" => 60.0, "spherical" => 50.0, "xt3d" => 45.0,
     "arraygrid" => 45.0, "bmi" => 40.0, "npf" => 60.0, "transport_input" => 40.0, "picard" => 40.0, "stepping" => 40.0, "exchange" => 35.0,
     "riv_drn_evt" => 30.0, "run[fast1]" => 150.0, "run[fast2]" => 130.0, "transport[fast]" => 110.0,

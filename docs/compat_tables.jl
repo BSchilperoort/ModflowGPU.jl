@@ -48,6 +48,7 @@ const FILE_NAMES = [
     "gwf-evt" => ("Evapotranspiration (list input)", "EVT6"),
     "gwf-evta" => ("Evapotranspiration (`READASARRAYS`)", "EVT6"),
     "exg-gwfgwf" => ("GWF–GWF exchange", "GWF6-GWF6"),
+    "exg-gwtgwt" => ("GWT–GWT exchange", "GWT6-GWT6"),
     "gwt-nam" => ("GWT model name file", "GWT6"),
     "gwt-dis" => ("Structured grid (GWT)", "DIS6"),
     "gwt-disv" => ("Vertex grid (GWT)", "DISV6"),
@@ -67,7 +68,7 @@ const FILE_NAMES = [
 ]
 
 # Transport packages and options that are read but do not run yet (`simulation_solutions`): not in the table. Remove an entry with the card that adds it.
-const NOT_RUN = Set(["exg-gwtgwt"])
+const NOT_RUN = Set{String}()
 const NOT_RUN_OPTIONS = Dict{String, Vector{String}}()
 const RUN_VALUES = Dict{Tuple{String, String}, Vector{String}}()
 

@@ -194,7 +194,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 
 ## Transport
 
-- **Specific discharge in cells with one or two faces.** MODFLOW 6 interpolates the specific discharge at the cell centre (`DATA-SPDIS`; dispersion uses it)
+- **[Specific discharge in cells with one or two faces](@id noisy-discharge).** MODFLOW 6 interpolates the specific discharge at the cell centre (`DATA-SPDIS`; dispersion uses it)
   from the flows through the faces. In a cell with only one horizontal face that is not along the x or y axis, or
   with two whose normals point into the same or opposite quadrants (such as opposite sides, or some corners of triangles, on a
   DISV or DISU grid), that interpolation divides by zero, apart from rounding, and its result is noise. In MODFLOW 6, moving
@@ -207,6 +207,22 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
   random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
   input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
+- **Dry cells next to a `GWT6-GWT6` exchange with XT3D.** For the connections at an exchange MODFLOW 6 also counts the neighbours that are dry, with their concentration of
+  -1e30. Where such a cell has a weight the concentrations get to 1e20 and more and MODFLOW 6 cannot converge: it stops, or with ATS repeats the step with a shorter one. ModflowGPU does the same, but
+  sees it after one outer iteration; with `CONTINUE` its concentrations then are those before the step. Weights that are zero apart from rounding (below 16 times the rounding of the largest) count as zero: whether they
+  are exactly zero depends on the rounding of each program. In 220 random models with such cells ModflowGPU stopped on and solved the same ones as MODFLOW 6, in `:double` and in
+  `:single`. Without XT3D there is no difference. If a run stops here, use `XT3D_OFF`.
+- **XT3D at a `GWT6-GWT6` exchange.** The interface model of MODFLOW 6 computes with the coordinates of the cell centres, also for DIS grids. Where the neighbours of a cell lie nearly in
+  one plane the weights of XT3D depend on the rounding of those coordinates: in three random models a change of the vertices or cell sizes by 1e-15 of their value changed the
+  concentrations of MODFLOW 6 by 8e-5 to 1.4e-2 (relative). ModflowGPU in `:double` was within 1e-6, 1e-6 and 9e-5 of MODFLOW 6 on these three.
+- **XT3D in cells where the specific discharge is noise.** In the [cells with one or two faces](@ref noisy-discharge) above the specific discharge can be 1e13 instead of zero. XT3D then multiplies its own rounding with it. In two
+  random models with DISU grids, with and without an exchange, the concentrations differed from MODFLOW 6 by 2e-6 and 8e-5 (relative) for this reason; changing the last digits of the input of MODFLOW 6 changed its concentrations as much. With `XT3D_OFF` there
+  is no such difference.
+- **`UTVD` where the gradient is hardly determined.** Where the neighbours of a cell lie nearly on a line, the least-squares gradient of `UTVD` leaves out a direction or not, depending on the last digit. In a few random models MODFLOW 6
+  and ModflowGPU then took another branch, and MODFLOW 6 did so itself when its input changed by 1e-15 of its value.
+- **DSP6 with other parameters across a `GWT6-GWT6` exchange.** Where only one of the two models has `DIFFC`, or only one has dispersivities, MODFLOW 6 reads outside its arrays and its results are not
+  defined. ModflowGPU stops with an [`MF6UnsupportedError`](@ref); give the model without them zeros. Where only one of the models has a DSP6 package both programs stop, but MODFLOW 6 with an
+  error of its memory manager and ModflowGPU with the message of MODFLOW 6's check, which MODFLOW 6 does not reach.
 - **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
   Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
   over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
@@ -484,7 +500,8 @@ several errors before it stops, only the first is reported. The input line follo
 `(line: "...")`, not as MODFLOW 6's second error line, and the `File unit N:` prefix of
 MODFLOW 6's conversion errors is left out. The whole simulation is read before the run,
 so an error in the stress-period data of a later period stops the run before the first
-time step, where MODFLOW 6 stops when it reaches that period.
+time step, where MODFLOW 6 stops when it reaches that period. The same holds for an
+observation of an exchange connection that does not exist, which MODFLOW 6 finds after all other input.
 
 A file that cannot be opened (a missing input or OPEN/CLOSE file, a `FILEIN` or `FILEOUT`
 without a file name, an output file in a folder that does not exist) gives MODFLOW 6's

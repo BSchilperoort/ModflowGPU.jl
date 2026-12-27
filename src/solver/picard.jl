@@ -390,6 +390,8 @@ _dxmax_function(::GwfModel) = _dxmax_term
 # T9.23: whether the residual has a limited flux of the last iteration (TVD, UTVD), and whether it has that or another nonlinear term of a
 # transport model (sorption isotherms, zero-order decay, XT3D_RHS).
 _limits_flux(::NumericalModel) = false
+# T9.10: whether MF6 cannot converge in this time step (concentrations of 1e20 and more, `TransportSolution`).
+_cannot_converge(::NumericalModel) = false
 _lags(::NumericalModel) = false
 _wide_matrix(::NumericalModel) = false  # T9.23: a transport model with the neighbours of XT3D in its matrix
 
@@ -651,6 +653,11 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     if !isfinite(hncg) || !isfinite(hmax)
         # The linear solve diverged (NaN or Inf): the step cannot converge.
         @warn "Outer iteration $it: the correction or the heads are not finite (the linear solver diverged); stopping the outer iterations of this time step"
+        state.converged = false
+        state.diverged = true
+        return false
+    end
+    if _cannot_converge(m)
         state.converged = false
         state.diverged = true
         return false

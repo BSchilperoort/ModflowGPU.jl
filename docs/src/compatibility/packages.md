@@ -163,8 +163,26 @@ As in MODFLOW 6:
 In the stepping API and BMI a transport model has the addresses `"<model>/X"` (concentrations),
 `XOLD`, `IBOUND`, and those of its CNC and SRC packages.
 
-These parts are read and checked, but stop the run with an [`MF6UnsupportedError`](@ref) until
-they are added: `GWT6-GWT6` exchanges and several GWT models in one IMS solution. [`write_simulation`](@ref) does not write transport models yet.
+[`write_simulation`](@ref) does not write transport models yet.
+
+### Several transport models in one solution
+
+An IMS solution can have several GWT models, with or without `GWT6-GWT6` exchanges between them. Their flow models can be in one solution or in several.
+An exchange needs a `GWF6-GWF6` exchange between the two flow models with the same `EXCHANGEDATA`, as in MODFLOW 6; it gives the flows.
+
+As in MODFLOW 6 6.8.2:
+
+- advection over the exchange follows `ADV_SCHEME` of the exchange (`UPSTREAM` without it), also when the models have another scheme. With `TVD`, `UTVD` or XT3D the connections next to
+  the exchange also use the cells beyond it;
+- `DSP_XT3D_OFF` and `DSP_XT3D_RHS` of the exchange have no effect on the results: the DSP6 package of each model decides for its own rows. They only count in the checks of the input
+  (`ANGLDEGX`);
+- a cell sees the cells beyond this exchange only, not those beyond another exchange. Where a model is one cell wide or thick between two exchanges with `TVD`, `UTVD` or XT3D, the
+  result is not that of one undivided model;
+- both models must have ADV6 or neither, and the same for DSP6;
+- `FLOW-JA-FACE` of a model does not contain the flow over the exchange. That is in a record of its own with `SAVE_FLOWS` of the exchange, and in the budget table.
+
+Not supported: `MVT6` on the exchange (it needs the water mover), an exchange between models with flows from files (MODFLOW 6 stops there too), and `DIFFC` or dispersivities in only one of
+the two DSP6 packages (see [Differences](differences.md#Transport)).
 
 ## Several solutions
 
@@ -441,7 +459,6 @@ runs: see [Transport models](@ref).
 
 | Model or package | Status |
 | :-- | :-- |
-| Exchanges between transport models (`GWT6-GWT6`) | planned, first; input is read, but cannot be run yet |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
 | BUY, VSC (density and viscosity) | planned, with GWT and GWE |

@@ -24,7 +24,7 @@ The mass flows of the time step in the budget file, in MF6's order (`gwt_ot_flow
 STORAGE-AQUEOUS, DECAY-AQUEOUS, STORAGE-SORBED and DECAY-SORBED (arrays over the user nodes) with MST SAVE_FLOWS, FLOW-JA-FACE with SAVE_FLOWS
 of the model, FLOW-CORRECTION with FMI SAVE_FLOWS, the list SOURCE-SINK MIX of the records of
 every flow package with SSM SAVE_FLOWS (`id2` the number of the record in its package) and the
-lists of the boundary packages and the immobile domains (IMMOBILE DOMAIN, every cell). SAVE_FLOWS of the model holds for every package.
+lists of the boundary packages and the immobile domains (IMMOBILE DOMAIN, every cell), and those of the GWT-GWT exchanges with SAVE_FLOWS (`write_exchange_budget`). SAVE_FLOWS of the model holds for every package.
 """
 function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows = nothing)
     io = o.budget
@@ -75,7 +75,14 @@ function write_budget(o::ModelOutput, m::TransportModel, step::TimeStep; exflows
         q = Float64.(Array(d.rate))
         list(" IMMOBILE DOMAIN", d.spec.name, conn.nodeuser, conn.nodeuser, q, zeros(0, length(q)), String[])
     end
+    _in_solution(m) && write_exchange_budget(o, m, step, exflows)
     return nothing
+end
+
+_solution_ibound(m::TransportModel) = Array(m.part.solution_ibound)
+function _listed_flows(m::TransportModel, ex, q)
+    ib = _solution_ibound(m)
+    return [ib[a] == 0 || ib[b] == 0 ? 0.0 : x for (a, b, x) in zip(ex.g1, ex.g2, q)]
 end
 
 # `gwt_ot_dv`: with the concentrations also those of the sorbed mass (`mst_ot_dv`) and the

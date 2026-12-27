@@ -1,7 +1,7 @@
 # The transport model (T9.3; src/transport/model.jl, advection.jl, output.jl, src/boundaries/cnc.jl)
 # on small models: the matrix against the residual, the budgets, dry cells, ATS retries and the
-# solution-group Picard loop against mf6 (run at test time), the messages for input MF6 rejects, what
-# is unsupported, EXPORT_ARRAY_ASCII and the API addresses. The cases of the card are in
+# solution-group Picard loop against mf6 (run at test time), the messages for input MF6 rejects,
+# EXPORT_ARRAY_ASCII and the API addresses. The cases of the card are in
 # test/parity/transport_test.jl.
 using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, MF6InputError, MF6UnsupportedError,
     get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions,
@@ -52,9 +52,9 @@ function _tm_against_mf6(f, make, t; limits)
     return nothing
 end
 
-function _tm_check_matrix(m; symmetric)
+function _tm_check_matrix(m; symmetric, ibound = m.status.ibound)
     n = Int(m.conn.nodes)
-    active = Array(m.status.ibound) .> 0
+    active = Array(ibound) .> 0
     c0 = [2.0 + sin(3.0 * i) for i in 1:n]
     dc = [active[i] ? cos(5.0 * i) : (symmetric ? 0.0 : 0.3) for i in 1:n]
     m.offdiag = false
@@ -851,11 +851,6 @@ test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
     # Without ADV the matrix is symmetric: CG is accepted.
     files = _tm_files("trans.ims" => ("BICGSTAB" => "CG"), "trans.nam" => ("  ADV6  trans.adv\n" => ""))
     @test isnothing(_tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false)))
-end
-
-test_model_selected("transport_unit") && @testset "Unsupported parts of transport" begin
-    e = _tm_error(gwtgwt_files())
-    @test e isa MF6UnsupportedError && occursin("GWT6-GWT6", e.msg)
 end
 
 test_model_selected("transport_unit") && @testset "EXPORT_ARRAY_ASCII as mf6 writes it" begin

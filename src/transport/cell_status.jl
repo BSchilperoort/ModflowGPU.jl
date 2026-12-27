@@ -16,23 +16,24 @@ const _CELL_PENDING = Int32(3)   # to be made active
 const _CELL_COMPUTED = Int32(4)  # its concentration is in `cwet`
 
 """
-    CellStatus(backend, T, nodes)
+    CellStatus(backend, T, nodes; ibound = nothing)
 
 The status of the cells of a transport model on the device: `ibound` (1 active, 0 dry, -1
 constant concentration, which CNC sets; initially 1), `wet` (MF6's `ibdgwfsat0`: 1 where the
 flow saturation is above 0; initially 1) and `event`, what the last `set_active_status!` did
-with the cell (`CELL_SAME`, `CELL_DRIED`, `CELL_REWET`, for the listing). `cwet` is scratch.
+with the cell (`CELL_SAME`, `CELL_DRIED`, `CELL_REWET`, for the listing). `cwet` is scratch. With several models in the solution `ibound` is
+the part of the model in that of the solution (T9.10); a cell rewets from the cells of its own model only, as in MF6.
 """
-struct CellStatus{VI, V}
-    ibound::VI
+struct CellStatus{VB, VI, V}
+    ibound::VB
     wet::VI
     event::VI
     cwet::V
 end
 
-function CellStatus(backend::Backend, ::Type{T}, nodes::Integer) where {T}
+function CellStatus(backend::Backend, ::Type{T}, nodes::Integer; ibound = nothing) where {T}
     ones() = KernelAbstractions.ones(backend, Int32, Int(nodes))
-    return CellStatus(ones(), ones(), KernelAbstractions.zeros(backend, Int32, Int(nodes)), KernelAbstractions.zeros(backend, T, Int(nodes)))
+    return CellStatus(isnothing(ibound) ? ones() : fill!(ibound, Int32(1)), ones(), KernelAbstractions.zeros(backend, Int32, Int(nodes)), KernelAbstractions.zeros(backend, T, Int(nodes)))
 end
 
 Adapt.@adapt_structure CellStatus

@@ -18,7 +18,7 @@ through the same engine checks.
 
 | Item | Supported | Rejected (card that adds it) |
 | --- | --- | --- |
-| Models | one or more GWF6 models (T6.6, `:multi_model`), also with convertible cells and NEWTON (T6.15, T6.19); GWT6 models, one per IMS solution (T9.3, see "Transport") | two GWT6 models in one solution (T9.10); GWE6, PRT6 (planned: phases 10, 11); CHF6, OLF6 (out of scope, always) |
+| Models | one or more GWF6 models (T6.6, `:multi_model`), also with convertible cells and NEWTON (T6.15, T6.19); GWT6 models (T9.3, see "Transport"), several in one solution (T9.10) | GWF6 and GWT6 models in one solution; GWE6, PRT6 (planned: phases 10, 11); CHF6, OLF6 (out of scope, always) |
 | Solutions | one or more IMS6 solutions in one or more solution groups, MXITER (T6.15, `:multi_solution`) | an exchange between models of different solutions; EMS6 (planned with PRT6, T11.1) |
 | Exchanges | GWF6-GWF6 (T6.6, `:exchange`): AUXILIARY (ANGLDEGX, CDIST), BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS (no tables written), SAVE_FLOWS, CELL_AVERAGING, VARIABLECV/DEWATERED/NEWTON (no effect on confined cells), XT3D (the interface model's coefficients), OBS6 (FLOW-JA-FACE), DEV_INTERFACEMODEL_ON, GNC6 (T6.13: GNC6_FILENAME, one record per exchange connection); a model with itself (periodic) | MVR6 on an exchange; GNC6 with XT3D on the exchange or EXPLICIT GNC6 with the exchange's NEWTON (MF6's errors); GNC6 and XT3D in one solution, implicit and EXPLICIT GNC6 in one solution; XT3D on a periodic exchange (MF6's error); other exchange types (out of scope) |
 | mfsim.nam OPTIONS | CONTINUE, NOCHECK, MEMORY_PRINT_OPTION, PROFILE_OPTION, MAXERRORS, PRINT_INPUT | HPC6 (parallel input) |
@@ -84,7 +84,7 @@ when the run starts (*engine*: `simulation_solutions`), and
 | FMI6 | SAVE_FLOWS, FLOW_IMBALANCE_CORRECTION; PACKAGEDATA: GWFBUDGET, GWFHEAD, GWFGRID, read step by step (T9.2) | GWFMOVER (T12.9) |
 | CNC6, SRC6 | the list options of the GWF packages, with TS6 and OBS6; SRC HIGHEST_SATURATED | – |
 | GWF6-GWT6 | the models; the file must exist, its content is ignored, as in MF6 | – |
-| GWT6-GWT6 | ADV_SCHEME, DSP_XT3D_OFF, DSP_XT3D_RHS, AUXILIARY, BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, OBS6; EXCHANGEDATA equal to that of the GWF6-GWF6 exchange | MVT6 (T12.9); DEV_INTERFACEMODEL_ON (MF6 release builds reject it); *engine*: the exchange (T9.10) |
+| GWT6-GWT6 | ADV_SCHEME, DSP_XT3D_OFF, DSP_XT3D_RHS, AUXILIARY, BOUNDNAMES, PRINT_INPUT, PRINT_FLOWS, SAVE_FLOWS, OBS6; EXCHANGEDATA equal to that of the GWF6-GWF6 exchange | MVT6 (T12.9); DEV_INTERFACEMODEL_ON (MF6 release builds reject it); *engine*: DIFFC or dispersivities in one of the two models only (MF6 reads outside its arrays), flows from FMI6 files (MF6 stops) |
 
 ## Engine features
 

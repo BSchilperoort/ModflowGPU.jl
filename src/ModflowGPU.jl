@@ -176,6 +176,8 @@ include("transport/spc.jl")
 include("transport/mst.jl")
 include("transport/ist.jl")
 include("transport/model.jl")
+include("transport/interface.jl")
+include("transport/solution.jl")
 include("transport/output.jl")
 
 # Running a simulation

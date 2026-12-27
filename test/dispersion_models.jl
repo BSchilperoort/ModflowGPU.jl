@@ -6,7 +6,8 @@ using Random: MersenneTwister, shuffle
 
 const _RT_NCOL, _RT_NROW, _RT_NLAY = 6, 5, 3
 
-_rt_array(name, v) = "  $name\n    INTERNAL\n" * join((join(p, " ") for p in Iterators.partition(vec(v), _RT_NCOL)), "\n") * "\n"
+# A row per line, as mf6 reads the arrays of a structured grid.
+_rt_array(name, v) = "  $name\n    INTERNAL\n" * join((join(p, " ") for p in Iterators.partition(vec(v), v isa AbstractVector ? _RT_NCOL : size(v, 1))), "\n") * "\n"
 _rt_block(name, rows) = "BEGIN $name\n" * join(rows, "\n") * "\nEND $(first(split(name)))\n"
 
 # The cells of the grid: sizes, elevations, IDOMAIN and the corners of the columns.
@@ -35,7 +36,7 @@ end
 
 # VERTICES and CELL2D of `layers` layers.
 function _rt_cell2d(g, layers)
-    nc, nr = _RT_NCOL, _RT_NROW
+    nc, nr = size(g.thick)[1:2]
     v(a, b) = (b - 1) * (nc + 1) + a
     vertices = ["  $(v(a, b)) $(join(g.corner[a, b], " "))" for b in 1:(nr + 1) for a in 1:(nc + 1)]
     cells = map(Iterators.product(1:nc, 1:nr, 1:layers)) do (j, i, k)
@@ -48,7 +49,7 @@ end
 
 # The connections of the DISU grid: every pair of cells of neighbouring columns that touch is staggered (IHC 2).
 function _rt_connections(g)
-    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    nc, nr, nl = size(g.thick)
     node(j, i, k) = (k - 1) * nr * nc + (i - 1) * nc + j
     deg(a) = mod(a + rad2deg(g.θ), 360)
     rows = map(Iterators.product(1:nc, 1:nr, 1:nl)) do (j, i, k)
@@ -67,7 +68,7 @@ function _rt_connections(g)
 end
 
 function _rt_grid(g, grid)
-    nc, nr, nl = _RT_NCOL, _RT_NROW, _RT_NLAY
+    nc, nr, nl = size(g.thick)
     top, botm, idomain = g.z[:, :, 1], g.z[:, :, 2:end], _rt_array("idomain", g.idomain)
     options = "BEGIN options\nEND options\n"
     nvert = "  NVERT $((nr + 1) * (nc + 1))"

@@ -197,7 +197,8 @@ function _xt3d_abwts(c, il01, nde1, vccde, vcthresh)
         vcmx = max(abs(vccde[il, nde1]), vcmx)
         dlm = 0.5 * (c.dl[il] + c.dln[il])
         cosang = vccde[il, 1]
-        dl4wt = sqrt(dlm * dlm + c.dl[il01] * c.dl[il01] - 2.0 * dlm * c.dl[il01] * cosang)
+        # Below 0 by rounding where the two points are the same.
+        dl4wt = sqrt(max(dlm * dlm + c.dl[il01] * c.dl[il01] - 2.0 * dlm * c.dl[il01] * cosang, 0.0))
         omwt[il] = abs(vccde[il, nde1]) * dl4wt
         dsum += omwt[il]
     end

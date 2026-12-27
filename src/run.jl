@@ -105,6 +105,7 @@ Base.showerror(io::IO, e::ConvergenceError) = print(
 # mf6 with their own solver settings, but not here with the defaults (docs/dev/precision.md).
 function _convergence_hint(s::Simulation)
     k = something(findfirst(r -> !isnothing(r) && !r.outer.converged, s.stepres), 1)
+    _cannot_converge(s.sols[k].model) && return "XT3D counts the concentration -1e30 of a dry cell next to a GWT6-GWT6 exchange, as MODFLOW 6 does. What may help: XT3D_OFF in the DSP6 packages, or the models as one"
     st = active_solver(s.sols[k]).settings
     r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
     tried = Symbol[]
@@ -248,14 +249,15 @@ deprecated) for code that calls `ModflowGPU.run`.
 """
 const run = run_simulation
 
-function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
+# `mm`: the model of the solution of `m`.
+function _listing_header(io::IO, m, mm::NumericalModel, ps::PicardSolver, T, Ts, Tp, backend)
     st = ps.settings
     println(io, "ModflowGPU listing file (MODFLOW 6 ", _model_type(_vspec(m)), " on KernelAbstractions)")
     println(io, " MODEL: ", _vname(m), ", ", _vconn(m).nodes, " active cells, ", _vconn(m).nja, " connections")
-    if m isa ModelView
-        mm = m.model
-        others = [_vname(v) for v in model_views(mm) if _vname(v) != _vname(m)]
-        println(io, " SOLUTION: with model(s) ", join(others, ", "), "; ", mm.conn.nodes, " cells, ", length(mm.solution.exchanges), " GWF-GWF exchange(s)")
+    if _in_solution(m)
+        sol = _vsolution(m)
+        others = [p.spec.name for (k, p) in enumerate(sol.models) if k != _vindex(m)]
+        println(io, " SOLUTION: with model(s) ", join(others, ", "), "; ", sum(p -> Int(p.conn.nodes), sol.models), " cells, ", length(sol.exchanges), m isa ModelView ? " GWF-GWF" : " GWT-GWT", " exchange(s)")
     end
     println(io, " BACKEND: ", backend_name(backend), ", PRECISION: T = ", T, ", Ts = ", Ts, ", Tp = ", Tp)
     k = st.krylov
@@ -264,7 +266,7 @@ function _listing_header(io::IO, m, ps::PicardSolver, T, Ts, Tp, backend)
     if k.goal.factor < 1
         @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
     end
-    _starts_with_jacobi(k, _vmodel(m)) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
+    _starts_with_jacobi(k, mm) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
     T === Float32 && println(io, " FLOAT32: OUTER_DVCLOSE and INNER_DVCLOSE are raised where Float32 cannot reach them")
     # T6.9: the cells dried by the initial `wetdry!` (`preprocess_input`).
@@ -312,7 +314,7 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     r.converged || @printf(io, "\n         ****FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP %d OF STRESS PERIOD %d****\n", step.kstp, step.kper)
     @printf(io, "\n TIME STEP LENGTH = %.6g, STRESS PERIOD TIME = %.6g, TOTAL SIMULATION TIME = %.6g\n", step.delt, step.pertim, step.totim)
     # T6.9: the exchange PRINT_FLOWS tables (`gwf_gwf_bdsav_model`: when OC saves the budget).
-    (m isa ModelView && !isnothing(exflows) && oc_selected(oc, :save, "BUDGET", step)) && write_exchange_flow_tables(io, m, step, exflows)
+    (_in_solution(m) && !isnothing(exflows) && oc_selected(oc, :save, "BUDGET", step)) && write_exchange_flow_tables(io, m, step, exflows)
     flush(io)
     return nothing
 end

@@ -170,6 +170,15 @@ function _is_straight(conn::Connectivity)
     end
 end
 
+# Whether the model computes the connection of entry `ii` of `ja` (MF6's `con%mask`): `mask` is `nothing` when it computes them all. An interface model
+# computes the others (T9.10).
+@inline _computes(::Nothing, ii) = true
+@inline _computes(mask, ii) = @inbounds mask[ii]
+
+# The entry of the matrix for entry `ii` of row `n` of a grid, whose row starts at `id`: the same one for a model alone in its solution.
+@inline _entry(::Nothing, n, id, ii) = ii
+@inline _entry(own, n, id, ii) = @inbounds own[n] + ii - id
+
 # ---------------------------------------------------------------------------------------
 # Coefficients
 # ---------------------------------------------------------------------------------------
@@ -264,12 +273,12 @@ end
 
 # The other neighbours of `n` with water, in the coordinates of connection `il0` (`tranvc`): `(a1, a2, a3)`, the length, and the
 # distance for the weights, after whether it counts.
-@inline function _xt3d_neighbour(g, sat, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
+@inline function _xt3d_neighbour(g, sat, wet, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
     z = zero(typeof(dl))
     @inbounds begin
         ii = ia[n] + il
         m = ja[ii]
-        (il != il0 && sat[m] > zero(eltype(sat))) || return false, (z, z, z), z, z
+        (il != il0 && wet[m] > zero(eltype(wet))) || return false, (z, z, z), z, z
         v, l1, l2 = _xt3d_link(g, sat, n, m, jas[ii])
     end
     a = _dot3(v, e1)
@@ -278,7 +287,7 @@ end
 end
 
 # `ahat` and `bhat` of `abhats` for connection `il0` of cell `n`, in row `il0` of its block (from `p + 1`), `k` neighbours.
-@inline function _xt3d_side!(cross, p, k, g::Xt3dGeometry, sat, d, dir, ia, ja, jas, n, il0)
+@inline function _xt3d_side!(cross, p, k, g::Xt3dGeometry, sat, wet, d, dir, ia, ja, jas, n, il0)
     T, G = eltype(cross), eltype(g.bot)
     z, tiny = zero(G), G(T(1.0e-10))
     @inbounds begin
@@ -295,7 +304,7 @@ end
             cross[p + il] = zero(T)
             il == il0 && continue
             ii = ia[n] + il
-            sat[ja[ii]] > zero(T) || continue
+            wet[ja[ii]] > zero(T) || continue
             allhc &= g.face[jas[ii]] != _DISP_VERTICAL
             v, _, _ = _xt3d_link(g, sat, n, ja[ii], jas[ii])
             a = _dot3(v, e1)
@@ -313,7 +322,7 @@ end
         # `abwts` for both perpendicular directions.
         s2, s3, most2, most3 = z, z, z, z
         for il in Int32(1):k
-            counts, a, _, dist = _xt3d_neighbour(g, sat, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
+            counts, a, _, dist = _xt3d_neighbour(g, sat, wet, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
             counts || continue
             a2, a3 = abs(a[2]), abs(a[3])
             most2 < a2 && (most2 = a2)
@@ -326,7 +335,7 @@ end
         s3 += tiny * s3
         t2, t3, acd, aed, ace, ade = z, z, z, z, z, z
         for il in Int32(1):k
-            counts, a, _, dist = _xt3d_neighbour(g, sat, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
+            counts, a, _, dist = _xt3d_neighbour(g, sat, wet, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
             counts || continue
             w2, w3 = _xt3d_weights(a, dist, s2, s3)
             t2 += w2 * a[2]
@@ -345,7 +354,7 @@ end
         g0 = map(T, _add3(e1, _plus3(e2, -alphad, e3, -alphae)))
         cross[p + il0] = _dot3(q, g0) / T(dl) * area
         for il in Int32(1):k
-            counts, a, len, dist = _xt3d_neighbour(g, sat, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
+            counts, a, len, dist = _xt3d_neighbour(g, sat, wet, ia, ja, jas, n, il, il0, e1, e2, e3, dl)
             counts || continue
             w2, w3 = _xt3d_weights(a, dist, s2, s3)
             b2, b3 = w2 * f2, third ? w3 * f3 : z
@@ -364,7 +373,7 @@ end
     return _positive(a[2]) ? w2 : -w2, _positive(a[3]) ? w3 : -w3
 end
 
-@kernel function xt3d_side_kernel!(cross, @Const(ptr), @Const(ia), @Const(ja), @Const(jas), g, @Const(sat), @Const(d), @Const(dir))
+@kernel function xt3d_side_kernel!(cross, @Const(ptr), @Const(ia), @Const(ja), @Const(jas), g, @Const(sat), @Const(wet), @Const(d), @Const(dir))
     i = @index(Global)
     T = eltype(cross)
     @inbounds begin
@@ -372,8 +381,8 @@ end
         k = ia[n + 1] - ia[n] - Int32(1)
         p = ptr[n] - Int32(1)
         for il0 in Int32(1):k
-            if sat[n] > zero(T) && sat[ja[ia[n] + il0]] > zero(T)
-                _xt3d_side!(cross, p, k, g, sat, d, dir, ia, ja, jas, n, il0)
+            if wet[n] > zero(T) && wet[ja[ia[n] + il0]] > zero(T)
+                _xt3d_side!(cross, p, k, g, sat, wet, d, dir, ia, ja, jas, n, il0)
             else
                 for il in Int32(1):k
                     cross[p + il] = zero(T)
@@ -384,8 +393,8 @@ end
     end
 end
 
-# `qconds`: the weights of the two sides, and the coefficients.
-@kernel function xt3d_weight_kernel!(coef, cross, diag, @Const(ptr), @Const(ia), @Const(ja), @Const(jas), @Const(isym), g, @Const(sat), lagged::Bool)
+# `qconds`: the weights of the two sides, and the coefficients. `diag` is without the connections that `mask` leaves out (`_computes`).
+@kernel function xt3d_weight_kernel!(coef, cross, diag, @Const(ptr), @Const(ia), @Const(ja), @Const(jas), @Const(isym), g, @Const(sat), lagged::Bool, mask)
     i = @index(Global)
     T = eltype(coef)
     @inbounds begin
@@ -412,12 +421,13 @@ end
                     c = lower ? other : mine
                 end
             end
-            s += c
+            on = _computes(mask, ii)
+            on && (s += c)
             for il in Int32(1):k
                 il == il0 && continue
                 x = cross[p + il] * w
                 cross[p + il] = x
-                lagged || (s += x)
+                lagged || !on || (s += x)
             end
             lower && (coef[j] = c)
             p += k
@@ -427,15 +437,16 @@ end
 end
 
 """
-    dispersion_coefficients!(dsp::Xt3dDispersion, field::FlowField, csr) -> dsp
+    dispersion_coefficients!(dsp::Xt3dDispersion, field, csr; wet = field.sat, mask = nothing) -> dsp
 
-The ellipses and the XT3D coefficients (`calcdispellipse`, `xt3d_fcpc`) for the flows of `field`; `csr` is the connectivity on the device.
+The ellipses and the XT3D coefficients (`calcdispellipse`, `xt3d_fcpc`) for the flows of `field`; `csr` is the connectivity on the device. `wet`: the cells that
+count, above 0 (every cell of an interface model, whose IBOUND is always 1 in MF6); `mask`: the connections in the matrix (`_computes`).
 """
-function dispersion_coefficients!(dsp::Xt3dDispersion, field::FlowField, csr)
+function dispersion_coefficients!(dsp::Xt3dDispersion, field, csr; wet = field.sat, mask = nothing)
     backend, n = get_backend(dsp.coef), Int(csr.nodes)
-    t = dispersion_ellipse!(dsp.tensor, field.sat, field.spdis)
-    xt3d_side_kernel!(backend, _WG)(dsp.cross, dsp.ptr, csr.ia, csr.ja, csr.jas, dsp.geometry, field.sat, t.d, t.dir; ndrange = n)
-    xt3d_weight_kernel!(backend, _WG)(dsp.coef, dsp.cross, dsp.diag, dsp.ptr, csr.ia, csr.ja, csr.jas, csr.isym, dsp.geometry, field.sat, dsp.lagged; ndrange = n)
+    t = dispersion_ellipse!(dsp.tensor, wet, field.spdis)
+    xt3d_side_kernel!(backend, _WG)(dsp.cross, dsp.ptr, csr.ia, csr.ja, csr.jas, dsp.geometry, field.sat, wet, t.d, t.dir; ndrange = n)
+    xt3d_weight_kernel!(backend, _WG)(dsp.coef, dsp.cross, dsp.diag, dsp.ptr, csr.ia, csr.ja, csr.jas, csr.isym, dsp.geometry, field.sat, dsp.lagged, mask; ndrange = n)
     return dsp
 end
 
@@ -514,8 +525,9 @@ end
     return lo
 end
 
-# The off-diagonal entries of the matrix with advection and XT3D (`xt3d_amatpc_nbrs`, `xt3d_amatpcx_nbrnbrs`) on the structure `sia`, `sja`.
-@kernel function xt3d_matrix_kernel!(amat, @Const(sia), @Const(sja), @Const(jas), @Const(flowja), scheme, x, @Const(ibound), eqnsclfac, lagged::Bool)
+# The off-diagonal entries of the matrix with advection and XT3D (`xt3d_amatpc_nbrs`, `xt3d_amatpcx_nbrnbrs`) on the structure `sia`, `sja`, in
+# which column `m` of the model is `m + off`. `own`, `mask`: `_entry`, `_computes`.
+@kernel function xt3d_matrix_kernel!(amat, @Const(sia), @Const(sja), @Const(jas), @Const(flowja), scheme, x, @Const(ibound), eqnsclfac, lagged::Bool, own, off::Int32, mask)
     i = @index(Global)
     T = eltype(amat)
     @inbounds begin
@@ -528,28 +540,29 @@ end
             for il in Int32(1):k
                 ii = x.ia[n] + il
                 m = x.ja[ii]
-                a = x.coef[jas[ii]]
-                if ibound[m] != Int32(0) && scheme !== nothing
+                on = _computes(mask, ii)
+                a = on ? x.coef[jas[ii]] : zero(T)
+                if on && ibound[m] != Int32(0) && scheme !== nothing
                     q = flowja[ii] * eqnsclfac
                     a += q * face_weight(scheme, jas, n, m, ii, q)
                 end
                 if lagged
-                    amat[ii] = a
+                    amat[_entry(own, n, x.ia[n], ii)] = a
                     continue
                 end
                 for other in Int32(1):k  # neighbour `m` in the flows over the other faces of `n`
-                    other == il && continue
+                    (other == il || !_computes(mask, x.ia[n] + other)) && continue
                     a += x.cross[x.ptr[n] + (other - Int32(1)) * k + il - Int32(1)]
                 end
                 p, km = _xt3d_row(x, m, x.isym[ii])
-                for l in Int32(1):km
+                for l in Int32(1):(on ? km : Int32(0))
                     i0 = x.ia[m] + l
                     i0 == x.isym[ii] && continue
                     g = x.cross[p + l]
                     a += g
-                    amat[_sorted_position(sia, sja, n, x.ja[i0])] -= g
+                    amat[_sorted_position(sia, sja, n, x.ja[i0] + off)] -= g
                 end
-                amat[_sorted_position(sia, sja, n, m)] += a
+                amat[_sorted_position(sia, sja, n, m + off)] += a
             end
         end
     end

@@ -43,14 +43,14 @@ function DispersionTensor(backend::Backend, ::Type{T}, dsp::DspSpec, porosity::V
     return DispersionTensor(alh, alv, ath1, ath2, atv, dstar, z(3), z(4))
 end
 
-@kernel function dispersion_ellipse_kernel!(d, dir, @Const(alh), @Const(alv), @Const(ath1), @Const(ath2), @Const(atv), @Const(dstar), @Const(sat), @Const(spdis))
+@kernel function dispersion_ellipse_kernel!(d, dir, @Const(alh), @Const(alv), @Const(ath1), @Const(ath2), @Const(atv), @Const(dstar), @Const(wet), @Const(spdis))
     n = @index(Global)
     T = eltype(d)
     @inbounds begin
         z, o = zero(T), one(T)
         d11, d22, d33 = z, z, z
         c1, s1, c2, s2 = o, z, o, z
-        if sat[n] > z
+        if wet[n] > z
             d11 = d22 = d33 = _or_zero(dstar, n)
             qx, qy, qz = spdis[1, n], spdis[2, n], spdis[3, n]
             # Scaled: the squares of a flow of 1e-20 (m/s) are not in the range of Float32.
@@ -81,7 +81,7 @@ end
 """
     dispersion_ellipse!(t::DispersionTensor, sat, spdis) -> t
 
-gwt-dsp.f90 `calcdispellipse`: the ellipses for the saturations `sat` and the specific discharge
+gwt-dsp.f90 `calcdispellipse`: the ellipses for the saturations `sat` (0: no water, no dispersion) and the specific discharge
 `spdis` `(3, nodes)` of a `FlowField`.
 """
 function dispersion_ellipse!(t::DispersionTensor, sat, spdis)
@@ -229,12 +229,13 @@ end
 @inline _dispersion_mean(cn::T, cm::T) where {T} = cn + cm > zero(T) ? cn * (cm / (cn + cm)) : zero(T)
 
 """
-    dispersion_coefficients!(dsp::Dispersion, field::FlowField, csr) -> dsp
+    dispersion_coefficients!(dsp::Dispersion, field, csr) -> dsp
 
-The ellipses and conductances (`calcdispellipse`, `calcdispcoef`) for the flows of `field`; `csr` is the
+The ellipses and conductances (`calcdispellipse`, `calcdispcoef`) for the flows of `field` (a `FlowField`, or its `sat` and `spdis` on the grid of
+interface models); `csr` is the
 connectivity on the device.
 """
-function dispersion_coefficients!(dsp::Dispersion, field::FlowField, csr)
+function dispersion_coefficients!(dsp::Dispersion, field, csr)
     t = dispersion_ellipse!(dsp.tensor, field.sat, field.spdis)
     dispersion_coef_kernel!(get_backend(dsp.coef), _WG)(
         dsp.coef, csr.ia, csr.ja, csr.jas, dsp.face, dsp.wn, dsp.wm, dsp.normal, dsp.sill, dsp.thk, field.sat, t.d, t.dir; ndrange = Int(csr.nodes),
