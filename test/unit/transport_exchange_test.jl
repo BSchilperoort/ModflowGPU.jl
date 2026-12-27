@@ -177,6 +177,22 @@ test_model_selected("transport_exchange") && @testset "Random models against mf6
     end
 end
 
+test_model_selected("transport_exchange") && @testset "XT3D with a dry cell at an exchange stops, as in mf6" begin
+    # The interface model of MF6 counts the -1e30 of the dry cell with its weight in XT3D, and does not converge.
+    mktempdir() do dir
+        random_transport_exchange(dir; seed = 2, layout = :below, grids = (:disv, :disv), flow = :convertible, model = (n, _) -> (; scheme = "UPSTREAM", dsp = :xt3d))
+        isfile(RUN_MF6) && @test occursin("convergence failure", _run_mf6_output(dir))
+        for_each_precision() do p
+            e = try
+                run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            catch e
+                e
+            end
+            @test e isa ConvergenceError && occursin("dry cell next to a GWT6-GWT6 exchange", sprint(showerror, e))
+        end
+    end
+end
+
 test_model_selected("transport_exchange") && @testset "Several models without an exchange, against mf6" begin
     # The flow models in one solution or in two; the transport models in one.
     for flows in ("  IMS6 flow.ims flow1 flow2\n", "  IMS6 flow.ims flow1\n  IMS6 flow2.ims flow2\n")
