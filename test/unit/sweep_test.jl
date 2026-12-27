@@ -3,9 +3,9 @@ isdefined(Main, :Sweep) || include(joinpath(@__DIR__, "..", "..", "validation", 
 isdefined(Main, :print_comparison) || include(joinpath(@__DIR__, "..", "..", "validation", "sweep", "tables.jl"))
 
 # A reference and a run with the given errors: one cell whose head is 0 in the tight run.
-function _sw_reference(own; changed = 0.0, float32 = 0.0, status = :ok)
+function _sw_reference(own; changed = 0.0, float32 = 0.0, status = :ok, ats = false)
     e(x) = isnothing(x) ? nothing : Sweep.Errors(:head => x, :dry => 0.0)
-    return Sweep.Reference(0, status, _sw_results(0.0), e(own), Dict{String, Union{Nothing, Sweep.Errors}}("RCM ordering" => e(changed), "closures x 0.5" => e(0.0)), e(float32), 0.0)
+    return Sweep.Reference(0, status, _sw_results(0.0), e(own), Dict{String, Union{Nothing, Sweep.Errors}}("RCM ordering" => e(changed), "closures x 0.5" => e(0.0)), e(float32), 0.0, ats)
 end
 _sw_results(head) = Sweep.Results(Dict("flow.hds" => [(1.0, [head, 1.0e30])]), Dict())
 _sw_run(head) = Sweep.EngineRun(:converged, "", _sw_results(head), (1, 1), 0.0)
@@ -44,9 +44,20 @@ end
     late = Sweep.EngineRun(:converged, "", Sweep.Results(Dict("flow.hds" => [(0.5, [0.0, 1.0e30])]), Dict()), (1, 1), 0.0)
     nothing_written = Sweep.EngineRun(:converged, "", Sweep.Results(Dict(), Dict()), (1, 1), 0.0)
     @test _sw_verdict(_sw_reference(0.0), late, :double) == _sw_verdict(_sw_reference(0.0), nothing_written, :double) == "WRONG"
-    # The end counts, not the steps that only one of them took (ATS).
+    # With ATS the steps can differ and the end counts; without it a step that only one of them has is wrong.
     more = Sweep.EngineRun(:converged, "", Sweep.Results(Dict("flow.hds" => [(0.5, [9.0, 1.0e30]), (1.0, [0.0, 1.0e30])]), Dict()), (1, 1), 0.0)
-    @test _sw_verdict(_sw_reference(0.0), more, :double) == "agrees"
+    @test _sw_verdict(_sw_reference(0.0; ats = true), more, :double) == "agrees"
+    @test _sw_verdict(_sw_reference(0.0), more, :double) == "WRONG"
+    # The limits of `:single` are not tighter than those of `:double`; an infinite head is not a dry cell; no results at all are not an agreement.
+    @test all(p -> _sw_verdict(_sw_reference(0.0), _sw_run(9.0e-4), p) == "agrees", (:double, :mixed, :single))
+    @test Sweep.errors(_sw_results(0.0), Sweep.Results(Dict("flow.hds" => [(1.0, [0.0, Inf])]), Dict()))[:dry] == 1
+    @test Sweep.errors(_sw_results(0.0), _sw_results(Inf))[:head] == Inf
+    empty_results = Sweep.Results(Dict(), Dict())
+    nothing_saved = Sweep.Reference(0, :ok, empty_results, Sweep.Errors(), Dict(), nothing, 0.0, false)
+    @test _sw_verdict(nothing_saved, Sweep.EngineRun(:converged, "", empty_results, (1, 1), 0.0), :double) == "error"
+    @test Sweep.all_finite(_sw_results(1.0)) && !Sweep.all_finite(_sw_results(NaN)) && !Sweep.all_finite(empty_results)
+    # Times that differ by less than an ATS step are different steps.
+    @test Sweep.common_steps([(100.0, 0), (100.01, 0), (200.0, 0)], [(100.01, 0), (200.0, 0)]) == [(2, 1), (3, 2)]
     ended(how, message = "") = Sweep.EngineRun(how, message, nothing, (0, 0), 0.0)
     @test _sw_verdict(_sw_reference(0.0), ended(:stopped, "try :mixed"), :single) == "does not converge"
     @test occursin("DOES NOT NAME", Sweep.verdict(_sw_reference(0.0), ended(:stopped, "failed"), :single)[3])
@@ -106,7 +117,7 @@ else
             a = read_outcomes(path)
             @test length(a) == 4
             table = sprint(print_table, a, VERDICTS)
-            @test occursin("| transport | `:double` | 1 | 1 | 0 |", table)
+            @test occursin("| transport | `:double` | 1 | 1 | 0 |", table) && occursin("Largest errors that pass", table)
             b = merge(a, Dict(("transport", 11, "double") => merge(a[("transport", 11, "double")], (; verdict = "WRONG", results = "1", ours = "conc=0.3"))))
             io = IOBuffer()
             @test print_comparison(io, a, a) && !print_comparison(io, a, b) && print_comparison(io, b, a)

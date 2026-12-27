@@ -15,7 +15,7 @@ Commands of validation/sweep/run.jl (options are `name=value`):
       limit=120                               seconds for one model in all presets with its reference runs (300 more for the first of a worker, which compiles)
       memory=13                               GB that must be free before a worker starts: 3 for the worker, the rest is a reserve
       disk=6                                  GB that must stay free on the disks of cache and tmp
-      tmp=<folder>                            for temporary files (default: the system's); what the sweep made there (sweep_*) is removed, unless it was killed
+      tmp=<folder>                            for temporary files (default: the system's); what the sweep made there (sweep_*) is removed, by the next sweep if it was killed
       engine=<worktree>                       the ModflowGPU of another checkout (it needs a Manifest.toml); models and comparison are those of this one
     Run again with the same file after a stop: the models in it are skipped.
   table <file> [<file> ...]                   the table of one or more files
@@ -34,6 +34,15 @@ const HERE = normpath(joinpath(@__DIR__, "..", ".."))
 function version(checkout)
     git(args) = String(readchomp(`git -C $checkout $args`))
     return git(`log -1 --format=%h --abbrev=10 -- src ext`) * (isempty(git(`status --porcelain -- src ext`)) ? "" : "-changed")
+end
+
+"Remove what sweeps that were killed left in `tmp`: the name of a folder has the process that made it."
+function remove_leftovers(tmp)
+    for name in readdir(tmp)
+        m = match(r"^sweep_(\d+)_", name)
+        isnothing(m) || isdir("/proc/$(m[1])") || rm(joinpath(tmp, name); recursive = true, force = true)
+    end
+    return nothing
 end
 
 "A worker process and the pipe to it."
@@ -116,10 +125,11 @@ function sweep(options)
     out, cache, engine = get_option("out", ""), get_option("cache", ""), abspath(get_option("engine", HERE))
     isempty(out) && error("run needs out=<file>")
     isdir(cache) || error("run needs cache=<folder>, a folder that exists")
-    standard = Dict(STANDARD_SEEDS)
     families, seeds = String.(split(get_option("families", join(first.(STANDARD_SEEDS), ',')), ',')), get_option("seeds", "")
     presets = String.(split(get_option("presets", "double,mixed,single"), ','))
-    top = mktempdir(abspath(get_option("tmp", tempdir())); prefix = "sweep_")
+    tmp = abspath(get_option("tmp", tempdir()))
+    isdir("/proc/self") && remove_leftovers(tmp)
+    top = mktempdir(tmp; prefix = "sweep_$(getpid())_")
     o = (;
         engine, cache = abspath(cache), tmp = top, backend = get_option("backend", "cpu"), jobs = parse(Int, get_option("jobs", "6")),
         limit = parse(Float64, get_option("limit", "120")), memory = parse(Float64, get_option("memory", "13")), disk = parse(Float64, get_option("disk", "6")),
@@ -133,7 +143,7 @@ function sweep(options)
     end
     done = read_outcomes(out)
     # The families in turn, so that a sweep that is stopped has some of each.
-    models = [(k, f, s, [p for p in presets if !haskey(done, (f, s, p))]) for f in families for (k, s) in enumerate(isempty(seeds) ? standard[f] : seeds_of(seeds))]
+    models = [(k, f, s, [p for p in presets if !haskey(done, (f, s, p))]) for f in families for (k, s) in enumerate(isempty(seeds) ? standard_seeds(f) : seeds_of(seeds))]
     models = [m[2:4] for m in sort!(models; by = first, alg = MergeSort) if !isempty(m[4])]
     println("$header: $(length(models)) models, $(o.jobs) workers, results in $out")
     t, n, total, failed = time(), Ref(0), sum(m -> length(m[3]), models; init = 0), String[]

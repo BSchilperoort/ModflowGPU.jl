@@ -55,7 +55,7 @@ const Errors = Dict{Symbol, Float64}
 
 # The pairs of the steps of `a` and `b` that end at the same time. ATS can take other steps; the last ones must be the same.
 function common_steps(a, b)
-    same(x, y) = isapprox(first(x), first(y); rtol = 1.0e-5)
+    same(x, y) = isapprox(first(x), first(y); rtol = 1.0e-7)
     (isempty(a) || isempty(b) || !same(a[end], b[end])) && return nothing
     pairs, j = Tuple{Int, Int}[], 1
     for i in eachindex(a)
@@ -71,16 +71,19 @@ end
     errors(ref::Results, run::Results) -> Errors
 
 The largest difference in any saved step: `:head` (m), `:conc` (dissolved, immobile and sorbed concentrations, relative to the largest of the file), `:budget`
-(the terms of every package, relative to the total of the step) and `:dry`, the number of cells that are dry in one of the two only. `Inf` for a missing file or last step, and for NaN.
+(the terms of every package, relative to the total of the step), `:dry`, the number of cells that are dry in one of the two only, and `:steps`, the number of saved
+steps of one file that only one of the two has (they are not compared). `Inf` for a missing file or last step, and for NaN.
 """
 function errors(ref::Results, run::Results)
     e = Errors()
     worse!(kind, x) = e[kind] = max(get(e, kind, 0.0), isnan(x) ? Inf : x)
+    unpaired!(a, b, pairs) = worse!(:steps, Float64(length(a) + length(b) - 2 * length(pairs)))
     for (f, a) in ref.fields
         kind, relative = FIELD_FILES[splitext(f)[2]]
         steps = common_steps(a, get(run.fields, f, []))
         isnothing(steps) && (worse!(kind, Inf); continue)
-        dry(x) = abs(x) >= 1.0e29
+        unpaired!(a, run.fields[f], steps)
+        dry(x) = 1.0e29 <= abs(x) < Inf
         scale = relative ? maximum(abs(x) for (_, v) in a for x in v if !dry(x); init = 0.0) : 1.0
         for (i, j) in steps
             x, y = a[i][2], run.fields[f][j][2]
@@ -92,10 +95,15 @@ function errors(ref::Results, run::Results)
     for (f, a) in ref.budgets
         steps = common_steps(a, get(run.budgets, f, []))
         isnothing(steps) && (worse!(:budget, Inf); continue)
+        unpaired!(a, run.budgets[f], steps)
         foreach(((i, j),) -> worse!(:budget, _term_difference(a[i][2], run.budgets[f][j][2])), steps)
     end
     return e
 end
+
+"Whether there are results, all of them finite."
+all_finite(r::Results) = !(isempty(r.fields) && isempty(r.budgets)) && all(x -> isfinite(x), (x for a in values(r.fields) for (_, v) in a for x in v)) &&
+    all(q -> all(isfinite, q), (q for a in values(r.budgets) for (_, terms) in a for q in values(terms)))
 
 "Whether mf6 runs the model in `dir` to its end and every step converges (with CONTINUE it ends normally in any case)."
 function mf6_converges(dir; seconds = 30)
@@ -133,7 +141,7 @@ const CHANGES = [
     "input x (1 + 1e-14)" => each_real(last_digits),
 ]
 const FLOAT32_CHANGE = each_real(x -> Float64(Float32(x)))
-const REFERENCE_VERSION = 1  # another number when anything above changes
+const REFERENCE_VERSION = 2  # another number when anything above changes
 
 "The reference of one model; see `reference`. `changed` has `nothing` for a change with which mf6 does not converge."
 struct Reference
@@ -144,6 +152,7 @@ struct Reference
     changed::Dict{String, Union{Nothing, Errors}}   # change of mf6 by each of `CHANGES`
     float32::Union{Nothing, Errors}                 # change of mf6 when its input is rounded to Float32
     seconds::Float64                                # of mf6 with the settings of the model
+    ats::Bool                                       # adaptive time steps: which steps there are can differ
 end
 
 model_hash(dir) = foldl((h, f) -> fnv(read(joinpath(dir, f)), fnv(codeunits(f), h)), readdir(dir); init = fnv(()))
@@ -175,24 +184,27 @@ end
 
 function make_reference(dir, h)
     input = readdir(dir)
-    # mf6 on a changed copy: its results, or `nothing`.
+    ats = any(endswith(".ats"), input)
+    # mf6 on a changed copy: its results, or `nothing` (also when it ends normally with NaN: any error would be within 10 times that).
     function run(change)
         return mktempdir(dirname(dir)) do tmp
             copy = joinpath(tmp, "m")
             cp(dir, copy)
             change(copy)
-            mf6_converges(copy) ? read_results(copy, input) : nothing
+            mf6_converges(copy) || return nothing
+            r = read_results(copy, input)
+            all_finite(r) ? r : nothing
         end
     end
     none = Results(Dict(), Dict())
     seconds = @elapsed own = run(identity)
-    isnothing(own) && return Reference(h, :fails, none, Errors(), Dict(), nothing, seconds)
+    isnothing(own) && return Reference(h, :fails, none, Errors(), Dict(), nothing, seconds, ats)
     best = nothing
     for outer in (1.0e-9, 1.0e-7, 1.0e-6, 1.0e-5)
         best = run(tight(outer))
         isnothing(best) || break
     end
-    isnothing(best) && return Reference(h, :no_tight_run, none, Errors(), Dict(), nothing, seconds)
+    isnothing(best) && return Reference(h, :no_tight_run, none, Errors(), Dict(), nothing, seconds, ats)
     difference(r) = isnothing(r) ? nothing : errors(own, r)
-    return Reference(h, :ok, best, errors(best, own), Dict(name => difference(run(f)) for (name, f) in CHANGES), difference(run(FLOAT32_CHANGE)), seconds)
+    return Reference(h, :ok, best, errors(best, own), Dict(name => difference(run(f)) for (name, f) in CHANGES), difference(run(FLOAT32_CHANGE)), seconds, ats)
 end

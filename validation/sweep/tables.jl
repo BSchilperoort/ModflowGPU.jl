@@ -44,6 +44,24 @@ function print_table(io, outcomes, verdicts)
         v in ("mf6 fails too", "only mf6 fails", "not supported", "no tight run") &&
             foreach(((f, p),) -> println(io, "  $f :$p seeds ", seeds_text(k[2] for k in ks if (k[1], k[3]) == (f, p))), unique((k[1], k[3]) for k in ks))
     end
+    return print_passing(io, outcomes)
+end
+
+"""
+Print the largest errors that `agrees` lets pass per preset, because mf6 is as bad with these settings, and for how many models the limit is so wide that a wrong result would pass too.
+"""
+function print_passing(io, outcomes)
+    println(io, "\nLargest errors that pass (below 10 times that of mf6; heads in m, concentrations and budgets relative):")
+    for preset in unique(k[3] for k in in_order(keys(outcomes)))
+        agree = [k => (parse_errors(outcomes[k].ours), parse_errors(outcomes[k].mf6)) for k in in_order(keys(outcomes)) if k[3] == preset && outcomes[k].verdict == "agrees"]
+        for kind in ("head", "conc", "budget", "dry")
+            above = sort!([(ours[kind], get(mf6, kind, 0.0), k) for (k, (ours, mf6)) in agree if get(ours, kind, 0.0) > 1.0e-3]; by = first, rev = true)
+            isempty(above) && continue
+            println(io, "  :$preset $kind, $(length(above)) above 1e-3: ", join(("$(k[1]) $(k[2]) $ours (mf6 $mf6)" for (ours, mf6, k) in first(above, 5)), ", "))
+        end
+        wide = [k for (k, (_, mf6)) in agree if any(kind -> 10 * get(mf6, kind, 0.0) >= 1, ("head", "conc", "budget"))]
+        println(io, "  :$preset: the limit is 1 m or 100 % or more, so hardly a test, for $(length(wide)) of $(length(agree)): ", join(("$(k[1]) $(k[2])" for k in wide), ", "))
+    end
     return nothing
 end
 
@@ -78,8 +96,8 @@ function print_comparison(io, old, new)
             judged(a.verdict) && judged(b.verdict) || continue
             ea, eb = parse_errors(a.ours), parse_errors(b.ours)
             above = preset == "single" ? 1.0e-5 : 1.0e-9
-            further = [q for q in keys(eb) if eb[q] > above && eb[q] > 2 * get(ea, q, 0.0)]
-            closer = [q for q in keys(ea) if ea[q] > above && ea[q] > 2 * get(eb, q, 0.0)]
+            further = [q for q in keys(eb) if q != "steps" && eb[q] > above && eb[q] > 2 * get(ea, q, 0.0)]
+            closer = [q for q in keys(ea) if q != "steps" && ea[q] > above && ea[q] > 2 * get(eb, q, 0.0)]
             isempty(further) || add!("twice as far from mf6", k, "$(a.ours) -> $(b.ours) (mf6 $(b.mf6))")
             isempty(closer) || add!("twice as close to mf6", k)
         end
