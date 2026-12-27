@@ -247,3 +247,34 @@ test_model_selected("transport_exchange") && @testset "The highest active cell s
     @test highest_active(column, 1, [0, 0, 1], 2) == 2
     @test highest_active(column, 1, [0, 1, 1], 2) == 2
 end
+
+test_model_selected("transport_exchange") && @testset "Recharge on a model whose columns dry above another" begin
+    # Without the bound of `highest_active` the recharge of a dry column goes on into the model below.
+    function make(dir)
+        random_transport_exchange(dir; seed = 22, layout = :below, grids = (:dis, :dis), flow = :convertible, low = 10.0, model = (_, _) -> (; scheme = "UPSTREAM"))
+        _edit(t -> replace(t, r"  CHD6 [^\n]*\n" => ""), joinpath(dir, "flow1.nam"))
+        _edit(t -> replace(t, "  chd-1 AUX c\n" => ""), joinpath(dir, "trans1.ssm"))
+        return dir
+    end
+    _tx_against_mf6(make; limits = [:double => 1.0e-8]) do p, r, dir, out
+        @test any(all(==(-1.0e30), read_head(open_head_file(joinpath(out, "flow1.hds")), 6); dims = 3))
+    end
+end
+
+test_model_selected("transport_exchange") && @testset "Weights of a dry cell of rounding size" begin
+    # One cell with an active neighbour and a dry one, whose weight in the flow to the active one is `x`.
+    for_each_precision() do p
+        dev(a) = copyto!(KernelAbstractions.allocate(TEST_BACKEND, eltype(a), size(a)), a)
+        T = p.T
+        for (x, fails) in ((eps(T), false), (100 * eps(T), true))
+            cross, diag, failed = dev(T[0, x, 0.1, 0]), dev(T[1]), dev(Int32[0])
+            ModflowGPU.dry_weights_kernel!(TEST_BACKEND)(
+                cross, diag, failed, dev(T[1, 1]), dev(Int32[1]), dev(Int32[1, 4]), dev(Int32[1, 2, 3]), dev(Int32[0, 1, 2]), dev(Int32[1, 2, 3]), dev(Int32[1, 1, 0]),
+                dev(T[1, 1, -1.0e30]), false, nothing; ndrange = 1,
+            )
+            KernelAbstractions.synchronize(TEST_BACKEND)
+            @test Array(failed) == [fails]
+            @test Array(cross)[2] == (fails ? x : 0)
+        end
+    end
+end

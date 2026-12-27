@@ -298,3 +298,11 @@ end
         end
     end
 end
+
+@testset "XT3D: weights where the point of the gradient is that of the flux" begin
+    # The square of their distance is then below 0 by rounding.
+    cell = (; nnbr = 3, inbr = [1, 1, 1], dl = ones(3), dln = ones(3))
+    vccde = [1.0 0.0 0.0; nextfloat(1.0) 0.1 0.0; 0.0 1.0 0.0]
+    acd, add, aed, bd = ModflowGPU._xt3d_abwts(cell, 1, 2, vccde, 1.0e-10)
+    @test add == 1 && all(isfinite, (acd, aed, bd...)) && bd[2] > 0
+end

@@ -533,8 +533,8 @@ end
     i = @index(Global)
     @inbounds out[i] = c[cells[i]]
 end
-# The interface models of MF6 also count the dry cells in XT3D, with their concentration of -1e30. Often their weights are zero, but only up to rounding, and MF6 then diverges
-# where the rounding is not exactly zero. Here such a weight is zero. With a weight that is more than rounding MF6 gets concentrations of 1e20 and more and
+# The interface models of MF6 also count the dry cells in XT3D, with their concentration of -1e30. A weight of rounding size (up to 1e-16 of the
+# largest; those of a real gradient were 1e-13 and more in random models) is zero here: whether it is exactly zero depends on the rounding of each program. With a weight that is more than rounding MF6 gets concentrations of 1e20 and more and
 # cannot converge: `failed[1]` becomes 1 (`_cannot_converge`). Not for a cell that dried in a time step that ATS repeats, which keeps its old concentration.
 @kernel function dry_weights_kernel!(cross, diag, failed, @Const(coef), @Const(ptr), @Const(ia), @Const(ja), @Const(jas), @Const(cells), @Const(ibound), @Const(c), lagged::Bool, mask)
     n = @index(Global)
@@ -555,7 +555,7 @@ end
             for il in Int32(1):k
                 (il == il0 || ibound[cells[ja[ia[n] + il]]] != Int32(0)) && continue
                 x = cross[p + il]
-                if abs(x) > sqrt(eps(T)) * size
+                if abs(x) > T(16) * eps(T) * size
                     _computes(mask, ii) && c[cells[ja[ia[n] + il]]] == DHDRY(T) && (failed[1] = Int32(1))
                     continue
                 end
