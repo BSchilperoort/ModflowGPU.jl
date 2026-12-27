@@ -14,6 +14,9 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   has converged.
 - The hard part on a GPU is uneven work: one particle crosses ten cells, another ten thousand.
 - MF6 supports PRT on DIS and DISV only, so this phase does too.
+- There is no solver to repair, but a flow that is only rounding can decide which face a particle leaves by, as it
+  chooses the second upstream cell of TVD (T9.7). So compare with mf6's own flow files first, then with our flow in memory,
+  and use mf6 with flows changed by 1e-14 to tell a tie from an error.
 
 ---
 
@@ -31,7 +34,7 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   for the flow input; `iflowface`, `faceflows` for the face flows.
 - Done when: the inputs load, and face flows equal MF6's on DIS and DISV.
 
-**T11.2 Pollock tracking on DIS (L).** Depends: T11.1.
+**T11.2 Pollock tracking on DIS (L).** Depends: T11.1, T9.24.
 - Read: `Method/MethodDis.f90`, `MethodCellPollock.f90`, `MethodSubcellPollock.f90`
   (`track_subcell`, `pick_exit`, `calculate_dt`), `Method.f90`, `Particle/Particle.f90`.
 - Deliver: the tracking kernel (one work item per particle), exit from a cell and entry into
@@ -39,6 +42,9 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   particles, retardation and porosity. Port the rules for ties and nearly equal velocities.
 - Precision: local coordinates per cell, time in Float64 or compensated. Confirm the criteria
   of PLAN.md section 4.2 for paths, positions and times.
+- Random models: add a *tracks* family to the tool of T9.24: the flow models of that tool on DIS, random release points,
+  corners and faces included. T11.5 adds DISV and T11.7 dry cells. A particle whose path changes in mf6 itself, with flows
+  changed by 1e-14, counts as undetermined.
 - Use cases: the first release of `mp7-p01`; autotests `fmi`, `rotated_rect`,
   `release_point_edge`, `clamp`; the exponential velocity solution in one cell as a unit test.
 - Done when: cells, coordinates and times meet section 4.2 on both backends, and CPU and rocm
@@ -102,6 +108,9 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
   time steps; Newton flow models, where dry cells stay active.
 - Use cases: the particle part of `keating` (24 particles, 8,918 rows, Newton flow); autotests
   `dry`, `watertable`, `drape`, `newton_disv1`, `localz_celltype`.
+- From T9.19: with a NEWTON flow in memory, flows below completely dry cells are rounding of about 1e-13 where mf6 often has
+  exactly 0. Transport sets them to 0 (`dry_cell_flows!`), files do not have the rule. Find out what mf6 does with particles in such
+  cells and whether the rule must hold for the exchange with PRT too (T11.8).
 - From T9.0: the upstream check of `watertable` fails with the release mf6; compare with our
   mf6 run. The "ternary" case of `newton_disv1` runs Pollock.
 - Done when: they meet section 4.2. The DISV cases may wait for T11.5.
@@ -110,7 +119,7 @@ Example names are short: `mp7-p01` is `reference/mf6examples/ex-prt-mp7-p01`; au
 - Read: `Exchange/exg-gwfprt.f90`; `prt.f90` (`prt_solve`, `prt_cq`); staging in `prt-prp.f90`.
 - Deliver: the GWF6-PRT6 exchange with the flow on the device. Tracking is skipped in Picard
   iterations and runs once on the final flow. With ATS, a failed time step leaves the particles
-  unchanged. Stepping addresses, builder functions and `write_simulation` for PRT.
+  unchanged. The same when a flow step is repeated with another preconditioner (T9.20). Stepping addresses, builder functions and `write_simulation` for PRT.
 - Use cases: autotests `exg`, `ats`; `mp7-p01` and `mp7-p03` again in one simulation.
 - Done when: results equal those of the runs with flow files.
 
