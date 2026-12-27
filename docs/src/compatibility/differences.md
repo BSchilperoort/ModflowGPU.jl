@@ -258,7 +258,13 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
   changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
   and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). `:single` cannot follow this: the
-  difference is up to 0.1, and some models stop with a `ConvergenceError`. With `SP2` above 1, and with linear or Langmuir sorption, this does not happen.
+  difference is up to 0.1, and some models stop with a `ConvergenceError`. With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
+- **Immobile domains in random test models.** 263 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6, 187 on the CPU and 76 on an AMD GPU.
+  In `:double` 252 agree to 1e-8 (relative; concentrations of both domains, sorbed concentrations and budgets), in `:mixed` 250 to 7e-8. The others all have zero-order
+  decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
+  [limit of the zero-order decay](@ref zero-order-limit): MODFLOW 6 also changes its own results on these models when only its preconditioner, its closures or
+  the last digits of the initial concentrations change, by up to 0.015 and 0.044. In `:single` 21 models stopped with a `ConvergenceError`: 15 with a
+  Freundlich isotherm, 3 others with zero-order decay, and 3 with first-order decay or Langmuir sorption. Nine more differ by more than 1e-4. `:mixed` solves all 263.
 - **Immobile domains without voids.** In a cell with `POROSITY` or `VOLFRAC` 0, no sorption, and `ZETAIM` 0 (or, in a `NEWTON` model, a dry cell), MODFLOW 6 divides zero by zero and stops with a
   floating-point exception. ModflowGPU stops with an `MF6InputError` that names the cell.
 
