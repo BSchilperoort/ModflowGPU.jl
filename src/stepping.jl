@@ -624,7 +624,7 @@ function _start_period!(sol::SolutionRun, kper::Integer)
     _start_period!(sol.jacobi)
     sol.kindkper == kper || _start_with!(sol, _primary(sol), kper)
     # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
-    a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m) < typemax(Int)
+    a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m, :mc_ilu0) < typemax(Int)
     if a.first && a.left > 0 && _step_length(m) >= a.delt / 2
         a.first = false
         a.left -= 1

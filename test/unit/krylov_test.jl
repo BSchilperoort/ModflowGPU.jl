@@ -434,6 +434,25 @@ _tight(T, method; kw...) = KrylovSettings(;
                 @test !m.converged && m.status === :maxiter
             end
         end
+        # T9.25: a solve that gets worse after it met the closures, on the way to a goal out of reach, returns the iterate that met them.
+        ia1, ja1, isym1 = _csr_from_neighbours([filter(j -> 1 <= j <= 200, [i - 1, i + 1]) for i in 1:200])
+        csr1 = _device_csr(ia1, ja1, isym1)
+        a1 = [ii == ia1[i] ? 1.0 : ja1[ii] < i ? -0.99 : -0.005 for i in 1:200 for ii in ia1[i]:(ia1[i + 1] - 1)]
+        b1 = [sin(3.0 * i) for i in 1:200]
+        A1 = _dense(ia1, ja1, a1)
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            worse = 0
+            for maxiter in 1:30
+                closures = (; method = :bicgstab, preconditioner = :jacobi, maxiter, dvclose = 1.0e3)
+                x0, _ = _device_solve(p, csr1, a1, b1, KrylovSettings(; closures..., rclose = 1.0e-30))
+                x, r = _device_solve(p, csr1, a1, b1, KrylovSettings(; closures..., rclose = 0.01, goal = ModflowGPU.InnerGoal(1.0e-12)))
+                r.status === :accepted || continue
+                # Float32 vectors: the best iterate, or one up to 100 times worse (T9.17).
+                @test r.converged && norm(b1 - A1 * x, Inf) <= (p.Ts == Float64 ? 0.01001 : 1.0)
+                worse += norm(b1 - A1 * x0, Inf) > 10
+            end
+            @test worse > 0
+        end
         # T9.25: also with a preconditioner that the user chose, but not with a direct solve.
         ims = only(only(ModflowGPU.load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde")).solution_groups).solutions)
         @test KrylovSettings(ims).goal == ModflowGPU.REPLACED_ILU0_GOAL

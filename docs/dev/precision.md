@@ -1974,7 +1974,7 @@ Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the
 | --- | --- | --- |
 | Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, only where steps are repeated) |
 | An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual), also with a preconditioner that the user chose; `:tridiagonal`: the closures of IMS | the same; `:jacobi`: `JACOBI_GOAL` |
-| Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM; from `:jacobi` after about 20 iterations |
+| Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
 | In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
 | When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`) | the same |
 | The next steps of the stress period start with | the one that took over last | the same |
@@ -2018,5 +2018,10 @@ The change is not applied, because cells that dry and rewet could start doing th
 
 What stops now was wrong before, or at the edge. With the closures of IMS heads were up to 6 km off without a message (transport 24, `:mc_ilu0`); the largest error in the heads that is left is 0.8 m (transport 120 with `:ilu0`, OUTER_DVCLOSE 0.1 m). `:auto` solves all of them.
 
-**STRICT and AMG.** A solve that STRICT ends (solved, but MF6 goes on with the outer iterations) counted as failed for the hierarchy of `:amg`, which was then rebuilt and the system solved again. In transport 66 (`:mixed`; the diagonal of the flow matrix spans eight orders of magnitude)
-the second solve diverged and `:mc_ilu0` took over for good, which cannot solve it. Now such a solve is not repeated.
+**The limit of 100 iterations for `:amg`** (as for flow): on a steady system of 1M cells that it does not solve, 1000 iterations cost more than `:ilu0`. With it and the goal also for `:ilu0`, the final version, on the same models as the first table:
+sections 0 WRONG, 341 and 74 s; transport `:double` 2 WRONG and 1 stop, 695 s; `:mixed` 1 WRONG and 2 stop, 127 s. The new stop is 330 in `:double`: all its linear solves converge, the outer iterations stall at the edge.
+Without the goal for `:ilu0` it does not stop, but one section is then undetermined and two or three are more than twice as far off as mf6; with it none is.
+
+**A solve that gets worse on its way to the goal** (transport 66, `:mixed`; the diagonal of the flow matrix spans eight orders of magnitude). BiCGSTAB met the closures of IMS, went on to the goal and diverged: the residual rose from 6e-5 to 13, with corrections of 16 m, and that iterate was
+accepted because the closures had been met before. Now the solver keeps the iterate that met them first (`KrylovSolver.saved`, one more vector) and returns it when the last one does not meet them and has a larger residual (vectors in Float32 have the rule of T9.17 instead). The
+hierarchy of `:amg` is also not rebuilt any more, and the system solved again, after a solve that only STRICT ended: that is a solved system. 66 now runs to the end.

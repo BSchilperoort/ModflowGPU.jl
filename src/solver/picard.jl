@@ -726,17 +726,19 @@ _solver!(solvers::Dict{Symbol, PicardSolver}, ps::PicardSolver, kind::Symbol) = 
 function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
     isempty(state.others) && return solve_with(krylov)
     k = krylov.settings
-    limit = min(k.maxiter, _switch_iterations(m))
-    res = solve_with(limit == k.maxiter ? krylov : _with_settings(krylov, _with(k; maxiter = limit)))
+    # Fewer iterations while another one can take over in this solve.
+    others() = !isempty(state.others) && state.others[1] !== k.preconditioner
+    limited(s::KrylovSolver) = !others() ? s : _with_settings(s, _with(s.settings; maxiter = min(s.settings.maxiter, _switch_iterations(m, s.settings.preconditioner))))
+    res = solve_with(limited(krylov))
     (_reached(res) || !isfinite(res.l2norm0)) && return res
     # The closures of IMS are met: good enough, except where AMG can do better.
     res.status === :accepted && state.others[1] !== :amg && return res
     best, best_l2norm, iterations, last = krylov, res.l2norm, res.iterations, k.preconditioner
-    while !isempty(state.others) && state.others[1] !== k.preconditioner
+    while others()
         new = _solver!(state.solvers, ps, popfirst!(state.others))
         k2 = new.settings.krylov
         with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
-        res = solve_with(_with_settings(new.krylov, with_new(k)))
+        res = solve_with(limited(_with_settings(new.krylov, with_new(k))))
         iterations += res.iterations
         # (The norm may be NaN: the one before broke down.)
         if _reached(res) || res.converged || (isfinite(res.l2norm) && !(res.l2norm >= best_l2norm))
@@ -756,10 +758,11 @@ function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalMode
 end
 
 # After how many inner iterations another preconditioner may take over.
-_switch_iterations(::NumericalModel) = typemax(Int)
+# Transport: AMG gets there soon or, on some advective matrices, not at all.
+_switch_iterations(::NumericalModel, kind::Symbol) = kind === :amg ? AUTO_ITERATIONS : typemax(Int)
 # Float32 with cells that dry or rewet: not before INNER_MAXIMUM. Which cells convert depends on every iterate, and a head at the threshold on its
 # rounding (ex-gwf-nwt-p02b: with AMG one cell does not rewet, docs/dev/precision.md), so the preconditioner stays while it converges.
-_switch_iterations(m::GwfModel{T}) where {T} = T === Float32 && !isnothing(m.wd) ? typemax(Int) : AUTO_ITERATIONS
+_switch_iterations(m::GwfModel{T}, ::Symbol) where {T} = T === Float32 && !isnothing(m.wd) ? typemax(Int) : AUTO_ITERATIONS
 
 # sln_backtracking at the start of outer iteration `it`, after the formulation at the
 # current heads. Every MF6 `sln_buildsystem` runs `npf_cf` and so the wetting and drying
