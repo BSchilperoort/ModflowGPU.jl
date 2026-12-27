@@ -200,11 +200,20 @@ CG-compatible boundaries the matrix is symmetric, so preconditioned CG applies.
   `patches/modflow-coupling/README.md` lists each patch, its card, and the base
   commit. If the base must move to a newer upstream commit, rebase all patches
   and update the README in one card.
+- **Random models** (reasons: [docs/dev/retrospective_phase9.md](docs/dev/retrospective_phase9.md)). A card
+  that adds a package, or changes the solver or the assembly, is compared with mf6 on random models with ordinary closures, by the
+  tool of T9.24 and the measure of section 4. The card adds its package to the generators there, and implementer and reviewer
+  use other seeds. Scripts stay in the repository, not in a temporary folder.
+- **Findings:** wrong results without a message, or a failure that blocks planned work, get a card at once. After a
+  second finding in the same part of the code, first find the cause and measure how far it reaches; then write one card
+  for the cause, not one per symptom. A robustness card has a fixed list and a defined end. A change to the solver is never size S.
+- **Questions to the owner** about a numerical rule come with the result of every option on the random models.
 - **Report:** finish each card with a card report (it becomes the merge commit
   message): what was ported (Fortran routines), test results with numbers
-  (including the GPU test summary), deviations from MF6, open issues. Open
-  issues that a later card must pick up are also written into that card in
-  `docs/dev/plan/` ("From the T<id> review: …") when the branch is merged.
+  (including the GPU test summary), deviations from MF6, open issues. At the merge every open
+  issue gets one of three ends: it goes into the card that needs it ("From the T<id> review: …"), it is
+  documented as a limit, or it is dropped with a reason. An issue moves to another card at most once.
+  Collect the parity table once, on the reviewed commit.
 
 ---
 
@@ -513,8 +522,13 @@ runs therefore use a patched IMS: `OUTER_DVCLOSE 1e-9`, `INNER_DVCLOSE 1e-10`,
 `INNER_RCLOSE 1e-10`, and enough iterations. Our `:single` runs use the Float32
 closures of section 3.7 instead. `validation/run_reference.jl` writes
 these runs to `reference/runs/<example>/tight/` and keeps the unpatched run in
-`.../raw/`. Also report how far apart the engines are at production settings,
-but do not use that for pass/fail.
+`.../raw/`.
+
+**Ordinary closures.** Two engines that stop early cannot be compared with each other, but each can be
+compared with a tight mf6 run (T9.21). With the closures of the user, a model is *off* when its error is above 1e-3 and more than
+10 times that of mf6 with the same input. Where mf6 changes its own result by as much (other closures or ordering, input
+changed by 1e-14), it is not off but *undetermined*. Random models (T9.24) must have no new failures where mf6 converges, and at most 1 % that are off,
+in `:double` and `:mixed`. The limit for `:single` waits for the owner (section 8, "Still open").
 
 T5.1 measured that gap on the Indus (monthly periods): at `outer_dvclose = 5`
 MF6 stops up to 1.9 m from its own tight-closure heads, while the GPU engine
@@ -676,7 +690,7 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.19 Rounding flows of dry Newton cells (**done** 2026-12-25)
   - T9.20 Cross sections and strips that do not converge (**done** 2026-12-24)
   - T9.21 Accuracy of flow with loose closures (**done** 2026-12-25)
-  - T9.22 `:single`: ConvergenceErrors of transport in dry Newton cells
+  - T9.22 Transport that stops where MF6 converges: the last solver card of this phase
   - T9.23 When to change and keep the preconditioner (**done** 2026-12-26)
   - T9.4 SRC, SPC6 and observations (**done** 2026-12-24)
   - T9.5 Dispersion without XT3D (**done** 2026-12-24)
@@ -689,10 +703,11 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.12 Performance and global groundwater age
   - T9.13 User manual and gallery for GWT
   - T9.14 Variable density (BUY6)
+  - T9.24 Random models against MF6: one tool in the repository
 - **Phase 10: Groundwater Energy, GWE (Milestone F)**: [docs/dev/plan/phase10.md](docs/dev/plan/phase10.md)
   - T10.1 Input, energy storage and first runs (EST6, CTP6)
-  - T10.2 Conduction and dispersion (CND6)
-  - T10.3 Energy sources (ESL6)
+  - T10.2 Conduction and dispersion (CND6), energy sources (ESL6)
+  - T10.3 Energy sources (ESL6): **merged into T10.2**
   - T10.4 GWE–GWE exchanges
   - T10.5 Interfaces, performance, user manual and gallery for GWE
   - T10.6 Viscosity (VSC6)
@@ -712,10 +727,10 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T12.2 Streamflow routing (SFR6)
   - T12.3 Kinematic-wave storage in SFR
   - T12.4 Lakes (LAK6)
-  - T12.5 Implicit lakes
+  - T12.5 Implicit lakes; density and viscosity in SFR, LAK and MAW
   - T12.6 Unsaturated zone flow (UZF6)
   - T12.7 Water mover (MVR6)
-  - T12.8 Density and viscosity in SFR, LAK and MAW
+  - T12.8 Density and viscosity in SFR, LAK and MAW: **merged into T12.5**
   - T12.9 Solute in streams, lakes, wells and the unsaturated zone
   - T12.10 Heat in the same packages
   - T12.11 Interfaces, performance, user manual and gallery
@@ -733,10 +748,11 @@ T9.1 ─┴→ T9.2 → T9.3 ─┬─ T9.4 ‖ T9.5 ‖ T9.7 ‖ T9.8
                       │         T9.8 → T9.9
                       ├─ T9.6 + T9.7 + T9.8 → T9.10
                       ├─ T9.4 → T9.11
-                      ├─ T9.6 + T9.7 + T9.8 + T9.11 → T9.12 → T9.13        (Milestone E, with T9.9, T9.10, T9.14)
-                      └─ T9.4 + T9.6 + T9.7 → T9.14
+                      ├─ T9.10 → T9.24 → T9.11
+                      ├─ T9.4 + T9.6 + T9.7 + T9.24 → T9.14
+                      └─ T9.11 + T9.14 → T9.22 → T9.12 → T9.13             (Milestone E)
 
-T9.4 + T9.6 + T9.7 + T9.8 + T9.11 → T10.1 → T10.2 → T10.3 → T10.5         (Milestone F, with T10.6)
+T9.22 → T10.1 → T10.2 → T10.5                                             (Milestone F, with T10.6)
                               T10.2 + T9.10 → T10.4 → T10.5
                               T10.2 + T9.14 → T10.6
 
@@ -745,19 +761,21 @@ T9.0 + T9.2 → T11.1 → T11.2 → T11.3 → T11.4 ─┬─ T11.5 → T11.6 �
                                              └─ T11.8 ─────────┘
 
 T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.10 → T12.11                (Milestone H)
-       ├─ T12.2 → T12.3  │   T12.9 also needs T9.6, T9.7, T9.11; T12.10 also needs T10.3
-       ├─ T12.2 → T12.4 ─┤   T12.1 + T12.4 → T12.5 → T12.11
-       └─ T12.6 ─────────┘   T12.1 + T12.2 + T12.4 + T9.14 + T10.6 → T12.8 → T12.11
+       ├─ T12.2 → T12.3  │   T12.9 also needs T9.6, T9.7, T9.11; T12.10 also needs T10.2
+       ├─ T12.2 → T12.4 ─┤   T12.1 + T12.2 + T12.4 + T9.14 + T10.6 → T12.5 → T12.11
+       └─ T12.6 ─────────┘   (T12.8 is part of T12.5)
 
 T7.5: parked
 ```
 
 - T9.0–T9.9, T9.15–T9.21 and T9.23 are done. Next: T9.10, T9.11, then T9.22.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
-- Phase 11 depends only on T9.0 and T9.2, not on transport. The order GWT, GWE, PRT is the
+- Phase 11 depends only on T9.0, T9.2 and T9.24, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.
 - The flow part of phase 12 (T12.0–T12.7) needs nothing from phases 9–11, apart from the
-  autotest script of T9.0.
+  autotest script of T9.0, and T9.24 for the random models.
+- **Order for the rest of phase 9:** T9.10, T9.24, T9.11, T9.14, T9.22, T9.12, T9.13. The tool comes first because every later card uses it. T9.22 comes after
+  the last features, so that it is the only solver card left, and before T9.12, so that the timings are those of the final solver. T9.13 documents the end result.
 
 ---
 
@@ -769,7 +787,7 @@ T7.5: parked
 | The flow of a coupled run differs slightly from MF6's, and the difference shows up as a transport error | Test each case with MF6's flow through FMI6 first, then with the flow in memory (section 4.2) |
 | TVD and UTVD limiters stall the outer loop at tight closures | Known for limiters. T9.7 measures how MF6 itself converges and sets the closures of the reference runs per example |
 | XT3D dispersion recomputed every step is too slow or too large for the global model | Coefficients on the device (T9.6), reused while the flow is unchanged; XT3D_OFF stays available, as in MF6 |
-| Non-symmetric, advection-dominated systems need many iterations with multicolour ILU0 | T9.3 reports iterations against MF6; the time step (ATS_PERCEL) limits the Courant number |
+| The solver stops early or fails on shapes that the MF6 examples do not have (seen in phase 9: T9.16–T9.23) | Random models with ordinary closures against a tight mf6 run, for every engine card (T9.24, sections 2 and 4) |
 | A flow and a transport model together do not fit in 16 GB at global size | T9.12 measures it. Both models share the grid and the flow field; `:mixed` and `:single` reduce the rest |
 | The ages of the real global run are wrong, because its porosity is a stand-in | The run tests size and speed. Label the ages as not meaningful in absolute terms; replace the porosity later (section 8, decision 14) |
 | Particles diverge from MF6 at ties (a corner, a face between two cells, a stagnation point) | Port the tie rules of `MethodSubcellPollock.f90` and `CellDefn.f90` exactly; the autotests cover corner releases; list remaining ties per model |
@@ -782,7 +800,7 @@ T7.5: parked
 | GPU regressions go unnoticed because CI has no GPU | GPU test summary in the card report of every engine card (section 2) |
 | A change for transport slows down or alters the flow model | The GWF suite must stay bitwise equal; each engine card reports the `global5m` timing |
 | ModflowCoupling patches stop applying after upstream changes | Patches are pinned to base `8dd8c01`; rebasing is its own card (section 2) |
-| An open issue from a card report is forgotten | Open issues are copied into the card that must pick them up when the branch is merged (section 2, Report) |
+| An open issue from a card report is forgotten | At the merge each open issue goes into a card, is documented, or is dropped (section 2, Report) |
 
 ---
 
@@ -823,6 +841,13 @@ Short form; the reasons and measurements are in
 
 Still open:
 
+- **How close must `:single` be on extreme models?** Not decided; T9.22 needs it, and phases 10 and 12 will use it. The examples, autotests and synthetic models keep the
+  criteria of section 4 in every option, and `:double` and `:mixed` do not change.
+  - *A. As `:double`:* every random model that mf6 solves must converge and be within the limits. No defined end: some models have flows 1e-9 of the others, which Float32 heads
+    cannot hold. It would need compensated (two-number) heads and concentrations, with their cost in memory and time.
+  - *B. As good as Float32 input allows (recommended):* the error may be the largest of the limit of section 4, 10 times that of mf6, and 10 times the change of mf6 when its input is rounded to
+    Float32. Beyond that `:single` must stop with an error that names `:mixed`, never give a wrong result silently. A kind of model where more than 2 % stop gets one diagnosis, then a fix or a documented limit.
+  - *C. Examples only:* no work on random models in `:single`, except wrong results without a message.
 - **Multi-GPU hardware:** which machine T7.5 could use.
 - The open questions about the global flow run and ModflowCoupling: `docs/dev/history.md`
   section 6.

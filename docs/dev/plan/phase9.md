@@ -17,6 +17,8 @@ Autotest names are short too: `adv01` is `reference/modflow6/autotest/test_gwt_a
 - Every parity example gets a row in the results page (`docs/parity/collect.jl`).
 - Options that are not ported yet stay rejected with `MF6UnsupportedError`. A model must never
   run with a silently ignored option.
+- From T9.24 on: compare with mf6 on random models with that tool, and add the new package to its generators (PLAN.md section 2).
+- Where a result is mostly rounding, compare with the mf6 executable, not only with its source: its compiler rearranges formulas (T9.6, T9.7, T9.9).
 
 **Which cards an example needs.** Every example in this table uses SSM, and many use OBS, so
 both come early. An example is owned by the card in its row that is merged last; that card adds
@@ -261,24 +263,22 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.22 `:single`: ConvergenceErrors of transport in dry Newton cells (S).** Depends: T9.19, T9.21.
-- After T9.19, random drying models with an in-memory Newton flow model that end in a ConvergenceError in `:single`: UPSTREAM 94 of 174
-  with recharge of 1e-9 or 1e-12 of the usual one and 4 of 160 with more; CENTRAL 118 of 291. `:mixed` has none in transport.
-  Float32 heads cannot resolve such small recharge.
-- From T9.21: `:single` transport on a loosely solved flow field. One model (reference not confirmed) went from 0.97 to 28 off in
-  concentration, where mf6 is 0.92 off.
-- From T9.6: `:single` with XT3D dispersion, 15 of 492 random models with mf6's flows do not converge. Some are two-cycles at about twice the
-  floor of the row tolerance: accept cycles within about 4 times that floor. Or try compensated concentrations (`c + c_low`), with the row
-  tolerance changed too. Cases: `docs/dev/precision.md`, section T9.6.
-- From T9.23: with XT3D in `:single` the number of outer iterations of some steps is chance (concentrations changed by 1e-7 to 1e-6 at the start
-  of a step give 3 to 50 of 50). Once that is solved, try Jacobi first in `:single` too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
-  (with a looser goal than the final one of T9.23).
-- From the review of T9.23: a small signal on a large background is up to 0.06 off in `:single`, where mf6 is 8.7e-4 off.
-- From the review of T9.9: two random models with mf6's NEWTON flows and TVD or UTVD that mf6 solves stop with a ConvergenceError in `:double` too,
-  also without IST6: find the difference. `:single` with zero-order decay in IST6: two models went from 2.3e-4 to 1.2e-2 and from 7.5e-6 to 1.3e-4.
-- From the review of T9.9: ifort rearranges formulas. Check other transport formulas whose result is mostly rounding against the executable of
-  mf6, not only its source.
-- Find the cause first. If it cannot be solved without a deviation from mf6, document it and point to `:mixed` in the error.
+**T9.22 Transport that stops where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24, and for part 2 the owner's
+decision on `:single` (PLAN.md section 8, "Still open").
+- Scope: the parts below and what T9.24, T9.11 and T9.14 find in the solver. Start with one sweep on current `main`: the counts below are from before T9.23, and some may be solved.
+- **Part 1, `:double` and `:mixed`.** Two random models with mf6's NEWTON flows and TVD or UTVD stop with a ConvergenceError where mf6 converges, also without IST6
+  (review of T9.9). Find the difference and match mf6.
+- **Part 2, `:single`,** by cause:
+  - XT3D (T9.6, T9.23): 15 of 492 models do not converge. Some are two-cycles at about twice the floor of the row tolerance, and the number of outer iterations of some steps is chance
+    (3 to 50 of 50). Compare accepting such cycles within about 4 times the floor with compensated concentrations (`c + c_low`) and their row tolerance. Cases: `docs/dev/precision.md`, section T9.6.
+  - A small signal on a large background is up to 0.06 off, where mf6 is 8.7e-4 off (T9.23). Compensated concentrations may solve this too, and temperatures need the answer (T10.1).
+  - Dry cells of an in-memory NEWTON flow model (T9.19): UPSTREAM 94 of 174 with recharge of 1e-9 or 1e-12 of the usual one, 4 of 160 with more; CENTRAL 118 of 291. Float32 heads cannot
+    resolve such small recharge. Find the cause for CENTRAL; for the tiny recharge apply the owner's decision.
+- Closed here: transport on a loosely solved flow field (T9.21) and zero-order decay in IST6 (T9.9), each one or two models, get no work of their own unless the sweep finds them off by the measure of PLAN.md section 4.
+  Jacobi for XT3D in `:single` went to T9.12, the check of rearranged formulas to the rules above.
+- **End:** one implementation round and its review. What is left then is a documented limit in `differences.md`, with an error that points to `:mixed`. No further solver card in this phase, unless `:double` or
+  `:mixed` gives wrong results.
+- Done when: part 1 converges and agrees with mf6; the sweep has no other failures in `:double` and `:mixed` where mf6 converges; `:single` meets the owner's decision or its limits are documented; both full suites pass.
 
 **T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
@@ -311,6 +311,23 @@ digits of flow models that converge now change: "We always want the results to b
 - Done when: a sweep of 200 models has at most 1 % that are off and no new failures; small models, the Indus and the global
   model are timed on rocm (time and memory); parity table and docs updated; both full suites pass.
 - Also: name both preconditioners in the error after two failed tries.
+
+**T9.24 Random models against MF6: one tool in the repository (M).** Depends: T9.10.
+- Why: seven cards wrote their own sweep script (1,367 lines in 8 files), in a temporary folder that a reboot clears. The scripts for T9.5 and T9.15–T9.20 are gone. About 20 engine cards are still to come.
+- Start from `t923_sweep.jl` (flow and coupled models with text input, `gen`, `run` and `join`), the kinds of model of `t96`, `t97`, `t98`, `t99`, `t910` and `t910r_sweep.jl` in the session's scratchpad, and the generators in
+  `test/dispersion_models.jl` and `test/transport_exchange_models.jl` (T9.10). Reuse the generators, do not copy them. Save those scripts first: a reboot clears the folder.
+- Deliver, in `validation/sweep/`:
+  1. **Families** of models from a seed: *flow* (all grid shapes, confined, convertible, NEWTON, REWET, DEWATERED with PERCHED, exchanges, ATS, MXITER, many periods), *transport* (schemes, dispersion, reactions, IST, flow in
+     memory and from files) and *exchanges*. IMS settings are drawn from the defaults and ordinary closures; tight closures are one of the draws. A later package adds a family or an option, not a script.
+  2. **Reference runs** per model, kept and used again: mf6 as it is, mf6 tight, and mf6 changed (closures × 0.5, RCM ordering, input changed by 1e-14, input rounded to Float32). The last ones measure how
+     sensitive mf6 itself is.
+  3. **A verdict** per model and preset: agrees, off, undetermined, does not converge, mf6 fails too (PLAN.md section 4). One line per model with its seed, so that one model can be run again alone, and a table per family.
+  4. **Comparison of two versions** of the engine: bitwise equal, new failures, mended, twice as far from mf6 or closer.
+  5. **Limits:** a maximum number of processes (6 by default) and a check of the free memory before each start, a time limit per model, temporary files in a given folder and removed at the end, continuing after a stop.
+- **Outside the normal tests:** `Pkg.test()`, the tiers and CI do not run it. One unit with a few fixed seeds (at most 20 s) checks that the tool works. A standard set per family, chosen so that all of them take at most 20 min on
+  the CPU, is run by engine cards before review; a card with a new package adds a wider run of its own family.
+- First use: the standard sets on `main`, with the table in `docs/dev/test_suite.md`. This is the baseline for T9.11, T9.14 and phases 10–12. Findings go to T9.22, or get a card at once if a result is wrong without a message.
+- Done when: the baseline is recorded; on the commit before T9.21 (7b345b1) the tool finds models that are off in `:double`, and none or nearly none on `main`; `docs/dev/test_suite.md` says how to use it and add a package.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -434,10 +451,11 @@ digits of flow models that converge now change: "We always want the results to b
 - From T9.20: a step that does not converge is repeated only by `do_time_step`. The ModflowCoupling patches loop over `solve`
   themselves, so they get no repeat: let the patch call `do_time_step`. Look at ATS periods and MXITER > 1 as well.
 - From T9.21: such loops, ATS periods and MXITER > 1 do get the switch to AMG within a solve, but not the extra tries of a
-  failed step. 3 of 146 random REWET models needed those, so test coupled runs with REWET that converged before T9.21.
+  failed step. 3 of 146 random REWET models needed those, so test coupled runs with REWET that converged before T9.21. Add to the tool of T9.24 a way to run a model through such a loop,
+  and compare it with `run` on the flow family (REWET, ATS, MXITER).
 - Done when: the round trip and the address tests pass.
 
-**T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11.
+**T9.12 Performance and global groundwater age (L).** Depends: T9.6, T9.7, T9.8, T9.11, T9.22.
 - Deliver:
   1. Benchmarks with sections (coefficients, assembly, solve, budgets, output) for
      `hecht-mendez-b`, `keating`, `synthetic-valley` and `global5m`, against serial mf6.
@@ -451,26 +469,27 @@ digits of flow models that converge now change: "We always want the results to b
      as in Phase 4.
 - From T9.7: `formulate!` costs 0.2 to 0.8 ms (TVD) and 0.9 to 1.5 ms (UTVD) extra on 1M cells, depending on the model: find out why. The arrays of
   UTVD take 281 MiB there.
+- From T9.23: if T9.22 solved the stalls of XT3D in `:single`, try Jacobi first there too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
+  (measured with a looser goal than the final one of T9.23).
 - Done when: the numbers are in `benchmark/results/`, flow and transport fit on the GPU at
   `global5m`, and `hecht-mendez-b` and `-c` meet section 4.2.
 
-**T9.13 User manual and gallery for GWT (M).** Depends: T9.12 (T9.9 and T9.10 merged).
+**T9.13 User manual and gallery for GWT (M).** Depends: T9.12, T9.14 (all other cards merged).
 - Deliver: supported packages, differences, results table, a getting-started section on
   coupled flow and transport, performance numbers. Gallery pages from the MF6 examples, for
   instance `mt3dms-p01`, `adv-schemes` and `keating`, and one on groundwater age. Remove GWT
   from the lists of what is not supported.
 - From T9.7: document that an FMI run from our own NEWTON flow files can differ from a run in memory (up to 0.16 in concentration): the rule for dry
   cells (T9.19) holds in memory only, and the files have the flows of the flow model, as mf6's.
-- Done when: the docs build has no warnings. The owner declares Milestone E when
-  T9.14 is merged too.
+- Done when: the docs build has no warnings. The owner then declares Milestone E.
 
-**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7.
+**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7, T9.24.
 - Why: saltwater intrusion is a common use of a coupled flow and transport model, and BUY was
   excluded only because there was no transport model.
 - Read: `Model/GroundWaterFlow/gwf-buy.f90`, `Exchange/exg-gwfgwt.f90`.
 - Deliver: density from one or more concentrations, the hydraulic-head formulation and
   HHFORMULATION_RHS, terms for CHD, GHB, RIV and DRN, density output. The terms
-  for SFR, LAK and MAW are T12.8.
+  for SFR, LAK and MAW are part of T12.5 (T12.8).
   Check the offset form of heads (PLAN.md section 3.7, rule 1): the density terms contain
   elevations.
 - Use cases: `henry-a`, `henry-b`, `saltlake`, `rotate`; autotests `henry`, `henry_nr`,
@@ -479,5 +498,6 @@ digits of flow models that converge now change: "We always want the results to b
   Compare them over a short time or by integral measures, and say so on the results page.
 - From T9.0: the tight mf6 runs of the Elder, Goswami and rotate models take 12–24 minutes
   each. Do not repeat them with `--force` on the whole set.
+- Random models: add BUY to the flow and transport families of T9.24. Flow and transport depend on each other here, so an error in one feeds the other: compare heads and concentrations.
 - Docs: BUY in the supported packages, and a gallery page for the Henry problem.
 - Done when: the Henry and salt lake cases meet section 4.2 for heads and concentrations.
