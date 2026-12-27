@@ -2,11 +2,6 @@
 include("sweep.jl")
 
 function serve(input, output, backend_name, cache, tmp)
-    package = ModflowGPU.known_backend_package(backend_name)
-    if backend_name != "cpu"
-        @eval using $(Symbol(package))
-        @eval $(Symbol(package)).allowscalar(false)
-    end
     backend = ModflowGPU.select_backend(backend_name)
     Base.CoreLogging.disable_logging(Base.CoreLogging.Warn)
     println(output, "ready"); flush(output)
@@ -30,6 +25,11 @@ end
 using ModflowGPU
 let output = stdout, input = stdin
     redirect_stdout(stderr); redirect_stdin(devnull)
-    serve(input, output, ARGS[1], ARGS[2], ARGS[3])
+    if ARGS[1] != "cpu"
+        package = Symbol(ModflowGPU.known_backend_package(ARGS[1]))
+        @eval using $package
+        @eval $package.allowscalar(false)
+    end
+    Base.invokelatest(serve, input, output, ARGS[1], ARGS[2], ARGS[3])
     ccall(:_exit, Cvoid, (Cint,), 0)
 end

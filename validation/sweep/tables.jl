@@ -65,6 +65,10 @@ function print_comparison(io, old, new)
             a, b = old[k], new[k]
             a.model == b.model || (add!("another model or mf6 (not compared)", k, "$(a.model) $(b.model)"); continue)
             add!("compared", k)
+            if a.verdict == "not supported" != b.verdict
+                add!("supported now", k, bad(b.verdict) ? "$(b.verdict): $(b.ours) $(first(b.note, 200))" : "")
+                continue
+            end
             a.results == b.results != "0" && (add!("bitwise equal", k); continue)
             if a.verdict != b.verdict
                 w = bad(b.verdict) && !bad(a.verdict)

@@ -1224,6 +1224,16 @@ with WEL/RCH only: heads compared after removing the mean difference, `_head_dif
   (LINEAR, zeroed by a later block) and EVTA (STEPWISE); run with mf6 at test time (groups
   assembly, run).
 
+## Random models against MF6 (`validation/sweep/`, T9.24)
+
+How to use it, add an option or a family, and the results on main: `docs/dev/test_suite.md`, "Random models against MF6". Tests: sweep (test/unit/sweep_test.jl).
+
+- **run.jl**: the command line (`run`, `table`, `compare`, `keep`); hands the models out to worker processes (**worker.jl**). Does not load ModflowGPU.
+- **draws.jl**: `Draws(family, seed)` with `pick`, `chance`, `between`, `logbetween`, `normal`: random numbers by name, independent of the order.
+- **families.jl** (`FAMILIES`: flow, transport, exchanges), **flow_model.jl** (`flow_model`: large models), **ims.jl** (`draw_ims`, `set_ims`): the generators, on those of the tests. **standard.jl**: `STANDARD_SEEDS`.
+- **reference.jl**: `reference` (tight run of mf6, its own error and changes; cached), `errors`, `FIELD_FILES`. **verdict.jl**: `verdict`, `LIMITS`.
+- **sweep.jl**: module `Sweep`; `judge(family, seed; presets, backend, cache, tmp, engine)`. **tables.jl**: `print_table`, `print_comparison`.
+
 ## Benchmarks (`benchmark/`, workspace project)
 
 - **synthetic.jl** (T3.4): module `SyntheticModels`, the synthetic coupling-model

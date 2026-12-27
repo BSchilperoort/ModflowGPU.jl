@@ -15,12 +15,12 @@ Commands of validation/sweep/run.jl (options are `name=value`):
       limit=120                               seconds for one model in all presets with its reference runs (300 more for the first of a worker, which compiles)
       memory=13                               GB that must be free before a worker starts: 3 for the worker, the rest is a reserve
       disk=6                                  GB that must stay free on the disks of cache and tmp
-      tmp=<folder>                            for temporary files (default: the system's); what the sweep made there is removed
+      tmp=<folder>                            for temporary files (default: the system's); what the sweep made there (sweep_*) is removed, unless it was killed
       engine=<worktree>                       the ModflowGPU of another checkout (it needs a Manifest.toml); models and comparison are those of this one
     Run again with the same file after a stop: the models in it are skipped.
   table <file> [<file> ...]                   the table of one or more files
   compare <old file> <new file>               two versions of the engine on the same models; the exit code is 1 if there are new failures
-  keep <family> <seed> <folder>               write the input of one model to <folder>, to look at it (REFERENCE_DIR/mf6 is not run)
+  keep <family> <seed> <folder>               write the input of one model to <folder> (needs `--project=test`)
 
 mf6 comes from REFERENCE_DIR (default: reference/ in this checkout). The folder of the cache must exist; it needs about 0.5 MB per model.
 """
@@ -172,7 +172,7 @@ function main(args)
         return print_comparison(stdout, read_outcomes(rest[1]), read_outcomes(rest[2]))
     elseif command == "keep"
         include(joinpath(@__DIR__, "sweep.jl"))
-        S = getglobal(Main, :Sweep)
+        S = Base.invokelatest(getglobal, Main, :Sweep)
         println(Base.invokelatest(() -> S.FAMILIES[rest[1]](rest[3], S.Draws(rest[1], parse(Int, rest[2])))))
         return true
     end
