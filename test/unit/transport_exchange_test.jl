@@ -108,6 +108,12 @@ test_model_selected("transport_exchange") && @testset "Matrix and flows of model
             @test q == ja[ex.pos] && any(!iszero, q)
             @test m.setup.exchanges[ie].g1 == ex.g1 && Array(m.flows[ie]) == q
         end
+        # The API addresses each model.
+        for (n, part) in enumerate(m.parts)
+            @test get_value(s, "TRANS$n/X") == Array(part.c) && length(part.c) == part.conn.nodes
+        end
+        set_value(s, "TRANS2/X", fill(3.0, length(m.parts[2].c)))
+        @test all(==(3.0), Array(m.c)[(m.setup.models[2].offset + 1):m.setup.models[3].offset])
         # The interface models have the flows of their models and exchanges.
         for g in m.groups, (_, to, from, _) in g.exchangemaps
             @test all(!iszero, Array(to)) && any(!iszero, Array(g.field.flowja)[Array(to)])

@@ -274,7 +274,7 @@ function workload(dir)
     # T9.10: models with exchanges: the interface models with the schemes and kinds of dispersion.
     for (scheme, dsp) in (("TVD", :xt3d_off), ("UTVD", :xt3d), ("CENTRAL", :none))
         d = joinpath(dir, "transport_exchange_$scheme")
-        random_transport_exchange(d; seed = 3, layout = :right, grids = (:dis, :disv), exg_scheme = scheme, model = (n, _) -> (; scheme, dsp))
+        random_transport_exchange(d; seed = 3, layout = :right, grids = (:dis, :disv), exg_scheme = scheme, low = 29.0, model = (n, _) -> (; scheme, dsp))
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_exchange_$scheme"))
     end
     # T9.18: the direct solve of a row of cells.
