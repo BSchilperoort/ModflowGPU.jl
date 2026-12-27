@@ -944,8 +944,13 @@ function _sln_ca!(s::Simulation, k::Integer; repeat::Bool = true)
         _stop!(sol.jacobi)
         converged = again!(kind, OuterResult(sol.outer; preconditioner = :jacobi))
     end
+    if !converged && repeat && kind === :ilu0
+        # The step before needed `:ilu0`; another repetition with it could be the same iterations: first as every other step.
+        kind = _primary(sol)
+        converged = again!(kind, OuterResult(sol.outer))
+    end
     if !converged && repeat
-        failed = OuterResult(sol.outer; preconditioner = sol.outer.krylov.settings.preconditioner)
+        failed = OuterResult(sol.outer)
         @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(sol.outer.kiter) outer iterations); repeating it with ilu0 (the listing file names such steps)" maxlog = 1
         converged = again!(:ilu0, failed; mf6 = true) && _confirmed!(sol, step.kstp)
     end
