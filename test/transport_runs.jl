@@ -274,7 +274,11 @@ function _use_flow_files!(dir, nam, name)
     if !any(f -> endswith(f, ".tdis") && occursin(r"^\s*ATS6\s"im, read(joinpath(dir, f), String)), readdir(dir))
         _edit(s -> _drop_lines(s, Regex("^\\s*(gwt6\\s|GWF6-GWT6\\s|ims6\\s+(?!\\s|$flow\\.ims))", "i")), sim)
     end
+    # Keep the listing of an earlier run of both models: the iterations of mf6 are read from it.
+    list = joinpath(dir, "mfsim.lst")
+    before = isfile(list) ? read(list) : nothing
     _run_mf6(dir)
+    isnothing(before) || write(list, before)
     write(sim, _drop_lines(both, Regex("^\\s*(gwf6\\s|GWF6-GWT6\\s|ims6\\s+$flow\\.ims)", "i")))
     _edit(s -> replace(s, r"^(\s*)(MST6)"im => s"\1FMI6 flows.fmi\n\1\2"), joinpath(dir, nam))
     write(
@@ -329,7 +333,8 @@ end
 
 "Total outer and inner iterations of the last solution of the simulation mf6 ran in `dir`."
 function mf6_solution_iterations(dir)
-    nsol = count(r"^\s*ims6\s"im, read(joinpath(dir, "mfsim.nam"), String))
+    # `_use_flow_files!` took the flow solution out of mfsim.nam, not out of the listing file.
+    nsol = count(r"^\s*ims6\s"im, read(joinpath(dir, "mfsim.nam"), String)) + isfile(joinpath(dir, "flows.fmi"))
     path = joinpath(dir, "mfsim.lst")
     outer = inner = 0
     for (k, m) in enumerate(eachmatch(r"(\d+) CALLS TO NUMERICAL SOLUTION IN TIME STEP +\d+ STRESS PERIOD +\d+\s*\n\s*(\d+) TOTAL ITERATIONS", read(path, String)))
