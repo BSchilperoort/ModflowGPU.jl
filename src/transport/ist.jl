@@ -32,7 +32,7 @@ end
     c > zero(c) || return zero(c)
     @inbounds begin
         kf, b, e = s.kf[n], s.a[n] - one(c), s.eps[n]
-        return kf * (c + e)^b - kf * e^b
+        return kf * ((c + e)^b - e^b)
     end
 end
 # Kf·ε^(a − 1) = 10/a: 10/a·(((c + ε)/ε)^(a − 1) − 1), without the powers of ε, which leave the range of Float32.

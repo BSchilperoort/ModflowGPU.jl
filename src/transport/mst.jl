@@ -97,7 +97,7 @@ end
     c > zero(c) || return zero(c)
     @inbounds begin
         kf, a, e = s.kf[n], s.a[n], s.eps[n]
-        return kf * (c + e)^a - kf * e^a
+        return kf * ((c + e)^a - e^a)
     end
 end
 @inline function sorbed_derivative(s::FreundlichIsotherm, n, c::Float64)
