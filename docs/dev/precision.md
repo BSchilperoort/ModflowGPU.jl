@@ -1809,6 +1809,46 @@ Since the review of T9.6 the factors are kept when the matrix and the scaling ar
 flows, and so the coefficients and the matrix, are updated in every step; with flows from files that do not change, and a constant step length, the first
 factors serve all steps: 265,690 cells, `:mixed` 57 to 21 ms per step, `:single` 50 to 14 ms.
 
+## Immobile domains (T9.9)
+
+**Freundlich in `:single`.** The Kd of mf6's immobile domain, Kf·((c + ε)^(a − 1) − ε^(a − 1)), is negative for a < 1. In ist03b (Kf 0.1, a 0.7, ε 6.6e-8) the divisor f of the balance passes through 0 at cim = 3.0e-9, a concentration
+at the front of the solute. The first version was 0.61 off there (immobile, relative; 6e-3 mobile). Tried on ist03b, immobile concentrations against the run without the change:
+
+| Change | Immobile |
+| --- | --- |
+| `:double`, c rounded to Float32 after each solve | 5e-8 |
+| `:double`, k and s of the exchange in Float32 | 2e-8 |
+| `:double`, cim in Float32 | 2e-6 |
+| `:double`, noise of 6e-8·max c in c | 0.12 |
+| mf6, transport input rounded to Float32 | 7e-6 |
+| mf6, closures 10, 100, 1000, 10000 times larger (1e-10 to 1e-7) | 9e-6, 9e-5, 0.45, 0.61 |
+
+So Float32 is accurate enough, but not the floor of OUTER_DVCLOSE, eps·max c: the first difference is an error of 2e-8 in a cell that should have 5e-12. With floors 100 times smaller (`SENSITIVE_CLOSURE`, only for a < 1) `:single` has
+3e-6 mobile, 9e-5 immobile, 3e-4 sorbed, 2e-6 budget, in 1625 outer iterations (`:double` 755). The other floors stay because outer iterations of `:single` rarely get that far: after 3 iterations without a smaller correction the usual floor holds again, and
+after 10 `LIMITER_CYCLE`.
+
+**One term for all domains.** The k of several domains with a < 1 and the storage nearly cancel (17082 − 8532 − 8375 in one cell). Their separate products with c left rounding of 1 to 7 times OUTER_DVCLOSE, a cause of the `ConvergenceError`s in `:single`. `ImmobileTerm`
+adds the domains with the concentration relative to that of one of them. 134 models (sweep of the implementer, seeds 1 to 18), `:single`: 11 failed, now 4 (dry NEWTON cells with CENTRAL, and cycles of the zero-order limit).
+
+**Rounding of the mf6 executable, `:double` and `:mixed`.** Three expressions are mostly rounding in some models. ModflowGPU now evaluates them as the executable (Intel Fortran) does; errors against mf6 with mf6's flows from files:
+
+- Freundlich, a > 1, small Kf: ε up to 1e17, so S is a few units in the last digit of ε^a. The source has Kf·(c + ε)^a − Kf·ε^a; the executable computes Kf·((c + ε)^a − ε^a). Two of 204 random models went from 1.0e-2 and a `ConvergenceError` to 4e-11. The device's own `pow` has other
+  last digits: 7e-10 and 6e-4 (sorbed) on rocm for one of them.
+- `hcof = d9²/f − d9` of an immobile domain with a large ZETAIM (tested to 1e7): the exact form d9·g/f was 1e-8 to 4e-7 off, mf6's form with the products in the order of `get_ddterm` is below 1e-11. With the flow model in memory up to 4e-8 is left, from
+  the last digit of the saturations.
+
+`:single` keeps the exact forms.
+
+**Sweeps** against mf6 with closures of 1e-9, on the CPU: models that do not converge, and models above the limit (1e-8, 1e-7, 1e-4; concentrations, immobile and sorbed concentrations).
+
+| | `:double` | `:mixed` | `:single` |
+| --- | --- | --- | --- |
+| Sweep of the implementer, seeds 1 to 27, 198 models | 0, 8 | 0, 8 | 3, 9 |
+| Sweep of the review, 204 models (one to four domains, ZETAIM 1e-12 to 1e7, VOLFRAC to 0.99, small POROSITY, long steps, XT3D, SSM, SRC, CNC, REWET) | 2, 19 | 2, 11 | 6, 36 |
+
+The 8 all have zero-order decay (`:double` and `:mixed` have 7 in common); mf6 against itself (initial concentrations times 1 + 1e-14, closures halved or doubled, ILUT, RCM) moves as far on each of those of `:double`. ModflowGPU often ends on exactly the result of one of these runs, so it is not to one side.
+In the second sweep the two failures (NEWTON flow with TVD and UTVD) are the same without IST6 packages. Differences of the concentrations above 1e-7 are 7 models with NEWTON flow in memory and dry cells, and one with concentrations of 1e-23; sorbed concentrations of four others are up to 6e-6 off.
+
 ## When `:auto` changes the preconditioner (T9.23)
 
 **Start of a stress period with AMG.** Each period started with `:mc_ilu0` again and lost 100 iterations when it needed AMG. Now the 1, 2, 4 and then 8 periods after one whose first solve needed AMG start with it (`AmgStart`).

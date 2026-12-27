@@ -37,6 +37,9 @@ test_model_selected("transport_immobile") && @testset "The matrix with immobile 
         foreach(_ -> ModflowGPU.update(s), 1:5)
         m = s.sols[2].model
         @test length(m.immobile) == 2 && !ModflowGPU._lags(m)
+        # The diagonal of FLOW-JA-FACE has the mass balance of a cell, with the rates of both domains.
+        balance = Array(m.flowja)[Array(m.csr.ia)[1:length(m.c)]][Array(m.status.ibound) .> 0]
+        @test maximum(abs, balance) < 1.0e-6 * minimum(d -> maximum(abs, Array(d.rate)), m.immobile)
         foreach(symmetric -> _tm_check_matrix(m; symmetric), (false, true))
         finalize_simulation(s)
     end
@@ -123,7 +126,7 @@ end
 
 test_model_selected("transport_immobile") && @testset "Listing with an immobile domain against mf6" begin
     # The budget table of the domain comes before that of the model, without package names, and CIM before CONCENTRATION and also, without it, at the end of a period.
-    files = _tm_files("trans.nam" => ("  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION STEPS 1"))
+    files = _tm_files("trans.nam" => ("  SAVE_FLOWS\n" => "", "  OC6" => "  IST6 trans.ist\n  OC6"), "trans.oc" => ("  SAVE BUDGET ALL" => "  SAVE BUDGET ALL\n  PRINT BUDGET ALL\n  PRINT CONCENTRATION STEPS 1"))
     files["trans.ist"] = replace(immobile_ist(; seed = 5, n = 45), "  SAVE_FLOWS" => "  SAVE_FLOWS\n  EXPORT_ARRAY_ASCII")
     _tm_against_mf6(dir -> write_files(mkpath(dir), files), "trans"; limits = [:double => (1.0e-6, 1.0e-6)]) do p, r, dir, out
         theirs, ours = (readlines(joinpath(d, "trans.lst")) for d in (dir, out))
@@ -133,6 +136,9 @@ test_model_selected("transport_immobile") && @testset "Listing with an immobile 
         table(x) = (i = findlast(contains("BUDGET FOR IST"), x); x[i:(i + 12)])
         @test any(contains("STORAGE-AQUEOUS"), table(ours)) && any(contains("MOBILE-DOMAIN"), table(ours))
         @test table(theirs) == table(ours)
+        # SAVE_FLOWS only in the IST6 file: its rates are in the budget file, those of the MST package not.
+        texts(d) = [strip(x.text) for x in ModflowGPU.open_budget_file(joinpath(d, "trans.cbc")).records]
+        @test texts(dir) == texts(out) && "IMMOBILE DOMAIN" in texts(out) && "STORAGE-AQUEOUS" ∉ texts(out)
         exports(d) = filter(endswith(".txt"), readdir(d))
         @test length(exports(out)) == 12 && exports(dir) == exports(out) && all(f -> read(joinpath(dir, f)) == read(joinpath(out, f)), exports(out))
         b = last(r.budgets)

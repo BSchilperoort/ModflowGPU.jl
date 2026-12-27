@@ -260,12 +260,11 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
   outer iterations get closer, and after 10 iterations without progress 5 times the usual smallest value, as with `TVD`. `ist03b` then agrees to 9e-5 (relative; sorbed concentrations 3e-4), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
   With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
-- **Immobile domains in random test models.** 263 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6, 187 on the CPU and 76 on an AMD GPU.
-  In `:double` 252 agree to 1e-8 (relative; concentrations of both domains, sorbed concentrations and budgets), in `:mixed` 250 to 7e-8. The others all have zero-order
-  decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
-  [limit of the zero-order decay](@ref zero-order-limit): MODFLOW 6 also changes its own results on these models when only its preconditioner, its closures or
-  the last digits of the initial concentrations change, by up to 0.015 and 0.044. In `:single` 21 models stopped with a `ConvergenceError`: 15 with a
-  Freundlich isotherm, 3 others with zero-order decay, and 3 with first-order decay or Langmuir sorption. Nine more differ by more than 1e-4. `:mixed` solves all 263.
+- **Immobile domains in random test models.** 198 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6. In `:double` 190 agree to 1e-8, in `:mixed` 190 to 1e-7 (relative;
+  concentrations of both domains, sorbed concentrations and budgets). The other 8 all have zero-order decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
+  [limit of the zero-order decay](@ref zero-order-limit): MODFLOW 6 also changes its own results on the same 8 models when only its preconditioner, its closures or
+  the last digits of the initial concentrations change, by up to 0.031 and 0.051. In `:single` 3 models stopped with a `ConvergenceError` (2 with zero-order decay, 1 with Langmuir sorption and `CENTRAL`), and 9 more differ by more than 1e-4,
+  6 of them with zero-order decay.
 - **Immobile domains without voids.** In a cell with `POROSITY` or `VOLFRAC` 0, no sorption, and `ZETAIM` 0 (or, in a `NEWTON` model, a dry cell), MODFLOW 6 divides zero by zero and stops with a
   floating-point exception. ModflowGPU stops with an `MF6InputError` that names the cell.
 
