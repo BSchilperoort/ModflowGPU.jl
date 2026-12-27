@@ -328,7 +328,8 @@ function initialize(
     # `solution_groups_create`, `assign_exchanges`).
     solspecs = simulation_solutions(sim)
     for sol in solspecs
-        _check_asymmetric(sol.ims, sol.models, sim.exchanges[sol.exchanges], gwf_exchange_ids(sim)[sol.exchanges])
+        flow = !(first(sol.models) isa AbstractTransportSpec)
+        _check_asymmetric(sol.ims, sol.models, flow ? sim.exchanges[sol.exchanges] : ExchangeSpec[], flow ? gwf_exchange_ids(sim)[sol.exchanges] : Int[])
     end
     if write_output
         _check_output_dir(outdir)
@@ -348,9 +349,20 @@ function initialize(
             GwfModel(backend, T, only(sol.models), nper(sim.tdis))
     end
     flowviews = Any[v for m in models if !isnothing(m) for v in model_views(m)]
+    exflows = Any[multis[k] && !isnothing(m) ? ExchangeFlows(m) : nothing for (k, m) in enumerate(models)]
     for (k, sol) in enumerate(solspecs)
         istransport(sol) || continue
-        models[k] = _transport_model(backend, T, sim, only(sol.models), flowviews)
+        if multis[k]
+            exchanges = sim.transport_exchanges[sol.exchanges]
+            models[k] = TransportSolution(
+                backend, T, sol.models, exchanges; flowmodels = [_flow_model(sim, spec, flowviews) for spec in sol.models],
+                exchangeflows = [_exchange_water_flow(ex, models, exflows) for ex in exchanges], sim.simdir,
+            )
+            exflows[k] = ExchangeFlows(models[k])
+        else
+            spec = only(sol.models)
+            models[k] = TransportModel(backend, T, spec; flow = _flow_model(sim, spec, flowviews), sim.simdir)
+        end
     end
     runs = Any[]
     for (k, sol) in enumerate(solspecs)
@@ -360,7 +372,7 @@ function initialize(
             pkg.nocheck = sim.nocheck
         end
         pc = preconditioner === :auto && isempty(precond_options) ? auto_preconditioner(m) : preconditioner
-        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = m isa TransportModel, scaled = solution_scaled(sol.models), closures, preconditioner = pc, precond_options); Ts, Tp)
+        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = !(m isa GwfModel), scaled = solution_scaled(sol.models), closures, preconditioner = pc, precond_options); Ts, Tp)
         push!(runs, (; sol, m, ps, multi))
     end
     views = Any[]
@@ -387,13 +399,13 @@ function initialize(
         out = isempty(outs) ? nothing : first(outs)
         # T6.9: observations are written also without `write_output` (MF6 writes OBS6 output in
         # every run, e.g. through libmf6), into `outdir`.
-        hasobs = any(v -> _has_obs(_vspec(v)), views) || any(r -> r.multi && any(ex -> !isnothing(ex.spec.obs), r.m.solution.exchanges), runs)
+        hasobs = any(v -> _has_obs(_vspec(v)), views) || any(r -> r.multi && any(ex -> !isnothing(ex.spec.obs), _solution_setup(r.m).exchanges), runs)
         !write_output && hasobs && _check_output_dir(outdir)
         write_output || for v in views
             push!(obsonly, ObservationOutput(v, sim.simdir, outdir))
         end
         for r in runs
-            push!(exobs, r.multi ? ExchangeObservations(r.m.solution, sim.simdir, outdir) : nothing)
+            push!(exobs, r.multi ? ExchangeObservations(_solution_setup(r.m), sim.simdir, outdir) : nothing)
         end
         # T6.17: CSV files, also without `write_output` (as MF6 writes them).
         !write_output && !hasobs && has_csv_output(sim) && _check_output_dir(outdir)
@@ -402,7 +414,7 @@ function initialize(
         end
         sols = Any[
             SolutionRun(
-                r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, r.multi ? ExchangeFlows(r.m) : nothing, exobs[k], csvs[k],
+                r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, exflows[k], exobs[k], csvs[k],
                 preconditioner === :auto, nothing, 0, AmgStart(), false, preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
             ) for (k, r) in enumerate(runs)
         ]
@@ -414,7 +426,7 @@ function initialize(
             StepResult[],
         )
         for (k, (v, o)) in enumerate(zip(views, outs))
-            _listing_header(o.listing, v, sols[viewsol[k]].solver, T, Ts, Tp, backend)
+            _listing_header(o.listing, v, sols[viewsol[k]].model, sols[viewsol[k]].solver, T, Ts, Tp, backend)
         end
         return s
     catch
@@ -426,12 +438,26 @@ function initialize(
     end
 end
 
-# T9.3: the model of `spec`, with the flows of the flow model its GWF6-GWT6 exchange names (one
-# of `flowviews`), or of FMI6.
-function _transport_model(backend, T, sim::SimulationSpec, spec::GwtSpec, flowviews)
+# T9.3: the flow model (one of `flowviews`) that the GWF6-GWT6 exchange of `spec` names, or `nothing`.
+function _flow_model(sim::SimulationSpec, spec::GwtSpec, flowviews)
     i = findfirst(x -> x.transport == spec.name, sim.flow_transport)
-    flow = isnothing(i) ? nothing : flowviews[findfirst(v -> _vname(v) == sim.flow_transport[i].flow, flowviews)]
-    return TransportModel(backend, T, spec; flow, simdir = sim.simdir)
+    return isnothing(i) ? nothing : flowviews[findfirst(v -> _vname(v) == sim.flow_transport[i].flow, flowviews)]
+end
+
+_solution_setup(m::GwfModel) = m.solution
+_solution_setup(m::TransportSolution) = m.setup
+
+# T9.10: the flows of the GWF-GWF exchange that belongs to a GWT-GWT exchange (exg-gwfgwt.f90 `gwfconn2gwtconn`: that of its two flow models with the
+# same cells; the loader has checked that there is one).
+function _exchange_water_flow(ex::TransportExchangeSpec, models, exflows)
+    for (m, x) in zip(models, exflows)
+        (m isa GwfModel && !isnothing(x)) || continue
+        for (ie, e) in enumerate(m.solution.exchanges)
+            e.spec.model1 == ex.flowmodel1 && e.spec.model2 == ex.flowmodel2 && e.spec.data.nodem1 == ex.data.nodem1 && e.spec.data.nodem2 == ex.data.nodem2 &&
+                return exchange_flow(x, ie)
+        end
+    end
+    return unsupported(isempty(ex.file) ? "GWT6-GWT6" : ex.file, "GWT6-GWT6 exchange GWT-GWT_$(ex.id) without a GWF6-GWF6 exchange that gives its flows")
 end
 
 # T6.2 (from T6.1): output written next to the inputs (the default `outdir`) once overwrote
@@ -498,8 +524,10 @@ function prepare_time_step(s::Simulation, dt::Real = 0.0)
         c = s.clock
         tdis_set_counters!(c)
         # T9.3: gwt.f90 `gwt_dt` (ATS_PERCEL), before `sln_dt`.
-        for (k, sol) in enumerate(s.sols)
-            sol.model isa TransportModel && ats_submit_delt!(c, courant_timestep(s.accs[first(sol.views)].reducer, sol.model))
+        for sol in s.sols
+            for i in sol.views
+                s.views[i] isa TransportModel && ats_submit_delt!(c, courant_timestep(s.accs[i].reducer, s.views[i]))
+            end
         end
         for sol in s.sols
             sln_dt!(c, sol.outer.kiter, Int(sol.ims.outer_maximum), _atsfrac(sol.ims))
@@ -629,7 +657,7 @@ function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
 end
 
 _start_timestep!(::Simulation, m::GwfModel, step::TimeStep) = start_timestep!(m, step.delt)
-function _start_timestep!(s::Simulation, m::TransportModel, step::TimeStep)
+function _start_timestep!(s::Simulation, m::Union{TransportModel, TransportSolution}, step::TimeStep)
     last = isnothing(s.clock) ? s.istep == length(s.steps) : s.clock.endofsimulation
     return start_timestep!(m, step, last; retry = s.retry > 0)
 end

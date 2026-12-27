@@ -61,9 +61,11 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
   FLOW_IMBALANCE_CORRECTION);
 - `packages` (CNC6, then SRC6), `srctop` (a `HighestSaturated` or `nothing` per package) and
   `sources` (`SsmPackage` per flow package);
-- `eqnsclfac`: MF6's scale of the flow terms, 1 for GWT (GWE: ρ·c_p of water).
+- `eqnsclfac`: MF6's scale of the flow terms, 1 for GWT (GWE: ρ·c_p of water);
+- `part`: with several models in the solution (T9.10) the place of this one in it (`SolutionPart`): `c`, `cold`, `res`, `δ` and `status.ibound` are then views
+  into the vectors of the `TransportSolution`, whose matrix has the rows of this model, and `sys` is empty. `nothing` for a model alone.
 """
-mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B <: Backend, C <: CsrStructure, L <: LinearSystem{T}, V <: AbstractVector{T}} <: NumericalModel
+mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B <: Backend, C <: CsrStructure, L <: LinearSystem{T}, V <: AbstractVector{T}, W <: AbstractVector{T}} <: NumericalModel
     const spec::S
     const backend::B
     const conn::Connectivity
@@ -82,10 +84,10 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const packages::Vector{BoundaryPackage}
     const srctop::Vector{Union{Nothing, HighestSaturated}}
     const sources::Vector{SsmPackage}
-    const c::V
-    const cold::V
-    const res::V
-    const δ::V
+    const c::W
+    const cold::W
+    const res::W
+    const δ::W
     const flowja::V
     const storage::V
     const correction::V
@@ -97,16 +99,17 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     dispersion_stale::Bool
     const dry::Vector{Bool}
     const messages::Vector{String}
+    part::Any
 end
 
 """
-    TransportModel(backend, T, spec::GwtSpec; flow = nothing, simdir = "")
+    TransportModel(backend, T, spec::GwtSpec; flow = nothing, simdir = "", conn, state = nothing)
 
 `flow`: the model of the GWF6-GWT6 exchange (`GwfModel` or `ModelView`); without it the flows
-are read from the files of FMI6 (relative to `simdir`), or are zero.
+are read from the files of FMI6 (relative to `simdir`), or are zero. For a model of a `TransportSolution`: `state`, the views `c`, `cold`, `res`, `δ` and
+`ibound` into its vectors, and `lagged`, whether the matrix is without the other terms of XT3D (`Xt3dDispersion`).
 """
-function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothing, simdir::AbstractString = "") where {T <: AbstractFloat}
-    conn = _transport_grid(spec, flow)
+function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothing, simdir::AbstractString = "", conn::Connectivity = _transport_grid(spec, flow), state = nothing) where {T <: AbstractFloat}
     csr = CsrStructure(backend, conn)
     spdis = !isnothing(spec.dsp)  # only for dispersion
     producer = if !isnothing(flow)
@@ -120,7 +123,8 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     z(k = n) = KernelAbstractions.zeros(backend, T, k)
     length(spec.ic.strt) == conn.nodesuser || throw(ArgumentError("TransportModel: length(strt) = $(length(spec.ic.strt)), expected $(conn.nodesuser) user nodes"))
     volume = conn.area .* (conn.top .- conn.bot)
-    c = _device_copy(backend, T.(spec.ic.strt[conn.nodeuser]))
+    strt = _device_copy(backend, T.(spec.ic.strt[conn.nodeuser]))
+    c, cold, res, δ = isnothing(state) ? (strt, _device_copy(backend, Array(strt)), z(), z()) : (copyto!(state.c, strt), copyto!(state.cold, strt), state.res, state.δ)
     correct = !isnothing(spec.fmi) && spec.fmi.flow_imbalance_correction
     scheme = advection_scheme(backend, T, spec.adv, conn)
     scheme isa TvdScheme && T !== Float64 && producer isa FmiFlows && resize!(producer.flowja64, conn.nja)
@@ -128,24 +132,25 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
     packages = BoundaryPackage[BoundaryPackage(backend, T, b, conn, spec.dis) for b in spec.boundaries]
     # Pore volumes and bulk densities of the mobile domain: a part of the cell with IST6.
     mst = _mobile_spec(spec.mst, mobile_fraction(spec))
-    dsp, scsr = _dispersion(backend, T, spec, mst.porosity, conn, csr, flow, producer)
+    dsp, scsr = _dispersion(backend, T, spec, mst.porosity, conn, csr, flow, producer, isnothing(state) ? nothing : state.lagged)
     return TransportModel(
-        spec, backend, conn, csr, scsr, LinearSystem(backend, T, scsr), producer, field, CellStatus(backend, T, n),
+        spec, backend, conn, csr, scsr, isnothing(state) ? LinearSystem(backend, T, scsr) : LinearSystem{T, typeof(z(0))}((z(0) for _ in 1:5)...), producer, field,
+        CellStatus(backend, T, n; ibound = isnothing(state) ? nothing : state.ibound),
         scheme, dsp,
         _device_copy(backend, T.(volume .* mst.porosity[conn.nodeuser])), MobileReactions(backend, T, mst, conn),
         ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm((z(isempty(spec.ist) ? 0 : n) for _ in 1:3)...),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
-        c, _device_copy(backend, Array(c)), z(), z(), z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)],
+        c, cold, res, δ, z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)], nothing,
     )
 end
 
 # The dispersion of a model and the structure of its matrix. With XT3D_RHS that is the grid, as in MF6; also on a straight row
 # whose saturations do not change, where the other terms are zero, so that it keeps its direct solve (T9.18).
-function _dispersion(backend, ::Type{T}, spec, porosity, conn, csr, flow, producer) where {T}
+function _dispersion(backend, ::Type{T}, spec, porosity, conn, csr, flow, producer, straight::Union{Nothing, Bool}) where {T}
     isnothing(spec.dsp) && return nothing, csr
     spec.dsp.xt3d === :off && return Dispersion(backend, T, spec.dsp, porosity, conn), csr
     check_xt3d_dispersion(spec, isnothing(flow) ? nothing : _vspec(flow).dis)
-    lagged = spec.dsp.xt3d === :rhs || (_constant_saturation(producer) && _is_straight(conn))
+    lagged = spec.dsp.xt3d === :rhs || (isnothing(straight) ? _constant_saturation(producer) && _is_straight(conn) : straight)
     dsp = Xt3dDispersion(backend, T, spec.dsp, porosity, conn; lagged)
     lagged && return dsp, csr
     ia, ja, isym, _ = _xt3d_structure(conn)
@@ -193,7 +198,7 @@ Base.eltype(::TransportModel{T}) where {T} = T
 KernelAbstractions.get_backend(m::TransportModel) = m.backend
 Base.show(io::IO, m::TransportModel{T}) where {T} = print(io, "TransportModel{", T, "}(\"", m.spec.name, "\", ", m.conn.nodes, " cells)")
 
-# The view functions of `GwfModel` (a transport model is alone in its solution until T9.10).
+# The view functions of `GwfModel`. A model of a `TransportSolution` has its own packages and vectors, and is its own view.
 _vspec(m::TransportModel) = m.spec
 _vconn(m::TransportModel) = m.conn
 _vrange(m::TransportModel) = 1:Int(m.conn.nodes)
@@ -201,6 +206,10 @@ _voffset(::TransportModel) = 0
 _vpackages(m::TransportModel) = eachindex(m.packages)
 _vmodel(m::TransportModel) = m
 _vname(m::TransportModel) = m.spec.name
+_in_solution(m::TransportModel) = !isnothing(m.part)
+_vsolution(m::TransportModel) = m.part.solution
+_vindex(m::TransportModel) = m.part.index
+_solution_range(m::TransportModel) = isnothing(m.part) ? _vrange(m) : m.part.offset .+ _vrange(m)
 model_views(m::TransportModel) = Any[m]
 
 """
@@ -295,7 +304,7 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     (changed || (m.field.updated && !isnothing(m.flow))) && (m.offdiag = false)
     # `dsp_ad`. Without a flow model the field never changes: once.
     if !isnothing(m.dsp) && (m.dispersion_stale || (m.field.updated && !isnothing(m.flow)))
-        dispersion_coefficients!(m.dsp, m.field, m.csr)
+        _dispersion_coefficients!(m, m.dsp)
         m.dispersion_stale = false
     end
     for s in m.sources
@@ -314,6 +323,9 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     start_immobile!(m)
     return m
 end
+
+_dispersion_coefficients!(m::TransportModel, dsp) = dispersion_coefficients!(dsp, m.field, m.csr)
+_dispersion_coefficients!(m::TransportModel, dsp::Xt3dDispersion) = dispersion_coefficients!(dsp, m.field, m.csr; mask = _connection_mask(m))
 
 # Whether the saturations never change: no flow, or a flow model without convertible cells.
 _constant_saturation(::Nothing) = true
@@ -350,14 +362,15 @@ dependent_name(::GwtSpec) = "CONCENTRATION"
 
 The largest stable time step of ATS_PERCEL (`adv_dt`), from the flows and saturations of the
 last step: the smallest over the cells of `ATS_PERCEL` times the saturated pore volume over the
-flow through the cell; `Inf` without ATS_PERCEL or flow.
+flow through the cell; `Inf` without ATS_PERCEL or flow. As in MF6 the flows over GWT-GWT exchanges, and others that an interface model
+computes, do not count.
 """
 function courant_timestep(red::Reducer, m::TransportModel)
     (isnothing(m.spec.adv) || isnan(m.spec.adv.ats_percel)) && return Inf
     f = m.field
     x = _mapreduce!(
         red, m.backend, _courant_term, (_MaxAbsOp(), _SumOp(), _SumOp(), _SumOp()), Int(m.conn.nodes), m.csr.ia, m.csr.ja, f.flowja, f.sat, m.pore,
-        m.status.ibound,
+        m.status.ibound, _connection_mask(m),
     )[1]
     return m.spec.adv.ats_percel / x
 end
@@ -496,48 +509,93 @@ end
 # Assembly
 # ---------------------------------------------------------------------------------------
 
+"""
+    MatrixRows
+
+Where a model of a `TransportSolution` is in the matrix, for the kernels: `own`, the entry before that of its first neighbour per cell (`_entry`), and `off`, the number of its
+first column less one; `mask`, the connections it computes (`_computes`); `start`, the sums of the rows with those of the interface models (`_row_start`).
+A model alone in its solution has `nothing`, 0, `nothing`, `nothing`.
+"""
+struct MatrixRows{O, M, S}
+    own::O
+    off::Int32
+    mask::M
+    start::S
+end
+Adapt.@adapt_structure MatrixRows
+
+# The sums of a row: the residual (`s + r`, compensated), its scale, the diagonal, and the flow into the cell (`qs + qr`).
+@inline _zero_sums(::Type{T}) where {T} = (zero(T), zero(T), zero(T), zero(T), zero(T), zero(T))
+
+"What the interface models add to the rows of a model: `values` `(6, k)`, the sums of `_zero_sums` for the cells with `index` k > 0."
+struct RowStart{VI, M}
+    index::VI
+    values::M
+end
+Adapt.@adapt_structure RowStart
+
+@inline _row_start(::Nothing, n, ::Type{T}) where {T} = _zero_sums(T)
+@inline function _row_start(x::RowStart, n, ::Type{T}) where {T}
+    @inbounds k = x.index[n]
+    k == Int32(0) && return _zero_sums(T)
+    v = x.values
+    return @inbounds (v[1, k], v[2, k], v[3, k], v[4, k], v[5, k], v[6, k])
+end
+
+# Advection (`adv_fc`) and dispersion (`dsp_fc`) of the active cell `n`, added to `sums`; with `offdiag` the entries of the matrix.
+@inline function _add_connections!(amat, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric::Bool, offdiag::Bool, own, mask, n)
+    T = eltype(amat)
+    s, r, sc, d, qs, qr = sums
+    @inbounds begin
+        id = ia[n]
+        i2 = ia[n + 1] - Int32(1)
+        cn = c[n]
+        for ii in (id + Int32(1)):i2
+            _computes(mask, ii) || continue
+            m = ja[ii]
+            a = zero(T)
+            if ibound[m] != Int32(0) && scheme !== nothing
+                q = flowja[ii] * eqnsclfac
+                a = q * face_weight(scheme, jas, n, m, ii, q)
+                d += q - a
+                s, r = _sum_add(s, r, -a * (c[m] - cn))
+                qs, qr = _sum_add(qs, qr, q)
+                sc += abs(a * c[m]) + abs((q - a) * cn)
+                s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, c)
+            end
+            if disp !== nothing
+                # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
+                if disp isa AbstractVector
+                    g = disp[jas[ii]]
+                    a += g
+                    d -= g
+                end
+                q, size = dispersion_flux(disp, jas, n, m, ii, c)
+                s, r = _sum_add(s, r, -q)
+                sc += size
+            end
+            # `sln_ls` with a symmetric solver: the columns of constant cells.
+            offdiag && (amat[_entry(own, n, id, ii)] = symmetric && ibound[m] <= Int32(0) ? zero(T) : a)
+        end
+        d = _dispersion_diagonal(disp, d, n)
+    end
+    return s, r, sc, d, qs, qr
+end
+
 @kernel function transport_formulate_kernel!(
         amat, diag, res, scale, @Const(sia), @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(cold), @Const(ibound),
-        terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny,
+        terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny, rows,
     )
     n = @index(Global)
     T = eltype(amat)
     @inbounds begin
-        id = ia[n]
-        i2 = ia[n + 1] - Int32(1)
         sid = sia[n]
         s, r, sc = zero(T), zero(T), zero(T)
         if ibound[n] > Int32(0)
-            d = zero(T)
             cn = c[n]
-            qs, qr = zero(T), zero(T)
-            for ii in (id + Int32(1)):i2
-                m = ja[ii]
-                a = zero(T)
-                if ibound[m] != Int32(0) && scheme !== nothing
-                    q = flowja[ii] * eqnsclfac
-                    a = q * face_weight(scheme, jas, n, m, ii, q)
-                    d += q - a
-                    s, r = _sum_add(s, r, -a * (c[m] - cn))
-                    qs, qr = _sum_add(qs, qr, q)
-                    sc += abs(a * c[m]) + abs((q - a) * cn)
-                    s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, c)
-                end
-                if disp !== nothing
-                    # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
-                    if disp isa AbstractVector
-                        g = disp[jas[ii]]
-                        a += g
-                        d -= g
-                    end
-                    q, size = dispersion_flux(disp, jas, n, m, ii, c)
-                    s, r = _sum_add(s, r, -q)
-                    sc += size
-                end
-                # `sln_ls` with a symmetric solver: the columns of constant cells.
-                offdiag && (amat[ii] = symmetric && ibound[m] <= Int32(0) ? zero(T) : a)
-            end
-            d = _dispersion_diagonal(disp, d, n)
+            s, r, sc, d, qs, qr = _add_connections!(
+                amat, _row_start(rows.start, n, T), ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric, offdiag, rows.own, rows.mask, n,
+            )
             s, r = _sum_add(s, r, -cn * (qs + qr))
             d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
             abs(d) < tiny && (d = -one(T))
@@ -547,8 +605,9 @@ end
             amat[sid] = one(T)
             diag[n] = one(T)
             if offdiag
-                for ii in (id + Int32(1)):i2
-                    amat[ii] = zero(T)
+                id = ia[n]
+                for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
+                    amat[_entry(rows.own, n, id, ii)] = zero(T)
                 end
             end
         end
@@ -556,6 +615,11 @@ end
         scale === nothing || (scale[n] = sc)
     end
 end
+
+# The matrix of the solution, its diagonal and the rows of the model.
+_matrix(m::TransportModel) = _matrix(m, m.part)
+_matrix(m::TransportModel, ::Nothing) = (m.sys.amat, m.sys.diag, m.scsr.ia, m.scsr.ja, MatrixRows(nothing, Int32(0), nothing, nothing))
+_connection_mask(m::TransportModel) = isnothing(m.part) ? nothing : m.part.rows.mask
 
 """
     formulate!(m::TransportModel; symmetric = false, scale = nothing) -> m
@@ -574,15 +638,16 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     # What a limiter takes from the flows and IBOUND changes when the off-diagonal entries do.
     offdiag && _update_scheme!(m, m.scheme)
     set_field!(m.scheme, csr, m.c)
+    amat, diag, sia, sja, rows = _matrix(m)
     # The off-diagonal entries of XT3D have a structure and a kernel of their own.
     xt3d = m.dsp isa Xt3dDispersion
     xt3d && offdiag && xt3d_matrix_kernel!(m.backend, _WG)(
-        m.sys.amat, m.scsr.ia, m.scsr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.status.ibound, T(m.eqnsclfac), m.dsp.lagged;
+        amat, sia, sja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.status.ibound, T(m.eqnsclfac), m.dsp.lagged, rows.own, rows.off, rows.mask;
         ndrange = Int(csr.nodes),
     )
     transport_formulate_kernel!(m.backend, _WG)(
-        m.sys.amat, m.sys.diag, m.res, scale, m.scsr.ia, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, m.cold, m.status.ibound,
-        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15); ndrange = Int(csr.nodes),
+        amat, diag, m.res, scale, sia, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, m.cold, m.status.ibound,
+        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15), rows; ndrange = Int(csr.nodes),
     )
     m.offdiag = true
     return m
@@ -607,11 +672,13 @@ end
 
 # UTVD in Float32: the part of the dry cells in the gradients, when other cells are dry.
 _update_scheme!(m::TransportModel{Float64}, s::UtvdScheme{V}) where {V} = nothing
-function _update_scheme!(m::TransportModel{T}, s::UtvdScheme) where {T}
-    dry = Array(m.c) .== DHDRY(T)
-    dry == m.dry && return nothing
-    copyto!(m.dry, dry)
-    copyto!(s.gdry, T.(dry_gradients!(zeros(size(s.gdry)), m.conn, connection_vectors(m.conn), m.dry)))
+_update_scheme!(m::TransportModel{T}, s::UtvdScheme) where {T} = _update_dry!(s, m.conn, m.c, m.dry)
+function _update_dry!(s::UtvdScheme, conn::Connectivity, c, last::Vector{Bool})
+    T = eltype(c)
+    dry = Array(c) .== DHDRY(T)
+    dry == last && return nothing
+    copyto!(last, dry)
+    copyto!(s.gdry, T.(dry_gradients!(zeros(size(s.gdry)), conn, connection_vectors(conn), last)))
     return nothing
 end
 
@@ -667,23 +734,28 @@ ptc_period(::TransportModel) = false
 _coef(::Nothing, csr) = nothing
 _coef(d::Dispersion, csr) = d.coef
 
-# `adv_cq` and `dsp_cq`.
+# The mass flow into `n` from `m` over entry `ii` (`adv_cq`, `dsp_cq`). `active`: advection between the cells.
+@inline function _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active::Bool = true)
+    f = zero(eltype(c))
+    @inbounds if scheme !== nothing && active
+        q = flowja[ii] * eqnsclfac
+        w = face_weight(scheme, jas, n, m, ii, q)
+        f = _plus_high_order(q * (one(q) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, c)
+    end
+    if disp !== nothing
+        f += first(dispersion_flux(disp, jas, n, m, ii, c))
+    end
+    return f
+end
+
 @kernel function transport_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), eqnsclfac)
     ii = @index(Global)
     T = eltype(out)
     @inbounds begin
         n = irow[ii]
         m = ja[ii]
-        f = zero(T)
-        if ii != ia[n] && scheme !== nothing && ibound[n] != Int32(0) && ibound[m] != Int32(0)
-            q = flowja[ii] * eqnsclfac
-            w = face_weight(scheme, jas, n, m, ii, q)
-            f = _plus_high_order(q * (one(T) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, c)
-        end
-        if disp !== nothing && ii != ia[n]
-            f += first(dispersion_flux(disp, jas, n, m, ii, c))
-        end
-        out[ii] = f
+        active = ibound[n] != Int32(0) && ibound[m] != Int32(0)
+        out[ii] = ii == ia[n] ? zero(T) : _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active)
     end
 end
 
@@ -770,6 +842,10 @@ function BudgetAccumulator(m::TransportModel{T}) where {T}
         append!(names, first.(_immobile_budget_terms(d)), ("MOBILE-DOMAIN",))
         append!(packages, fill(_immobile_name(d), _NIMMOBILE))
     end
+    # Then the exchanges (`model_budget!` with `ExchangeFlows`).
+    rows = _transport_exchange_rows(m)
+    append!(names, fill("FLOW-JA-FACE", length(rows)))
+    append!(packages, [_exchange_setups(m)[ie].name for (ie, _) in rows])
     return BudgetAccumulator(names, packages, zeros(length(names)), zeros(length(names)), Reducer(m.backend, len, accumulation_type(m.backend, T)))
 end
 

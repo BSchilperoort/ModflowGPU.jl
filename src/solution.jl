@@ -76,6 +76,25 @@ function _view_uses_sy(v::ModelView)
     return any(n -> sto.iconvert[c.nodeuser[n]] != 0, 1:Int(c.nodes))
 end
 
+# rate_accumulator of the flows into model 1; swapped for model 2.
+function _exchange_rates(q, side::Integer)
+    rin = rout = 0.0
+    for qi in q
+        qi < 0.0 ? (rout -= qi) : (rin += qi)
+    end
+    return side == 2 ? (rout, rin) : (rin, rout)
+end
+
+# T9.10: the exchanges and models of the solution of a view (a `ModelView`, or a `TransportModel` in a `TransportSolution`), its number there, and the flows that
+# MF6 lists: `gwt_gwt_bdsav_model` has 0 where IBOUND of a cell is 0, `gwf_gwf_calc_simvals` already.
+_in_solution(::NumericalModel) = false
+_in_solution(::ModelView) = true
+_vsolution(v::ModelView) = v.model.solution
+_vindex(v::ModelView) = v.index
+_solution_range(v) = _vrange(v)
+_listed_flows(::ModelView, ex, q) = collect(q)
+_solution_ibound(v::ModelView) = v.model.ibound_host
+
 """
     BudgetAccumulator(v::ModelView)
 
@@ -158,11 +177,7 @@ function model_budget!(acc::BudgetAccumulator, v::ModelView, step::TimeStep, x::
                 qi > 0.0 ? (rout += qi) : (rin -= qi)
             end
         else
-            # rate_accumulator of the flows into model 1; swapped for model 2.
-            for qi in q
-                qi < 0.0 ? (rout -= qi) : (rin += qi)
-            end
-            side == 2 && ((rin, rout) = (rout, rin))
+            rin, rout = _exchange_rates(q, side)
         end
         push!(rates, (rin, rout))
     end
@@ -176,7 +191,7 @@ function model_budget!(acc::BudgetAccumulator, v::ModelView, step::TimeStep, x::
 end
 
 """
-    write_exchange_budget(o::ModelOutput, v::ModelView, step, x::ExchangeFlows)
+    write_exchange_budget(o::ModelOutput, v, step, x::ExchangeFlows)
 
 The IMETH 6 lists of the exchanges of model `v` with SAVE_FLOWS (exg-gwfgwf.f90
 `gwf_gwf_bdsav_model`), after the model's own records, in exchange order (a periodic
@@ -185,23 +200,22 @@ package names `<model> <exchange> <other model> <exchange>`, per connection `id1
 model's user node, `id2` the other's, `q` the flow into the model's cell (zero when a cell
 is inactive), and the exchange's auxiliary values.
 """
-function write_exchange_budget(o::ModelOutput, v::ModelView, step::TimeStep, x::ExchangeFlows)
+function write_exchange_budget(o::ModelOutput, v, step::TimeStep, x::ExchangeFlows)
     io = o.budget
     isnothing(io) && return nothing
-    mm = v.model
-    sol = mm.solution
+    sol = _vsolution(v)
     kw = (; kstp = step.kstp, kper = step.kper, delt = step.delt, pertim = step.pertim, totim = step.totim)
     for (ie, ex) in enumerate(sol.exchanges)
         ex.spec.save_flows || continue
-        q = exchange_simvals(x, ie)
+        q = _listed_flows(v, ex, exchange_simvals(x, ie))
         d = ex.spec.data
         p1, p2 = sol.models[ex.m1], sol.models[ex.m2]
         u1 = Int32[p1.conn.nodeuser[n] for n in ex.node1]
         u2 = Int32[p2.conn.nodeuser[n] for n in ex.node2]
         aux = Matrix{Float64}(d.auxvar)
         for side in (1, 2)
-            (side == 1 ? ex.m1 : ex.m2) == v.index || continue
-            list = side == 1 ? BudgetList(u1, u2, collect(q), aux) : BudgetList(u2, u1, -collect(q), aux)
+            (side == 1 ? ex.m1 : ex.m2) == _vindex(v) || continue
+            list = side == 1 ? BudgetList(u1, u2, q, aux) : BudgetList(u2, u1, -q, aux)
             me, other = side == 1 ? (p1, p2) : (p2, p1)
             write_budget_list(
                 io, o.layout, "    FLOW-JA-FACE", list; kw..., modelnam1 = me.spec.name, paknam1 = ex.name,
@@ -228,7 +242,7 @@ struct ExchangeObservations
     idx::Vector{Vector{Int}}
 end
 
-function ExchangeObservations(sol::SolutionSetup, simdir::AbstractString, outdir::AbstractString)
+function ExchangeObservations(sol, simdir::AbstractString, outdir::AbstractString)
     any(ex -> !isnothing(ex.spec.obs), sol.exchanges) || return nothing
     exg = Int[]
     idx = Vector{Int}[]
@@ -284,7 +298,7 @@ function _table_real(x::Float64, w::Integer)
 end
 
 """
-    write_exchange_flow_tables(io, v::ModelView, step, x::ExchangeFlows)
+    write_exchange_flow_tables(io, v, step, x::ExchangeFlows)
 
 The flow tables of the GWF-GWF exchanges of model `v` with PRINT_FLOWS in its listing
 (exg-gwfgwf.f90 `gwf_gwf_bdsav_model`, TableModule): per exchange a table titled
@@ -292,16 +306,16 @@ The flow tables of the GWF-GWF exchanges of model `v` with PRINT_FLOWS in its li
 the flow into it and, with BOUNDNAMES, the name; rows for connections with both cells
 active. MF6 prints them in the steps whose budget OC saves.
 """
-function write_exchange_flow_tables(io::IO, v::ModelView, step::TimeStep, x::ExchangeFlows)
-    mm = v.model
-    sol = mm.solution
-    ib = mm.ibound_host
+function write_exchange_flow_tables(io::IO, v, step::TimeStep, x::ExchangeFlows)
+    sol = _vsolution(v)
+    any(ex -> ex.spec.print_flows, sol.exchanges) || return nothing
+    ib = _solution_ibound(v)
     for (ie, ex) in enumerate(sol.exchanges)
         ex.spec.print_flows || continue
         q = exchange_simvals(x, ie)
         bnames = ex.spec.boundnames
         for side in (1, 2)
-            (side == 1 ? ex.m1 : ex.m2) == v.index || continue
+            (side == 1 ? ex.m1 : ex.m2) == _vindex(v) || continue
             part = sol.models[side == 1 ? ex.m1 : ex.m2]
             nodes = side == 1 ? ex.node1 : ex.node2
             rows = [i for i in eachindex(nodes) if ib[ex.g1[i]] != 0 && ib[ex.g2[i]] != 0]

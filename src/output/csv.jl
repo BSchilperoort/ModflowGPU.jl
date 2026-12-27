@@ -87,7 +87,7 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::Pic
     # MF6 numbers all models of mfsim.nam (T9.3: `model_names` with transport models).
     allnames = isempty(sim.model_names) ? String[[s.name for s in sim.models]; [s.name for s in sim.transport]] : sim.model_names
     ids = Int[something(findfirst(==(n), allnames), k) for (k, n) in enumerate(names)]
-    ranges = UnitRange{Int}[_vrange(v) for v in views]
+    ranges = UnitRange{Int}[_solution_range(v) for v in views]
     nodeuser = Vector{Int32}[_vconn(v).nodeuser for v in views]
     paths = String[]
     ios = IOStream[]
@@ -122,7 +122,7 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::Pic
                 isempty(ist.budgetcsv_file) || push!(immobile, (k, i, open_csv(ist.budgetcsv_file, ist.file)))
             end
             for ip in _vpackages(v)
-                pkg = m.packages[ip]
+                pkg = _vmodel(v).packages[ip]
                 (boundary_kind(pkg) === :WEL && !isempty(pkg.spec.afrcsv_file)) || continue
                 io = open_csv(pkg.spec.afrcsv_file, pkg.spec.file)
                 println(io, "time,period,step,boundnumber,cellnumber,rate-requested,rate-actual,wel-reduction")

@@ -234,14 +234,14 @@ function advection_scheme(backend::Backend, ::Type{T}, adv::Union{Nothing, AdvSp
 end
 
 # The largest of the flows through cell `i` (in or out) over its saturated pore volume: the
-# inverse of `adv_dt`'s step for ATS_PERCEL 1.
-@inline function _courant_term(::Type{Ta}, i, ia, ja, flowja, sat, pore, ibound) where {Ta}
+# inverse of `adv_dt`'s step for ATS_PERCEL 1. `mask`: `_computes`.
+@inline function _courant_term(::Type{Ta}, i, ia, ja, flowja, sat, pore, ibound, mask) where {Ta}
     z = zero(Ta)
     @inbounds begin
         ibound[i] == Int32(0) && return (z, z, z, z)
         qin, qout = z, z
         for ii in (ia[i] + Int32(1)):(ia[i + 1] - Int32(1))
-            ibound[ja[ii]] == Int32(0) && continue
+            (ibound[ja[ii]] == Int32(0) || !_computes(mask, ii)) && continue
             q = Ta(flowja[ii])
             q < z ? (qout -= q) : (qin += q)
         end

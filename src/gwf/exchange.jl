@@ -67,14 +67,14 @@ end
 """
     ExchangeSetup
 
-One GWF-GWF exchange of a solution (host): `spec`, `name` (MF6's `GWF-GWF_<id>`), `id`,
+One GWF-GWF exchange of a solution (host; T9.10: or a GWT-GWT exchange, with `spec` a `TransportExchangeSpec` and without `pos` and `condsat`): `spec`, `name` (MF6's `GWF-GWF_<id>`), `id`,
 the model indices `m1`, `m2` in the solution (equal for a periodic exchange), per exchange
 connection the reduced nodes `node1` (model 1) and `node2` (model 2), the merged nodes `g1`,
 `g2`, `pos` (the merged CSR entry of row `g1`, column `g2`: its FLOW-JA-FACE is the flow into
 the model-1 cell, MF6's SIMVALS) and `condsat` (`calc_cond_sat`).
 """
-struct ExchangeSetup
-    spec::ExchangeSpec
+struct ExchangeSetup{S}
+    spec::S
     name::String
     id::Int
     m1::Int
@@ -136,7 +136,7 @@ cells, else `nothing` (one set of options, `_uniform_options`).
 """
 struct SolutionSetup
     models::Vector{ModelPart}
-    exchanges::Vector{ExchangeSetup}
+    exchanges::Vector{ExchangeSetup{ExchangeSpec}}
     conn::Connectivity
     setup::NpfSetup
     exgentry::Vector{Bool}
@@ -149,7 +149,7 @@ end
 nmodels(s::SolutionSetup) = length(s.models)
 
 # Index of an auxiliary variable of an exchange (0 when not given).
-_exg_aux(ex::ExchangeSpec, name) = something(findfirst(==(name), ex.auxnames), 0)
+_exg_aux(ex, name) = something(findfirst(==(name), ex.auxnames), 0)
 
 # What this port supports in a multi-model solution, and MF6's own checks of
 # `validate_exchange` and `validateConnection`.
@@ -318,7 +318,7 @@ function _uniform_options(models::Vector{GwfSpec}, setups, exchanges::Vector{Exc
     return true
 end
 
-function _mixed_options(parts, exchanges::Vector{ExchangeSetup}, conn::Connectivity)
+function _mixed_options(parts, exchanges::Vector{<:ExchangeSetup}, conn::Connectivity)
     bits = zeros(Int32, conn.njas)
     avg(sym) = Int32(_ICELLAVG[sym]) << _CV_AVGSHIFT
     for part in parts
@@ -506,14 +506,12 @@ end
     simulation_solutions(sim::SimulationSpec) -> Vector{NamedTuple}
 
 The IMS solutions of `sim` in the order of the solution groups (T6.15): per solution
-`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s, or T9.3 the one
-`GwtSpec`, in the order of the solution's model list; every model when the only solution lists none) and `exchanges`
-(the numbers of the GWF-GWF exchanges between its models). An exchange between models of
+`group` (its solution group), `ims` (`ImsSpec`), `models` (the `GwfSpec`s, or the
+`GwtSpec`s, in the order of the solution's model list; every model when the only solution lists none) and `exchanges`
+(the numbers of the exchanges between its models, in `sim.exchanges`, or T9.10 in `sim.transport_exchanges`). An exchange between models of
 two solutions is MF6's input error (`gwf_gwf_df`, T6.19), an `MF6InputError`.
 """
 function simulation_solutions(sim::SimulationSpec)
-    # T9.3: one transport model per solution (GWT6-GWT6 exchanges: T9.10).
-    isempty(sim.transport_exchanges) || unsupported("mfsim.nam", "GWT6-GWT6 exchange")
     nsol = sum(g -> length(g.solutions), sim.solution_groups; init = 0)
     out = NamedTuple{(:group, :ims, :models, :exchanges), Tuple{Int, ImsSpec, Union{Vector{GwfSpec}, Vector{GwtSpec}}, Vector{Int}}}[]
     for (ig, g) in enumerate(sim.solution_groups), ims in g.solutions
@@ -521,8 +519,8 @@ function simulation_solutions(sim::SimulationSpec)
         models = [model_spec(sim, n) for n in names]
         solution_scaled(models)
         if any(m -> m isa AbstractTransportSpec, models)
-            length(models) == 1 || unsupported(isempty(ims.file) ? "mfsim.nam" : ims.file, "a transport model with other models in one IMS solution ($(join(names, ", ")))")
-            models = GwtSpec[only(models)]
+            all(m -> m isa GwtSpec, models) || unsupported(isempty(ims.file) ? "mfsim.nam" : ims.file, "transport and flow models in one IMS solution ($(join(names, ", ")))")
+            models = GwtSpec[models...]
         else
             models = GwfSpec[models...]
         end
@@ -540,6 +538,17 @@ function simulation_solutions(sim::SimulationSpec)
             ),
         )
         k1 > 0 && push!(out[k1].exchanges, id)
+    end
+    # The loader checks that both models are in one solution (`_load_transport_exchange`).
+    for (id, ex) in enumerate(sim.transport_exchanges)
+        k = get(where, ex.model1, 0)
+        k == get(where, ex.model2, 0) || throw(
+            MF6InputError(
+                isempty(ex.file) ? "GWT6-GWT6" : ex.file, 0,
+                "Two models are connected in a GWT exchange but they are in different solutions. GWT models must be in same solution: $(ex.model1) $(ex.model2)",
+            ),
+        )
+        k > 0 && push!(out[k].exchanges, id)
     end
     return out
 end
@@ -635,7 +644,7 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
         end
     end
     exgentry = falses(nja)
-    xsetups = ExchangeSetup[]
+    xsetups = ExchangeSetup{ExchangeSpec}[]
     for (ie, ex) in enumerate(exchanges)
         k1, k2 = byname[ex.model1], byname[ex.model2]
         ianglex = _exg_aux(ex, "ANGLDEGX")
@@ -899,7 +908,7 @@ function _interface_xt3d!(terms, owned, iconn::Connectivity, p::NpfProperties)
 end
 
 """
-    solution_colors(sol::SolutionSetup) -> Vector{Int32}
+    solution_colors(sol) -> Vector{Int32}
 
 The colouring of the merged model for the multicolour preconditioners: each model's own
 (`grid_colors`; red–black on a DIS grid), swapped per model where that makes every exchange
@@ -907,7 +916,7 @@ connection join two colours (always possible for a periodic exchange between cel
 different colour, or for models connected as a tree); otherwise `greedy_colors` of the
 merged connectivity.
 """
-function solution_colors(sol::SolutionSetup)
+function solution_colors(sol)
     conn = sol.conn
     cols = [grid_colors(p.conn, p.spec.dis) for p in sol.models]
     if all(c -> maximum(c; init = Int32(1)) <= 2, cols)
