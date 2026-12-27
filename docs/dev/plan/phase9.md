@@ -263,12 +263,15 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.22 Transport that stops where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24. The limit for
-`:single` in part 2 is decided (PLAN.md section 8, decision 16).
-- Scope: the parts below and what T9.24, T9.11 and T9.14 find in the solver. Start with one sweep on current `main`: the counts below are from before T9.23, and some may be solved.
-- **Part 1, `:double` and `:mixed`.** Two random models with mf6's NEWTON flows and TVD or UTVD stop with a ConvergenceError where mf6 converges, also without IST6
-  (review of T9.9). Find the difference and match mf6.
-- **Part 2, `:single`,** by cause:
+**T9.22 Transport in `:single` that stops or is wrong where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24, T9.25. The limit
+is decided (PLAN.md section 8, decision 16).
+- Scope: the list below and what T9.11 and T9.14 find in the solver. Part 1 (`:double` and `:mixed`) is T9.25 since 2026-12-27. Start with the standard set of T9.24 on current `main`: some counts below are from
+  before T9.23 and T9.25.
+- From T9.24, 23 of 390 models WRONG without a message and 15 that stop or take too long (seeds in `docs/dev/test_suite.md`):
+  - A large conductance (GHB, CHD) times the resolution of a Float32 head, budget only: 9 models, and flow 129 (inferred). Other closures and preconditioners do not help. Compute that flow from the offset heads or detect it.
+  - Accepted too early: transport 24, 120, 192, 200, flow 11, 137. See first what T9.25 leaves of them.
+  - Float32 flows times large concentrations (groundwater age): transport 72, 92, 100, 160. REWET: transport 34. Not examined: transport 122.
+- From earlier cards, by cause:
   - XT3D (T9.6, T9.23): 15 of 492 models do not converge. Some are two-cycles at about twice the floor of the row tolerance, and the number of outer iterations of some steps is chance
     (3 to 50 of 50). Compare accepting such cycles within about 4 times the floor with compensated concentrations (`c + c_low`) and their row tolerance. Cases: `docs/dev/precision.md`, section T9.6.
   - A small signal on a large background is up to 0.06 off, where mf6 is 8.7e-4 off (T9.23). Compensated concentrations may solve this too, and temperatures need the answer (T10.1).
@@ -282,7 +285,7 @@ its parity test and results row. All rows also need T9.3.
   Jacobi for XT3D in `:single` went to T9.12, the check of rearranged formulas to the rules above.
 - **End:** one implementation round and its review. What is left then is a documented limit in `differences.md`, with an error that points to `:mixed`. No further solver card in this phase, unless `:double` or
   `:mixed` gives wrong results.
-- Done when: part 1 converges and agrees with mf6; the sweep has no other failures in `:double` and `:mixed` where mf6 converges; `:single` meets decision 16 or its limits are documented; both full suites pass.
+- Done when: in the standard set `:single` meets decision 16 or stops with an error that names `:mixed`, and the limits are documented; `:double` and `:mixed` bitwise unchanged; both full suites pass.
 
 **T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
@@ -316,7 +319,7 @@ digits of flow models that converge now change: "We always want the results to b
   model are timed on rocm (time and memory); parity table and docs updated; both full suites pass.
 - Also: name both preconditioners in the error after two failed tries.
 
-**T9.24 Random models against MF6: one tool in the repository (M).** Depends: T9.10.
+**T9.24 Random models against MF6: one tool in the repository (M; done 2026-12-27).** Depends: T9.10.
 - Why: seven cards wrote their own sweep script (1,367 lines in 8 files), in a temporary folder that a reboot clears. The scripts for T9.5 and T9.15–T9.20 are gone. About 20 engine cards are still to come.
 - Start from `t923_sweep.jl` (flow and coupled models with text input, `gen`, `run` and `join`), the kinds of model of `t96`, `t97`, `t98`, `t99`, `t910` and `t910r_sweep.jl` in the session's scratchpad, and the generators in
   `test/dispersion_models.jl` and `test/transport_exchange_models.jl` (T9.10). Reuse the generators, do not copy them. Save those scripts first: a reboot clears the folder.
@@ -332,6 +335,21 @@ digits of flow models that converge now change: "We always want the results to b
   the CPU, is run by engine cards before review; a card with a new package adds a wider run of its own family.
 - First use: the standard sets on `main`, with the table in `docs/dev/test_suite.md`. This is the baseline for T9.11, T9.14 and phases 10–12. Findings go to T9.22, or get a card at once if a result is wrong without a message.
 - Done when: the baseline is recorded; on the commit before T9.21 (7b345b1) the tool finds models that are off in `:double`, and none or nearly none on `main`; `docs/dev/test_suite.md` says how to use it and add a package.
+
+**T9.25 Transport solves accepted too early in `:double` and `:mixed` (M).** Depends: T9.24.
+- Why: found by the first sweep of T9.24. With default settings transport 120 and 184 (nearly steady sections, 775 × 5 and 857 × 6) end without a message with concentrations 29 % and 83 % off in `:double`, mf6 about 1 %. Other
+  sizes of this section are wrong in `:mixed` too, up to 5 to 9 times the largest concentration. Of 38 such sections 8 are wrong in `:double` and 7 in `:mixed`.
+- Cause (measured in the review of T9.24): `mc_ilu0` does not converge; the repeat with `:ilu0` hands back to `mc_ilu0` in its first outer iteration; the last try of T9.21, `mc_ilu0` with only the closures of IMS, is accepted. In 120
+  INNER_RCLOSE is as large as the whole inflow. mf6 needs 24 outer iterations with its ILU0.
+- Options measured on the 38 sections, wrong in `:double` / `:mixed`, time: now 8 / 7, 211 / 47 s; `:ilu0` without handing back 4 / 4, 21 / 19 s; `:amg` as the fallback 0 / 0, 4 s each. A tighter `InnerGoal` does not help.
+- Deliver: a fallback for transport that solves these, and a last try whose result is never accepted silently when it misses the goal by much. Compare the options on all of: XT3D, TVD and UTVD, CENTRAL (in T9.20 `:amg` failed on 7
+  of 150 that others solved), strong advection, exchanges, sorption and decay, and 1M cells for time and memory. Take the option closest to mf6.
+- Same part of the code:
+  - transport 66 stops in `:mixed`: the diagonal of the flow matrix spans 1 to 1.7e8, AMG meets the closure but not the goal and hands back to `mc_ilu0` for good.
+  - A preconditioner chosen by the user (`:mc_ilu0`, `:ilu0`; 120): the flow solve is accepted at loose closures, heads 408 to 670 m off without a message. transport 66 with `:amg`: nearly dry cells keep residual noise.
+  - Two random models with mf6's NEWTON flows and TVD or UTVD that stop in `:double` where mf6 converges (review of T9.9; was part 1 of T9.22). Seeds: `t99_sweep.jl`.
+- Random models: add a family option for steady sections of other sizes, so that the standard set does not depend on two seeds.
+- Done when: 0 WRONG and no failure (apart from exchanges 15, at OUTER_MAXIMUM) in the standard set and the 38 sections in `:double` and `:mixed`; no model that agrees now gets worse; large models are not slower; both full suites pass.
 
 **T9.4 SRC, SPC6 and observations (M; done 2026-12-24).** Depends: T9.3.
 - Read: `gwt-src.f90`, `tsp-ssm.f90` (`source_fileinput`), `Model/ModelUtilities/TspSpc.f90`,
@@ -487,7 +505,7 @@ digits of flow models that converge now change: "We always want the results to b
   cells (T9.19) holds in memory only, and the files have the flows of the flow model, as mf6's.
 - Done when: the docs build has no warnings. The owner then declares Milestone E.
 
-**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7, T9.24.
+**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7, T9.24, T9.25.
 - Why: saltwater intrusion is a common use of a coupled flow and transport model, and BUY was
   excluded only because there was no transport model.
 - Read: `Model/GroundWaterFlow/gwf-buy.f90`, `Exchange/exg-gwfgwt.f90`.
