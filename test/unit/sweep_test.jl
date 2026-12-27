@@ -35,6 +35,9 @@ end
     @test _sw_verdict(_sw_reference(3.0e-3), _sw_run(4.0e-2), :double) == "WRONG"
     @test _sw_verdict(_sw_reference(3.0e-3; changed = 5.0e-2), _sw_run(4.0e-2), :double) == "undetermined"
     @test _sw_verdict(_sw_reference(3.0e-3; changed = 3.0e-2), _sw_run(4.0e-2), :double) == "WRONG"
+    # mf6 changes its heads by as much, but not which cells are dry.
+    dry_too = Sweep.EngineRun(:converged, "", Sweep.Results(Dict("flow.hds" => [(1.0, [4.0e-2, 0.0])]), Dict()), (1, 1), 0.0)
+    @test _sw_verdict(_sw_reference(3.0e-3; changed = 5.0e-2), dry_too, :double) == "WRONG"
     # Rounding of the input counts for `:single` only.
     @test _sw_verdict(_sw_reference(0.0; float32 = 5.0e-3), _sw_run(4.0e-2), :single) == "agrees"
     @test _sw_verdict(_sw_reference(0.0; float32 = 5.0e-3), _sw_run(4.0e-2), :mixed) == "WRONG"
@@ -48,6 +51,9 @@ end
     more = Sweep.EngineRun(:converged, "", Sweep.Results(Dict("flow.hds" => [(0.5, [9.0, 1.0e30]), (1.0, [0.0, 1.0e30])]), Dict()), (1, 1), 0.0)
     @test _sw_verdict(_sw_reference(0.0; ats = true), more, :double) == "agrees"
     @test _sw_verdict(_sw_reference(0.0), more, :double) == "WRONG"
+    budgets(times...; q = 1.0) = Sweep.Results(Dict(), Dict("flow.cbc" => [(t, Dict(("CHD", "") => (1.0, 0.0), ("WEL", "") => (0.0, q))) for t in times]))
+    @test Sweep.errors(budgets(0.5, 1.0), budgets(1.0))[:steps] == Sweep.errors(budgets(1.0), budgets(0.5, 1.0))[:steps] == 1
+    @test Sweep.errors(budgets(1.0), budgets(1.0; q = 0.9))[:budget] ≈ 0.1
     # The limits of `:single` are not tighter than those of `:double`; an infinite head is not a dry cell; no results at all are not an agreement.
     @test all(p -> _sw_verdict(_sw_reference(0.0), _sw_run(9.0e-4), p) == "agrees", (:double, :mixed, :single))
     @test Sweep.errors(_sw_results(0.0), Sweep.Results(Dict("flow.hds" => [(1.0, [0.0, Inf])]), Dict()))[:dry] == 1

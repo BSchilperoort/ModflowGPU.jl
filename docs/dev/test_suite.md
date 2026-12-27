@@ -334,7 +334,7 @@ How the errors are measured:
 Under the table of a sweep are the **largest errors that pass**, and the models whose limit is 1 m or 100 % because mf6 itself is that far off. Read them: a pass says that the engine is not much worse than mf6, not that it is
 right.
 
-What mf6 says about a model is kept in the cache: one file per model with the arrays of the tight run (0.1 MB on average), used only if the input, mf6 and `REFERENCE_VERSION` are the same.
+What mf6 says about a model is kept in the cache: one file per model with the arrays of the tight run (0.15 MB on average), used only if the input, mf6 and `REFERENCE_VERSION` are the same.
 
 **The same seed is the same model.** A draw depends only on the family, the seed and the *name* of the draw (`draws.jl`), not on what was drawn before, so a new option leaves the others
 as they are. The generators of the tests that two families use (`random_transport`, `random_transport_exchange`) draw from Julia's `MersenneTwister`: with another version of Julia, or a change in
@@ -352,50 +352,46 @@ them, those models can change. The output has a hash of every input, and `compar
 - *Another way to run the engine* (for example a BMI loop): `Sweep.judge(family, seed; engine)` takes any function with the arguments of `run_engine`.
 
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
-out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much. The largest model has 7000 cells.
+out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
 
 ### Standard set on main (engine 220248e294, 2026-12-27)
-342 models, 1026 runs on the CPU in 13.5 min with 6 workers and an empty cache (37 MB afterwards), at most about 24 GB of memory for all Julia processes on the machine. The rocm part (seeds 1 to 24 of each
-family) took 4.8 min with 4 workers.
+390 models that mf6 solves, 1170 runs on the CPU in 14.4 min with 6 workers and an empty cache (56 MB afterwards). The rocm part (seeds 1 to 24 of each family, those that mf6 cannot solve
+included) took 6.3 min with 4 workers.
 
-| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit | mf6 fails too | only mf6 fails | no tight run |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| exchanges | `:double` | 96 | 61 | 0 | 0 | 1 | 0 | 24 | 4 | 6 |
-| exchanges | `:mixed` | 96 | 61 | 0 | 0 | 1 | 0 | 24 | 4 | 6 |
-| exchanges | `:single` | 96 | 61 | 0 | 0 | 1 | 0 | 23 | 5 | 6 |
-| flow | `:double` | 126 | 122 | 0 | 1 | 0 | 0 | 2 | 0 | 1 |
-| flow | `:mixed` | 126 | 122 | 0 | 1 | 0 | 0 | 2 | 0 | 1 |
-| flow | `:single` | 126 | 111 | 10 | 0 | 2 | 0 | 2 | 0 | 1 |
-| transport | `:double` | 120 | 85 | 1 | 1 | 0 | 0 | 20 | 6 | 7 |
-| transport | `:mixed` | 120 | 85 | 0 | 1 | 1 | 0 | 20 | 6 | 7 |
-| transport | `:single` | 120 | 68 | 9 | 0 | 8 | 2 | 23 | 3 | 7 |
-| rocm: exchanges | `:double` | 24 | 16 | 0 | 0 | 1 | 0 | 3 | 3 | 1 |
-| rocm: exchanges | `:mixed` | 24 | 16 | 0 | 0 | 1 | 0 | 3 | 3 | 1 |
-| rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 3 | 3 | 1 |
-| rocm: flow | `:double` | 24 | 22 | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
-| rocm: flow | `:mixed` | 24 | 22 | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
-| rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 1 | 0 | 1 |
-| rocm: transport | `:double` | 24 | 15 | 0 | 1 | 0 | 0 | 7 | 1 | 0 |
-| rocm: transport | `:mixed` | 24 | 15 | 0 | 1 | 0 | 0 | 7 | 1 | 0 |
-| rocm: transport | `:single` | 24 | 13 | 1 | 0 | 2 | 0 | 7 | 1 | 0 |
+| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit | mf6 cannot solve |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| exchanges | `:double`, `:mixed`, `:single` (each) | 91 | 90 | 0 | 0 | 1 | 0 | 0 |
+| flow | `:double`, `:mixed` (each) | 155 | 155 | 0 | 0 | 0 | 0 | 0 |
+| flow | `:single` | 155 | 142 | 11 | 0 | 2 | 0 | 0 |
+| transport | `:double` | 144 | 141 | 2 | 1 | 0 | 0 | 0 |
+| transport | `:mixed` | 144 | 142 | 0 | 1 | 1 | 0 | 0 |
+| transport | `:single` | 144 | 119 | 12 | 0 | 11 | 2 | 0 |
+| rocm: exchanges | `:double`, `:mixed` (each) | 24 | 16 | 0 | 0 | 1 | 0 | 7 |
+| rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 7 |
+| rocm: flow | `:double`, `:mixed` (each) | 24 | 22 | 0 | 0 | 0 | 0 | 2 |
+| rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 2 |
+| rocm: transport | `:double`, `:mixed` (each) | 24 | 15 | 0 | 1 | 0 | 0 | 8 |
+| rocm: transport | `:single` | 24 | 13 | 1 | 0 | 2 | 0 | 8 |
+
+Of these seeds the same models are wrong, undetermined or stop on rocm as on the CPU.
 
 Every model of `:double` and `:mixed` that is wrong, stops or is undetermined ((m) measured, (i) inferred):
 
 | Model | Preset | What | Cause |
 | --- | --- | --- | --- |
-| transport 120 (section 775 × 5, UPSTREAM; transport IMS SIMPLE without own closures) | `:double` | **WRONG**: concentration off by 29 % in step 1 (1.31 where the largest should be 1.08), mf6 by 1.4 % | The transport solve is accepted too early with the loose closures of SIMPLE (m): with INNER_RCLOSE 0.01 instead of 0.1 or INNER_DVCLOSE 1e-4 instead of 1e-3 the error is 0.8 to 1.3 %, with `preconditioner = :amg` 4e-6. `:mixed` agrees, by chance (i) |
+| transport 120 and 184 (nearly steady sections 775 × 5 and 857 × 6, IMS SIMPLE for 120) | `:double` | **WRONG**: concentration off by 29 % and 83 % (mf6 1.4 and 1.2 %) | 120: `mc_ilu0` does not converge, the step with `ilu0` changes to `mc_ilu0` in its first outer iteration, and the last try (`mc_ilu0` with only the closures of IMS) is accepted; 184 the same (m). `:mixed` agrees by chance: other sizes of this section are wrong in both presets, up to 5 to 9 times the largest concentration (m). With `amg` in the place of `ilu0` all 38 sections tried are right (m) |
 | exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | both | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
-| transport 66 (large section, NEWTON, mxiter, IST6) | `:mixed` | does not converge | The flow solve with the Float32 preconditioner (`mc_ilu0`, then `amg`), also with OUTER_MAXIMUM 500 (m); `:double` agrees. Why is not known |
-| flow 60 (strip, PERCHED) | both | undetermined | mf6 changes by 0.302 m itself, the engine is off by 0.295 m (m) |
+| transport 66 (large section, NEWTON, mxiter, IST6) | `:mixed` | does not converge | The diagonal of the flow matrix spans 1 to 1.7e8. The Float32 preconditioner does not reach the goal of the inner solve: `amg` meets the closure but not the goal, and hands back to `mc_ilu0`, which cannot solve it (m). Converges with `preconditioner = :amg` (m) |
 | transport 14 (DISU, sorption) | both | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
 
-With a preconditioner chosen by the user two of these models are wrong without a message in `:double` and `:mixed` (m): transport 120 with `:mc_ilu0` (heads off by 670 m, `:double`) and with `:ilu0` (408 m, both), and transport 66 with `:amg`
-(concentration 8 to 9 times the largest one; `:double` and `:mixed`). The sweep itself runs only the default.
+With a preconditioner chosen by the user transport 120 is off by 670 m (`:mc_ilu0`) and 408 m (`:ilu0`) without a message in `:double`: the flow solve is accepted at loose closures (m). Transport 66 with `:amg` has concentrations 8 to 9 times too large
+in nearly dry cells where the inflow is below INNER_RCLOSE (mf6 is off by 0.38 itself); with tighter closures for flow the error is 0.002 (m).
 
-`:single`: 19 wrong, 11 that stop, 2 over the time limit.
-- Heads or concentrations wrong: transport 24 and 120 (long sections: the start heads are accepted, off by 6030 and 670 m), 34 (REWET: 40 cells dry in one only), 72, 88, 92, 100 (long sections and groundwater age, up to 0.3),
-  117 (REWET with ATS, 1 cell dry in one only).
-- Only the budget: flow 12, 14, 20, 33, 96, 99, 107, 110, 116, 122 and transport 59; the heads are within 6e-4 m. In 12 and 14 the term of GHB moves in steps, the resolution of a Float32 head times a large conductance (m); for the others not examined.
-- Stops: flow 60, 67; transport 4, 8, 28, 32, 51, 66, 80, 81; exchanges 85. Over the time limit: transport 10, 36.
+`:single`: 23 wrong, 14 that stop, 2 over the time limit.
+- GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
+- Accepted too early: transport 24 and 120 (heads off by 6030 and 670 m), 88 (just below the limit), 192, flow 11 and 137. With tighter closures flow 11 is right and 137 and 192 stop with a message (m). Transport 200 (i).
+- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i).
+- REWET: transport 34, 40 cells dry in one only. Not examined: transport 122; 149 is at the limit of a model where mf6 is off by 0.5 itself.
+- Stops: flow 67, 143; transport 4, 8, 28, 32, 51, 66, 80, 81, 140, 184, 186; exchanges 85. Over the time limit: transport 10, 36.
 
-**On 7b345b1** (before T9.21; 126 flow models): 10 WRONG in `:double` and 12 in `:mixed`, all of which agree on main (0 WRONG of the same models). Transport had not all its packages then: of 120 models 8 could run, of which 120 was wrong in both.
+**On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
