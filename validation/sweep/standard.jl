@@ -18,6 +18,7 @@ const STANDARD_SEEDS = [
             117, 123, 124,
         ],
     ),
+    "sections" => (1:60, Int[]),
 ]
 
 function standard_seeds(family)

@@ -688,7 +688,7 @@ end
 _matrix_csr(m::TransportModel) = m.scsr
 _matrix_colors(m::TransportModel) = m.scsr === m.csr ? grid_colors(m.conn, m.spec.dis) : greedy_colors(Array(m.scsr.ia), Array(m.scsr.ja))
 auto_preconditioner(m::TransportModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
-fallback_preconditioner(::TransportModel, kind::Symbol) = kind === :mc_ilu0 ? :ilu0 : nothing
+takeover(::TransportModel, first::Symbol, kind::Symbol) = _transport_takeover(first, kind)
 timestep_start(::TransportModel, ::PicardSolver) = nothing
 
 # The concentrations after `start_timestep!`: the old ones, and those of the cells that dried or rewetted in it.

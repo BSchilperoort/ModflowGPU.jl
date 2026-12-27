@@ -71,11 +71,38 @@ function long_transport(dir, d)
             change(s -> replace(s, "CONSTANT 100.0" => "CONSTANT $alh", "CONSTANT 10.0" => "CONSTANT $(alh / 10)"), dir, "trans.dsp")
         end
     end
-    kind === :reversed || change(s -> add_option(s, "OC6 flow.oc", "packages"), dir, "flow.nam")
-    write(joinpath(dir, "flow.oc"), "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
+    write_flow_output(dir)
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"))
     write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true))
     return "$kind $(n)x$layers | $scheme"
+end
+
+"""
+Nearly steady cross sections of 300 to 1000 columns and 3 to 12 layers with SIMPLE or loose closures for the transport model (T9.25): hard matrices, and corrections
+that are small while the error is still large. The flow model has COMPLEX or tight closures: with loose ones mf6 has heads that are metres off, and nothing is left to compare. The kind of transport 120 and 184, in other sizes, with other dispersivities (a cell Péclet number of 0.01 to 100) and layers of different conductivity.
+"""
+function section_family(dir, d)
+    n, layers = 300 + floor(Int, 701 * unit(d, "columns")), 3 + floor(Int, 10 * unit(d, "layers"))
+    delr, scheme = logbetween(d, "delr", 1.0, 100.0), pick(d, "scheme", ("UPSTREAM", "UPSTREAM", "CENTRAL", "TVD", "UTVD"))
+    long_row_transport(dir; n, layers, delr)
+    change(s -> replace(s, "SCHEME CENTRAL" => "SCHEME $scheme"), dir, "trans.adv")
+    # The dispersivity of the tests (100 m), or one that goes with the size of the cells.
+    alh = chance(d, "wide", 0.5) ? 100.0 : round(delr * logbetween(d, "alh", 0.01, 100.0); sigdigits = 3)
+    change(s -> replace(s, "CONSTANT 100.0" => "CONSTANT $alh", "CONSTANT 10.0" => "CONSTANT $(alh / 10)"), dir, "trans.dsp")
+    layered = chance(d, "layered", 0.5)
+    layered && change(s -> replace(s, "  k\n    CONSTANT 10.0" => "  k LAYERED\n" * join(("    CONSTANT $(logbetween(d, "k", 0.1, 100.0, l))" for l in 1:layers), "\n")), dir, "flow.npf")
+    # The steps of the tests (2 of 2e5 days), or 5 pore volumes in 3 steps.
+    chance(d, "long", 0.6) || change(s -> replace(s, "4.0e5 2 1.0" => "$(round(10 * n * delr; sigdigits = 3)) 3 1.0"), dir, "sim.tdis")
+    write_flow_output(dir)
+    write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"; kinds = ("COMPLEX", "tight", "tight")))
+    write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true, kinds = ("SIMPLE", "SIMPLE", "SIMPLE", "MODERATE", "COMPLEX", "explicit"), outer = (1.0e-4, 1.0e-2)))
+    return "section $(n)x$layers$(layered ? " layered" : "") alh/delr=$(round(alh / delr; sigdigits = 2)) | $scheme"
+end
+
+"Let the flow model of `long_row_transport` write its heads and flows."
+function write_flow_output(dir)
+    change(s -> occursin("OC6", s) ? s : add_option(s, "OC6 flow.oc", "packages"), dir, "flow.nam")
+    return write(joinpath(dir, "flow.oc"), "BEGIN options\n  HEAD FILEOUT flow.hds\n  BUDGET FILEOUT flow.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n")
 end
 
 # Two layouts of the T9.10 review next to those of the tests: models of one or two columns between two exchanges, and a chain of four.
@@ -125,4 +152,4 @@ function exchange_family(dir, d)
 end
 
 "The families by name. Their standard seeds are in `STANDARD_SEEDS` (standard.jl)."
-const FAMILIES = Dict{String, Function}("flow" => flow_model, "transport" => transport_family, "exchanges" => exchange_family)
+const FAMILIES = Dict{String, Function}("flow" => flow_model, "transport" => transport_family, "exchanges" => exchange_family, "sections" => section_family)

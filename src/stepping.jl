@@ -214,8 +214,8 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 `outer` of the current time step, the `ims` settings, `views` (its models' indices in
 `Simulation.views`), `group` (its solution group), the exchange flows and observations
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
-T9.20: `fallback`, the outer solver with `fallback_preconditioner` (`nothing` until a time step needs it), and `fallkper`, the
-stress period in which it is in use (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
+T9.20, T9.25: `solvers`, the outer solvers by preconditioner (`solver` and what `takeover` names, made when a time step needs it), `kind`, the preconditioner with which the next time
+step starts, and `kindkper`, the stress period for which that is not the one of `solver` (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
 `stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped, so the next ones are repeated once (`_sln_ca!`), and `jacobi`, a `JacobiStart` or `nothing`.
 """
 mutable struct SolutionRun
@@ -229,14 +229,23 @@ mutable struct SolutionRun
     const exobs::Any
     const csv::Union{Nothing, CsvOutput}
     const auto::Bool  # preconditioner = :auto
-    fallback::Union{Nothing, PicardSolver}
-    fallkper::Int
+    const solvers::Dict{Symbol, PicardSolver}
+    kind::Symbol
+    kindkper::Int
     const amg::AmgStart
     stuck::Bool
     const jacobi::Union{Nothing, JacobiStart}
 end
 
-active_solver(sol::SolutionRun) = sol.fallkper > 0 ? sol.fallback::PicardSolver : sol.solver
+active_solver(sol::SolutionRun) = _solver!(sol.solvers, sol.solver, sol.kind)
+_primary(sol::SolutionRun) = sol.solver.settings.krylov.preconditioner
+
+# Start the next time steps of stress period `kper` with `kind`.
+function _start_with!(sol::SolutionRun, kind::Symbol, kper::Integer)
+    sol.kind = kind
+    sol.kindkper = kind === _primary(sol) ? 0 : kper
+    return sol
+end
 
 Base.show(io::IO, s::Simulation) = print(
     io, "Simulation(\"", join(s.models, "\", \""), "\", T = ", s.T, ", step ", s.istep, isnothing(s.clock) ? " of $(length(s.steps))" : " (ATS)", ", ",
@@ -415,7 +424,7 @@ function initialize(
         sols = Any[
             SolutionRun(
                 r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, exflows[k], exobs[k], csvs[k],
-                preconditioner === :auto, nothing, 0, AmgStart(), false, preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
+                preconditioner === :auto, Dict{Symbol, PicardSolver}(r.ps.settings.krylov.preconditioner => r.ps), r.ps.settings.krylov.preconditioner, 0, AmgStart(), false, preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
             ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
@@ -614,13 +623,13 @@ function _start_period!(sol::SolutionRun, kper::Integer)
     a, m = sol.amg, sol.model
     a.kper = kper
     _start_period!(sol.jacobi)
-    sol.fallkper == kper || (sol.fallkper = 0)
+    sol.kindkper == kper || _start_with!(sol, _primary(sol), kper)
     # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
-    a.first = sol.auto && fallback_preconditioner(m, sol.solver.settings.krylov.preconditioner) === :amg && _switch_iterations(m) < typemax(Int)
-    if a.first && a.left > 0 && !isnothing(sol.fallback) && _step_length(m) >= a.delt / 2
+    a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m) < typemax(Int)
+    if a.first && a.left > 0 && _step_length(m) >= a.delt / 2
         a.first = false
         a.left -= 1
-        sol.fallkper = kper
+        _start_with!(sol, :amg, kper)
     end
     return sol
 end
@@ -628,7 +637,7 @@ end
 # After a time step: what the first solve of the stress period needed.
 function _record_start!(sol::SolutionRun)
     a, length = sol.amg, _step_length(sol.model)
-    if a.first && sol.fallkper > 0 && sol.outer.switched == 1
+    if a.first && sol.kindkper > 0 && sol.outer.switched == 1
         a.delt = length
         a.needed += 1
         a.left = min(2^(a.needed - 1), 8)
@@ -637,21 +646,17 @@ function _record_start!(sol::SolutionRun)
     end
     a.first = false
     # `:mc_ilu0` took over again.
-    sol.outer.first === :amg && sol.fallkper == 0 && (a.needed = a.left = 0)
+    sol.outer.first === :amg && sol.kindkper == 0 && (a.needed = a.left = 0)
     return nothing
 end
 
 _step_length(m::GwfModel) = !isnothing(m.sto) && m.sto.transient ? m.delt : Inf
 _step_length(::NumericalModel) = 0.0
 
-function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
-    # T9.21: the other of the two preconditioners of `:auto` takes over in a step when an inner solve needs it.
-    other = sol.auto ? fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner) : nothing
-    second = sol.fallback
-    if sol.fallkper > 0
-        other, second = sol.solver.settings.krylov.preconditioner, sol.solver
-    end
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
+# T9.21, T9.25: with `switch` another preconditioner takes over in the step when an inner solve needs it (`takeover`).
+function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing; switch::Bool = true)
+    others = sol.auto && switch ? collect(Symbol, takeover(sol.model, _primary(sol), sol.kind)) : Symbol[]
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, others, sol.solvers)
     s.outer = sol.outer
     return nothing
 end
@@ -723,9 +728,8 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
             s.stepbud[k] = b
         end
     end
-    sol.fallkper > 0 || (sol.fallback = sol.outer.second)  # also when it was built and not used: AMG has a costly set-up
     # The next steps of the stress period start with the preconditioner that took over.
-    sol.fallkper = sol.outer.krylov.settings.preconditioner === sol.solver.settings.krylov.preconditioner ? 0 : step.kper
+    _start_with!(sol, sol.outer.krylov.settings.preconditioner, step.kper)
     _record_start!(sol)
     r = StepResult(step, OuterResult(sol.outer))
     push!(s.results, r)
@@ -928,54 +932,68 @@ _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.step
 function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
     prepare_solve(s, k)
     sol = s.sols[k]
-    step = s.steps[s.istep]
-    fallkper = sol.fallkper
-    nonlinear = false
-    other = fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner)
-    fallback &= sol.auto && !isnothing(other) &&
-        (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
-    start = fallback ? timestep_start(sol.model, sol.solver) : nothing
+    m, step = sol.model, s.steps[s.istep]
+    kind = sol.kind
+    fallback &= sol.auto && !isempty(takeover(m, _primary(sol), kind)) && (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
+    start = fallback ? timestep_start(m, sol.solver) : nothing
+    # Solve the step again from its start, beginning with preconditioner `new`; `goal`: with the `InnerGoal`s, else `new` alone with the closures of IMS.
+    function again!(new, goal, preconditioner = sol.outer.krylov.settings.preconditioner)
+        failed = OuterResult(sol.outer; preconditioner)
+        _start_with!(sol, new, step.kper)
+        restart_timestep!(m, sol.solver, start)
+        _start_outer!(s, sol, failed; switch = goal)
+        goal || (sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal())))
+        return _outer_iterations!(s, k)
+    end
     fallback && (sol.outer.jacobi = sol.jacobi)
     converged = _outer_iterations!(s, k)
     if !converged && sol.outer.quick
         # T9.23: first as without the solves with Jacobi.
-        failed = OuterResult(sol.outer; preconditioner = :jacobi)
         _stop!(sol.jacobi)
-        sol.fallback = sol.outer.second
-        restart_timestep!(sol.model, sol.solver, start)
-        _start_outer!(s, sol, failed)
-        converged = _outer_iterations!(s, k)
+        converged = again!(kind, true, :jacobi)
     end
+    nonlinear = !converged && fallback && _nonlinear_failure(sol)
     if !converged && fallback
-        nonlinear = _nonlinear_failure(sol)
-        failed = OuterResult(sol.outer)
-        sol.fallkper > 0 || (sol.fallback = sol.outer.second)
-        isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other))
-        if !(nonlinear && sol.stuck)
-            sol.fallkper = sol.fallkper > 0 ? 0 : step.kper
-            new = active_solver(sol).settings.krylov.preconditioner
-            @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
-            restart_timestep!(sol.model, sol.solver, start)
-            _start_outer!(s, sol, failed)
-            converged = _outer_iterations!(s, k)
-        end
-        # T9.21: then as before the `InnerGoal`, each preconditioner alone with the closures of IMS. Cells that dry and
-        # rewet can go on doing that with accurate corrections and settle with those of MF6's test.
-        for kind in (sol.solver.settings.krylov.preconditioner, other)
-            (converged || kind === :tridiagonal || nonlinear && sol.stuck && kind !== other) && continue
-            failed = OuterResult(sol.outer)
-            sol.fallkper = kind === other ? step.kper : 0
-            restart_timestep!(sol.model, sol.solver, start)
-            _start_outer!(s, sol, failed)
-            sol.outer.other = nothing
-            sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal()))
-            converged = _outer_iterations!(s, k)
+        primary = _primary(sol)
+        next = first((takeover(m, primary, sol.kind)..., primary))
+        tries = get(ENV, "T925_TRIES", "old") == "old" ? [(next, true), (primary, false), (first(takeover(m, primary, primary)), false)] :
+            [t == "next" ? (next, true) : (Symbol(t), false) for t in split(ENV["T925_TRIES"], ",")]
+        filter!(t -> t != (:tridiagonal, false), tries)
+        nonlinear && sol.stuck && (tries = tries[end:end])
+        @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(sol.outer.krylov.settings.preconditioner) ($(sol.outer.kiter) outer iterations); repeating it with $(tries[1][1]) (the listing file names such steps)" maxlog = 1
+        for (new, goal) in tries
+            converged || (converged = again!(new, goal))
         end
         sol.stuck |= nonlinear && !converged
     end
+    haskey(ENV, "T925_CHECK") && converged && _t925_check(sol)
     finalize_solve(s, k)
-    nonlinear && !converged && (sol.fallkper = fallkper)
+    nonlinear && !converged && _start_with!(sol, kind, step.kper)
     return converged
+end
+
+const T925 = Dict{Symbol, Float64}()
+function _t925_check(sol)
+    m, ps = sol.model, sol.solver
+    st = ps.settings
+    formulate!(m; symmetric = st.symmetric, terms = false)
+    best, dv = Inf, Inf
+    for kind in (:amg, :ilu0)
+        w = _solver!(sol.solvers, ps, kind)
+        k = _with(w.settings.krylov; icnvgopt = 0, dvclose = 1.0e-3 * st.dvclose, rclose = 1.0e30, maxiter = 1000, goal = InnerGoal(0.99, 1.0e-6))
+        res = solve!(m.δ, _with_settings(w.krylov, k), m.sys.amat, m.res; kstp = 1, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
+        r = res.l2norm0 == 0 ? 0.0 : res.l2norm / res.l2norm0
+        if r < best
+            best = r
+            dv = abs(first(first(_mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, Int(m.conn.nodes), m.δ, _ibound(m), _dependent(m)))))
+        end
+        r <= 1.0e-5 && break
+    end
+    q = m isa GwfModel ? :flow : :trans
+    T925[q] = max(get(T925, q, 0.0), dv / st.dvclose)
+    T925[Symbol(q, :_red)] = max(get(T925, Symbol(q, :_red), 0.0), best)
+    sol.outer.krylov.settings.goal.factor < 1 || (T925[Symbol(q, :_last)] = max(get(T925, Symbol(q, :_last), 0.0), dv / st.dvclose))
+    return nothing
 end
 
 # T9.23: whether the outer iterations of the current step failed on what the residual takes from the last iteration
@@ -1096,7 +1114,7 @@ function finalize_simulation(s::Simulation; free::Bool = true)
         backend = get_backend(s.model)
         backend isa CPU || KernelAbstractions.synchronize(backend)
         for sol in s.sols
-            free_device_arrays!((sol.model, sol.solver, sol.fallback, sol.outer, sol.exflows))
+            free_device_arrays!((sol.model, sol.solver, sol.solvers, sol.outer, sol.exflows))
         end
         free_device_arrays!((s.accs, s.check, s.outputs, s.obsonly))
         s.stage = :freed

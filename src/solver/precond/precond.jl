@@ -92,7 +92,7 @@ const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
 The `InnerGoal` of the inner solves with `preconditioner = :auto` while it uses `kind`: `REPLACED_ILU0_GOAL`, and MF6's
 test for its own ILU0 (`:ilu0`) and the direct solve (`:tridiagonal`).
 """
-inner_goal(kind::Symbol) = kind in (:ilu0, :tridiagonal) ? InnerGoal() : REPLACED_ILU0_GOAL
+inner_goal(kind::Symbol) = kind in (get(ENV, "T925_ILUGOAL", "0") == "1" ? (:tridiagonal,) : (:ilu0, :tridiagonal)) ? InnerGoal() : REPLACED_ILU0_GOAL
 
 """
     AUTO_ITERATIONS

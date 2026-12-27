@@ -274,10 +274,15 @@ function with_preconditioner(ps::PicardSolver, kind::Symbol)
     return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
 end
 
-# T9.20: with `preconditioner = :auto` a time step that does not converge with preconditioner `kind` is repeated with this
-# one (`_sln_ca!`, src/stepping.jl); `nothing`: it is not. On a row the direct solve fails only where cells cut off by dry
-# cells make the matrix singular.
-fallback_preconditioner(::GwfModel, kind::Symbol) = kind === :mc_ilu0 ? :amg : kind === :tridiagonal ? :mc_ilu0 : nothing
+"""
+    takeover(m::NumericalModel, first::Symbol, kind::Symbol) -> Tuple
+
+With `preconditioner = :auto`: the preconditioners that may take over in a time step that starts with `kind`, in this order (T9.25). `first` is the one of `:auto` for
+this model. On a row the direct solve fails only where cells cut off by dry cells make the matrix singular.
+"""
+takeover(::GwfModel, first::Symbol, kind::Symbol) = first === :tridiagonal ? (kind === first ? (:mc_ilu0,) : (first,)) : kind === :mc_ilu0 ? (:amg, :mc_ilu0) : (:mc_ilu0,)
+_transport_takeover(first::Symbol, kind::Symbol) = first === :tridiagonal ? () : Tuple(k for k in _CHAIN() if k !== kind)
+_CHAIN() = Tuple(Symbol.(split(get(ENV, "T925_CHAIN", "amg,ilu0"), ",")))
 
 # What a try of a time step changes and `restart_timestep!` puts back, taken after `start_timestep!`.
 timestep_start(m::GwfModel, ps::PicardSolver) = (;
@@ -481,12 +486,12 @@ whether the next outer iteration does a confirming solve, and see `OuterResult`)
 (the `BacktrackRecord`s of the step). T6.17: `trace`, the `InnerTrace` the inner solves
 record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_RCLOSE of a transport model
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
-`dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21: `other`, the preconditioner that takes over when an inner solve does not reach its goal
-(`nothing`: none, or no more in this step), `second`, the outer solver with it (built when first needed), `first`, the
+`dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21, T9.25: `others`, the preconditioners that may still take over in this step when an inner solve does not reach its goal,
+`solvers`, the outer solvers by preconditioner (`SolutionRun`; built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
 `smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi.
 
-    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing)
+    OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}())
 """
 mutable struct OuterState{TR}
     krylov::KrylovSolver
@@ -508,8 +513,8 @@ mutable struct OuterState{TR}
     dscale::Float64
     const trace::TR
     const failed::Union{Nothing, OuterResult}
-    other::Union{Nothing, Symbol}
-    second::Union{Nothing, PicardSolver}
+    const others::Vector{Symbol}
+    const solvers::Dict{Symbol, PicardSolver}
     const first::Symbol
     switched::Int
     unsolved::Int
@@ -519,9 +524,9 @@ mutable struct OuterState{TR}
     quick::Bool
 end
 
-OuterState(ps::PicardSolver; trace = nothing, failed = nothing, other = nothing, second = nothing) = OuterState(
+OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}()) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, other, second, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false,
 )
 
 OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
@@ -640,7 +645,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, confirm, kw)
     end
     state.inner += res.iterations
-    state.unsolved += !(res.converged || res.status === :criterion)
+    state.unsolved += !(res.converged || res.status in (:criterion, :accepted))
     hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
@@ -699,10 +704,9 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     return state.converged
 end
 
-# The inner solve of outer iteration `state.kiter`. T9.21: when it does not get to its goal and `state.other` names another
-# preconditioner, the same system is solved with that one, which stays in use for the rest of the time step (longer:
-# `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can dry cells.
-# Once per step the first may take over again: AMG is slow on some Newton matrices (ex-gwf-nwt-p03b).
+# The inner solve of outer iteration `state.kiter`. T9.21: when it does not get to its goal, the next of `state.others` solves the same system and
+# stays in use for the rest of the time step (longer: `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can
+# dry cells. Each takes over once per step.
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
     confirm && return solve_with(krylov)
@@ -713,36 +717,42 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     return KrylovResult(res.converged, quick.iterations + res.iterations, res.status, res.dvmax, res.rmax, res.l2norm0, res.l2norm)
 end
 
+# Whether a solve got as far as it was asked to (or MF6's test stopped it: the outer iterations go on).
+_reached(res::KrylovResult) = res.status in (:converged, :criterion)
+
+# The outer solver with preconditioner `kind`, made when first needed.
+_solver!(solvers::Dict{Symbol, PicardSolver}, ps::PicardSolver, kind::Symbol) = get!(() -> with_preconditioner(ps, kind), solvers, kind)
+
 function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
-    isnothing(state.other) && return solve_with(krylov)
+    isempty(state.others) && return solve_with(krylov)
     k = krylov.settings
     limit = min(k.maxiter, _switch_iterations(m))
     res = solve_with(limit == k.maxiter ? krylov : _with_settings(krylov, _with(k; maxiter = limit)))
-    (res.status in (:converged, :criterion) || !isfinite(res.l2norm0)) && return res
+    (_reached(res) || !isfinite(res.l2norm0)) && return res
     # The closures of IMS are met: good enough, except where AMG can do better.
-    res.status === :accepted && state.other !== :amg && return res
-    if state.other === state.first
-        new = ps
-    else
-        isnothing(state.second) && (state.second = with_preconditioner(ps, state.other))
-        new = state.second
-    end
-    state.other = state.other === :amg && state.switched == 0 ? state.first : nothing
-    k2 = new.settings.krylov
-    with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
-    iterations, l2norm = res.iterations, res.l2norm
-    res = solve_with(_with_settings(new.krylov, with_new(k)))
-    # (`l2norm` may be NaN: the first broke down.)
-    if res.converged || res.status === :criterion || (isfinite(res.l2norm) && !(res.l2norm >= l2norm))
-        state.krylov = _with_settings(new.krylov, with_new(state.krylov.settings))
-        state.switched = state.kiter
-    else
-        # Neither gets there and the first came closer: its correction, as without a second one.
-        state.other = nothing
+    res.status === :accepted && state.others[1] !== :amg && return res
+    best, best_l2norm, iterations, last = krylov, res.l2norm, res.iterations, k.preconditioner
+    while !isempty(state.others) && state.others[1] !== k.preconditioner
+        new = _solver!(state.solvers, ps, popfirst!(state.others))
+        k2 = new.settings.krylov
+        with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
+        res = solve_with(_with_settings(new.krylov, with_new(k)))
         iterations += res.iterations
-        res = solve_with(krylov)
+        # (The norm may be NaN: the one before broke down.)
+        if _reached(res) || res.converged || (isfinite(res.l2norm) && !(res.l2norm >= best_l2norm))
+            best, best_l2norm = _with_settings(new.krylov, with_new(k)), res.l2norm
+            state.krylov = _with_settings(new.krylov, with_new(state.krylov.settings))
+            state.switched = state.kiter
+        end
+        last = new.settings.krylov.preconditioner
+        _reached(res) && break
     end
-    return KrylovResult(res.converged, iterations + res.iterations, res.status, res.dvmax, res.rmax, res.l2norm0, res.l2norm)
+    if last !== best.settings.preconditioner
+        # The last one did not come closest: the correction of the best.
+        res = solve_with(best)
+        iterations += res.iterations
+    end
+    return KrylovResult(res.converged, iterations, res.status, res.dvmax, res.rmax, res.l2norm0, res.l2norm)
 end
 
 # After how many inner iterations another preconditioner may take over.

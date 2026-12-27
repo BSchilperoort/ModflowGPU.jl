@@ -18,6 +18,19 @@ end
 "One line of text of an error, without tabs."
 one_line(e, n = 300) = first(replace(sprint(showerror, e), r"\s+" => " "), n)
 
+function t925()
+    (isdefined(ModflowGPU, :T925) && haskey(ENV, "T925_CHECK")) || return ""
+    x = " CHECK " * join(("$k=$(round(v; sigdigits = 3))" for (k, v) in sort!(collect(ModflowGPU.T925); by = first)), " ")
+    empty!(ModflowGPU.T925)
+    return x
+end
+
+"The steps that the engine solved more than once, by the preconditioner of the last try, for the notes: these are the results to be suspicious of."
+function repeated_steps(steps)
+    again = [String(s.outer.preconditioner) for s in steps if !isnothing(s.outer.failed)]
+    return isempty(again) ? "" : "repeated steps: " * join(("$(count(==(k), again)) $k" for k in sort!(unique(again))), ", ")
+end
+
 "Run the engine on the model in `dir`, with the output in `out`."
 function run_engine(dir, out, input; backend, preset)
     t = time()
@@ -25,7 +38,7 @@ function run_engine(dir, out, input; backend, preset)
     try
         r = ModflowGPU.run_simulation(dir; backend, precision = preset, outdir = out)
         iterations = sum(s -> Int(s.outer.iterations), r.steps; init = 0), sum(s -> Int(s.outer.inner), r.steps; init = 0)
-        return run(r.converged ? :converged : :stopped, "", read_results(out, input), iterations)
+        return run(r.converged ? :converged : :stopped, repeated_steps(r.steps) * t925(), read_results(out, input), iterations)
     catch e
         e isa InterruptException && rethrow()
         e isa ModflowGPU.ConvergenceError && return run(:stopped, one_line(e, 2000))
