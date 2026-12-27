@@ -294,3 +294,104 @@ Another agent was using the machine, so single times can be off by 10–25 %. Si
 compile shares are more reliable. Times after each card come from a simulation of the workers with
 the unit times of the last full runs and 50–70 s saved per avoided start; neither a persistent
 driver nor 6 GPU workers has been tried. The gain of `-O1` on rocm (20 %) is an assumption.
+
+## Random models against MF6
+The tool of T9.24, in `validation/sweep/`: it makes random models, runs mf6 and the engine, and judges the difference by the rules of PLAN.md section 4 (for `:single`
+also section 8, decision 16). It is not part of the test suite; the group `sweep` tests its random numbers, its verdicts and a few models (2 s warm).
+
+```sh
+export REFERENCE_DIR=/path/to/reference      # default: reference/ of the checkout
+mkdir -p /tmp/sweep/cache
+julia validation/sweep/run.jl run out=/tmp/sweep/new.txt cache=/tmp/sweep/cache tmp=/tmp/sweep          # the standard set, CPU, all presets: 14 min
+julia validation/sweep/run.jl run out=/tmp/sweep/gpu.txt cache=/tmp/sweep/cache tmp=/tmp/sweep backend=rocm seeds=1:24 jobs=4
+julia validation/sweep/run.jl run out=/tmp/sweep/old.txt cache=/tmp/sweep/cache tmp=/tmp/sweep engine=/path/to/worktree
+julia validation/sweep/run.jl compare /tmp/sweep/old.txt /tmp/sweep/new.txt
+julia --project=test validation/sweep/run.jl keep transport 120 /tmp/sweep/model                        # the input of one model
+```
+
+`run.jl` without a command lists the options (processes, time limit per model, memory and disk that must stay free). Run the same command again after a stop: the models in the output file are
+skipped. An engine of another commit needs its own worktree, with `Manifest.toml` copied into it; the models and the comparison are always those of the checkout that `run.jl` is in.
+A sweep that is killed leaves its folder `sweep_*` in `tmp`; the next sweep with the same `tmp` removes it.
+
+**Verdicts.** All saved steps and the end time are compared with a run of mf6 with tight closures: heads, concentrations (also immobile and sorbed), which cells are dry, and the terms of all budget files.
+
+| Verdict | Meaning |
+| --- | --- |
+| agrees | every error is below the limit, or below 10 times the error of mf6 with the same input (`:single`: also 10 times the change of mf6 when its input is rounded to Float32) |
+| **WRONG** | the run ends without a message and is beyond that: wrong without a message |
+| undetermined | beyond it, but mf6 changes its own result by as much with closures × 0.5, another ordering or input × (1 ± 1e-14) |
+| does not converge, error, time limit | the engine stops and mf6 does not |
+| mf6 fails too, only mf6 fails | mf6 does not converge with this input |
+| no tight run | mf6 converges, but not with closures of 1e-5 or less: nothing to compare with |
+
+How the errors are measured:
+- Heads in m; concentrations relative to the largest absolute value in the file of the tight run, over all steps; every budget term relative to the total of its step. The limit is 1e-3 for each, in every preset;
+  the number of cells that are dry in only one of the two must be 0, or at most 10 times that of mf6.
+- Steps are compared at equal times. Without ATS both must have saved the same steps. With ATS the steps can differ, because their length depends on the number of outer iterations; `steps=` in the output is then the
+  number of steps that were *not* compared. The ends of the periods always are.
+- A model where one cell has a concentration far above all others (mf6 does that in nearly dry NEWTON cells) has a scale that hides errors elsewhere.
+
+Under the table of a sweep are the **largest errors that pass**, and the models whose limit is 1 m or 100 % because mf6 itself is that far off. Read them: a pass says that the engine is not much worse than mf6, not that it is
+right.
+
+What mf6 says about a model is kept in the cache: one file per model with the arrays of the tight run (0.15 MB on average), used only if the input, mf6 and `REFERENCE_VERSION` are the same.
+
+**The same seed is the same model.** A draw depends only on the family, the seed and the *name* of the draw (`draws.jl`), not on what was drawn before, so a new option leaves the others
+as they are. The generators of the tests that two families use (`random_transport`, `random_transport_exchange`) draw from Julia's `MersenneTwister`: with another version of Julia, or a change in
+them, those models can change. The output has a hash of every input, and `compare` does not compare different models.
+
+**Adding to it** (nothing in `run.jl`, `worker.jl`, `sweep.jl` or `verdict.jl` needs to change):
+- *An option:* a draw with a new name in the function of the family, with `from` the first seed that may have it, for example
+  `buy = pick(d, "buy", (false, true); from = 201)`, then change the input files with `add_option` or `change`. Seeds before `from` get the first value. Extend the range of the family in `standard.jl`, and leave out the new seeds that mf6 cannot solve.
+  `flow_model` makes flow and transport models: there `from` depends on `d.family` (see `flow_packages`), or models of the other family change.
+  Use a name that no other draw of the family has (`grep '"name"'`): two draws with one name have the same random number.
+  Never change the values of an existing draw, or the seeds of the standard set that others have reported.
+- *A family:* a function `(dir, d::Draws) -> description` that writes the input, a line in `FAMILIES` (families.jl) and its seeds in `standard.jl`.
+- *A new kind of output* (temperature, stage, tracks in a grid-like binary file): a line in `FIELD_FILES` (reference.jl) and, for a new kind of result, one in `LIMITS` (verdict.jl).
+  A change in the comparison or the reference runs needs another `REFERENCE_VERSION`.
+- *Another way to run the engine* (for example a BMI loop): `Sweep.judge(family, seed; engine)` takes any function with the arguments of `run_engine`.
+
+**What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
+out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
+
+### Standard set on main (engine 220248e294, 2026-12-27)
+390 models that mf6 solves, 1170 runs on the CPU in 14.4 min with 6 workers and an empty cache (56 MB afterwards). The rocm part (seeds 1 to 24 of each family, those that mf6 cannot solve
+included) took 6.3 min with 4 workers.
+
+| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit | mf6 cannot solve |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| exchanges | `:double`, `:mixed`, `:single` (each) | 91 | 90 | 0 | 0 | 1 | 0 | 0 |
+| flow | `:double`, `:mixed` (each) | 155 | 155 | 0 | 0 | 0 | 0 | 0 |
+| flow | `:single` | 155 | 142 | 11 | 0 | 2 | 0 | 0 |
+| transport | `:double` | 144 | 141 | 2 | 1 | 0 | 0 | 0 |
+| transport | `:mixed` | 144 | 142 | 0 | 1 | 1 | 0 | 0 |
+| transport | `:single` | 144 | 119 | 12 | 0 | 11 | 2 | 0 |
+| rocm: exchanges | `:double`, `:mixed` (each) | 24 | 16 | 0 | 0 | 1 | 0 | 7 |
+| rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 7 |
+| rocm: flow | `:double`, `:mixed` (each) | 24 | 22 | 0 | 0 | 0 | 0 | 2 |
+| rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 2 |
+| rocm: transport | `:double`, `:mixed` (each) | 24 | 15 | 0 | 1 | 0 | 0 | 8 |
+| rocm: transport | `:single` | 24 | 13 | 1 | 0 | 2 | 0 | 8 |
+
+Of these seeds the same models are wrong, undetermined or stop on rocm as on the CPU.
+
+Every model of `:double` and `:mixed` that is wrong, stops or is undetermined ((m) measured, (i) inferred):
+
+| Model | Preset | What | Cause |
+| --- | --- | --- | --- |
+| transport 120 and 184 (nearly steady sections 775 × 5 and 857 × 6, IMS SIMPLE for 120) | `:double` | **WRONG**: concentration off by 29 % and 83 % (mf6 1.4 and 1.2 %) | 120: `mc_ilu0` does not converge, the step with `ilu0` changes to `mc_ilu0` in its first outer iteration, and the last try (`mc_ilu0` with only the closures of IMS) is accepted; 184 the same (m). `:mixed` agrees by chance: other sizes of this section are wrong in both presets, up to 5 to 9 times the largest concentration (m). With `amg` in the place of `ilu0` all 38 sections tried are right (m) |
+| exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | both | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
+| transport 66 (large section, NEWTON, mxiter, IST6) | `:mixed` | does not converge | The diagonal of the flow matrix spans 1 to 1.7e8. The Float32 preconditioner does not reach the goal of the inner solve: `amg` meets the closure but not the goal, and hands back to `mc_ilu0`, which cannot solve it (m). Converges with `preconditioner = :amg` (m) |
+| transport 14 (DISU, sorption) | both | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
+
+With a preconditioner chosen by the user transport 120 is off by 670 m (`:mc_ilu0`) and 408 m (`:ilu0`) without a message in `:double`: the flow solve is accepted at loose closures (m). Transport 66 with `:amg` has concentrations 8 to 9 times too large
+in nearly dry cells where the inflow is below INNER_RCLOSE (mf6 is off by 0.38 itself); with tighter closures for flow the error is 0.002 (m).
+
+`:single`: 23 wrong, 14 that stop, 2 over the time limit.
+- GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
+- Accepted too early: transport 24 and 120 (heads off by 6030 and 670 m), 88 (just below the limit), 192 and 200, flow 11 and 137. With tighter closures flow 11 is right, and flow 137 and transport 192 and 200 stop with a message (m).
+- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i).
+- REWET: transport 34, 40 cells dry in one only. Not examined: transport 122; 149 is at the limit of a model where mf6 is off by 0.5 itself.
+- Stops: flow 67, 143; transport 4, 8, 28, 32, 51, 66, 80, 81, 140, 184, 186; exchanges 85. Over the time limit: transport 10, 36.
+
+**On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
