@@ -565,7 +565,7 @@ end
 @kernel function xt3d_formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(sia), @Const(tptr), @Const(ta),
         @Const(tb), @Const(tc), @Const(tdr), @Const(xval), @Const(xsb), @Const(h), @Const(ibound), pkgs, sto, offdiag::Bool,
-        terms::Bool, tiny, rhsmode::Bool,
+        terms::Bool, tiny, rhsmode::Bool, rowsum,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -596,11 +596,13 @@ end
                 # xt3d_rhs: the non-primary terms on the right-hand side.
                 rhsmode && (s -= q - qp)
             end
-            d = xval[sid] + bd
+            # The rows of XT3D and GNC add up to 0.
+            d, e = xval[sid] + bd, bd
             if abs(d) < tiny
-                d = -one(T)
+                d = e = -one(T)
                 s -= hn
             end
+            rowsum === nothing || (rowsum[n] = e)
             amat[sid] = d
             diag[n] = d
             if offdiag
@@ -613,6 +615,7 @@ end
         else
             amat[sid] = one(T)
             diag[n] = one(T)
+            rowsum === nothing || (rowsum[n] = one(T))
             if offdiag
                 for ii in (sid + Int32(1)):si2
                     amat[ii] = zero(T)
@@ -638,12 +641,12 @@ terms at the heads `h` (`xt3d_rhs`).
 """
 function xt3d_formulate_system!(
         sys::LinearSystem, res, csr::CsrStructure, scsr::CsrStructure, x::Xt3dNpf, h, ibound, packages::Tuple, storage;
-        offdiag::Bool = true, terms::Bool = true, scale = nothing,
+        offdiag::Bool = true, terms::Bool = true, scale = nothing, rowsum = nothing,
     )
     backend = get_backend(sys.amat)
     xt3d_formulate_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, sys.bdiag, sys.brhs, res, scale, csr.ia, csr.ja, csr.jas, scsr.ia, x.tptr, x.ta, x.tb,
-        x.tc, x.tdr, x.xval, x.xsb, h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), x.rhs; ndrange = csr.nodes,
+        x.tc, x.tdr, x.xval, x.xsb, h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), x.rhs, rowsum; ndrange = csr.nodes,
     )
     return sys
 end

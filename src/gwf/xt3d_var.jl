@@ -616,7 +616,7 @@ end
 
 @kernel function xvar_formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(sia), x, cond, @Const(Δr),
-        @Const(sat), @Const(h), @Const(ibound), pkgs, sto, offdiag::Bool, terms::Bool, tiny, jac::Bool,
+        @Const(sat), @Const(h), @Const(ibound), pkgs, sto, offdiag::Bool, terms::Bool, tiny, jac::Bool, rowsum,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -659,6 +659,15 @@ end
                 d = -one(T)
                 s -= hn
             end
+            if rowsum !== nothing
+                # From the entries: here they depend on the heads, and need not add up to 0.
+                e, ec = _sum_add(dsum, zero(T), bd)
+                jac && ((e, ec) = _sum_add(e, ec, jd))
+                for ii in (sid + Int32(1)):si2
+                    e, ec = _sum_add(e, ec, amat[ii])
+                end
+                rowsum[n] = e + ec
+            end
             amat[sid] = d
             diag[n] = d
             terms && (rhs[n] = s)
@@ -666,6 +675,7 @@ end
         else
             amat[sid] = one(T)
             diag[n] = one(T)
+            rowsum === nothing || (rowsum[n] = one(T))
             if offdiag
                 for ii in (sid + Int32(1)):si2
                     amat[ii] = zero(T)
@@ -693,12 +703,12 @@ with `jac`, `sln_ls`'s adjustments, and the flux-form residual `res` over the co
 """
 function xvar_formulate_system!(
         sys::LinearSystem, res, csr::CsrStructure, scsr::CsrStructure, x::Xt3dVarNpf, npf::NpfModel, h, ibound, packages::Tuple, storage;
-        offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false,
+        offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false, rowsum = nothing,
     )
     backend = get_backend(sys.amat)
     xvar_formulate_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, sys.bdiag, sys.brhs, res, scale, csr.ia, csr.ja, csr.jas, scsr.ia, x, _cond_arg(npf), npf.Δr,
-        _xvar_sat(x, npf), h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), jac; ndrange = csr.nodes,
+        _xvar_sat(x, npf), h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), jac, rowsum; ndrange = csr.nodes,
     )
     return sys
 end

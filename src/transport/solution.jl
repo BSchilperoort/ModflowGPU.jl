@@ -175,7 +175,7 @@ function TransportSolution(
     lagged = any(s -> !isnothing(s.dsp) && s.dsp.xt3d === :lhs, specs) && all(_flow_saturation_constant(s, f) for (s, f) in zip(specs, flowmodels)) && all(_is_straight, conns) && all(g -> _is_straight(g.conn), setup.grids)
     parts = map(eachindex(specs)) do k
         rg = (offsets[k] + 1):offsets[k + 1]
-        state = (; c = view(c, rg), cold = view(cold, rg), res = view(res, rg), δ = view(δ, rg), ibound = view(ibound, rg), lagged, remainder = isnothing(remainder) ? nothing : Remainder(view(remainder.low, rg), view(remainder.lowold, rg)))
+        state = (; c = view(c, rg), cold = view(cold, rg), res = view(res, rg), δ = view(δ, rg), ibound = view(ibound, rg), lagged, remainder = isnothing(remainder) ? nothing : Remainder(view(remainder.low, rg), view(remainder.lowold, rg), view(remainder.rowsum, rg)))
         TransportModel(backend, T, specs[k]; flow = flowmodels[k], simdir, conn = conns[k], state)
     end
     parts = Vector{TransportModel}(parts)
@@ -662,7 +662,7 @@ function formulate!(m::TransportSolution{T}; symmetric::Bool = false, terms::Boo
     offdiag && !isempty(a.target) && interface_matrix_kernel!(b, _WG)(
         m.sys.amat, a.ptr, a.source, a.target, a.row, a.column, m.values, m.ibound, symmetric; ndrange = length(a.target),
     )
-    remainder_residual!(m.res, m.remainder, m.sys.amat, m.scsr, m.ibound, nothing)
+    _add_remainder!(m, symmetric)
     m.offdiag = true
     return m
 end

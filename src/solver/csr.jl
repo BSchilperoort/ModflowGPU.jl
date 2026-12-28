@@ -376,7 +376,7 @@ end
     Remainder{V}
 
 What the rounding to `Float32` left of the heads (or concentrations) of a model: the state is `x + low`, and at the start of the time step `old + lowold`, with `x` and `old`
-the vectors of the model. A correction of the outer iterations is far smaller than the head it changes, and the flow of a cell with a large conductance (a boundary, storage) is that
+the vectors of the model; `rowsum` has the sum of the entries of every row of the matrix (`FluxMatrix`). A correction of the outer iterations is far smaller than the head it changes, and the flow of a cell with a large conductance (a boundary, storage) is that
 conductance times a difference far below the resolution of the head. `low` is 0 in cells that are not active. In Float64 a model has `nothing` instead, and nothing changes.
 
     Remainder(backend, T, n) -> Remainder or nothing
@@ -384,11 +384,33 @@ conductance times a difference far below the resolution of the head. `low` is 0 
 struct Remainder{V <: AbstractVector}
     low::V
     lowold::V
+    rowsum::V
 end
 Adapt.@adapt_structure Remainder
 
 Remainder(backend::Backend, ::Type{T}, n::Integer) where {T} = nothing
-Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder(KernelAbstractions.zeros(backend, Float32, n), KernelAbstractions.zeros(backend, Float32, n))
+Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder((KernelAbstractions.zeros(backend, Float32, n) for _ in 1:3)...)
+_rowsum(::Nothing) = nothing
+_rowsum(r::Remainder) = r.rowsum
+
+"""
+    FluxMatrix(values, rowsum)
+
+The matrix `values` with the sum of each row, computed before it was rounded into the diagonal (T9.22, Float32). A row of the product with `x` is then
+`Σ a_nm·(x_m − x_n) + rowsum_n·x_n`. Of a cell without boundary or storage the sum is 0, but its diagonal in Float32 is off by `eps·|a_nn|`: a sink that in a nearly steady model
+(long sections, groundwater age) is as large as the recharge, and no inner solve can find the heads then.
+"""
+struct FluxMatrix{V <: AbstractVector, W <: AbstractVector}
+    values::V
+    rowsum::W
+end
+Adapt.@adapt_structure FluxMatrix
+Base.@propagate_inbounds Base.getindex(a::FluxMatrix, i) = a.values[i]
+Base.eltype(a::FluxMatrix) = eltype(a.values)
+_flux_matrix(amat, ::Nothing) = amat
+_flux_matrix(amat, r::Remainder) = FluxMatrix(amat, r.rowsum)
+_entries(amat) = amat
+_entries(a::FluxMatrix) = a.values
 
 # `x + y` and what its rounding leaves (Knuth).
 @inline function _two_sum(x, y)
@@ -415,12 +437,13 @@ end
     return a + b
 end
 
-@kernel function remainder_residual_kernel!(res, @Const(amat), @Const(ia), @Const(ja), @Const(low), @Const(lowold), @Const(ibound), sto)
+@kernel function remainder_residual_kernel!(res, @Const(amat), @Const(ia), @Const(ja), @Const(low), @Const(lowold), @Const(rowsum), @Const(ibound), sto)
     n = @index(Global)
     @inbounds if ibound[n] > Int32(0)
         s = -_old_storage_slope(n, sto) * lowold[n]
-        for ii in ia[n]:(ia[n + 1] - Int32(1))
-            s += amat[ii] * low[ja[ii]]
+        s += rowsum[n] * low[n]
+        for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+            s += amat[ii] * (low[ja[ii]] - low[n])
         end
         res[n] -= s
     end
@@ -429,7 +452,7 @@ end
 # The residual of `x + low` from that of `x`: `res − A·low`, and the storage of `lowold`.
 remainder_residual!(res, ::Nothing, amat, csr, ibound, sto) = res
 function remainder_residual!(res, r::Remainder, amat, csr, ibound, sto)
-    remainder_residual_kernel!(get_backend(res), _WG)(res, amat, csr.ia, csr.ja, r.low, r.lowold, ibound, sto; ndrange = length(res))
+    remainder_residual_kernel!(get_backend(res), _WG)(res, amat, csr.ia, csr.ja, r.low, r.lowold, r.rowsum, ibound, sto; ndrange = length(res))
     return res
 end
 
@@ -479,7 +502,7 @@ end
 
 @kernel function formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(condsat), @Const(Δr),
-        @Const(h), @Const(ibound), pkgs, sto, symmetric::Bool, offdiag::Bool, terms::Bool, tiny, jac::Bool,
+        @Const(h), @Const(ibound), pkgs, sto, symmetric::Bool, offdiag::Bool, terms::Bool, tiny, jac::Bool, rowsum,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -498,6 +521,7 @@ end
         sc = zero(T)
         if ibound[n] > 0
             d = zero(T)
+            e = zero(T)
             s = br
             hn = h[n]
             for ii in (id + Int32(1)):i2
@@ -509,8 +533,10 @@ end
                 sc += abs(q)
                 if symmetric && ibound[m] < 0
                     s -= a * h[m]
+                    e -= dd
                     offdiag && (amat[ii] = zero(T))
                 else
+                    e += a - dd
                     offdiag && (amat[ii] = a)
                 end
             end
@@ -520,11 +546,14 @@ end
                 # right-hand side (`sto_fn`, `wel_fn`, `drn_fn`).
                 d += jd
                 s += jd * hn
+                e += jd
             end
+            e += bd
             if abs(d) < tiny
-                d = -one(T)
+                d = e = -one(T)
                 s -= hn
             end
+            rowsum === nothing || (rowsum[n] = e)
             amat[id] = d
             diag[n] = d
             terms && (rhs[n] = s)
@@ -532,6 +561,7 @@ end
         else
             amat[id] = one(T)
             diag[n] = one(T)
+            rowsum === nothing || (rowsum[n] = one(T))
             if offdiag
                 for ii in (id + Int32(1)):i2
                     amat[ii] = zero(T)
@@ -546,7 +576,7 @@ end
 
 """
     formulate_system!(sys, res, csr, npf, h, ibound, packages, storage; symmetric = false,
-                      offdiag = true, terms = true, scale = nothing, jac = false) -> sys
+                      offdiag = true, terms = true, scale = nothing, jac = false, rowsum = nothing) -> sys
 
 `reset_terms!`, `add_terms!` of the boundary packages and storage, `assemble!` and
 `flux_residual!` in one kernel (T4.5), with bitwise the same results. `packages`: a tuple
@@ -560,16 +590,16 @@ depend on nothing else). `sys.diag` is always written; `terms = false` (T4.7, th
 path: nothing there reads them) skips writing `sys.rhs`, `sys.bdiag` and `sys.brhs`.
 `jac = true` (T6.2, the Newton formulation) adds the Newton–Raphson terms to the matrix
 and the right-hand side (`npf_fn`, `sto_fn`, `bnd_fn`; the residual is the same); `bdiag`
-and `brhs` keep the terms without them.
+and `brhs` keep the terms without them. `rowsum`: see `FluxMatrix`.
 """
 function formulate_system!(
         sys::LinearSystem, res, csr::CsrStructure, npf, h, ibound, packages::Tuple, storage;
-        symmetric::Bool = false, offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false,
+        symmetric::Bool = false, offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false, rowsum = nothing,
     )
     backend = get_backend(sys.amat)
     formulate_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, sys.bdiag, sys.brhs, res, scale, csr.ia, csr.ja, csr.jas, _cond_arg(npf), npf.Δr, h, ibound,
-        packages, storage, symmetric, offdiag, terms, eltype(sys)(1.0e-15), jac; ndrange = csr.nodes,
+        packages, storage, symmetric, offdiag, terms, eltype(sys)(1.0e-15), jac, rowsum; ndrange = csr.nodes,
     )
     return sys
 end

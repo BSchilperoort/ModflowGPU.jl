@@ -473,13 +473,13 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     offdiag = m.offdiag !== symmetric
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     if isnothing(m.xt3d)
-        formulate_system!(m.sys, m.res, m.csr, _flow_npf(m), m.h, m.ibound, pkgs, storage; symmetric, offdiag, terms, scale, jac = jac && m.newton)
+        formulate_system!(m.sys, m.res, m.csr, _flow_npf(m), m.h, m.ibound, pkgs, storage; symmetric, offdiag, terms, scale, jac = jac && m.newton, rowsum = _rowsum(m.remainder))
         (isnothing(m.wd) || !isnothing(m.buy)) || drained_rows!(m.res, m.wd, m.npf, m.csr, m.h, m.ibound, pkgs, storage)
     elseif !isnothing(m.xvar)
-        xvar_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.npf, m.h, m.ibound, pkgs, storage; offdiag, terms, scale, jac = jac && m.newton)
+        xvar_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.npf, m.h, m.ibound, pkgs, storage; offdiag, terms, scale, jac = jac && m.newton, rowsum = _rowsum(m.remainder))
     else
         # T6.5: XT3D (no CG, no Newton: `initialize`, `check_xt3d`).
-        xt3d_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.h, m.ibound, pkgs, storage; offdiag, terms, scale)
+        xt3d_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.h, m.ibound, pkgs, storage; offdiag, terms, scale, rowsum = _rowsum(m.remainder))
     end
     m.offdiag = symmetric
     remainder_residual!(m.res, m.remainder, m.sys.amat, m.scsr, m.ibound, storage)

@@ -619,13 +619,21 @@ end
             s, r = _sum_add(s, r, -cn * (qs + qr))
             T === Float32 && (sc += abs(cn * (qs + qr)))
             s, r = _add_old_remainder(s, r, terms, n, cold[n], remainder)
-            d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
+            if remainder === nothing
+                d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
+            else
+                # The entries of a row add up to the flow into the cell and what the terms have (`FluxMatrix`).
+                h, s, r, sc = _add_node_terms(terms, n, cn, cold[n], zero(T), s, r, sc)
+                d += h
+                remainder.rowsum[n] = abs(d) < tiny ? -one(T) : (qs + qr) + h
+            end
             abs(d) < tiny && (d = -one(T))
             amat[sid] = d
             diag[n] = d
         else
             amat[sid] = one(T)
             diag[n] = one(T)
+            remainder === nothing || (remainder.rowsum[n] = one(T))
             if offdiag
                 id = ia[n]
                 for ii in (id + Int32(1)):(ia[n + 1] - Int32(1))
@@ -671,9 +679,27 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
         amat, diag, m.res, scale, sia, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, m.cold, m.status.ibound,
         _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15), rows, m.remainder; ndrange = Int(csr.nodes),
     )
-    isnothing(m.part) && remainder_residual!(m.res, m.remainder, amat, m.scsr, m.status.ibound, nothing)
+    isnothing(m.part) && _add_remainder!(m, symmetric)
     m.offdiag = true
     return m
+end
+
+# The residual with the `Remainder` of the concentrations.
+_add_remainder!(m, symmetric::Bool) = _add_remainder!(m, symmetric, m.remainder)
+_add_remainder!(m, symmetric::Bool, ::Nothing) = nothing
+function _add_remainder!(m, symmetric::Bool, x::Remainder)
+    # A symmetric matrix is without the entries of cells with a constant concentration.
+    symmetric && _map!(m.backend, _sum_row, length(x.rowsum), x.rowsum, m.sys.amat, m.scsr.ia)
+    remainder_residual!(m.res, x, m.sys.amat, m.scsr, _ibound(m), nothing)
+    return nothing
+end
+@inline function _sum_row(n, rowsum, amat, ia)
+    s = c = zero(eltype(rowsum))
+    @inbounds for ii in ia[n]:(ia[n + 1] - Int32(1))
+        s, c = _sum_add(s, c, amat[ii])
+    end
+    @inbounds rowsum[n] = s + c
+    return nothing
 end
 
 _update_scheme!(m::TransportModel{T}, scheme) where {T} = nothing
