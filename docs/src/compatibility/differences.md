@@ -296,7 +296,7 @@ The density terms are those of MODFLOW 6, also where that surprises:
   elevation zero. On a grid with unequal columns that made the salinity in one of our tests rise to eight times that of the inflow within a few steps, in both programs. ModflowGPU has the same equations. Use `NEWTON`, or a barrier of
   cells with a low `K`.
 - **A closed box in steady state.** Without storage and with no other boundaries than wells and recharge the equations give the heads up to a level (`ex-gwt-rotate`). In MODFLOW 6 the level depends on the rounding of the solver. ModflowGPU keeps the average head at that of the starting
-  heads; the flow and the concentrations are the same.
+  heads; the flow and the concentrations are the same. If the wells and recharge do not add up to zero (within 1e-6), such a model has no solution and stops in both programs.
 - **Unstable flow.** Dense water above fresh water (a salt lake, the problem of Elder) sinks in fingers that grow from any small difference, rounding included. After enough time two runs of
   MODFLOW 6 with other closures have other fingers, and so do MODFLOW 6 and ModflowGPU. Compare such models over a short time, or by their total salt mass (see [Comparing results](@ref transport-results)).
 - **Dry cells with `NEWTON`.** The concentration of a dry cell is determined by flows that are only rounding, as in [other models](@ref dry-cell-flows). In the tidal Henry problems of MODFLOW 6 the concentrations in dry cells
@@ -306,8 +306,8 @@ The density terms are those of MODFLOW 6, also where that surprises:
   by rounding; its dispersion is then wrong and the transport model does not converge. ModflowGPU has zero there.
 - **`:single`.** The head differences that drive the flow are often a few millimetres or less. Compare a run in `:single` with one in `:mixed` before you rely on it.
 
-Not supported, with an [`MF6UnsupportedError`](@ref): `BUY6` with `GNC6`; `BUY6` in a solution that also has `XT3D` in another flow model; different formulations in the models of one solution; a periodic exchange of a model with `BUY6`; and
-an exchange between models with `BUY6` and convertible cells that have different `NEWTON` or NPF options, `REWET`, or `THICKSTRT`. MODFLOW 6 itself does not allow `BUY6` with `XT3D` in one model.
+Not supported, with an [`MF6UnsupportedError`](@ref): `BUY6` with `GNC6`; `BUY6` in a solution that also has `XT3D` in another flow model; and
+an exchange between models with `BUY6` and convertible cells that have different `NEWTON` or NPF options, `REWET`, or `THICKSTRT`. MODFLOW 6 itself does not allow `BUY6` with `XT3D` in one model, or on a periodic exchange (a model connected to itself).
 
 ## XT3D
 

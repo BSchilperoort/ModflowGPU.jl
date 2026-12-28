@@ -38,7 +38,8 @@
 
 The conductance argument of the row kernels for a model with BUY6 (T9.14): `cond`, that of the model without it (`condsat` or a `ConvertibleNpf`),
 per cell the density over DENSEREF minus one `drel` and the elevation `z` as an offset from the reference head, per symmetric connection the
-weight `wlo` of the lower-numbered cell in the average density (`cl1/(cl1 + cl2)`; negative: no density term), `rabs`, the reference heads (empty when no barrier needs them), and `iform`
+weight `wlo` of the lower-numbered cell in the average density (`cl1/(cl1 + cl2)`; with a minus sign: HHFORMULATION_RHS where `iform` is 2 because other models of the
+solution do not have it; -2: no density term), `rabs`, the reference heads (empty when no barrier needs them), and `iform`
 (MF6's: 2 the hydraulic head formulation, 1 with HHFORMULATION_RHS; the release of MF6 does not read DEV_EFH_FORMULATION, 0). See the header of src/gwf/buy.jl.
 """
 struct BuyNpf{T <: AbstractFloat, V <: AbstractVector{T}, C}
@@ -103,7 +104,9 @@ end
     return @inbounds begin
         j = jas[ii]
         w = b.wlo[j]
-        (ibound[n] == 0 || ibound[m] == 0 || w < zero(T)) && return a, dd, sb, q, c, dr
+        (ibound[n] == 0 || ibound[m] == 0 || w < -one(T)) && return a, dd, sb, q, c, dr
+        onrhs = b.iform == Int32(1) || signbit(w)
+        w = abs(w)
         # Per connection (`lo < hi`; flows into `lo`), so that the flows of the two rows are exactly opposite where the conductances are the same.
         lo, hi = n < m ? (n, m) : (m, n)
         drlo = Δr[j]
@@ -115,7 +118,7 @@ end
         barrier && return _barrier_terms(b, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr)
         hz = v * (h[lo] - b.z[lo]) + w * (h[hi] - b.z[hi])
         qb = cb * (ρ * d + Δρ * hz)
-        if b.iform == Int32(1)
+        if onrhs
             a1 = a2 = cb * ρ
             s = -cb * (ρ * drlo + Δρ * hz)
         else
@@ -272,7 +275,6 @@ function buy_state(backend::Backend, ::Type{T}, conn::Connectivity, setup::NpfSe
     dev(x) = _device_copy(backend, T.(x))
     with = [p for p in parts if !isnothing(p[2].buy)]
     forms = unique(p[2].buy.formulation for p in with)
-    length(forms) == 1 || unsupported(with[1][2].buy.file, "BUY6 with different formulations in the models of a solution")
     for (_, spec, _) in with
         # buy_ar
         spec.npf.xt3d && throw(MF6InputError(spec.buy.file, 0, "Error in model $(spec.name).  The XT3D option cannot be used with the BUY Package."))
@@ -281,9 +283,14 @@ function buy_state(backend::Backend, ::Type{T}, conn::Connectivity, setup::NpfSe
     sat = setup.properties.sat0
     thick = conn.top .- conn.bot
     wlo = conn.cl1 ./ (conn.cl1 .+ conn.cl2)
-    wlo[noterm] .= -1.0
+    if length(forms) > 1
+        for (cells, spec, _) in with, n in cells, ii in (conn.ia[n] + 1):(conn.ia[n + 1] - 1)
+            spec.buy.formulation === :hh_rhs && conn.ja[ii] > n && (wlo[conn.jas[ii]] *= -1)
+        end
+    end
+    wlo[noterm] .= -2.0
     z = dev(conn.bot .+ 0.5 .* sat .* thick .- setup.r)
-    cond = BuyNpf(_cond_arg(npf), KernelAbstractions.zeros(backend, T, Int(conn.nodes)), z, dev(wlo), dev(rabs ? setup.r : Float64[]), _BUY_FORMS[only(forms)])
+    cond = BuyNpf(_cond_arg(npf), KernelAbstractions.zeros(backend, T, Int(conn.nodes)), z, dev(wlo), dev(rabs ? setup.r : Float64[]), maximum(f -> _BUY_FORMS[f], forms))
     moves = !isnothing(npf.cv)
     moves && !isnothing(second) && any(second) && copyto!(npf.cv.ihcx, Array(npf.cv.ihcx) .| ifelse.(second, _CV_BUYHI, Int32(0)))
     kinds = Any[nothing for _ in packages]
@@ -293,7 +300,7 @@ function buy_state(backend::Backend, ::Type{T}, conn::Connectivity, setup::NpfSe
     return BuyState(
         BuyNpfModel(npf, cond, npf.Δr), dev(moves ? conn.bot .- setup.r : Float64[]), dev(moves ? 0.5 .* thick : Float64[]),
         [BuyPart(rg, spec.buy, spec.name, Any[nothing for _ in spec.buy.drhodc]) for (rg, spec, _) in with], kinds,
-        !moves && !any(noterm) && length(with) == length(parts), Ref(false),
+        !moves && !any(noterm) && length(with) == length(parts) && length(forms) == 1, Ref(false),
     )
 end
 
@@ -527,7 +534,7 @@ interface_buy(ex::ExchangeSpec, m1::GwfSpec) = !isnothing(m1.buy)
 function _check_exchange_buy(ex::ExchangeSpec, name, m1::GwfSpec, m2::GwfSpec, s1::NpfSetup, s2::NpfSetup)
     file = isempty(ex.file) ? "GWF6-GWF6" : ex.file
     fail(msg) = throw(MF6InputError(file, 0, msg))
-    m1.name == m2.name && unsupported(file, "a periodic exchange ($name) of model $(m1.name) with BUY6")
+    m1.name == m2.name && fail("interface model does not support periodic boundary condition (exchange $name of model $(m1.name) with BUY6)")  # ConnectionBuilder.f90
     isnothing(m2.buy) && fail("Buoyancy package should be enabled/disabled simultaneously in models connected with the interface model for exchange $name")
     ex.xt3d && fail("Connecting models with BUY package not allowed with XT3D enabled on exchange $name")
     b1, b2 = m1.buy, m2.buy
