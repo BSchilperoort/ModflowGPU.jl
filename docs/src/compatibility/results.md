@@ -138,6 +138,20 @@ So do the cases with several transport models in one solution (`dsp06`, `gwtgwt_
 `synthetic-valley` and `hecht-mendez-b` and `-c` (38,000 to 267,000 cells) run on the GPU only.
 The autotests with observations also compare those.
 
+The models with variable density (`BUY6`: `henry`, `henry_nr`, `henry_gwtgwt`, `buy_solute_heat`, `ex-gwt-henry-a` and `-b`, `ex-gwt-saltlake`, `ex-gwt-rotate`, and `gwtbuy-henry*`, `-goswami` and `-elder*` of the test models of MODFLOW 6) need the flow model
+in the same simulation. The table has their first 4 to 50 time steps, or their first 25 stress periods, with every step compared; `buy_solute_heat` is complete. Elder's problem, the salt lake and `rotate` are physically unstable: differences of rounding grow until the fingers of dense water are in other places, in two runs of
+MODFLOW 6 too, so that a comparison at the end says nothing. The salt lake is within 3e-4 of the largest concentration in `:double` after 60 of its 400 steps, and 1.4e-2 off at the end.
+The Henry problems are stable: over all their 250 to 500 steps `:double` stays within 2e-8 and `:single` within 3e-6. Where MODFLOW 6 with another `RELAXATION_FACTOR` differs from itself by more than 1e-6, the limits are larger:
+
+| Model | MODFLOW 6 against itself: concentrations, budgets | Limits in `:double`, `:mixed` | Why |
+| :-- | --: | --: | :-- |
+| `henry_nr`, `henrytidal` | 2e-3, 5e-4 | 2e-3, 3e-3 | cells dry and fill with `NEWTON`; only cells with water are compared |
+| `ex-gwt-saltlake` | 6e-5, 9e-5 | 2e-4, 2e-4 | its concentrations are 1e-4, close to the closures |
+| `elderRa60`, `elderRa400` | 6e-10, 4e-3 | 1e-6, 5e-3 | almost no flow through the boundaries |
+| `ex-gwt-rotate` | 3e-7, 6e-7 | 1e-6, 5e-6 | a closed box |
+
+In `:single` the limits of the first two are 5e-3 and 2e-4 for the concentrations and 0.1 and 1e-3 for the budgets, those of `rotate` 2e-4 and 5e-3, and `buy_solute_heat` has 1e-2 for the concentrations: its heads are 1000 to 2000 m above the cells, of which Float32 loses what drives the flow. Use `:mixed` for such a model.
+
 ```@eval
 Main.CompatTables.transport_parity_table()
 ```

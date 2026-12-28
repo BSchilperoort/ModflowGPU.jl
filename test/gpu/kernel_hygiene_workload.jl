@@ -280,7 +280,7 @@ function workload(dir)
     end
     # T9.14: BUY6 with every kind of cells and formulation, HFB6, an exchange, and a closed box.
     for (name, options) in (
-            "confined" => (; barrier = true), "rhs" => (; buy = "HHFORMULATION_RHS", aux = ""), "convertible" => (; cells = :convertible, barrier = true, uneven = 0.02),
+            "confined" => (; barrier = true), "rhs" => (; buy = "HHFORMULATION_RHS", aux = ""), "convertible" => (; cells = :convertible, barrier = true),
             "newton" => (; cells = :newton, buy = "HHFORMULATION_RHS"), "exchange" => (; cells = :convertible, cuts = [6]), "closed" => (; closed = true),
         )
         d = write_files(mkpath(joinpath(dir, "buy_$name")), _by_files(; options...))

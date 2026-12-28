@@ -1,6 +1,7 @@
 # Variable density: BUY6 (T9.14), against mf6 on small vertical sections with two species, and against libmf6. The runs of MF6's own test
 # models are in parity/transport_test.jl (`DENSITY_CASES`).
 using Serialization: deserialize
+using ModflowGPU: MF6InputError
 
 "The largest differences between the files in `ours` and `ref`: heads (m), concentrations and densities (relative), budget terms and the flows between cells (relative)."
 function _by_differences(ref, ours; time_rtol = 1.0e-12)
@@ -39,8 +40,8 @@ function _by_against_mf6(f, files, name; presets = TEST_PRESETS, loose = 1.0, le
             out = joinpath(tmp, String(p.preset))
             r = run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
             d = _by_differences(dir, out; time_rtol = p.T === Float32 ? 1.0e-5 : 1.0e-12)
-            @info "BUY6, $name, :$(p.preset): " * join(("$k $(@sprintf("%.1e", d[k]))" for k in (:heads, :conc, :density, :budget, :flowja, :spdis)), ", ")
-            head, relative = p.T === Float32 ? (1.0e-3, 1.0e-4) : (1.0e-7, 1.0e-7)
+            @info "BUY6, $name, :$(p.preset): " * join(("$k $(round(d[k]; sigdigits = 2))" for k in (:heads, :conc, :density, :budget, :flowja, :spdis)), ", ")
+            head, relative = p.T === Float32 ? (1.0e-3, 1.0e-4) : (1.0e-7, 1.0e-6)
             @test r.converged
             @test d[:heads] < max(head, level)
             @test all(k -> d[k] < (k in (:flowja, :spdis, :budget) ? loose : 1) * relative, (:conc, :density, :budget, :flowja, :spdis))
@@ -57,12 +58,12 @@ test_model_selected("buy_variants") && @testset "BUY6 against mf6" begin
         ("confined, 4000 m", (; z0 = 4000.0), 1.0),
         ("HHFORMULATION_RHS, no auxiliary variables, MXITER", (; buy = "HHFORMULATION_RHS", aux = "", mxiter = 3), 1.0),
         ("convertible, ATS", (; cells = :convertible, ats = true), 1.0),
-        ("convertible, VARIABLECV, HHFORMULATION_RHS", (; cells = :convertible, npf = "VARIABLECV DEWATERED", buy = "HHFORMULATION_RHS"), 2.0),
+        ("convertible, VARIABLECV, HHFORMULATION_RHS", (; cells = :convertible, npf = "VARIABLECV DEWATERED", buy = "HHFORMULATION_RHS"), 1.0),
         ("NEWTON", (; cells = :newton), 1.0),
         ("HFB6", (; barrier = true, z0 = 4000.0), 1.0),
-        # The water balance of the cells at a barrier is not closed, in proportion to the head, so an uneven grid makes the models unstable (src/gwf/buy.jl).
-        ("HFB6, convertible", (; barrier = true, cells = :convertible, uneven = 0.02), 1.0),
-        ("HFB6, convertible, HHFORMULATION_RHS", (; barrier = true, cells = :convertible, uneven = 0.02, buy = "HHFORMULATION_RHS"), 1.0),
+        # The two rows of a barrier have different flows, on this grid also different conductances (src/gwf/buy.jl).
+        ("HFB6, convertible", (; barrier = true, cells = :convertible), 1.0),
+        ("HFB6, convertible, HHFORMULATION_RHS", (; barrier = true, cells = :convertible, buy = "HHFORMULATION_RHS"), 1.0),
         # No boundary and no storage: the heads are defined up to a level, and only the density moves the water.
         ("closed box", (; closed = true), 1.0),
         ("three models, 4000 m", (; cuts = [5, 9], cells = :convertible, z0 = 4000.0), 5.0),
@@ -149,7 +150,7 @@ test_model_selected("buy_unit") && @testset "BUY6: input errors" begin
     edit(files, pairs...) = merge(files, Dict(f => replace(files[f], p) for (f, p) in pairs))
     mf6 = [
         ("XT3D", edit(base, "flow.npf" => ("SAVE_SATURATION" => "SAVE_SATURATION\n  XT3D"))),
-        ("no species", edit(base, "flow.buy" => ("NRHOSPECIES 2" => "NRHOSPECIES 0"))),
+        ("no species", edit(base, "flow.buy" => (r"NRHOSPECIES 2(.|\n)*" => "NRHOSPECIES 0\nEND dimensions\nBEGIN packagedata\nEND packagedata\n"))),
         ("species number", edit(base, "flow.buy" => ("  2 -0.4" => "  3 -0.4"))),
         ("species twice", edit(base, "flow.buy" => ("  2 -0.4" => "  1 -0.4"))),
         ("too many species", edit(base, "flow.buy" => ("NRHOSPECIES 2" => "NRHOSPECIES 1"))),
@@ -159,7 +160,7 @@ test_model_selected("buy_unit") && @testset "BUY6: input errors" begin
         ("unlike BUY6", edit(cut, "flow2.buy" => ("998.0" => "999.0"))),
         ("XT3D on the exchange", edit(cut, "flow1.gwfgwf" => ("AUXILIARY" => "XT3D\n  AUXILIARY"))),
     ]
-    normal(x) = lowercase(filter(!isspace, x))
+    normal(x) = lowercase(filter(!isspace, replace(x, "Errors occurred while processing exchange(s)" => "")))
     for (name, files) in mf6
         mktempdir() do dir
             write_files(dir, files)

@@ -487,7 +487,7 @@ end
 
     @testset "build_buy" begin
         # Salt water on the right, fresh water from the left.
-        d = build_dis(; delr = 5.0, delc = 1.0, top = 10.0, botm = [10.0 - 2k for k in 1:5, _ in 1:1, _ in 1:10])
+        d = build_dis(; delr = 5.0, delc = 1.0, top = 10.0, botm = [10.0 - 2k for _ in 1:10, _ in 1:1, k in 1:5])
         ghb = build_boundary(:GHB, d; auxnames = ["salt"], periods = [1 => (; cells = [(k, 1, 10) for k in 1:5], values = repeat([10.0 5.0], 5), aux = fill(35.0, 5))])
         wel = build_boundary(:WEL, d; auxnames = ["salt"], periods = [1 => (; cells = [(k, 1, 1) for k in 1:5], values = fill(0.02, 5), aux = fill(0.0, 5))])
         buy = build_buy(["trans" => (; drhodc = 25 / 35, auxname = "salt")]; density_file = "flow.density")

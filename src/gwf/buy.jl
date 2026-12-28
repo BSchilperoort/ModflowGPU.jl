@@ -162,10 +162,12 @@ end
 # FLOW-JA-FACE of an entry (`npf_cq`, `buy_cq`, `hfb_cq`): `q` of `connection_terms`, except with BUY6: at a barrier, and with the conductance of the first cell in both rows.
 @inline connection_flow(cond, Δr, jas, ibound, h, n, m, ii) = connection_terms(cond, Δr, jas, ibound, h, n, m, ii)[4]
 @inline function connection_flow(b::BuyNpf{T}, Δr, jas, ibound, h, n, m, ii) where {T}
-    t = _density_connection(b, Δr, jas, ibound, h, n, m, ii, false, true)
     return @inbounds begin
         j = jas[ii]
-        _dynamic_barrier(b.cond, j) && b.wlo[j] >= zero(T) && ibound[n] != 0 && ibound[m] != 0 ? t[5] * (h[m] - h[n] + t[6]) : t[4]
+        barrier = _dynamic_barrier(b.cond, j) && b.wlo[j] >= zero(T) && ibound[n] != 0 && ibound[m] != 0
+        # The conductance of a barrier follows from the row of its own first cell (`_barrier_terms`), whatever the row.
+        t = _density_connection(b, Δr, jas, ibound, h, n, m, ii, barrier && _second_row(b.cond, j, n, max(n, m)), true)
+        barrier ? t[5] * (h[m] - h[n] + t[6]) : t[4]
     end
 end
 @inline _dynamic_barrier(::AbstractVector, j) = false

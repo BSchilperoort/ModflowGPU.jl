@@ -290,11 +290,13 @@ The density terms are those of MODFLOW 6, also where that surprises:
 - **`LINEAR_ACCELERATION CG`.** The default formulation of `BUY6` gives a nonsymmetric matrix, for which CG is not meant. MODFLOW 6 does not check this and runs CG; ModflowGPU then uses
   BiCGSTAB (with convertible cells also with `HHFORMULATION_RHS`). The converged result is the same.
 - **The water balance with convertible cells is not exactly closed.** In a connection of partly saturated cells whose centres are not equally far from their common face, MODFLOW 6 uses another conductance for the density term in
-  the equation of one cell than in that of the other: it exchanges the two distances. The flow in the budget file is that of the first cell. The percent discrepancy shows it (0.7 % in one of our random models). `NEWTON`, confined cells and
+  the equation of one cell than in that of the other: it exchanges the two distances. The flow in the budget file is that of the first cell. The percent discrepancy of the flow model shows it. `NEWTON`, confined cells and
   columns of equal width do not have it. ModflowGPU does the same.
 - **`HFB6` with convertible cells, without `NEWTON`.** MODFLOW 6 puts the barrier in series with an entry of the matrix that already contains the density term. The two cells then do not see the same flow, and the difference grows with the height of the heads above
   elevation zero. On a grid with unequal columns that made the salinity in one of our tests rise to eight times that of the inflow within a few steps, in both programs. ModflowGPU has the same equations. Use `NEWTON`, or a barrier of
   cells with a low `K`.
+- **A closed box in steady state.** Without storage and with no other boundaries than wells and recharge the equations give the heads up to a level (`ex-gwt-rotate`). In MODFLOW 6 the level depends on the rounding of the solver. ModflowGPU keeps the average head at that of the starting
+  heads; the flow and the concentrations are the same.
 - **Unstable flow.** Dense water above fresh water (a salt lake, the problem of Elder) sinks in fingers that grow from any small difference, rounding included. After enough time two runs of
   MODFLOW 6 with other closures have other fingers, and so do MODFLOW 6 and ModflowGPU. Compare such models over a short time, or by their total salt mass (see [Comparing results](@ref "Transport")).
 - **Dry cells with `NEWTON`.** The concentration of a dry cell is determined by flows that are only rounding, as in [other models](@ref dry-cell-flows). In the tidal Henry problems of MODFLOW 6 the concentrations in dry cells

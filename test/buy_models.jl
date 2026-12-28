@@ -69,7 +69,7 @@ function _by_files(;
         files["$(flow[i]).buy"] = options("DENSEREF 998.0", "DENSITY FILEOUT $(flow[i]).density", split(buy, '\n')...) * _rt_block("dimensions", ["  NRHOSPECIES 2"]) *
             _rt_block("packagedata", ["  2 -0.4 5.0 $(other[i]) other", "  1 0.8 0.0 $(salt[i]) salt"])
         for (t, name, c0) in ((salt[i], "salt", (j, k) -> j > 8 ? 30.0 : 1.0 + k), (other[i], "other", (j, k) -> 5.0 + j))
-            files["$t.nam"] = options("SAVE_FLOWS") * _rt_block("packages", ["  DIS6 $(flow[i]).dis"; ["  $(uppercase(e))6 $t.$e" for e in ("ic", "mst", "adv", "dsp", "ssm", "oc")]])
+            files["$t.nam"] = options("SAVE_FLOWS") * _rt_block("packages", ["  DIS6 $(flow[i]).dis"; ["  $(uppercase(e))6 $t.$e" for e in ("ic", "mst", "adv", "dsp", "ssm", "oc") if e != "ssm" || !closed]])
             files["$t.ic"] = "BEGIN griddata\n" * array("strt", c0) * "END griddata\n"
             files["$t.mst"] = none * "BEGIN griddata\n  porosity\n    CONSTANT 0.2\nEND griddata\n"
             files["$t.adv"] = options("SCHEME UPSTREAM")
