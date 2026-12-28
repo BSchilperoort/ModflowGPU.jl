@@ -267,7 +267,13 @@ its parity test and results row. All rows also need T9.3.
 is decided (PLAN.md section 8, decision 16).
 - Scope: the list below and what T9.11 and T9.14 find in the solver. Part 1 (`:double` and `:mixed`) is T9.25 since 2026-12-27. Start with the standard set of T9.24 on current `main`: some counts below are from
   before T9.23 and T9.25.
-- From T9.24, 23 of 390 models WRONG without a message and 16 that stop or take too long (seeds in `docs/dev/test_suite.md`):
+- After T9.25, 19 of 441 models WRONG without a message, 37 stop, 4 reach the time limit and 2 are undetermined (before it 27, 26, 10 and 4). Most new stops were WRONG before. Worse than before: transport 65,
+  sections 5, 84 and 99.
+  - transport 65: zero-order decay, LANGMUIR and DBD change by 0.026 per outer iteration (OUTER_DVCLOSE 0.0009) while all linear solves converge.
+  - sections 37, 50 and 99: CG with COMPLEX closures blows up (corrections of 3.5e4 m), and a later solve that cuts that residual ten times counts as solved. Compare with the residual at the start of the step
+    (`residual0`) and do not apply corrections of an unsolved solve.
+- From T9.25, for every preset: no test notices when the call of `_confirmed!` in `_sln_ca!` is dropped. Add a small model that does.
+- From T9.24, by cause, before T9.25 (23 of 390 models WRONG, 16 that stop or take too long; seeds in `docs/dev/test_suite.md`):
   - A large conductance (GHB, CHD) times the resolution of a Float32 head, budget only: 9 models, and flow 129 (inferred). Other closures and preconditioners do not help. Compute that flow from the offset heads or detect it.
   - Accepted too early: transport 24, 120, 192, 200, flow 11, 137. See first what T9.25 leaves of them.
   - Float32 flows times large concentrations (groundwater age): transport 72, 92, 100, 160. REWET: transport 34. Not examined: transport 122.
@@ -336,7 +342,7 @@ digits of flow models that converge now change: "We always want the results to b
 - First use: the standard sets on `main`, with the table in `docs/dev/test_suite.md`. This is the baseline for T9.11, T9.14 and phases 10–12. Findings go to T9.22, or get a card at once if a result is wrong without a message.
 - Done when: the baseline is recorded; on the commit before T9.21 (7b345b1) the tool finds models that are off in `:double`, and none or nearly none on `main`; `docs/dev/test_suite.md` says how to use it and add a package.
 
-**T9.25 Transport solves accepted too early in `:double` and `:mixed` (M).** Depends: T9.24.
+**T9.25 Transport solves accepted too early in `:double` and `:mixed` (M; done 2026-12-28).** Depends: T9.24.
 - Why: found by the first sweep of T9.24. With default settings transport 120 and 184 (nearly steady sections, 775 × 5 and 857 × 6) end without a message with concentrations 29 % and 83 % off in `:double`, mf6 about 1 %. Other
   sizes of this section are wrong in `:mixed` too, up to 5 to 9 times the largest concentration. Of 38 such sections 8 are wrong in `:double` and 7 in `:mixed`.
 - Cause (measured in the review of T9.24): `mc_ilu0` does not converge; the repeat with `:ilu0` hands back to `mc_ilu0` in its first outer iteration; the last try of T9.21, `mc_ilu0` with only the closures of IMS, is accepted. In 120
@@ -493,6 +499,25 @@ digits of flow models that converge now change: "We always want the results to b
   UTVD take 281 MiB there.
 - From T9.23: if T9.22 solved the stalls of XT3D in `:single`, try Jacobi first there too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
   (measured with a looser goal than the final one of T9.23).
+- **More accurate than MF6 is not a goal (owner, 2026-12-28).** On nearly steady 1M-cell models T9.25 is far closer to the exact solution than mf6 at the same IMS settings. The aim is parity
+  with MF6, so part of that work can probably be saved.
+  - Measured on rocm, `:mixed`, first four steps, against serial mf6 6.8.2 (one run each, other tests running beside mf6). Errors in the concentration, over all steps, against a tight run of the same
+    program; the sources are at most 1:
+
+    | model | mf6 | error | T9.25 | error |
+    |---|---|---|---|---|
+    | box, UPSTREAM | 40 s | 36 | 3.8 s | 9.4e-6 |
+    | plan, UPSTREAM | 62 s | 3.5 | 1.6 s | 5.0e-6 |
+    | box, CENTRAL | 35 s | 91 (step 4: 0.6) | 3.8 s | 2.3e-5 |
+    | plan, CENTRAL | 23 s | 6.7 (step 4: 0.7) | 5.2 s | 4.3e-6 |
+
+    (UPSTREAM: the tight mf6 run was stopped after step 1, so mf6's error is that of step 1.) T9.21 did the same for flow: a 1M-cell section went from 3.2 to 110 ms per step, with heads
+    1e-5 m off where mf6 is 10 m off.
+  - Look for the time in: `InnerGoal` (0.05 × closures, a tenth of the first residual), extra outer iterations after the closures are met, and later steps that start near their solution
+    (plan CENTRAL: 28 and 14 iterations of ILU0 in steps 3 and 4, 771 and 402 ms).
+  - Limits: loose acceptance is what gave the wrong results of T9.21 and T9.25. A faster option must keep the standard set of T9.24 without a new WRONG or failure in `:double` and `:mixed`, and must
+    not be further from the tight run than mf6 is on any model where it changes the result by more than the limits of PLAN.md section 4. Report time and error of each option; the owner chooses.
+  - Put these models, and ordinary TVD ones of the same size, in the benchmarks, timed with mf6 on an idle machine (mf6 does not converge on the TVD box in step 1), and give the comparison in `docs/src/performance.md`.
 - Done when: the numbers are in `benchmark/results/`, flow and transport fit on the GPU at
   `global5m`, and `hecht-mendez-b` and `-c` meet section 4.2.
 

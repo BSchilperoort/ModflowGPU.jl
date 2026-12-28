@@ -706,12 +706,12 @@ finished, move its conclusions to `docs/dev/history.md` and delete its phase fil
   - T9.8 Decay and sorption (**done** 2026-12-26)
   - T9.9 Immobile domain (IST6) (**done** 2026-12-27)
   - T9.10 GWT–GWT exchanges (**done** 2026-12-27)
-  - T9.11 Stepping API, BMI, builder and writer
+  - T9.11 Stepping API, BMI, builder and writer (next)
   - T9.12 Performance and global groundwater age
   - T9.13 User manual and gallery for GWT
   - T9.14 Variable density (BUY6)
   - T9.24 Random models against MF6: one tool in the repository (**done** 2026-12-27)
-  - T9.25 Transport solves accepted too early in `:double` and `:mixed` (next)
+  - T9.25 Transport solves accepted too early in `:double` and `:mixed` (**done** 2026-12-28)
 - **Phase 10: Groundwater Energy, GWE (Milestone F)**: [docs/dev/plan/phase10.md](docs/dev/plan/phase10.md)
   - T10.1 Input, energy storage and first runs (EST6, CTP6)
   - T10.2 Conduction and dispersion (CND6), energy sources (ESL6)
@@ -776,13 +776,13 @@ T12.0 ─┬─ T12.1 ─────────┬→ T12.7 → T12.9 → T12.
 T7.5: parked
 ```
 
-- T9.0–T9.10, T9.15–T9.21, T9.23 and T9.24 are done. Next: T9.25, T9.11, then T9.14.
+- T9.0–T9.10, T9.15–T9.21 and T9.23–T9.25 are done. Next: T9.11, then T9.14.
 - Longest chain to Milestone E: T9.1 → T9.2 → T9.3 → T9.5 → T9.6 → T9.10 or T9.12 → T9.13.
 - Phase 11 depends only on T9.0, T9.2 and T9.24, not on transport. The order GWT, GWE, PRT is the
   owner's; PRT could start earlier if that changes.
 - The flow part of phase 12 (T12.0–T12.7) needs nothing from phases 9–11, apart from the
   autotest script of T9.0, and T9.24 for the random models.
-- **Order for the rest of phase 9:** T9.25, T9.11, T9.14, T9.22, T9.12, T9.13. T9.25 comes first because results are wrong without a message. T9.22 comes after
+- **Order for the rest of phase 9:** T9.11, T9.14, T9.22, T9.12, T9.13. T9.22 comes after
   the last features, so that it is the only solver card left, and before T9.12, so that the timings are those of the final solver. T9.13 documents the end result.
 
 ---
