@@ -150,7 +150,7 @@ The Henry problems are stable: over all their 250 to 500 steps `:double` stays w
 | `elderRa60`, `elderRa400` | 6e-10, 4e-3 | 1e-6, 5e-3 | almost no flow through the boundaries |
 | `ex-gwt-rotate` | 3e-7, 6e-7 | 1e-6, 5e-6 | a closed box |
 
-In `:single` the limits of the first two are 5e-3 and 2e-4 for the concentrations and 0.1 and 1e-3 for the budgets, those of `rotate` 2e-4 and 5e-3, and `buy_solute_heat` has 1e-2 for the concentrations: its heads are 1000 to 2000 m above the cells, of which Float32 loses what drives the flow. Use `:mixed` for such a model.
+In `:single` the limits of the first two are 5e-3 and 2e-4 for the concentrations and 0.1 and 1e-3 for the budgets, those of `rotate` 2e-4 and 5e-3, and `buy_solute_heat` has 1e-2 for the concentrations: its heads change by up to 63 m during the run, and Float32 then stores them to 4e-6 m, which is not enough for it. Use `:mixed` for such a model.
 
 ```@eval
 Main.CompatTables.transport_parity_table()

@@ -145,6 +145,8 @@ _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-w
     case in (
         "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
         "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c", "ex-gwt-gwtgwt-p10",
+        # With BUY6 the suite has henry01, henry_nr, henry-b, henryGHB and henry_gwtgwt-tvd.
+        "autotest-henry_gwtgwt__henry01-gwtgwt-ups", "autotest-buy_solute_heat__gwtbuy", "ex-gwt-saltlake", "test2001_gwtbuy-elderRa400",
         "autotest-henry_gwtgwt__henry01-gwtgwt-cen", "autotest-henry_gwtgwt__henry01-gwtgwt-utvd", "ex-gwt-henry-a", "ex-gwt-rotate", "test201_gwtbuy-henryCHD", "test202_gwtbuy-henryCHDm",
         "test204_gwtbuy-henryGHBm", "test205_gwtbuy-henrytidal", "test1200_gwtbuy-goswami", "test1201_gwtbuy-elderRa60",
         ("autotest-$(x)_gwtgwt__$(x)$(y)_gwtgwt" for (x, y) in (("adv01", "b"), ("adv01", "c"), ("adv02", "a"), ("adv02", "b"), ("adv02", "d")))...,
@@ -194,7 +196,7 @@ end
 # - saltlake: the largest concentration is 1.1e-4 in the units of the model, and OUTER_DVCLOSE 1e-9; mf6 does not converge with less (6e-5, 2e-4, 9e-5).
 # - elder: hardly any flow, and heads within centimetres (6e-10, 2e-5, 4e-3).
 # - rotate: a closed box in steady state, whose heads are defined up to a level only (3e-7, 1e-3, 6e-7). In `:single` the net gain of a cell is far less than what flows through it.
-# - buy_solute_heat, `:single`: heads of 1000 m, 2000 m above the lowest cells (docs/dev/precision.md).
+# - buy_solute_heat, `:single`: heads that change by 63 m (docs/dev/precision.md).
 function density_limits(case, preset, flow = :memory)
     limit = transport_limit(case, preset, flow)
     haskey(DENSITY_CASES, case) || return (; conc = limit, heads = Inf, budget = limit)

@@ -2088,5 +2088,7 @@ state, `r` is now clamped to the range of the boundary heads (`density_head_rang
 **A closed box** (ex-gwt-rotate: steady flow, no boundary at all). The heads are defined up to a level `α/ρ`. The Krylov solver leaves any level: 328 m away in `:double`, 219 to 2000 m in `:single`, where the concentrations were then 3 to 30 % off. The level is taken out of every correction, and the mean out of every
 residual (`remove_level!`, `remove_imbalance!`): `:single` 5.2e-5 after 4 steps and 1.5e-4 after 60, `:double` as before (2.3e-7).
 
-**What is left:** heads far from hydrostatic zero. buy_solute_heat has cells down to 990 m below the surface with heads near 1000 m: fresh-water heads of 1000 to 1061 m in the salt water and `h − z` up to 2000 m, so `Δρ·(h − z)` of 60 m balances against the heads. Its concentrations are 4.8e-3 off in `:single`, with any
-closures or preconditioner, and 1.3e-7 in `:double` and `:mixed`. (Wells changed by 1e-6 in mf6 change them by 1.5e-6: the model is not sensitive, the rounding is large.)
+**What is left:** heads far from the reference head. In buy_solute_heat the water starts salt with heads of 1000 m, and the heads of the salt water then go up to 1063 m, so the offsets are up to 63 m
+(`eps32·63 = 7.5e-6 m`). Its concentrations are 4.8e-3 off in `:single`, with any closures or preconditioner, and 1.3e-7 in `:double` and `:mixed`. It is the resolution of the stored heads and not the
+density formula (m, T9.14 review): a `:double` run whose solved heads are rounded to Float32 offsets from 1000 m before the flows are computed is 2.8e-3 off, and noise of 1e-6, 1e-7 and 1e-8 m on these heads gives 2.6e-3,
+2.5e-4 and 4e-5. Rounding the concentrations to Float32 gives 3e-8. Only reference heads that follow the solution, or heads in two parts, would help.

@@ -115,7 +115,7 @@ end
         ρ = w * b.drel[lo] + v * b.drel[hi]
         Δρ = b.drel[hi] - b.drel[lo]
         cb, barrier = _buy_conductance(b.cond, ibound, h, lo, hi, j, c, d, T(4) * eps(T) * (abs(h[lo]) + abs(h[hi]) + abs(drlo)), second)
-        barrier && return _barrier_terms(b, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr)
+        barrier && return _barrier_terms(b, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr, onrhs)
         hz = v * (h[lo] - b.z[lo]) + w * (h[hi] - b.z[hi])
         qb = cb * (ρ * d + Δρ * hz)
         if onrhs
@@ -130,22 +130,22 @@ end
     end
 end
 
-@inline _barrier_terms(::BuyNpf{T, V, <:AbstractVector}, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr) where {T, V} = (cb, cb, cb, cb, cb, dr)  # no barriers
+@inline _barrier_terms(::BuyNpf{T, V, <:AbstractVector}, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr, onrhs) where {T, V} = (cb, cb, cb, cb, cb, dr)  # no barriers
 # A connection with a barrier: `cb` is BUY6's conductance in the row of `n`. `hfb_fc` takes the entry `c0 + c1·e` of the row of the first cell of the barrier.
-@inline function _barrier_terms(b::BuyNpf{T}, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr) where {T}
+@inline function _barrier_terms(b::BuyNpf{T}, ibound, h, n, lo, hi, j, cb, w, v, ρ, Δρ, d, dr, onrhs) where {T}
     return @inbounds begin
         fromhi = _barrier_from_hi(b.cond, j)
         first = fromhi ? hi : lo
         c0 = _cv_npf_conductance(b.cond, ibound, h, lo, hi, j)[1]
         c1 = n == first ? cb : _cv_npf_conductance(b.cond, ibound, h, lo, hi, j, _second_row(b.cond, j, first, hi))[1]
-        e = b.iform == Int32(1) ? ρ : fromhi ? ρ - v * Δρ : ρ + w * Δρ
+        e = onrhs ? ρ : fromhi ? ρ - v * Δρ : ρ + w * Δρ
         c = _barrier(b.cond, h, lo, hi, j, c0 + c1 * e)
         # What is left on the diagonal of the other row where its conductance is another one.
         k = (c1 - cb) * e
         s = n == lo ? one(T) : -one(T)
         drlo = s * dr
         q = s * (c * d)
-        if b.iform == Int32(1)
+        if onrhs
             # The density flow is on the right-hand side.
             qb = s * (cb * Δρ * (v * (h[lo] - b.z[lo]) + w * (h[hi] - b.z[hi])))
             return c, c - k, -(c * dr) - qb - k * b.rabs[n], q + qb + k * (b.rabs[n] + h[n]), c, dr
@@ -167,7 +167,7 @@ end
 @inline function connection_flow(b::BuyNpf{T}, Δr, jas, ibound, h, n, m, ii) where {T}
     return @inbounds begin
         j = jas[ii]
-        barrier = _dynamic_barrier(b.cond, j) && b.wlo[j] >= zero(T) && ibound[n] != 0 && ibound[m] != 0
+        barrier = _dynamic_barrier(b.cond, j) && b.wlo[j] >= -one(T) && ibound[n] != 0 && ibound[m] != 0
         # The conductance of a barrier follows from the row of its own first cell (`_barrier_terms`), whatever the row.
         t = _density_connection(b, Δr, jas, ibound, h, n, m, ii, barrier && _second_row(b.cond, j, n, max(n, m)), true)
         barrier ? t[5] * (h[m] - h[n] + t[6]) : t[4]

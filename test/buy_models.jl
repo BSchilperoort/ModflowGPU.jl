@@ -7,7 +7,7 @@ The files of a vertical section of 12 columns and 6 layers of 2 m with the botto
 fresh water from the left (CHD6), salt water in GHB6 on the right, a gaining and a losing river, drains, and a well. `cells`: `:confined`, `:convertible` or
 `:newton`; `buy`, `npf`: more OPTIONS; `barrier`: HFB6; `aux`: the auxiliary variables of GHB6 and RIV6 after the two concentrations; `mxiter`; `ats`; `nper`: the number of periods; `uneven`: how unequal the columns are, so that
 `cl1` and `cl2` differ; `cuts`: the columns after which
-the model is cut into models with exchanges (`flow1`, `salt1`, ...); `closed`: no boundary and no storage.
+the model is cut into models with exchanges (`flow1`, `salt1`, ...); `closed`: no boundary and no storage (`:well`: only the well, which nothing balances).
 """
 function _by_files(;
         z0 = 0.0, cells = :confined, buy = "", npf = "", barrier = false, aux = " DENSITY ELEVATION", mxiter = 1, ats = false, cuts = Int[], exchange = "", ims = "", fresh = 10.5, nper = 3, uneven = 1.0, closed = false,
@@ -45,7 +45,7 @@ function _by_files(;
             ("wel", "salt other", [rows((j, k) -> "  $(cell(j, k)) $q $c 5.0", 10, 4:4) for (q, c) in ((-0.3, 0.0), (0.4, 50.0))]),
         ]
         list, sources = String[], String[]
-        for (ext, names_, records) in (closed ? empty(packages) : packages)
+        for (ext, names_, records) in (closed === :well ? packages[end:end] : closed ? empty(packages) : packages)
             records = ext == "riv" ? [reduce(vcat, records)] : records
             all(isempty, records) && continue
             push!(list, "  $(uppercase(ext))6 $(flow[i]).$ext $ext-1")
@@ -59,7 +59,7 @@ function _by_files(;
         barrier && push!(list, "  HFB6 flow.hfb")
         files["flow.hfb"] = none * _rt_block("dimensions", ["  MAXHFB 5"]) * period(1, ["  $k 1 8 $k 1 9 0.01" for k in 1:3]) * period(2, [["  $k 1 9 $k 1 8 0.02" for k in 2:5]; "  4 1 3 4 1 4 0.05"])
         files["$(flow[i]).nam"] = options("SAVE_FLOWS", cells === :newton ? "NEWTON" : "") * _rt_block(
-            "packages", ["  $(uppercase(e))6 $(flow[i]).$e" for e in ("dis", "npf", "ic", "sto", "oc", "buy") if e != "sto" || !closed] ∪ list,
+            "packages", ["  $(uppercase(e))6 $(flow[i]).$e" for e in ("dis", "npf", "ic", "sto", "oc", "buy") if e != "sto" || closed === false] ∪ list,
         )
         files["$(flow[i]).npf"] = options("SAVE_SPECIFIC_DISCHARGE", "SAVE_SATURATION", npf) * "BEGIN griddata\n  icelltype\n    CONSTANT $convertible\n" *
             array("k", (j, k) -> 5 + (3j + 5k) % 7) * array("k33", (j, k) -> 0.5 + 0.1 * ((j + k) % 4)) * (nrow == 1 ? "" : array("k22", (j, k) -> 0.01)) * "END griddata\n"
@@ -69,7 +69,7 @@ function _by_files(;
         files["$(flow[i]).buy"] = options("DENSEREF 998.0", "DENSITY FILEOUT $(flow[i]).density", split(buy, '\n')...) * _rt_block("dimensions", ["  NRHOSPECIES 2"]) *
             _rt_block("packagedata", ["  2 -0.4 5.0 $(other[i]) other", "  1 0.8 0.0 $(salt[i]) salt"])
         for (t, name, c0) in ((salt[i], "salt", (j, k) -> j > 8 ? 30.0 : 1.0 + k), (other[i], "other", (j, k) -> 5.0 + j))
-            files["$t.nam"] = options("SAVE_FLOWS") * _rt_block("packages", ["  DIS6 $(flow[i]).dis"; ["  $(uppercase(e))6 $t.$e" for e in ("ic", "mst", "adv", "dsp", "ssm", "oc") if e != "ssm" || !closed]])
+            files["$t.nam"] = options("SAVE_FLOWS") * _rt_block("packages", ["  DIS6 $(flow[i]).dis"; ["  $(uppercase(e))6 $t.$e" for e in ("ic", "mst", "adv", "dsp", "ssm", "oc") if e != "ssm" || closed !== true]])
             files["$t.ic"] = "BEGIN griddata\n" * array("strt", c0) * "END griddata\n"
             files["$t.mst"] = none * "BEGIN griddata\n  porosity\n    CONSTANT 0.2\nEND griddata\n"
             files["$t.adv"] = options("SCHEME UPSTREAM")

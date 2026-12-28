@@ -59,7 +59,7 @@ test_model_selected("buy_variants") && @testset "BUY6 against mf6" begin
         ("HHFORMULATION_RHS, no auxiliary variables, MXITER", (; buy = "HHFORMULATION_RHS", aux = "", mxiter = 3), 1.0),
         ("convertible, ATS", (; cells = :convertible, ats = true), 1.0),
         ("convertible, VARIABLECV, HHFORMULATION_RHS", (; cells = :convertible, npf = "VARIABLECV DEWATERED", buy = "HHFORMULATION_RHS"), 1.0),
-        ("NEWTON", (; cells = :newton), 1.0),
+        ("NEWTON", (; cells = :newton, npf = "HIGHEST_CELL_SATURATION"), 1.0),
         ("HFB6", (; barrier = true, z0 = 4000.0), 1.0),
         # The two rows of a barrier have different flows, on this grid also different conductances (src/gwf/buy.jl).
         ("HFB6, convertible", (; barrier = true, cells = :convertible), 1.0),
@@ -69,10 +69,25 @@ test_model_selected("buy_variants") && @testset "BUY6 against mf6" begin
         ("three models, 4000 m", (; cuts = [5, 9], cells = :convertible, z0 = 4000.0), 5.0),
         ("two models, NEWTON", (; cuts = [6], cells = :newton, exchange = "NEWTON"), 5.0),
     ]
+    # In both presets, except where that only compiles the same terms again: of NEWTON and the exchanges one model in each.
+    once = Dict("NEWTON" => (:double,), "three models, 4000 m" => (:double,), "two models, NEWTON" => (:single,))
     for (name, options, loose) in variants
         @testset "$name" begin
-            _by_against_mf6(_by_files(; options...), name; loose, level = get(options, :closed, false) ? 0.1 : 0.0)
+            closed = get(options, :closed, false)
+            _by_against_mf6(_by_files(; options...), name; loose, level = closed ? 0.1 : 0.0, presets = get(once, name, TEST_PRESETS)) do _, out, p
+                # The level stays that of STRT, 10.2 m, on average (weighted with 1/ρ: `remove_level!`).
+                closed || return
+                h = read_head(open_head_file(joinpath(out, "flow.hds")), 1)
+                @test sum(h) / length(h) ≈ 10.2 atol = 1.0e-4
+            end
         end
+    end
+    @testset "two formulations in one solution" begin
+        # The two halves of the section, apart.
+        files = _by_files(; cuts = [6], cells = :convertible)
+        files["mfsim.nam"] = replace(files["mfsim.nam"], r"  GWF6-GWF6.*\n|  GWT6-GWT6.*\n" => "")
+        files["flow2.buy"] = replace(files["flow2.buy"], "DENSEREF" => "HHFORMULATION_RHS\n  DENSEREF")
+        _by_against_mf6(files, "two formulations"; presets = (:double,))
     end
 end
 
@@ -165,7 +180,7 @@ test_model_selected("buy_unit") && @testset "BUY6: input errors" begin
         mktempdir() do dir
             write_files(dir, files)
             e = try
-                finalize_simulation(initialize(dir; write_output = false))
+                finalize_simulation(initialize(dir; precision = :double, write_output = false))
                 nothing
             catch err
                 err
@@ -178,6 +193,16 @@ test_model_selected("buy_unit") && @testset "BUY6: input errors" begin
             end
         end
     end
+    mktempdir() do dir
+        # MF6: "interface model does not support periodic boundary condition", in a report that ends otherwise.
+        periodic = replace(cut["mfsim.nam"], "flow1.gwfgwf flow1 flow2" => "flow1.gwfgwf flow1 flow1", r"  GWT6-GWT6.*\n" => "")
+        write_files(dir, merge(cut, Dict("mfsim.nam" => periodic)))
+        @test_throws "does not support periodic boundary condition" initialize(dir; precision = :double, write_output = false)
+        # A well that nothing balances in a closed box: no solution, in mf6 either.
+        box = _by_files(; nper = 1, closed = :well)
+        write_files(mkpath(joinpath(dir, "box")), merge(box, Dict("flow.ims" => replace(box["flow.ims"], "MAXIMUM 500" => "MAXIMUM 50"))))
+        @test_throws ModflowGPU.ConvergenceError run_simulation(joinpath(dir, "box"); backend = TEST_BACKEND, precision = :double, outdir = joinpath(dir, "out"))
+    end
     # What the engine does not do.
     unlike = (; cuts = [6], cells = :convertible, nper = 1)
     for (files, text) in [
@@ -188,9 +213,9 @@ test_model_selected("buy_unit") && @testset "BUY6: input errors" begin
         mktempdir() do dir
             write_files(dir, files)
             if isempty(text)  # BUY6 in model 2 only: MF6's classic exchange, without density terms.
-                @test run_simulation(dir; backend = TEST_BACKEND, outdir = joinpath(dir, "out")).converged
+                @test run_simulation(dir; backend = TEST_BACKEND, precision = :double, outdir = joinpath(dir, "out")).converged
             else
-                @test_throws text initialize(dir; write_output = false)
+                @test_throws text initialize(dir; precision = :double, write_output = false)
             end
         end
     end
