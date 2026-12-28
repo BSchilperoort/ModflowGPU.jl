@@ -334,7 +334,7 @@ end
     cell = [(1, 2, 2)]
     list(kind, values) = build_boundary(kind, dis; periods = [1 => (; cells = cell, values)])
     bs = [
-        list(:CHD, [0.0]), list(:WEL, [-1.0]), list(:RCH, [1.0e-3]), list(:GHB, [-1.0 1.0]),
+        build_boundary(:CHD, dis; auxnames = ["salt"], periods = [1 => (; cells = cell, values = [0.0], aux = [35.0])]), list(:WEL, [-1.0]), list(:RCH, [1.0e-3]), list(:GHB, [-1.0 1.0]),
         list(:RIV, [-1.0 1.0 -2.0]), list(:DRN, [-1.0 1.0]), list(:EVT, [0.0 1.0e-3 1.0]),
         build_array_boundary(:RCH, dis; periods = [1 => (; recharge = 1.0e-4)]),
         build_array_boundary(:EVT, dis; periods = [1 => (; surface = 0.0, rate = 1.0e-3, depth = 1.0)]),
