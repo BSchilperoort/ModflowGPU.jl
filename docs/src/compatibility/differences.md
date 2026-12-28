@@ -232,7 +232,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **Loose closures.** With loose closures neither program is exact, and the heads and concentrations of the two differ by the sum of their errors.
   In 314 random flow and transport models that MODFLOW 6 solves, none in `:double` and `:mixed` was more than 1e-3 off and more than 10 times further from the exact solution than MODFLOW 6;
   half of them were at least 30 times closer to it. In `:single` 5 were, all in the concentrations, and one did not converge. With a preconditioner
-  that you choose yourself more models are off (of 102 of these models 2 with `:mc_ilu0`, 1 with `:ilu0` and 1 with `:amg`), and more do not converge (11, 2 and 4).
+  that you choose yourself more models are off (in another set of 102 models 2 with `:mc_ilu0`, 1 with `:ilu0` and 1 with `:amg`), and more do not converge (11, 2 and 4).
 
 - **[Zero-order decay near zero concentration](@id zero-order-limit).** MODFLOW 6 limits the rate of zero-order decay so that the concentration does not become
   negative. The limited rate follows from the concentrations of all outer iterations of the step, so where the limit is active the converged result depends on

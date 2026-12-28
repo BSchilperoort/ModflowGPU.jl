@@ -357,7 +357,7 @@ them, those models can change. The output has a hash of every input, and `compar
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
 out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
 
-### Standard set (T9.25, engine 07e23b98ac, 2026-12-27)
+### Standard set (T9.25, engine 85ad4a5d50, 2026-12-28)
 441 models that mf6 solves, 1323 runs on the CPU in 13 min with 7 workers and a filled cache. The rocm part (seeds 1 to 24 of each family, those that mf6 cannot solve
 included) took 15 min with 6 workers, mostly sections in `:single`.
 
@@ -367,15 +367,15 @@ included) took 15 min with 6 workers, mostly sections in `:single`.
 | flow | `:double`, `:mixed` (each) | 155 | 155 | 0 | 0 | 0 | 0 | 0 |
 | flow | `:single` | 155 | 142 | 10 | 0 | 3 | 0 | 0 |
 | sections | `:double`, `:mixed` (each) | 51 | 51 | 0 | 0 | 0 | 0 | 0 |
-| sections | `:single` | 51 | 28 | 4 | 5 | 13 | 1 | 0 |
+| sections | `:single` | 51 | 28 | 2 | 2 | 17 | 2 | 0 |
 | transport | `:double`, `:mixed` (each) | 144 | 143 | 0 | 1 | 0 | 0 | 0 |
-| transport | `:single` | 144 | 119 | 6 | 0 | 18 | 1 | 0 |
+| transport | `:single` | 144 | 119 | 7 | 0 | 16 | 2 | 0 |
 | rocm: exchanges | `:double`, `:mixed` (each) | 24 | 16 | 0 | 0 | 1 | 0 | 7 |
 | rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 7 |
 | rocm: flow | `:double`, `:mixed` (each) | 24 | 22 | 0 | 0 | 0 | 0 | 2 |
 | rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 2 |
 | rocm: sections | `:double`, `:mixed` (each) | 24 | 12 | 0 | 0 | 0 | 0 | 12 |
-| rocm: sections | `:single` | 24 | 7 | 0 | 1 | 5 | 4 | 7 |
+| rocm: sections | `:single` | 24 | 7 | 0 | 0 | 5 | 5 | 7 |
 | rocm: transport | `:double`, `:mixed` (each) | 24 | 15 | 0 | 1 | 0 | 0 | 8 |
 | rocm: transport | `:single` | 24 | 13 | 0 | 0 | 1 | 2 | 8 |
 
@@ -389,10 +389,13 @@ Every model of `:double` and `:mixed` that is wrong, stops or is undetermined ((
 Before T9.25 transport 120 and 184 were WRONG in `:double` (concentrations 29 and 83 % off) and 66 stopped in `:mixed`; the causes are in docs/dev/precision.md, "The decision path of `:auto`", also for a preconditioner
 that the user chooses. Outside the standard set (transport seeds up to 380) 210 and 310 are WRONG and 330 stops in `:mixed`, as before.
 
-`:single`: 20 wrong, 35 that stop, 5 undetermined, 2 over the time limit. T9.25 changed the solver for `:single` too, but did not examine these models; the causes are those of T9.24.
+`:single`: 19 wrong, 37 that stop, 2 undetermined, 4 over the time limit (main: 27, 26, 4 and 10). In T9.25 a solve in Float32 that only met the closures, without reducing the residual, no longer counts as solved, so more models stop with a message that were wrong without one.
 - GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
-- Accepted too early: flow 11 (with tighter closures it is right) (m); sections 31, 61, 66 and 70, with heads off by 200 to 700 m (i).
-- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i). Not examined: transport 122.
-- Stops: flow 67, 137, 143; transport 4, 8, 24, 32, 34, 36, 51, 65, 66, 80, 81, 120, 140, 149, 184, 186, 192, 200; exchanges 85; 13 sections. Over the time limit: transport 28, sections 100. Transport 24, 34, 120, 149, 192 and 200 and flow 137 were WRONG before. Two that agreed stop now: transport 65, and sections 99 (heads 14 m off before, mf6 1.6 m); sections 66 and 70, WRONG before too, are further off.
+- Accepted too early: flow 11 (with tighter closures it is right) (m).
+- CG in Float32 with COMPLEX closures blows up (corrections of 3.5e4 m, residuals of 5e6), a later solve reduces that residual more than ten times and counts as solved (m): sections 37 and 99 (heads 2010 and 57 m off; 99 was 14 m off before, mf6 1.6 m) and 50 (undetermined).
+- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i). Not examined: transport 34, 122.
+- Stops: flow 67, 137, 143; transport 4, 8, 32, 36, 51, 65, 66, 80, 81, 120, 140, 149, 184, 186, 192, 200; exchanges 85; sections 1, 5, 16, 18, 23, 31, 34, 45, 47, 51, 53, 59, 61, 66, 70, 84, 109. Over the time limit: transport 24, 28, sections 95, 100.
+  WRONG on main: flow 137, transport 24, 120, 149 and 192, sections 31, 53, 66 and 70. Undetermined there with heads 11 and 217 m off: sections 5 and 84. The only one that agreed is transport 65: zero-order decay, LANGMUIR and DBD in Float32 change by 0.026 in every outer iteration, with OUTER_DVCLOSE 0.0009,
+  while every linear solve converges in one iteration (m); main got through with one more try.
 
 **On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.

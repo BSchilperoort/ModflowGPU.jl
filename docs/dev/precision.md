@@ -2057,3 +2057,16 @@ hierarchy of `:amg` is also not rebuilt any more, and the system solved again, a
 | box, nearly steady transport (switches) | 4235 → 3648 | 1949 → 4156 | 1.81 → 2.05 |
 
 The last two solve further than before (the goal, also with `:ilu0`). A nearly steady section of 1M cells takes more than 10 min for 3 steps on both: `:ilu0` has 10,099 levels there.
+
+Time against accuracy (review; other models than above, rocm, 1M cells, two runs of each engine at the same state of the machine, one for CENTRAL): ms of the first step | the next steps, and the largest error of the concentrations against a run with tight closures, relative to the largest one.
+
+| Model | Preset | main: ms | error | T9.25: ms | error |
+| --- | --- | --- | --- | --- | --- |
+| box, nearly steady, UPSTREAM | `:mixed` | 3183 \| 308 47 58 | 1.4e-2 | 3369 \| 160 112 110 | 9.4e-6 |
+| | `:double` | 2895 \| 334 53 53 | 1.1e-2 | 3037 \| 186 131 117 | 9.4e-6 |
+| plan view, nearly steady, UPSTREAM | `:mixed` | 4921 \| 3627 59 59 | 1.5e-3 | 1511 \| 52 25 25 | 5.0e-6 |
+| | `:double` | 4955 \| 6764 62 62 | 4.8e-3 | 1373 \| 65 30 30 | 5.0e-6 |
+| box, steady, CENTRAL | `:mixed` | 2904 \| 1665 48 69 | 1.3e-3 | 3443 \| 165 134 82 | 2.3e-5 |
+| plan view, steady, CENTRAL (`:amg` fails) | `:mixed` | 1914 \| 1093 86 60 | 8.0e-4 | 2757 \| 1275 771 402 | 4.3e-6 |
+
+So the steps that got slower are those that main ended 50 to 1500 times further from the solution.
