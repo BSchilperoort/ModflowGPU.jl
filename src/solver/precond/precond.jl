@@ -84,7 +84,7 @@ _convert_goal(::Type{T}, g::InnerGoal) where {T} = InnerGoal{T}(g.factor, g.redu
 The `InnerGoal` with which our preconditioners replace those of MF6 (T9.21): 0.05 times the closures and a tenth of the first residual. The closures
 alone let a solve stop after one iteration that changes little; MF6's ILU0 often nearly solves the system in it.
 """
-const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.1)
+const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.01)
 
 """
     inner_goal(kind::Symbol) -> InnerGoal
