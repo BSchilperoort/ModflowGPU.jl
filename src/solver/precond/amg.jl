@@ -488,6 +488,8 @@ function _dense_inverse(ia, ja, a, n)
     @inbounds for i in 1:n, ii in ia[i]:(ia[i + 1] - 1)
         M[i, ja[ii]] += a[ii]
     end
+    # T9.14: of a matrix that is not finite (heads that ran away) there is no pseudo-inverse: the solve fails and the step is repeated.
+    all(isfinite, M) || return fill(NaN, n, n)
     F = LinearAlgebra.lu(M; check = false)
     return LinearAlgebra.issuccess(F) && all(isfinite, F.U) ? inv(F) : LinearAlgebra.pinv(M)
 end

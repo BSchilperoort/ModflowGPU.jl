@@ -70,7 +70,7 @@ const FILE_NAMES = [
 
 # Transport packages and options that are read but do not run yet (`simulation_solutions`): not in the table. Remove an entry with the card that adds it.
 const NOT_RUN = Set{String}()
-const NOT_RUN_OPTIONS = Dict{String, Vector{String}}()
+const NOT_RUN_OPTIONS = Dict("gwf-buy" => ["DEV_EFH_FORMULATION"])  # an error in the released mf6 too
 const RUN_VALUES = Dict{Tuple{String, String}, Vector{String}}()
 
 "What the features of `SUPPORTED_FEATURES` mean for a user."

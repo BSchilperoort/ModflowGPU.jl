@@ -94,6 +94,13 @@ else
             @test all(o -> 0 < maximum(values(o.ours)) < 1, outcomes)
             @test sort(readdir(cache)) == ["flow-28.ref", "transport-11.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
 
+            # T9.14: BUY6 from its first seed on, in three families.
+            mktempdir() do dir
+                has_buy(family, seed) = (d = joinpath(dir, "$family$seed"); Sweep.FAMILIES[family](d, Sweep.Draws(family, seed)); any(endswith(".buy"), readdir(d)))
+                n = Sweep.BUY_SEEDS
+                @test all(f -> count(s -> has_buy(f, s), n:(n + 9)) >= 5 && !any(s -> has_buy(f, s), (n - 5):(n - 1)), ("flow", "transport", "exchanges"))
+            end
+
             # T9.25: nearly steady sections that were wrong without a message: with `:ilu0` after `:mc_ilu0` the concentrations were 1 to 3 times the largest one off.
             # Now they are closer to the tight run than mf6 is.
             for seed in (43, 87), o in _sw_judge("sections", seed, others; presets = (:double, :mixed))
