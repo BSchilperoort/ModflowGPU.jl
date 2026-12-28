@@ -1975,10 +1975,10 @@ Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the
 | Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, only where steps are repeated) |
 | An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual), also with a preconditioner that the user chose; `:tridiagonal`: the closures of IMS | the same; `:jacobi`: `JACOBI_GOAL` |
 | Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
-| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
-| When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`) | the same |
+| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a tenth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
+| When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if it also reduced the residual to a tenth | the same |
 | The next steps of the stress period start with | the one that took over last | the same |
-| The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those) | the same |
+| The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those; a step that started with `:ilu0`, because the one before needed the repetition, first with the default) | the same |
 | Not repeated | adaptive periods, MXITER above 1, a loop over `solve` of the user | the same |
 
 Before T9.25 transport had `:ilu0` only, which handed back to `:mc_ilu0`, and a failed step was repeated up to three times: with the other preconditioner and all of the above, then with each of the two alone and the closures of IMS. In transport 120 and 184 (nearly
@@ -2004,11 +2004,17 @@ as in docs/dev/test_suite.md, seconds of the engine in 7 processes on the CPU (c
 So one try is enough, and it is the one that is closest to MF6; it also replaces the rule for steps that fail on the limiter or sorption (T9.23), which ended with this same try.
 
 **Is the result of that try accepted too easily?** `:ilu0` with the closures of IMS stops as early as mf6 does, and with some closures that is anywhere (the table below: heads up to 957 m off, where mf6 itself is up to 929 m off). So when it has converged, `_confirmed!` solves the equations of
-the final heads or concentrations once more, with `:amg` and else `:ilu0`, up to `REPLACED_ILU0_GOAL`. The change is the distance to the solution of the current equations: in the models of the table that are off in the heads it is the real error to two digits (transport 120: 408 m, `:mc_ilu0` 670 m). The step has converged only if
-it is at most 10 times OUTER_DVCLOSE, or 1 mm, or 1e-3 of the largest concentration (`CONFIRMED`; the measures of the sweep tool). The ratio to OUTER_DVCLOSE alone does not separate right from wrong: with OUTER_DVCLOSE 1e-9 a change of 1e-5 m is 10,000 times as much.
-The change is not applied, because cells that dry and rewet could start doing that again.
-The check is sometimes too strict: transport 1438 (`:mixed`, REWET, mf6 converges only with its own loose closures) now stops at a change of 0.122 m with a limit of 0.10 m, although the accepted result would be 0.04 m from a run with tight closures. A larger factor is not better founded:
-between 10 and 30 times OUTER_DVCLOSE there are right results and results that are far off (in the models of the table below, with the closures of IMS: 3 of 9 with `:mc_ilu0` and 1 of 19 with `:ilu0` are off by more than 1e-2 and more than three times mf6).
+the final heads or concentrations further, with `:amg` and else `:ilu0`, up to `REPLACED_ILU0_GOAL`. The change is the distance to the solution of the current equations. Measured in the review with every step of 640 other random models solved by
+`:ilu0` with the closures of IMS (`:double`): where the heads are off, the change is the real error to two digits. So the change is also the cure:
+- When it is above OUTER_DVCLOSE and 1 mm (1e-3 of the largest concentration), it is applied and the equations are solved again, up to 5 times (`CONFIRMED`). Rejecting such results instead, as this card did first, was wrong in 60 of 70 cases: mf6 itself is as far off there.
+- Not where a cell could dry or rewet: cells could start doing that again. Such a result stays as it is.
+- The step has converged if the last change is at most 10 times OUTER_DVCLOSE, for concentrations also at most 1 % of the largest one (with OUTER_DVCLOSE 0.1 and concentrations of 1 the closures say nothing: 84 % off was accepted). With REWET the limit is 100 times: in 228 models with REWET
+  (456 runs) all 47 results between 10 and 160 times OUTER_DVCLOSE were as good as those of mf6. Transport 1438, which the first version stopped, converges.
+- Else the step has not converged, and the result of the try is put back. The saturations and the rates of zero-order decay are always those of the last iteration, as in MF6: the budget and the transport model read them.
+
+**Closures that are met without solving anything** (review). Flow with COMPLEXITY COMPLEX (INNER_DVCLOSE and INNER_RCLOSE 0.1) can meet them in the first iteration, in which the heads change by 1e-5 m, while they are thousands of metres off. When neither `:mc_ilu0` nor `:amg` got to the goal, that iterate was accepted: two layered sections of 78 × 12 and
+54 × 30 cells had heads 9010 and 3260 m off in `:mixed` without a message, also before T9.25. Now `:ilu0` solves such a system too when the residual is still above a tenth of the first one (0.003 m off, mf6 0.2 and 0.7 m). In 1292 runs of random models 12 steps ended with an accepted solve, so this costs nothing elsewhere.
+In `:single` none of the three may get there (section 99: residual 0.046 → 0.051); then the solve has not converged, and the step stops with a message that names `:mixed`.
 
 **A preconditioner that the user chose** now has the goal too (T9.21 left it with the closures of IMS, for the same bits as before). 234 models (30 sections, 87 transport, 117 flow; `:double`), closures of IMS → with the goal:
 

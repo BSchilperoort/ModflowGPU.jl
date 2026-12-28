@@ -1054,7 +1054,7 @@ it. Underscore-prefixed helpers are omitted.
   1's / the current one's); `_check_asymmetric` per solution; `prepare_solve(sim, k)` /
   `solve` / `finalize_solve` per solution (`_check_solution(s, isol)`, `_check_current`);
   `do_time_step` → `_solution_group!` (SolutionGroup.f90 `sgp_ca`: MXITER Picard loop, the
-  passes before the last undone) → `_sln_ca!` (T9.20, T9.25: repeats a step that failed once with `:ilu0`, `_confirmed!`; `active_solver`, `_start_with!`); addresses per view model (`_variable`,
+  passes before the last undone) → `_sln_ca!` (T9.20, T9.25: repeats a step that failed once with `:ilu0`, `_confirmed!` (solves the result further, `CONFIRMED`, `_formulation_state`); `active_solver`, `_start_with!`); addresses per view model (`_variable`,
   `_view_variable`, `_package`, `_sln_index`: `SLN_<k>/MXITER`); `device_writes` holds the
   packages. Tests: multimodel.
   T6.16: ATS6. `Simulation` fields `clock` (`TdisClock` or `nothing`), `retry` (MF6's

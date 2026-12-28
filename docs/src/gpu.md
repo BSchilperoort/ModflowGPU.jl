@@ -156,7 +156,7 @@ than MODFLOW 6:
 
 - Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
-- When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it.
+- When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it. In a flow model `:ilu0` does that only when the other two have hardly reduced the residual.
   The rest of the stress period uses that preconditioner, unless it turns out slower. In `:single`, models with cells that can dry or rewet change only at INNER_MAXIMUM. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 
 ```
@@ -177,8 +177,9 @@ A preconditioner that you choose yourself is never replaced. Its inner solves go
 that `:auto` solves.
 
 With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MODFLOW 6 does it: with `:ilu0`, and
-inner solves that stop at the closures of IMS (cells that dry and rewet sometimes settle only then). The result is accepted only when solving its equations further would change no head by more than 10 times OUTER_DVCLOSE
-or 1 mm (no concentration by more than 0.1 % of the largest one). The rest of the stress period then starts with `:ilu0`. The listing file has a line for it:
+inner solves that stop at the closures of IMS (cells that dry and rewet sometimes settle only then). ModflowGPU then solves the equations of the result further. A change of more than OUTER_DVCLOSE and 1 mm (0.1 % of the largest concentration) is added to the result, unless it could
+dry or rewet a cell. If the result keeps changing by more than 10 times OUTER_DVCLOSE (concentrations: or 1 % of the largest one; heads with REWET: 100 times), the step has not converged. The rest of the stress period starts with `:ilu0`;
+if that fails in a later step, the step is first repeated with the default. The listing file has a line for it:
 
 ```
  TIME STEP REPEATED WITH PRECONDITIONER ilu0: NO CONVERGENCE WITH mc_ilu0 IN 10 CALLS AND 500 ITERATIONS

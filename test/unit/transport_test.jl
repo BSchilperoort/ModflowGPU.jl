@@ -235,6 +235,31 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     end
 end
 
+# T9.25: the closures of COMPLEXITY COMPLEX are met by a first iteration that changes the heads by 1e-5 m, 3 km from the solution. Neither `:mc_ilu0` nor `:amg` solves this
+# system in `:mixed`; `:ilu0` does.
+test_model_selected("transport_unit") && @testset "Closures that are met without solving anything" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 54, layers = 30, delr = 110.0)
+        write(joinpath(dir, "flow.ims"), "BEGIN options\n  COMPLEXITY COMPLEX\nEND options\nBEGIN nonlinear\n  OUTER_MAXIMUM 20\nEND nonlinear\nBEGIN linear\n  LINEAR_ACCELERATION BICGSTAB\nEND linear\n")
+        function heads(preset; kw...)
+            s = initialize(dir; backend = TEST_BACKEND, precision = preset, write_output = false, kw...)
+            ModflowGPU.prepare_time_step(s)
+            converged = ModflowGPU._sln_ca!(s, 1)
+            h = ModflowGPU.absolute_heads(s.sols[1].model)
+            finalize_simulation(s)
+            return converged, h
+        end
+        exact, h0 = heads(:double; preconditioner = :ilu0, closures = (; outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-7, inner_rclose = 1.0e-7))
+        @test exact && maximum(h0) - minimum(h0) > 1000
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            converged, h = heads(p.preset)
+            # Float32 may stop, but not give other heads without a message.
+            @test p.T == Float32 && !converged || maximum(abs, h .- h0) < 1
+            @test p.T == Float32 || converged
+        end
+    end
+end
+
 # T9.25: the last try of a time step stops at the closures of IMS; its result counts only when it is near the solution of its equations, or gets there with the solves of the check.
 test_model_selected("transport_unit") && @testset "The result of the last try of a time step" begin
     mktempdir() do dir
