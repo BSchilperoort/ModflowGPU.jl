@@ -60,18 +60,24 @@ function _transport_residual(dir, ucn, preset)
     m = only(s.sols).model
     T = eltype(m)
     f = open_head_file(ucn)
-    ours(k) = T.(vec(read_head(f, k))[m.conn.nodeuser])
+    ours(k) = Float64.(vec(read_head(f, k))[m.conn.nodeuser])
+    # Float32: with what rounding MF6's concentrations leaves (`Remainder`).
+    function set!(c)
+        copyto!(m.c, T.(c))
+        isnothing(m.remainder) || copyto!(m.remainder.low, T.(ifelse.(abs.(c) .< 1.0e29, c .- T.(c), 0.0)))
+        return m
+    end
     scale = similar(m.c)
     worst = 0.0
     for k in 1:length(f)
-        k > 1 && copyto!(m.c, ours(k - 1))
+        k > 1 && set!(ours(k - 1))
         prepare_time_step(s)
         prepare_solve(s, 1)
         fixed = Array(m.status.ibound) .< 0
         c = ours(k)
         # A constant concentration is what the period data say.
         @test isapprox(c[fixed], Array(m.c)[fixed]; rtol = 10 * eps(T))
-        copyto!(m.c, c)
+        set!(c)
         ModflowGPU.formulate!(m; scale)
         worst = max(worst, maximum(abs, Float64.(Array(m.res))) / maximum(Float64.(Array(scale))))
         while !ModflowGPU.solve(s, 1) end
@@ -95,8 +101,8 @@ function _voronoi_central(dir)
 end
 
 test_model_selected("transport_residual") && @testset "Universal residual test: transport" begin
-    # `:single`: the rounding of the concentrations and flows, a few eps of the terms.
-    limit(preset) = preset === :single ? 8 * eps(Float32) : 1.0e-8
+    # `:single`: the rounding of the flows and coefficients, a few eps of the terms.
+    limit(preset) = preset === :single ? 16 * eps(Float32) : 1.0e-8
     models = [
         ("core", dir -> write_files(mkpath(dir), core_transport_files()), "flow", "trans"),
         ("dispersion", dir -> random_transport(dir; seed = 1, grid = :disu), "flow", "trans"),

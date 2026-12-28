@@ -184,6 +184,8 @@ transport_cases(; full = milestone_run()) = filter(
 # ist03b, `:single`: the sorbed immobile concentrations, whose slope against the dissolved ones is 10 near zero (concentrations and budgets are within 1e-4).
 function transport_limit(case, preset, flow)
     preset === :single && endswith(case, "ist03b") && return 5.0e-4
+    # The CENTRAL scheme does not damp what an inner solve leaves: with inner closures 10 times larger or smaller mf6 is 1e-7 off, and here 1e-7 to 1e-5 (relative to 24, T9.22).
+    preset === :single || !endswith(case, "triangle_square-wave_central") || return 2.0e-5
     preset === :single || return endswith(case, "ist03b") ? 1.0e-5 : 1.0e-6  # ist03b: mf6 with 10 times larger closures is 9e-6 off
     flow === :memory && endswith(case, "adv02b") && return 2.0e-3
     flow === :memory && endswith(case, "mt3dms-p08") && return 3.0e-4

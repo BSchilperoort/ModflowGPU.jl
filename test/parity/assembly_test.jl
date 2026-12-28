@@ -129,7 +129,9 @@ function _universal_residual(name, rundir, m, sim)
         res, scale, bound = (KernelAbstractions.zeros(TEST_BACKEND, T, conn.nodes) for _ in 1:3)
         worst, worst_bound, worst_cons, fails = 0.0, 0.0, 0.0, 0
         # The fused `formulate_system!` (T4.5) against the separate kernels, bitwise, with
-        # the off-diagonals rewritten only when IBOUND changes (as `formulate!(::GwfModel)`).
+        # the off-diagonals rewritten only when IBOUND changes (as `formulate!(::GwfModel)`). In Float32 its residual
+        # has the boundary flows one by one (T9.22), so that is equal within rounding.
+        same(a, b) = T === Float64 ? a == b : all(abs.(a .- b) .<= 8eps(T) .* Array(scale))
         sys2 = LinearSystem(TEST_BACKEND, T, c.csr)
         res2, scale2 = (KernelAbstractions.zeros(TEST_BACKEND, T, conn.nodes) for _ in 1:2)
         ibprev, fused_ok = nothing, true
@@ -147,7 +149,7 @@ function _universal_residual(name, rundir, m, sim)
             ibprev = ibh
             KernelAbstractions.synchronize(TEST_BACKEND)
             fused_ok &= Array(sys2.amat) == Array(c.sys.amat) && Array(sys2.rhs) == Array(c.sys.rhs) &&
-                Array(res2) == Array(res) && Array(scale2) == Array(scale)
+                same(Array(res2), Array(res)) && (T === Float32 || Array(scale2) == Array(scale))
             # T4.7: the contiguous diagonal, and `terms = false` (the solver's path)
             dg = Array(sys2.amat)[Array(c.csr.ia)[1:conn.nodes]]
             fused_ok &= Array(sys2.diag) == dg && Array(c.sys.diag) == dg

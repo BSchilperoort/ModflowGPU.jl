@@ -88,16 +88,9 @@ with loose closures: heads and concentrations were up to 70 times MF6's own erro
 const REPLACED_ILU0_GOAL = InnerGoal(0.05, 0.02)
 
 """
-    USEFUL_REDUCTION
-
-A solve that ended before its `InnerGoal` with the closures of IMS met has done something when its residual is at most this times the first one, or meets the goal's `reduction` if that is larger.
-"""
-const USEFUL_REDUCTION = 0.1
-
-"""
     inner_goal(kind::Symbol) -> InnerGoal
 
-The `InnerGoal` of the inner solves with preconditioner `kind`: `REPLACED_ILU0_GOAL`, and MF6's test for the direct solve (`:tridiagonal`). T9.25: also for one that the user
+The `InnerGoal` of the inner solves with preconditioner `kind`: `REPLACED_ILU0_GOAL` for all of them. T9.25: also for one that the user
 chose and for MF6's own ILU0 (`:ilu0`); with the closures of IMS alone heads were up to 6 km off without a message.
 """
 inner_goal(kind::Symbol) = REPLACED_ILU0_GOAL

@@ -479,7 +479,7 @@ end
     tb = bd * hn
     rs, rc = _sum_add(rs, rc, -tb)
     rs, rc = _sum_add(rs, rc, br)
-    return rs, rc, sc + abs(tb) + abs(br)
+    return rs, rc, sc + (abs(tb) + abs(br))
 end
 @inline function _add_cell_terms(rs::Float32, rc, sc, n, hn, bd, br, pkgs, sto, h)
     rs, rc, sc = _add_package_flows(rs, rc, sc, n, hn, pkgs)
