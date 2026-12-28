@@ -49,7 +49,7 @@ end
     flow_model(dir, d; transport = false) -> description
 
 Write model `d` to `dir`. Two extra kinds of model per shape and storage come from `special`: REWET, ATS, many periods; without transport also DEWATERED with PERCHED
-and two models with an exchange; with transport MXITER.
+and two models with an exchange; with transport MXITER. From seed `BUY_SEEDS` on most models have BUY6 (T9.14); in the flow family that adds a transport model.
 """
 function flow_model(dir, d::Draws; transport = false)
     mkpath(dir)
@@ -57,6 +57,8 @@ function flow_model(dir, d::Draws; transport = false)
     shape, kind = FLOW_SHAPES[mod1(d.seed, 7)], (:confined, :convertible, :newton)[mod1(fld(d.seed, 7), 3)]
     special = pick(d, "special", transport ? (:none, :none, :rewet, :ats, :mxiter, :many) : (:none, :none, :rewet, :perched, :ats, :exchange, :many))
     special in (:rewet, :perched) && (kind = :convertible)
+    buy = special !== :exchange && chance(d, "buy", 0.8; from = BUY_SEEDS)
+    transport |= buy
     nc, nr, nl = flow_size(d, shape)
     special === :perched && (nl = max(nl, 3))
     dims = nc, nr, nl
@@ -112,8 +114,11 @@ function flow_model(dir, d::Draws; transport = false)
             mine = [[r for r in records if r[1] in cols] for records in periods]
             all(isempty, mine) && continue
             push!(list, "  $(uppercase(ext))6 $name.$ext $ext-1")
-            files["$name.$ext"] = (transport ? "BEGIN options\n  AUXILIARY c\nEND options\n" : none) * _rt_block("dimensions", ["  MAXBOUND $(maximum(length, mine))"]) *
-                join(_rt_block("period $p", ["  $(cell(j, i, k)) $values$(transport ? " $c" : "")" for (j, i, k, values, c) in records]) for (p, records) in enumerate(mine) if !isempty(records))
+            # BUY6: the density of the water in a GHB or river, and its elevation, as auxiliary variables of their own.
+            own = buy && ext in ("ghb", "riv") ? pick(d, "buy_aux_$ext", ("", "", " DENSITY", " ELEVATION", " DENSITY ELEVATION")) : ""
+            aux(j, i, k, c) = " $c" * (occursin("DENSITY", own) ? " $(1000 + 50 * c + 20 * unit(d, "density"))" : "") * (occursin("ELEVATION", own) ? " $(round(bottom(j, i, k) + 0.3 * dz; sigdigits = 7))" : "")
+            files["$name.$ext"] = (transport ? "BEGIN options\n  AUXILIARY c$own\nEND options\n" : none) * _rt_block("dimensions", ["  MAXBOUND $(maximum(length, mine))"]) *
+                join(_rt_block("period $p", ["  $(cell(j, i, k)) $values$(transport ? aux(j, i, k, c) : "")" for (j, i, k, values, c) in records]) for (p, records) in enumerate(mine) if !isempty(records))
         end
         files["$name.nam"] = "BEGIN options\n  SAVE_FLOWS\n$(newton)END options\n" * _rt_block("packages", list)
         files["$name.ic"] = "BEGIN griddata\n  strt\n    CONSTANT $h1\nEND griddata\n"
@@ -123,6 +128,7 @@ function flow_model(dir, d::Draws; transport = false)
             (steady_first ? "BEGIN period 1\n  STEADY-STATE\nEND period\n" : "") * (transient ? "BEGIN period $(1 + steady_first)\n  TRANSIENT\nEND period\n" : "")
         files["$name.oc"] = "BEGIN options\n  HEAD FILEOUT $name.hds\n  BUDGET FILEOUT $name.cbc\nEND options\nBEGIN period 1\n  SAVE HEAD ALL\n  SAVE BUDGET ALL\nEND period\n"
     end
+    buy && add_buoyancy!(files, d, ["flow"], ["trans"], 1.0)
     exchanges = String[]
     if length(parts) == 2
         a, b = parts
@@ -132,7 +138,7 @@ function flow_model(dir, d::Draws; transport = false)
     end
     models, solutions = ["  GWF6 $n.nam $n" for n in names], ["  IMS6 flow.ims $(join(names, " "))"]
     special === :mxiter && pushfirst!(solutions, "  MXITER $(pick(d, "mxiter", (2, 3, 4)))")
-    text = "$shape $kind$(special === :none ? "" : " $special")$(lower > 0 ? " lower" : "") $(join(dims, "x"))$(any(==(0), g.idomain) ? " holes" : "") $(join(first.(packages), "+"))"
+    text = "$shape $kind$(special === :none ? "" : " $special")$(lower > 0 ? " lower" : "") $(join(dims, "x"))$(any(==(0), g.idomain) ? " holes" : "")$(buy ? " buy" : "") $(join(first.(packages), "+"))"
     if transport
         push!(models, "  GWT6 trans.nam trans"); push!(exchanges, "  GWF6-GWT6 sim.gwfgwt flow trans"); push!(solutions, "  IMS6 trans.ims trans")
         files["sim.gwfgwt"] = none
@@ -206,4 +212,28 @@ function large_transport!(files, d, grid, ncells, L, span, sources)
     files["trans.oc"] = "BEGIN options\n  CONCENTRATION FILEOUT trans.ucn\n  BUDGET FILEOUT trans.cbc\nEND options\nBEGIN period 1\n  SAVE CONCENTRATION ALL\n  SAVE BUDGET ALL\nEND period\n"
     files["trans.ims"] = draw_ims(d, "trans"; newton = true)
     return " | $scheme$(xt3d ? " XT3D" : "") $sorption $decay$(nist > 0 ? " IST" : "")"
+end
+
+"The first seed with BUY6 in the families `flow`, `transport` and `exchanges` (T9.14); `sections` has none."
+const BUY_SEEDS = 1001
+
+"""
+Give the flow models `flows` in `files` a BUY6 package with the concentrations of the transport models `trans` (T9.14). A concentration of `cmax`, about the largest one,
+changes the density by 0.2 % to 20 %.
+"""
+function add_buoyancy!(files, d, flows, trans, cmax)
+    options = ["  DENSEREF $(pick(d, "denseref", (1000.0, 1000.0, 998.2)))"]
+    chance(d, "buy_rhs", 0.35) && push!(options, "  HHFORMULATION_RHS")
+    drhodc, crhoref = round(1000 / cmax * logbetween(d, "contrast", 0.002, 0.2); sigdigits = 3), pick(d, "crhoref", (0.0, 0.0, 0.1)) * cmax
+    for (flow, t) in zip(flows, trans)
+        files["$flow.buy"] = _rt_block("options", options) * _rt_block("dimensions", ["  NRHOSPECIES 1"]) * _rt_block("packagedata", ["  1 $drhodc $crhoref $t c"])
+        files["$flow.nam"] = add_option(files["$flow.nam"], "BUY6 $flow.buy", "packages")
+    end
+    return files
+end
+
+"The same for the files in `dir`."
+function add_buoyancy(dir, d, flows, trans, cmax)
+    files = add_buoyancy!(Dict("$f.nam" => read(joinpath(dir, "$f.nam"), String) for f in flows), d, flows, trans, cmax)
+    return write_files(dir, files)
 end

@@ -60,7 +60,7 @@ const LENMODELNAME = 16    # ConstantsModule
 const LENPACKAGENAME = 16
 
 # gwf.f90 GWF_BASEPKG / GWF_MULTIPKG (in scope; the rest is in UNSUPPORTED_PACKAGES).
-const _GWF_BASE_FTYPES = ("DIS6", "DISV6", "DISU6", "NPF6", "STO6", "IC6", "OC6", "OBS6", "HFB6", "GNC6")
+const _GWF_BASE_FTYPES = ("DIS6", "DISV6", "DISU6", "NPF6", "STO6", "IC6", "OC6", "OBS6", "HFB6", "GNC6", "BUY6")
 const _GWF_MULTI_FTYPES = ("WEL6", "DRN6", "RIV6", "GHB6", "RCH6", "EVT6", "CHD6")
 
 # gwf.f90 ftype_check
@@ -895,6 +895,45 @@ function _check_package_names(file, names)
     return nothing
 end
 
+# BUY6 (T9.14; gwf-buy.f90 `source_options`, `source_dimensions`, `source_packagedata`): the density file is opened as the options are read.
+function _load_buy(ld::_Loader, e::PackageEntry, mname)
+    f = _read_package(ld, e.file, e.ftype, "GWF")
+    o = read_options(f, "OPTIONS")
+    d = read_options(f, "DIMENSIONS")
+    ld.strict && check_options(o, f.dfn.name, e.ftype, "package '$(e.name)', model '$mname'")
+    density_file = _fileout(ld, o, "densityfile", "DENSITY"; binary = true)
+    n = option(d, "nrhospecies", 0)
+    n < 1 && throw(MF6InputError(f.path, 0, "NRHOSPECIES must be greater than zero."))
+    b = find_block(f, "PACKAGEDATA")
+    lines = isnothing(b) ? InputLine[] : b.lines
+    # StructArray.f90 `read_from_parser`
+    length(lines) > n && input_error(lines[n + 1], "Input error: line count exceeds input dimension. Expected rows=$n.")
+    drhodc, crhoref, model, aux = zeros(n), zeros(n), fill("", n), fill("", n)
+    seen = falses(n)
+    bad(i, l) = input_error(
+        l, "Invalid value for IRHOSPEC ($i) detected in BUY Package. IRHOSPEC must be > 0 and <= NRHOSPECIES, and duplicate values are not allowed.",
+    )
+    for l in lines
+        i = get_int(l, 1; name = "irhospec", block = "PACKAGEDATA")
+        (1 <= i <= n && !seen[i]) || bad(i, l)
+        seen[i] = true
+        drhodc[i] = get_double(l, 2; name = "drhodc", block = "PACKAGEDATA")
+        crhoref[i] = get_double(l, 3; name = "crhoref", block = "PACKAGEDATA")
+        model[i], aux[i] = (uppercase(something(token(l, k), "")) for k in (4, 5))
+    end
+    all(seen) || throw(
+        MF6InputError(
+            f.path, 0, "Invalid value for IRHOSPEC (0) detected in BUY Package. IRHOSPEC must be > 0 and <= NRHOSPECIES, and duplicate values are not allowed.",
+        ),
+    )
+    has_option(o, "dev_efh_formulation") && input_error(option_line(o, "DEV_EFH_FORMULATION"), "Invalid keyword 'DEV_EFH_FORMULATION' detected in block 'OPTIONS'.")
+    formulation = option(o, "hhformulation_rhs", false) ? :hh_rhs : :hh
+    return BuySpec(;
+        name = e.name, denseref = option(o, "denseref", 1000.0), formulation, density_file, drhodc, crhoref, modelname = model,
+        auxspeciesname = aux, file = _rel(ld, f.path),
+    )
+end
+
 function _load_gwf(ld::_Loader, fname, mname, np::Integer)
     nam = _read_package(ld, fname, "GWF6", "GWF")
     ctx = "model '$mname'"
@@ -913,6 +952,7 @@ function _load_gwf(ld::_Loader, fname, mname, np::Integer)
     oc = isnothing(entry("OC6")) ? nothing : _load_oc(ld, entry("OC6"), mname, np)
     hfb = isnothing(entry("HFB6")) ? nothing : _load_hfb(ld, entry("HFB6"), mname, dis, np)
     gnc = isnothing(entry("GNC6")) ? nothing : _load_gnc(ld, entry("GNC6").file, entry("GNC6").name, dis, mname)
+    buy = isnothing(entry("BUY6")) ? nothing : _load_buy(ld, entry("BUY6"), mname)
     obs, obsspec = _load_model_obs(ld, entries, :GWF, dis)
     # Stress packages in MF6's order: by type (GWF_MULTIPKG), then name file order.
     boundaries = BoundarySpec[]
@@ -924,7 +964,7 @@ function _load_gwf(ld::_Loader, fname, mname, np::Integer)
         name = mname, list_file = _fileout(ld, o, "list", "LIST"), print_input = option(o, "print_input", false),
         print_flows = option(o, "print_flows", false), save_flows = option(o, "save_flows", false),
         newton, newton_under_relaxation = option(o, "under_relaxation", false), packages = entries,
-        dis, npf, ic, sto, oc, boundaries, obs_files = obs, obs = obsspec, file = _rel(ld, nam.path), hfb, gnc,
+        dis, npf, ic, sto, oc, boundaries, obs_files = obs, obs = obsspec, file = _rel(ld, nam.path), hfb, gnc, buy,
     )
 end
 

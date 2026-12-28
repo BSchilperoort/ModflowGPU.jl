@@ -165,6 +165,24 @@ In the stepping API and BMI a transport model has the addresses `"<model>/X"` (c
 
 Transport models can also be built in memory ([`build_transport_model`](@ref)), and [`write_simulation`](@ref) writes them as MODFLOW 6 input.
 
+### Variable density (BUY6)
+
+With a `BUY6` package in the flow model the density of the water follows from the concentrations of one or more transport models of the simulation:
+`DENSEREF + Σ DRHODC · (c − CRHOREF)`. A `GWF6-GWT6` exchange must connect each of them to the flow model. As in MODFLOW 6:
+
+- the density is computed at the start of a time step, from the concentrations at the end of the one before. With `MXITER` above 1 in the solution group every pass uses those of the pass before. It does not change during the
+  outer iterations of the flow solution;
+- `HHFORMULATION_RHS` puts a part of the density terms on the right-hand side; the converged heads are the same. `DENSITY FILEOUT` writes the density file;
+- the water of a GHB or river cell has the density of its auxiliary variable `DENSITY`, or that of the concentrations in the auxiliary variables named in `PACKAGEDATA`, or else `DENSEREF`. An auxiliary variable `ELEVATION` gives the
+  elevation of the boundary (that of the cell without it). The flow of a drain is multiplied by the relative density of its cell. Constant heads, wells, recharge and evapotranspiration have no density terms;
+- the heads in the output are heads of the water in the cell itself, not of fresh water;
+- budgets are volumes, not masses;
+- two flow models with an exchange must have the same `BUY6` settings. The exchange then has density terms too. With `BUY6` in the second model of the exchange only, it has none.
+
+In the stepping API and BMI the auxiliary variables of a package, with these densities and concentrations, are at `"<model>/<package>/AUXVAR_IDM"`. [`build_buy`](@ref) builds the package in memory.
+`BUY6` does not go with `XT3D`, and `SFR6`, `LAK6` and `MAW6` are not supported yet. See [Differences](@ref variable-density) for the limits, and the
+[Henry problem](../examples/ex-gwt-henry.md) for an example.
+
 ### Several transport models in one solution
 
 An IMS solution can have several GWT models, with or without `GWT6-GWT6` exchanges between them. Their flow models can be in one solution or in several.
@@ -461,7 +479,7 @@ runs: see [Transport models](@ref).
 | :-- | :-- |
 | Groundwater energy transport (GWE) | planned, after GWT |
 | Particle tracking (PRT) | planned, after GWE |
-| BUY, VSC (density and viscosity) | planned, with GWT and GWE |
+| VSC (viscosity) | planned, with GWE |
 | SFR, LAK, MAW, UZF (streams, lakes, multi-aquifer wells, unsaturated zone) and MVR (water mover) | planned, after PRT |
 | The packages that carry solute and heat through them (SFT, LKT, MWT, UZT, MVT and SFE, LKE, MWE, UZE, MVE) | planned, after their flow packages |
 

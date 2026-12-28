@@ -1085,6 +1085,7 @@ const GALLERY = [
     "ex-gwf-lgrv-lgr.jl" => ("Valley aquifer with a refined child model", ["ex-gwf-lgrv-lgr"]),
     "ex-gwf-spbc.jl" => ("A periodic boundary (GWF–GWF exchange)", ["ex-gwf-spbc"]),
     "ex-gwf-u1gwfgwf.jl" => ("A nested model in a hole: GWF–GWF exchanges (XT3D)", ["ex-gwf-u1gwfgwf-s1", "ex-gwf-u1gwfgwf-s2", "ex-gwf-u1gwfgwf-s3", "ex-gwf-u1gwfgwf-s4"]),
+    "ex-gwt-henry.jl" => ("The Henry problem: salt water intrusion", String[]),
     "synthetic-coupling.jl" => ("Coupling-type model, step by step", String[]),
 ]
 

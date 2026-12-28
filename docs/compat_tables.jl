@@ -33,6 +33,7 @@ const FILE_NAMES = [
     "utl-tvs" => ("Time-varying storage", "TVS6"),
     "gwf-oc" => ("Output control", "OC6"),
     "gwf-hfb" => ("Horizontal flow barrier", "HFB6"),
+    "gwf-buy" => ("Buoyancy (variable density)", "BUY6"),
     "gwf-chd" => ("Constant head", "CHD6"),
     "gwf-chdg" => ("Constant head (`READARRAYGRID`)", "CHD6"),
     "gwf-wel" => ("Well", "WEL6"),
@@ -69,7 +70,7 @@ const FILE_NAMES = [
 
 # Transport packages and options that are read but do not run yet (`simulation_solutions`): not in the table. Remove an entry with the card that adds it.
 const NOT_RUN = Set{String}()
-const NOT_RUN_OPTIONS = Dict{String, Vector{String}}()
+const NOT_RUN_OPTIONS = Dict("gwf-buy" => ["DEV_EFH_FORMULATION"])  # an error in the released mf6 too
 const RUN_VALUES = Dict{Tuple{String, String}, Vector{String}}()
 
 "What the features of `SUPPORTED_FEATURES` mean for a user."
@@ -93,7 +94,6 @@ const REJECTED = Dict(
     "UZF6" => ("Unsaturated zone flow", "planned"),
     "MVR6" => ("Water mover", "planned"),
     "CSUB6" => ("Skeletal storage, compaction and subsidence", "out of scope"),
-    "BUY6" => ("Buoyancy (variable density)", "planned"),
     "VSC6" => ("Viscosity", "planned"),
     "API6" => ("Application programming interface package", "out of scope"),
     "GWE6" => ("Groundwater energy transport model", "planned"),

@@ -26,8 +26,7 @@
             flowja[ii] = zero(T)
         else
             m = ja[ii]
-            _, _, _, q, _, _ = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii)
-            flowja[ii] = q
+            flowja[ii] = connection_flow(condsat, Δr, jas, ibound, h, n, m, ii)
         end
     end
 end
@@ -41,7 +40,7 @@ cell is inactive), the diagonal entries are zeroed. Antisymmetric exactly. `C` i
 or for convertible cells (T6.1) the conductance from the saturations of the last
 `npf_cf!` and the heads `h` (PERCHED: `C·(bot'_lo − h'_lo)` into the upper cell `lo`).
 """
-function npf_flowja!(flowja, csr::CsrStructure, npf::NpfModel, h, ibound)
+function npf_flowja!(flowja, csr::CsrStructure, npf, h, ibound)
     npf_flowja_kernel!(get_backend(flowja), _WG)(
         flowja, csr.ia, csr.ja, csr.jas, csr.irow, _cond_arg(npf), npf.Δr, h, ibound; ndrange = csr.nja,
     )
@@ -87,7 +86,7 @@ function calc_flows!(m::GwfModel)
     csr = m.csr
     isnothing(m.wd) || round_near_bottom!(m.wd, m.npf.cv, m.h, m.ibound)
     if isnothing(m.xt3d)
-        npf_flowja!(m.flowja, csr, m.npf, m.h, m.ibound)
+        npf_flowja!(m.flowja, csr, _flow_npf(m), m.h, m.ibound)
     elseif !isnothing(m.xvar)
         xvar_flowja!(m.flowja, csr, m.xt3d, m.npf, m.h, m.ibound)
     else
@@ -101,7 +100,7 @@ function calc_flows!(m::GwfModel)
         if boundary_kind(pkg) === :CHD
             calc_chd_rate!(pkg, m.flowja, csr.ia, csr.ja, m.ibound; exg = m.exgentry)
         elseif pkg.nbound > 0
-            formulate!(pkg, m.h, m.ibound, m.area; kind = record_kind(pkg, m.npf.cv; newton = _package_newton(m, i)))
+            formulate!(pkg, m.h, m.ibound, m.area; kind = _record_kind(m, i, pkg))
             calc_simvals!(pkg, m.h, m.ibound)
             boundary_flowja_kernel!(backend, _WG)(m.flowja, csr.ia, pkg.simvals, pkg.nodeptr, pkg.noderec; ndrange = csr.nodes)
         end

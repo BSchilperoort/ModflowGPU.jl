@@ -24,6 +24,7 @@ ModflowGPU's output, and compares the results with MODFLOW 6 on the same input.
 | [An axisymmetric model with DISU](examples/ex-gwf-rad-disu.md) | `ex-gwf-rad-disu` | a radial model of rings with convertible storage; heads at three depths |
 | [A periodic boundary](examples/ex-gwf-spbc.md) | `ex-gwf-spbc` | a model connected to itself by an exchange; heads against the analytical solution |
 | [A nested model in a hole: GWF–GWF exchanges](examples/ex-gwf-u1gwfgwf.md) | `ex-gwf-u1gwfgwf-s1` to `-s4` | an inner model in the hole of an outer one, with and without XT3D on the exchange; heads and exchange flows |
+| [The Henry problem](examples/ex-gwt-henry.md) | `ex-gwt-henry-a`, `ex-gwt-henry-b` | variable-density flow (BUY6) with a transport model: salt water intrusion at the coast |
 | [A coupling-type model, step by step](examples/synthetic-coupling.md) | none | RIV, DRN, EVT and RCH on a synthetic island, run with the stepping API |
 
 ## All MODFLOW 6 examples in scope
@@ -32,7 +33,7 @@ The table lists every MODFLOW 6 groundwater-flow example that is in the scope of
 ModflowGPU (made from `validation/examples.toml` in the repository when the manual is
 built), smallest tier first. Every example that ModflowGPU supports has a page.
 Examples that need unsupported packages or models (SFR, LAK, MAW, UZF, CSUB, ...) are not listed, and
-neither are the transport examples yet ([Comparing results](compatibility/results.md) has those that run). ModflowGPU writes the observation files
+neither are the transport examples except the Henry problem ([Comparing results](compatibility/results.md) has those that run). ModflowGPU writes the observation files
 (OBS) of the examples that have them; the pages of `ex-gwf-fhb`, `ex-gwf-advtidal` and
 `ex-gwf-rad-disu` show them against those of MODFLOW 6 (the `ex-gwf-maw-p03` page shows the
 head and budget files only).

@@ -180,8 +180,8 @@ end
         end
         e = unsupported_of(transport_files("mfsim.nam" => ("GWT6  trans.nam" => "GWE6  trans.nam")); strict)
         @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: GWE6 model 'TRANS'")
-        e = unsupported_of(transport_files("flow.nam" => ("  OC6" => "  BUY6  flow.buy\n  OC6")); strict)
-        @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: BUY6 package")
+        e = unsupported_of(transport_files("flow.nam" => ("  OC6" => "  VSC6  flow.vsc\n  OC6")); strict)
+        @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: VSC6 package")
     end
 end
 
@@ -499,7 +499,6 @@ end
     end
     # (part of the name, start of the message)
     rejected = [
-        (r"^ex-gwt-(henry-[ab]|rotate|saltlake)/|^henry", "unsupported: BUY6 package"),  # T9.14
         (r"^ex-gwt-synthetic-valley/mf6gwf", "unsupported: SFR6 package"),
         (r"^ex-gwt-keating/mf6prt", "unsupported: PRT6 model"),
         (r"^tsp_adv_ats.*gwe", "unsupported: GWE6 model"),
@@ -526,6 +525,6 @@ end
     if missing_dirs > 0
         @info "Skipping $missing_dirs of $(length(sims)) transport simulations: not in $REFERENCE_DIR (docs/dev/reference_tooling.md)"
     else
-        @test (ntransport, nflow, nrejected) == (162, 62, 15)
+        @test (ntransport, nflow, nrejected) == (172, 62, 5)
     end
 end

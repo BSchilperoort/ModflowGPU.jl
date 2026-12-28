@@ -485,8 +485,40 @@ end
         end
     end
 
+    @testset "build_buy" begin
+        # Salt water on the right, fresh water from the left.
+        d = build_dis(; delr = 5.0, delc = 1.0, top = 10.0, botm = [10.0 - 2k for _ in 1:10, _ in 1:1, k in 1:5])
+        ghb = build_boundary(:GHB, d; auxnames = ["salt"], periods = [1 => (; cells = [(k, 1, 10) for k in 1:5], values = repeat([10.0 5.0], 5), aux = fill(35.0, 5))])
+        wel = build_boundary(:WEL, d; auxnames = ["salt"], periods = [1 => (; cells = [(k, 1, 1) for k in 1:5], values = fill(0.02, 5), aux = fill(0.0, 5))])
+        buy = build_buy(["trans" => (; drhodc = 25 / 35, auxname = "salt")]; density_file = "flow.density")
+        flow = build_model("flow"; dis = d, npf = build_npf(d; k = 2.0), ic = build_ic(d; strt = 10.0), boundaries = [wel, ghb], buy)
+        trans = build_transport_model(
+            "trans"; dis = d, mst = build_mst(d; porosity = 0.2), ic = build_ic(d; strt = 35.0), adv = build_adv(), dsp = build_dsp(d; diffc = 0.1), ssm = build_ssm(["wel-1" => "salt", "ghb-1" => "salt"]),
+            oc = build_oc(; concentration_file = "trans.ucn", periods = [1 => ["SAVE CONCENTRATION ALL"]]),
+        )
+        tight = (; outer_dvclose = 1.0e-9, inner_dvclose = 1.0e-10, inner_rclose = 1.0e-9, linear_acceleration = :bicgstab)
+        simulation(f, t = trans) = build_simulation([f, t]; tdis = build_tdis(; perlen = 200.0, nstp = 10), ims = build_ims(; tight...), transport_ims = build_ims(; tight...), exchanges = [build_exchange(f, t)])
+        sim = simulation(flow)
+        @test_throws "species" build_buy(["trans" => (; crhoref = 0.0)])
+        @test_throws "NRHOSPECIES" build_buy([])
+        other = build_model("flow"; dis = d, npf = build_npf(d; k = 2.0), ic = build_ic(d; strt = 10.0), boundaries = [wel, ghb], buy = build_buy(["salt" => 0.7]))
+        @test_throws ArgumentError simulation(other)
+        mktempdir() do dir
+            write_simulation(dir, sim)
+            @test isnothing(spec_difference(sim, load_simulation(dir); ignore = (:simdir,)))
+            isfile(BUILDER_MF6) || return
+            _run_mf6(dir)
+            for_each_precision() do p
+                mktempdir() do out
+                    run_simulation(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+                    @test dependent_file_difference(joinpath(dir, "trans.ucn"), joinpath(out, "trans.ucn"); time_rtol = 1.0e-5) < (p.T === Float64 ? 1.0e-7 : 1.0e-4)
+                end
+            end
+        end
+    end
+
     @testset "write → load round trip: transport models" begin
-        for files in (TRANSPORT_SIM, gwtgwt_files(), transport_files("trans.dis" => ("BEGIN options" => "BEGIN options\n  EXPORT_ARRAY_ASCII"); files = core_transport_files()))
+        for files in (TRANSPORT_SIM, gwtgwt_files(), transport_files("trans.dis" => ("BEGIN options" => "BEGIN options\n  EXPORT_ARRAY_ASCII"); files = core_transport_files()), _by_files(; nper = 1, buy = "HHFORMULATION_RHS"))
             mktempdir() do tmp
                 orig = write_files(mkpath(joinpath(tmp, "orig")), files)
                 spec, sub = load_simulation(orig), joinpath(tmp, "written")

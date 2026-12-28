@@ -21,6 +21,7 @@ const TEST_GROUPS = [
     "transport_input" => ["unit/transport_input_test.jl"],  # T9.1
     "flow_field" => ["unit/flow_field_test.jl"],  # T9.2
     "transport" => ["unit/transport_test.jl", "unit/reactions_test.jl", "unit/immobile_test.jl", "unit/high_order_test.jl", "unit/xt3d_dispersion_test.jl", "unit/transport_exchange_test.jl", "parity/transport_test.jl"],  # T9.3
+    "buy" => ["unit/buy_test.jl"],  # T9.14
     "connectivity" => ["unit/connectivity_test.jl", "parity/connectivity_test.jl"],
     "disv_disu" => ["unit/disv_disu_test.jl"],
     "spherical" => ["unit/spherical_test.jl"],  # T7.2
@@ -88,7 +89,7 @@ const TEST_TIERS = Dict(
         # Their unit tests, and against mf6 one or two models.
         "hfb" => "hfb_conv_newton,hfb_disu",
         "ats" => "ats02_retry",
-        "exchange", "riv_drn_evt", "krylov", "picard",
+        "exchange", "riv_drn_evt", "buy" => "buy_unit", "krylov", "picard",
         # Against mf6: DIS, DISV and DISU, wetting, Newton, XT3D, AMG (rad_disu_confined), several
         # models and exchanges.
         "run" => [

@@ -168,7 +168,7 @@ end
 
 # Writes the conductance data of the connections `idx`: `condsat` (and the ConvertibleNpf's
 # copy, `cvcondsat`) from `csat`; with `dyn`, also the dynamic-barrier flag (`ihcx` bit 16)
-# from `flag` and the hydraulic characteristic `hfb` from `chr`.
+# (with `_CV_HFBHI`) from `flag` and the hydraulic characteristic `hfb` from `chr`.
 @kernel function hfb_scatter_kernel!(condsat, cvcondsat, ihcx, hfb, @Const(idx), @Const(csat), @Const(chr), @Const(flag), dyn::Bool)
     i = @index(Global)
     @inbounds begin
@@ -176,7 +176,7 @@ end
         condsat[j] = csat[i]
         cvcondsat[j] = csat[i]
         if dyn
-            ihcx[j] = (ihcx[j] & ~Int32(16)) | (flag[i] != Int32(0) ? Int32(16) : Int32(0))
+            ihcx[j] = (ihcx[j] & ~(Int32(16) | _CV_HFBHI)) | flag[i]
             hfb[j] = chr[i]
         end
     end
@@ -206,12 +206,14 @@ function hfb_rp!(st::HfbState, npf::NpfModel{T}, conn::Connectivity, setup::NpfS
     end
     csat = Dict{Int32, Float64}()
     dyn = Dict{Int32, Float64}()
+    fromhi = Set{Int32}()
     for k in eachindex(bar.jas)
         j = bar.jas[k]
         if bar.static[k]
             csat[j] = hfb_condsat(conn, setup.condsat[j], bar.noden[k], bar.nodem[k], j, bar.hydchr[k])
         elseif bar.dynamic[k]
             dyn[j] = bar.hydchr[k]
+            bar.noden[k] > bar.nodem[k] && push!(fromhi, j)
         end
     end
     idx = sort!(unique!(Int32[st.static; st.dynamic; collect(keys(csat)); collect(keys(dyn))]))
@@ -226,7 +228,7 @@ function hfb_rp!(st::HfbState, npf::NpfModel{T}, conn::Connectivity, setup::NpfS
     dev(x) = _device_copy(backend, x)
     vcsat = T[T(get(csat, j, setup.condsat[j])) for j in idx]
     vchr = T[T(get(dyn, j, 0.0)) for j in idx]
-    vflag = Int32[haskey(dyn, j) ? 1 : 0 for j in idx]
+    vflag = Int32[(haskey(dyn, j) ? Int32(16) : Int32(0)) | (j in fromhi ? _CV_HFBHI : Int32(0)) for j in idx]
     cvc = isnothing(cv) ? npf.condsat : cv.condsat
     ihcx = hasdyn ? cv.ihcx : dev(Int32[])
     hfb = hasdyn ? cv.hfb : npf.condsat

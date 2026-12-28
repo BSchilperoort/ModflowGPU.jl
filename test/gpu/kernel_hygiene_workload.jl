@@ -31,6 +31,7 @@ include(joinpath(MODELS, "xt3d_var", "variants.jl"))  # T6.14 test cases
 include(joinpath(@__DIR__, "..", "transport_models.jl"))  # T9.3
 include(joinpath(@__DIR__, "..", "dispersion_models.jl"))  # T9.5
 include(joinpath(@__DIR__, "..", "transport_exchange_models.jl"))  # T9.10
+include(joinpath(@__DIR__, "..", "buy_models.jl"))  # T9.14
 
 # coupling_rde (CHD, WEL, RCHA, RIV, DRN, EVT, EVTA, STO) plus a GHB package, so every
 # boundary kind is formulated.
@@ -276,6 +277,14 @@ function workload(dir)
         d = joinpath(dir, "transport_exchange_$scheme")
         random_transport_exchange(d; seed = 3, layout = :right, grids = (:dis, :disv), exg_scheme = scheme, low = 29.0, model = (n, _) -> (; scheme, dsp))
         M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_transport_exchange_$scheme"))
+    end
+    # T9.14: BUY6 with every kind of cells and formulation, HFB6, an exchange, and a closed box.
+    for (name, options) in (
+            "confined" => (; barrier = true), "rhs" => (; buy = "HHFORMULATION_RHS", aux = ""), "convertible" => (; cells = :convertible, barrier = true),
+            "newton" => (; cells = :newton, buy = "HHFORMULATION_RHS"), "exchange" => (; cells = :convertible, cuts = [6]), "closed" => (; closed = true),
+        )
+        d = write_files(mkpath(joinpath(dir, "buy_$name")), _by_files(; options...))
+        M.run(d; backend = BACKEND, precision = :single, outdir = joinpath(dir, "out_buy_$name"))
     end
     # T9.18: the direct solve of a row of cells.
     long_row_transport(joinpath(dir, "transport_row"); n = 20)

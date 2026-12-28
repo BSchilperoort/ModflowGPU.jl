@@ -299,6 +299,7 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     save_head, print_head = oc_selected(oc, :save, rtype, step), oc_selected(oc, :print, rtype, step)
     heads = (save_head || print_head) ? dependent_values(m) : nothing
     save_head && write_heads(out, m, step, heads)
+    save_head && write_density(out, m, step)  # `gwf_ot_dv` (T9.14)
     # set_print_flag: also at the end of a period and after a failed step (without CONTINUE); not for the heads or concentrations themselves (`oc_ot`).
     always = step.endofperiod || (!r.converged && !sim.continue_on_nonconvergence)
     (print_head || always) && write_immobile_listing(io, m, step)

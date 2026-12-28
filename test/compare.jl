@@ -39,14 +39,15 @@ function _relative_difference((d, lo, hi, big), scale)
 end
 
 """
-    dependent_file_difference(ref, ours; scale = :max) -> Float64
+    dependent_file_difference(ref, ours; scale = :max, cells = nothing) -> Float64
 
 As `dependent_difference`, for all arrays of two concentration (`.ucn`) or temperature
 files. The scale is that of the whole file, not of each array: a uniform initial
 temperature or a plume that has almost left the model would give a scale near zero.
-`Inf` if the files do not save the same texts at the same times.
+`Inf` if the files do not save the same texts at the same times. T9.14: `cells(i)` gives a mask of the
+values of save `i` to compare.
 """
-function dependent_file_difference(ref::AbstractString, ours::AbstractString; scale::Symbol = :max, time_rtol = 1.0e-12)
+function dependent_file_difference(ref::AbstractString, ours::AbstractString; scale::Symbol = :max, time_rtol = 1.0e-12, cells = nothing)
     a, b = ModflowGPU.open_head_file(ref), ModflowGPU.open_head_file(ours)
     length(a) == length(b) || return Inf
     total = (0.0, Inf, -Inf, 0.0)
@@ -55,7 +56,12 @@ function dependent_file_difference(ref::AbstractString, ours::AbstractString; sc
         same = x.kstp == y.kstp && x.kper == y.kper && strip(x.text) == strip(y.text) &&
             isapprox(x.totim, y.totim; rtol = time_rtol)
         same || return Inf
-        r = _difference_range(ModflowGPU.read_head(a, i), ModflowGPU.read_head(b, i))
+        p, q = ModflowGPU.read_head(a, i), ModflowGPU.read_head(b, i)
+        if !isnothing(cells)
+            w = cells(i)
+            p, q = p[w], q[w]
+        end
+        r = _difference_range(p, q)
         total = (max(total[1], r[1]), min(total[2], r[2]), max(total[3], r[3]), max(total[4], r[4]))
     end
     return _relative_difference(total, scale)

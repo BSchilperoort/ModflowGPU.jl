@@ -23,7 +23,7 @@ const REFERENCE_DIR = get(ENV, "REFERENCE_DIR", joinpath(REPO, "reference"))
 const EXAMPLES = joinpath(REFERENCE_DIR, "mf6examples")
 
 # Packages, models and exchanges outside the project scope (PLAN.md section 1).
-const OOS_PACKAGES = Set(["SFR6", "LAK6", "MAW6", "UZF6", "MVR6", "CSUB6", "BUY6", "VSC6", "API6"])
+const OOS_PACKAGES = Set(["SFR6", "LAK6", "MAW6", "UZF6", "MVR6", "CSUB6", "VSC6", "API6"])
 const OOS_MODELS = Set(["GWT6", "GWE6", "PRT6", "CHF6", "OLF6", "SWF6"])
 
 # Cases of phases 9-11 (ex-gwt-*, ex-gwe-*, ex-prt-*): models, exchanges and packages

@@ -22,6 +22,8 @@ function small_transport(dir, d)
     nist, dispersion = pick(d, "immobile", (0, 0, 0, 1, 2)), pick(d, "dispersion", ("XT3D_OFF", "XT3D", "XT3D", "none"))
     strips, rewet = chance(d, "strips", 0.15), flow === :convertible && chance(d, "rewet", 0.5)
     files, ats = chance(d, "fmi", 1 / 3), chance(d, "ats", 0.2)
+    buy = chance(d, "buy", 0.8; from = BUY_SEEDS)
+    files &= !buy
     reactions = (; d.seed, sorption, decay, factor = pick(d, "rate", (0.1, 1.0)))
     ist = [immobile_ist(i; reactions..., volfrac = 0.8 / nist, empty = flow !== :newton) for i in 1:nist]
     random_transport(dir; d.seed, grid, flow, scheme, ist, strips, mst = sorption == decay == "" ? nothing : reaction_mst(; reactions...), xt3d = dispersion == "XT3D_OFF" ? "XT3D_OFF" : "")
@@ -32,6 +34,7 @@ function small_transport(dir, d)
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"; newton = flow === :newton))
     write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true))
     chance(d, "short_steps", 0.5) && shorter_steps(dir)
+    buy && add_buoyancy(dir, d, ["flow"], ["trans"], 50.0)
     if files  # the flow of mf6 with these settings
         input = readdir(dir)
         mf6_converges(dir) ? _flow_from_files!(dir, "flow", "trans.fmi") : (files = false)
@@ -41,7 +44,7 @@ function small_transport(dir, d)
         write(joinpath(dir, "sim.ats"), _rt_block("dimensions", ["  MAXATS 2"]) * _rt_block("perioddata", ["  2 7.0 0.01 80.0 1.7 5.0", "  3 3.0 0.01 90.0 1.5 5.0"]))
         isnothing(scheme) || chance(d, "percel", 0.5) && change(s -> add_option(s, "ATS_PERCEL 0.5"), dir, "trans.adv")
     end
-    return "small $grid $flow$(strips ? " strips" : "")$(rewet ? " rewet" : "")$(files ? " fmi" : ats ? " ats" : "") | $(something(scheme, "noadv")) $dispersion $sorption $decay$(nist > 0 ? " IST$nist" : "")"
+    return "small $grid $flow$(strips ? " strips" : "")$(rewet ? " rewet" : "")$(files ? " fmi" : ats ? " ats" : "")$(buy ? " buy" : "") | $(something(scheme, "noadv")) $dispersion $sorption $decay$(nist > 0 ? " IST$nist" : "")"
 end
 
 "Time steps of 25 days instead of up to 150: the limiters of TVD and UTVD and the nonlinear reactions then converge more often, in mf6 too."
@@ -140,6 +143,7 @@ function exchange_family(dir, d)
         )
     end
     flow_xt3d = flow === :confined && chance(d, "flow_xt3d", 0.35)
+    buy = !flow_xt3d && chance(d, "buy", 0.8; from = BUY_SEEDS)
     random_transport_exchange(
         dir; d.seed, layout, grids, flow, exg_scheme, exg_options, ats, model, flow_xt3d, angrot = chance(d, "rotated", 0.5) ? 2pi * unit(d, "angle") : 0.0,
         low = flow === :convertible && :xt3d in dispersion ? 27.0 : 21.0,  # mf6 diverges where cells dry next to an exchange with XT3D
@@ -147,8 +151,10 @@ function exchange_family(dir, d)
     write(joinpath(dir, "flow.ims"), draw_ims(d, "flow"; newton = flow === :newton || flow_xt3d))
     write(joinpath(dir, "trans.ims"), draw_ims(d, "trans"; newton = true))
     chance(d, "short_steps", 0.5) && shorter_steps(dir)
+    flows = filter(f -> isfile(joinpath(dir, "$f.nam")), ["flow$n" for n in 1:9])
+    buy && add_buoyancy(dir, d, flows, replace.(flows, "flow" => "trans"), 50.0)
     name = layout isa Val ? string(typeof(layout).parameters[1]) : string(layout)
-    return "$name $(join(unique(grids), "+")) $flow$(flow_xt3d ? " flowxt3d" : "")$(ats ? " ats" : "") | $(noadv ? "noadv" : join(unique(pick(d, "scheme$n", schemes) for n in 1:4), "+")) exg=$(something(exg_scheme, "default")) $(join(dispersion, "+")) $sorption $decay$(nist > 0 ? " IST$nist" : "")"
+    return "$name $(join(unique(grids), "+")) $flow$(flow_xt3d ? " flowxt3d" : "")$(ats ? " ats" : "")$(buy ? " buy" : "") | $(noadv ? "noadv" : join(unique(pick(d, "scheme$n", schemes) for n in 1:4), "+")) exg=$(something(exg_scheme, "default")) $(join(dispersion, "+")) $sorption $decay$(nist > 0 ? " IST$nist" : "")"
 end
 
 "The families by name. Their standard seeds are in `STANDARD_SEEDS` (standard.jl)."

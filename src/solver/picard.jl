@@ -207,6 +207,10 @@ backtrack_count(r::OuterResult) = count(b -> b.count > 0, r.backtracking)
 @inline _dxmax_wet_term(::Type{Ta}, i, δ, ibound, x) where {Ta} =
     @inbounds (ibound[i] > 0 ? Ta(δ[i]) : zero(Ta), ibound[i] != 0 ? Ta(x[i]) : zero(Ta), zero(Ta), zero(Ta))
 
+# Whether the solution is defined up to a level only, which is taken out of the corrections (T9.14, `remove_level!`).
+_free_level(::NumericalModel) = false
+_free_level(m::GwfModel) = !isnothing(m.buy) && m.buy.free[]
+
 # max|x| over the cells that are not dry, and max|res/a_nn| over the active ones.
 @inline _correction_size_term(::Type{Ta}, i, x, res, diag, ibound) where {Ta} =
     @inbounds (ibound[i] != 0 ? Ta(x[i]) : zero(Ta), ibound[i] > 0 ? Ta(res[i] / diag[i]) : zero(Ta), zero(Ta), zero(Ta))
@@ -642,11 +646,15 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         )
     end
     kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
+    it == 1 && _free_level(m) && check_balance!(ps.reducer, m)
+    level = _free_level(m)
+    level && remove_imbalance!(ps.reducer, m)
     if ds >= _DRY_SCALE
         res = _dry_scaled_solve!(m.δ, ps, m, state.trace)
     else
         res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, confirm, kw)
     end
+    level && remove_level!(ps.reducer, m)
     state.inner += res.iterations
     state.unsolved += !(res.converged || res.status in (:criterion, :accepted))
     hncg0, lrch0 = state.hncg * ds0, state.lrch

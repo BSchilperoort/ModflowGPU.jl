@@ -137,6 +137,8 @@ const _CV_NEWTON = Int32(2048)  # upstream conductance and Jacobian (horizontal)
 const _CV_HCS = Int32(4096)  # HIGHEST_CELL_SATURATION
 const _CV_TIELO = Int32(8192)  # equal heads: the lower-numbered cell is upstream (exchange)
 const _CV_EXCHANGE = Int32(16384)  # a GWF-GWF exchange connection
+const _CV_BUYHI = Int32(65536)  # T9.14: the first cell of the connection for BUY6 is the higher-numbered one
+const _CV_HFBHI = Int32(32768)  # T9.14: the first cell of the barrier (bit 16) is the higher-numbered one
 
 # The option of connection `code` (`ihcx`): per connection with `MixedNpf` (resolved at
 # compile time from the type of `cv.mx`), else the scalar option.
@@ -297,7 +299,8 @@ end
 # T9.15: the smallest saturation with a DEWATERED conductance (1.1e-19 in Float32).
 @inline _min_saturation(::Type{T}) where {T} = sqrt(floatmin(T))
 
-@inline function _cv_npf_conductance(cv::ConvertibleNpf{T}, ibound, h, lo, hi, j) where {T}
+# `swapped` (T9.14, BUY6): the lengths `cl1` and `cl2` exchanged.
+@inline function _cv_npf_conductance(cv::ConvertibleNpf{T}, ibound, h, lo, hi, j, swapped::Bool = false) where {T}
     return @inbounds begin
         (ibound[lo] == 0 || ibound[hi] == 0) && return zero(T), false
         ictl = cv.icelltype[lo]
@@ -347,7 +350,8 @@ end
                 thn = satn * cv.thk[lo]
                 thm = satm * cv.thk[hi]
             end
-            return condmean(cv.hyl[j], cv.hyh[j], thn, thm, cv.cl1[j], cv.cl2[j], cv.hwva[j], _cv_cellavg(cv, code)), false
+            cln, clm = swapped ? (cv.cl2[j], cv.cl1[j]) : (cv.cl1[j], cv.cl2[j])
+            return condmean(cv.hyl[j], cv.hyh[j], thn, thm, cln, clm, cv.hwva[j], _cv_cellavg(cv, code)), false
         end
     end
 end

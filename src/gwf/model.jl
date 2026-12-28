@@ -55,6 +55,7 @@ A GWF model ready to run on a device in precision `T` (state and assembly):
   (`(kiter, wet, dry)` with reduced nodes in MF6's order, one entry per call that converted
   a cell; the initial call of the constructor has `kiter` 0), for the listing
   (`write_conversions`).
+- T9.14: `buy` (`BuyState`, src/gwf/buy.jl, of a model with BUY6, else `nothing`).
 - T6.16: `keephead` (host, one per node with convertible cells, else empty): cells that went
   dry in a failed ATS try and cannot rewet. The retry restores their head (`x ← xold`,
   gwf.f90 `gwf_ad`) and IBOUND stays 0, so MF6's `x` keeps the start-of-step head for the
@@ -110,6 +111,8 @@ mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <
     const exgrewet::Vector{NTuple{3, Int}}
     # T6.16: see the docstring.
     const keephead::Vector{Bool}
+    # T9.14: BUY6 (`BuyState`), or `nothing`.
+    const buy::Any
 end
 
 function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; variable::Union{Nothing, Bool} = nothing) where {T <: AbstractFloat}
@@ -150,11 +153,14 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     nurbot = newton && spec.newton_under_relaxation ? _device_copy(backend, T.(newton_ur_bottoms(conn, setup))) : z(0)
     # gwf_ptc: `get_cell_volume(n, top(n))`, the volume at full saturation.
     vol = newton ? _device_copy(backend, T.(conn.area .* (conn.top .- conn.bot))) : z(0)
+    # T9.14
+    buy = isnothing(spec.buy) ? nothing :
+        buy_state(backend, T, conn, setup, npf, [(1:Int(conn.nodes), spec, eachindex(packages))], packages, falses(conn.njas); rabs = !isnothing(hfb))
     m = GwfModel(
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, nothing, nothing, Tuple{Int, Vector{Int32}, Vector{Int32}}[], hfb, tvk,
-        xvar, NTuple{3, Int}[], zeros(Bool, isnothing(wd) ? 0 : conn.nodes),
+        xvar, NTuple{3, Int}[], zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy,
     )
     # `preprocess_input`: `wd(0, hnew)` with the starting heads (IBOUND without the
     # constant heads, which `chd_rp` sets later).
@@ -204,13 +210,14 @@ function Adapt.adapt_structure(to, m::GwfModel)
     h = adapt(to, m.h)
     csr = adapt(to, m.csr)
     scsr = m.scsr === m.csr ? csr : adapt(to, m.scsr)
+    npf = adapt(to, m.npf)
     return GwfModel(
-        m.spec, get_backend(h), m.conn, m.setup, csr, adapt(to, m.npf), adapt(to, m.sys),
+        m.spec, get_backend(h), m.conn, m.setup, csr, npf, adapt(to, m.sys),
         BoundaryPackage[adapt(to, p) for p in m.packages], adapt(to, m.sto), adapt(to, m.area), adapt(to, m.ibound),
         copy(m.ibound_host), h, adapt(to, m.hold), adapt(to, m.res), adapt(to, m.δ), adapt(to, m.flowja), m.kper,
         nothing, 0, adapt(to, m.wd), m.newton, adapt(to, m.nurbot), adapt(to, m.vol), m.delt, adapt(to, m.xt3d), scsr,
         m.solution, adapt(to, m.exgentry), copy(m.conversions), isnothing(m.hfb) ? nothing : copy(m.hfb),
-        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet), copy(m.keephead),
+        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet), copy(m.keephead), _adapt_buy(to, m.buy, npf),
     )
 end
 
@@ -240,7 +247,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
     tielo = falses(conn.njas)
     for ex in sol.exchanges, (i, p) in enumerate(ex.pos)
         (newton && isnothing(mx) && !ex.spec.newton && ex.spec.data.ihc[i] != 0) && (standard[conn.jas[p]] = true)
-        (newton && isnothing(mx) && ex.spec.newton && ex.g2[i] < ex.g1[i]) && (tielo[conn.jas[p]] = true)
+        (newton && isnothing(mx) && ex.spec.newton && ex.g2[i] < ex.g1[i] && !interface_buy(ex.spec, sol.models[ex.m1].spec)) && (tielo[conn.jas[p]] = true)
     end
     mixed = isnothing(mx) ? nothing : (; bits = mx.bits, cnewton = mx.newton)
     npf = NpfModel(backend, T, setup; options, conn, newton, standard, mixed, tielo)
@@ -287,12 +294,24 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         vols[.!mx.newton] .= Inf
     end
     vol = (isnothing(mx) ? newton : mx.ptc) ? _device_copy(backend, T.(vols)) : z(0)
+    # T9.14: no density terms at the exchanges that MF6 does not give an interface model.
+    buy = nothing
+    if any(p -> !isnothing(p.spec.buy), sol.models)
+        noterm = falses(conn.njas)
+        for ex in sol.exchanges, p in ex.pos
+            noterm[conn.jas[p]] = !interface_buy(ex.spec, sol.models[ex.m1].spec)
+        end
+        buy = buy_state(
+            backend, T, conn, setup, npf, [((Int(p.offset) + 1):(Int(p.offset) + Int(p.conn.nodes)), p.spec, p.packages) for p in sol.models], packages, noterm;
+            second = _interface_second(sol, conn),
+        )
+    end
     m = GwfModel(
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, sol, _device_copy(backend, sol.exgentry),
         Tuple{Int, Vector{Int32}, Vector{Int32}}[], nothing, nothing, nothing, NTuple{3, Int}[],
-        zeros(Bool, isnothing(wd) ? 0 : conn.nodes),
+        zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy,
     )
     # `preprocess_input` of every model: `wd(0, hnew)` with the starting heads.
     isnothing(wd) || wetdry!(m, 0)
@@ -323,8 +342,9 @@ function apply_period!(m::GwfModel, kper::Integer; window::Union{Nothing, NTuple
     # RCH/EVT records move to the highest active cell (convertible models only: elsewhere
     # IBOUND has no zeros, and passing it would turn off the T4.6 fast path).
     ibmove = isnothing(m.wd) ? nothing : m.ibound_host
-    for pkg in m.packages
+    for (i, pkg) in enumerate(m.packages)
         st = _apply_period!(pkg, kper, m.setup.r, ibmove, window)
+        (st === :unchanged || isnothing(m.buy)) || buy_records!(m.buy, i, pkg, m.setup.r)
         chd |= st === :structure && boundary_kind(pkg) === :CHD
     end
     isnothing(m.sto) || apply_period!(m.sto, kper)
@@ -371,8 +391,8 @@ function advance_time_series!(m::GwfModel, window::NTuple{2, Float64})
     (!isnothing(m.tvk) && tvk_ad!(m.tvk, m.npf, window)) && (m.offdiag = nothing)
     _xvar_tvk!(m)
     isnothing(m.sto) || tvs_ad!(m.sto, window)
-    for pkg in m.packages
-        advance_time_series!(pkg, window, m.setup.r)
+    for (i, pkg) in enumerate(m.packages)
+        advance_time_series!(pkg, window, m.setup.r) && !isnothing(m.buy) && buy_records!(m.buy, i, pkg, m.setup.r)
     end
     return m
 end
@@ -390,6 +410,8 @@ function start_timestep!(m::GwfModel, delt::Float64)
     empty!(m.exgrewet)
     isnothing(m.sto) || set_timestep!(m.sto, delt)
     copyto!(m.hold, m.h)
+    # buy_ad (T9.14): with the concentrations the transport models have now.
+    isnothing(m.buy) || (buy_density!(m.buy) && (m.offdiag = nothing); m.buy.free[] = free_level(m))
     # npf_ad (T6.1): the old head of a dry cell that can rewet is its bottom.
     isnothing(m.wd) || npf_ad!(m.wd, m.npf.cv, m.hold, m.ibound)
     for pkg in m.packages
@@ -423,7 +445,7 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     # did it in a kernel of its own). Records without a cell keep their `hcof`/`rhs`; no
     # reader uses them (`calc_simvals!` skips them).
     pkgs = Tuple(
-        (record_kind(p, m.npf.cv; newton = _package_newton(m, i)), p.bound, m.area, p.hcof, p.rhs, p.nodeptr, p.noderec)
+        (_record_kind(m, i, p), p.bound, m.area, p.hcof, p.rhs, p.nodeptr, p.noderec)
             for (i, p) in enumerate(m.packages) if boundary_kind(p) !== :CHD && p.nbound > 0
     )
     storage = nothing
@@ -440,14 +462,15 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     if !isnothing(m.npf.cv)
         npf_cf!(m.npf.cv, m.h, m.ibound)
         m.offdiag = nothing
+        isnothing(m.buy) || buy_elevations!(m.buy)
     end
     # T6.14: on the head-dependent XT3D/GNC path the matrix is assembled every time.
     isnothing(m.xvar) || (m.offdiag = nothing)
     offdiag = m.offdiag !== symmetric
     offdiag && (m.offdiag_id = Threads.atomic_add!(_OFFDIAG_IDS, 1) + 1)
     if isnothing(m.xt3d)
-        formulate_system!(m.sys, m.res, m.csr, m.npf, m.h, m.ibound, pkgs, storage; symmetric, offdiag, terms, scale, jac = jac && m.newton)
-        isnothing(m.wd) || drained_rows!(m.res, m.wd, m.npf, m.csr, m.h, m.ibound, pkgs, storage)
+        formulate_system!(m.sys, m.res, m.csr, _flow_npf(m), m.h, m.ibound, pkgs, storage; symmetric, offdiag, terms, scale, jac = jac && m.newton)
+        (isnothing(m.wd) || !isnothing(m.buy)) || drained_rows!(m.res, m.wd, m.npf, m.csr, m.h, m.ibound, pkgs, storage)
     elseif !isnothing(m.xvar)
         xvar_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.npf, m.h, m.ibound, pkgs, storage; offdiag, terms, scale, jac = jac && m.newton)
     else
@@ -525,6 +548,10 @@ end
 
 # T6.19: the per-model options of a merged model (`SolutionSetup.mixed`), or `nothing`.
 _model_mixed(m::GwfModel) = isnothing(m.solution) ? nothing : m.solution.mixed
+
+# T9.14: what the row kernels take as `NpfModel`, and the record kind of stress package `i`, with the density terms of BUY6.
+_flow_npf(m::GwfModel) = isnothing(m.buy) ? m.npf : m.buy.npf
+_record_kind(m::GwfModel, i::Integer, pkg) = _density_kind(m.buy, i, record_kind(pkg, m.npf.cv; newton = _package_newton(m, i)))
 
 # T6.19: the NEWTON of stress package `i` (its model's; `record_kind`).
 function _package_newton(m::GwfModel, i::Integer)

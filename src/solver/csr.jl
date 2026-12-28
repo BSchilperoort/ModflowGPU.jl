@@ -209,7 +209,7 @@ item per row (`npf_fc`, `sln_ls`). `symmetric = true` (IMS `LINEAR_ACCELERATION 
 moves the constant-head columns of active rows to the right-hand side, as `sln_ls` does
 for a symmetric solver.
 """
-function assemble!(sys::LinearSystem, csr::CsrStructure, npf::NpfModel, h, ibound; symmetric::Bool = false)
+function assemble!(sys::LinearSystem, csr::CsrStructure, npf, h, ibound; symmetric::Bool = false)
     backend = get_backend(sys.amat)
     assemble_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, csr.ia, csr.ja, csr.jas, _cond_arg(npf), npf.Δr, sys.bdiag, sys.brhs, h, ibound, symmetric,
@@ -269,7 +269,7 @@ row (the denominator of the universal residual test, PLAN.md section 4), and wit
 the magnitude sum `Σ a_nm·(|h'_m| + |h'_n| + |Δr_nm|) + |bdiag_n·h'_n| + |brhs_n|`, which
 times `eps(T)` bounds the effect of rounding the heads to `T`.
 """
-function flux_residual!(res, sys::LinearSystem, csr::CsrStructure, npf::NpfModel, h, ibound; scale = nothing, bound = nothing)
+function flux_residual!(res, sys::LinearSystem, csr::CsrStructure, npf, h, ibound; scale = nothing, bound = nothing)
     backend = get_backend(res)
     flux_residual_kernel!(backend, _WG)(
         res, scale, bound, csr.ia, csr.ja, csr.jas, _cond_arg(npf), npf.Δr, sys.bdiag, sys.brhs, h, ibound;
@@ -459,7 +459,7 @@ and the right-hand side (`npf_fn`, `sto_fn`, `bnd_fn`; the residual is the same)
 and `brhs` keep the terms without them.
 """
 function formulate_system!(
-        sys::LinearSystem, res, csr::CsrStructure, npf::NpfModel, h, ibound, packages::Tuple, storage;
+        sys::LinearSystem, res, csr::CsrStructure, npf, h, ibound, packages::Tuple, storage;
         symmetric::Bool = false, offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false,
     )
     backend = get_backend(sys.amat)

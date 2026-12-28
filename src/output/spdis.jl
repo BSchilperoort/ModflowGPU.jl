@@ -350,11 +350,12 @@ function _spdis_edges(v::ModelView)
                 a = d.auxvar[ia, i] * (pi / 180)
                 nx, ny = cos(a), sin(a)
             end
-            if ex.spec.xt3d
+            if ex.spec.xt3d || interface_buy(ex.spec, p1.spec)
                 # T6.15: an exchange with an interface model (GwfGwfConnection.f90
                 # `setNpfEdgeProps`): the distance between the cell centres in global
                 # coordinates (`connection_vector` of the interface grid, `nozee` false), not
-                # CDIST. Its cells are confined (`_check_solution_convertible`).
+                # CDIST. Its cells are confined (`_check_solution_convertible`); with BUY6 (T9.14) convertible cells
+                # count as full here, while MF6 uses their saturation.
                 dltot = _interface_distance(p1, n1, p2, n2, ihc, 1.0, 1.0)
             else
                 isnothing(ic) && throw(MF6InputError(ex.spec.file, 0, "error in gwf_gwf_cq"))

@@ -175,6 +175,7 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
         i1, i2 = byname[ex.model1], byname[ex.model2]
         # T6.13: GNC6 (read_gnc, then validate_exchange).
         isnothing(ex.gnc) || _check_exchange_gnc(ex, name)
+        interface_buy(ex, models[i1]) && _check_exchange_buy(ex, name, models[i1], models[i2], setups[i1], setups[i2])
         # exg-gwfgwf.f90 validate_exchange
         ex.xt3d && i1 == i2 && throw(
             MF6InputError(file, 0, "GWF-GWF exchange $name is a periodic boundary condition which cannot be configured with XT3D"),
@@ -233,6 +234,13 @@ function _check_solution(models::Vector{GwfSpec}, setups, exchanges::Vector{Exch
         end
     end
     gncs = [g for g in Iterators.flatten(((m.gnc for m in models), (ex.gnc for ex in exchanges))) if !isnothing(g)]
+    # T9.14: the density terms are not in the XT3D kernels.
+    ibuy = findfirst(m -> !isnothing(m.buy), models)
+    if !isnothing(ibuy)
+        (any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)) && isnothing(findfirst(m -> !isnothing(m.buy) && m.npf.xt3d, models)) &&
+            unsupported(models[ibuy].buy.file, "BUY6 and XT3D in one solution")
+        isempty(gncs) || unsupported(models[ibuy].buy.file, "BUY6 and GNC6 in one solution")
+    end
     if !isempty(gncs)
         file = isempty(gncs[1].file) ? "GNC" : gncs[1].file
         (any(m -> m.npf.xt3d, models) || any(ex -> ex.xt3d, exchanges)) && unsupported(file, "GNC6 and XT3D in one solution")
@@ -298,6 +306,8 @@ function _uniform_options(models::Vector{GwfSpec}, setups, exchanges::Vector{Exc
     byname = Dict(m.name => i for (i, m) in enumerate(models))
     for ex in exchanges
         k1, k2 = byname[ex.model1], byname[ex.model2]
+        # T9.14: PERCHED and HIGHEST_CELL_SATURATION hold in the interface model too.
+        interface = interface_buy(ex, models[k1])
         c1, c2 = build_connectivity(models[k1]), build_connectivity(models[k2])
         ict1, ict2 = setups[k1].properties.icelltype, setups[k2].properties.icelltype
         d = ex.data
@@ -306,12 +316,12 @@ function _uniform_options(models::Vector{GwfSpec}, setups, exchanges::Vector{Exc
             (ict1[n] != 0 || ict2[m] != 0) || continue
             if d.ihc[i] == 0
                 (ex.variablecv == o.variablecv && ex.dewatered == o.dewatered) || return false
-                o.perched && return false
+                o.perched && !interface && return false
                 (newton && ex.variablecv) && return false
             else
                 (!newton && ex.newton) && return false
                 (!(newton && ex.newton) && ex.cell_averaging != o.cell_averaging) && return false
-                (newton && ex.newton && o.highest_cell_saturation) && return false
+                (newton && ex.newton && o.highest_cell_saturation && !interface) && return false
             end
         end
     end
@@ -335,10 +345,14 @@ function _mixed_options(parts, exchanges::Vector{<:ExchangeSetup}, conn::Connect
     end
     for ex in exchanges
         e = ex.spec
-        b = (e.variablecv ? _CV_VARCV : Int32(0)) | (e.dewatered ? _CV_DEWAT : Int32(0)) | avg(e.cell_averaging) | _CV_EXCHANGE
+        # T9.14: an interface model, with all options of its model.
+        m1 = parts[ex.m1].spec
+        interface = interface_buy(e, m1)
+        b = (e.variablecv ? _CV_VARCV : Int32(0)) | (e.dewatered ? _CV_DEWAT : Int32(0)) | avg(e.cell_averaging) | (interface ? Int32(0) : _CV_EXCHANGE) |
+            (interface && m1.npf.perched ? _CV_PERCHED : Int32(0)) | (interface && m1.newton && m1.npf.highest_cell_saturation ? _CV_HCS : Int32(0))
         for (i, p) in enumerate(ex.pos)
             ihc = e.data.ihc[i]
-            bits[conn.jas[p]] = b | ((e.newton && ihc != 0) ? _CV_NEWTON : Int32(0)) | (ex.g2[i] < ex.g1[i] ? _CV_TIELO : Int32(0))
+            bits[conn.jas[p]] = b | ((e.newton && ihc != 0) ? _CV_NEWTON : Int32(0)) | (ex.g2[i] < ex.g1[i] && !interface ? _CV_TIELO : Int32(0))
         end
     end
     pernode(f) = reduce(vcat, (fill(f(k), Int(parts[k].conn.nodes)) for k in eachindex(parts)))
@@ -555,9 +569,12 @@ end
 
 function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges), float64::Bool = false)
     conns = Connectivity[build_connectivity(m) for m in models]
-    setups = NpfSetup[npf_setup(m, c; float64) for (m, c) in zip(models, conns)]
+    headrange = density_head_range(models)
+    setups = NpfSetup[npf_setup(m, c; float64, headrange) for (m, c) in zip(models, conns)]
     _check_solution(models, setups, exchanges, ids)
     byname = Dict(m.name => i for (i, m) in enumerate(models))
+    # T9.14: the interface model of an exchange with BUY6 has the options of the models.
+    exchanges = ExchangeSpec[_interface_options(ex, models[byname[ex.model1]]) for ex in exchanges]
     nm = length(models)
     offset = zeros(Int32, nm)
     uoffset = zeros(Int32, nm)
@@ -662,7 +679,7 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
             jj = jas[p]
             c, hn, hm = _exchange_condsat(ex, i, setups[k1].properties, conns[k1], n1[i], setups[k2].properties, conns[k2], n2[i])
             # T6.15: `condcalc`'s K of a horizontal connection (used for convertible cells).
-            ex.data.ihc[i] == 0 || ((hn, hm) = _exchange_hy_condcalc(ex, i, setups[k1].properties, n1[i], setups[k2].properties, n2[i]))
+            (ex.data.ihc[i] == 0 || interface_buy(ex, models[k1])) || ((hn, hm) = _exchange_hy_condcalc(ex, i, setups[k1].properties, n1[i], setups[k2].properties, n2[i]))
             cs[i] = c
             condsat[jj] = c
             d = ex.data
@@ -684,7 +701,9 @@ function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}
     # connections at the end of the solution's exchange list (ConnectionBuilder.f90
     # `setConnectionsToSolution`): the budget rows, budget-file lists and PRINT_FLOWS tables
     # of the other exchanges come first.
-    xsetups = vcat(filter(x -> !x.spec.xt3d, xsetups), filter(x -> x.spec.xt3d, xsetups))
+    # T9.14: also those with BUY6.
+    interface(x) = x.spec.xt3d || interface_buy(x.spec, models[x.m1])
+    xsetups = vcat(filter(!interface, xsetups), filter(interface, xsetups))
     # Nodes: user numbering of each model after those of the models before it.
     nodeuser = reduce(vcat, (c.nodeuser .+ uoffset[k] for (k, c) in enumerate(conns)))
     nodereduced = reduce(vcat, (Int32[r > 0 ? r + offset[k] : r for r in c.nodereduced] for (k, c) in enumerate(conns)))

@@ -388,6 +388,22 @@ function _write_hfb(io, h::HfbSpec, dis::AbstractDisSpec)
     return nothing
 end
 
+# T9.14: BUY6.
+function _write_buy(io, b::BuySpec)
+    _write_block(io, "OPTIONS") do
+        b.formulation === :hh_rhs && _put(io, "HHFORMULATION_RHS")
+        _put(io, "DENSEREF", _mf6_fmt(b.denseref))
+        isempty(b.density_file) || _put(io, "DENSITY FILEOUT", b.density_file)
+    end
+    _write_block(() -> _put(io, "NRHOSPECIES", length(b.drhodc)), io, "DIMENSIONS")
+    _write_block(io, "PACKAGEDATA") do
+        for i in eachindex(b.drhodc)
+            _put(io, i, _mf6_fmt(b.drhodc[i]), _mf6_fmt(b.crhoref[i]), b.modelname[i], b.auxspeciesname[i])
+        end
+    end
+    return nothing
+end
+
 function _write_array_boundary(io, b::BoundarySpec, dis::Union{DisSpec, DisvSpec})
     _write_boundary_options(io, b)
     return _write_array_periods(io, b.periods, b.auxnames, boundary_kind(b) === :RCH ? "irch" : "ievt", dis)
@@ -817,6 +833,7 @@ function write_simulation(dir::AbstractString, spec::SimulationSpec)
         isnothing(m.oc) || _write_file(io -> _write_oc(io, m.oc), dir, m.oc.file)
         isnothing(m.hfb) || _write_file(io -> _write_hfb(io, m.hfb, dis), dir, m.hfb.file)
         isnothing(m.gnc) || _write_file(io -> _write_gnc(io, m.gnc, dis), dir, m.gnc.file)
+        isnothing(m.buy) || _write_file(io -> _write_buy(io, m.buy), dir, m.buy.file)
         isnothing(m.npf.tvk) || _write_tv_files(dir, m.npf.tvk, only(m.npf.tvk_files), dis, spec.simdir)
         (isnothing(m.sto) || isnothing(m.sto.tvs)) || _write_tv_files(dir, m.sto.tvs, only(m.sto.tvs_files), dis, spec.simdir)
         _write_boundaries(dir, m, spec.simdir)

@@ -98,6 +98,8 @@ end
 # leaves, when no water enters that cell or the dry cells above it: by their water balance it is 0. It would set the
 # concentration the cell rewets with, so for transport it is 0 (`dry_cell_flows!`). There is no tolerance: any flow into
 # the dry cells other than 0 keeps the flows below. Measurements: docs/dev/precision.md.
+# T9.14: not with BUY6. There the concentration of a dry cell sets its density at the start of the step in which it rewets, and what matches MF6
+# best is its own way: the flows as they are (henry_nr, henrytidal: 5e-4 of the largest concentration with the rule, 2e-5 without).
 
 # The cell below each cell: 0 if there is none, -1 if there are several (DISU). A cell is above those with a higher number, as in MF6.
 function _cells_below(conn::Connectivity)
@@ -129,7 +131,7 @@ solution the field holds the model's own arrays, and only the specific discharge
 a model of a multi-model solution its part is copied on the device.
 
 With `limit_dry` (transport) and a `NEWTON` model with convertible cells, `flowja` is a copy in which the flow below a
-completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`).
+completely dry cell is 0 when no water enters it or the dry cells above it (`dry_cell_flows!`), but not in a model with BUY6.
 """
 struct GwfFlows{F <: FlowField, G, S, X, L}
     field::F
@@ -164,7 +166,7 @@ function GwfFlows(m::Union{GwfModel, ModelView}; spdis::Bool = true, limit_dry::
             KernelAbstractions.zeros(backend, T, length(pkg.spec.auxnames), length(pkg.nodelist)),
         )
     end
-    limited = limit_dry && spec.newton && !isnothing(cv)
+    limited = limit_dry && spec.newton && !isnothing(cv) && isnothing(spec.buy)
     field = FlowField(
         part || limited ? zt(Int(conn.nja)) : mm.flowja,
         isnothing(cv) ? _device_copy(backend, T.(cell_saturation(m))) : own(cv.sat),
@@ -218,7 +220,7 @@ function update_flow!(p::GwfFlows, step = nothing, last = false)
         pf = ff.packages[k]
         pf.nbound = pkg.nbound
         off > 0 && pkg.nbound > 0 && shift_nodes_kernel!(backend, _WG)(pf.nodelist, pkg.nodelist, Int32(off); ndrange = pkg.nbound)
-        now = (pkg.iblock, pkg.tswindow)
+        now = (pkg.iblock + pkg.aux_version, pkg.tswindow)
         if !isempty(pf.aux) && !isequal(p.auxfor[k], now)  # the window is NaN without time series
             a = eltype(ff.head).(_record_aux(pkg))
             copyto!(pf.aux, 1, a, 1, length(a))
