@@ -273,6 +273,11 @@ is decided (PLAN.md section 8, decision 16).
   - sections 37, 50 and 99: CG with COMPLEX closures blows up (corrections of 3.5e4 m), and a later solve that cuts that residual ten times counts as solved. Compare with the residual at the start of the step
     (`residual0`) and do not apply corrections of an unsolved solve.
 - From T9.25, for every preset: no test notices when the call of `_confirmed!` in `_sln_ca!` is dropped. Add a small model that does.
+- From T9.11:
+  - flow 143: Float32 inner solves reported as solved give corrections of 18 and -4798 m in period 1, which dry 473 cells. With `:auto` it stops later, by luck; with a chosen `:ilu0` or `:amg` it is wrong without a
+    message (639 and 366 cells). Same cause as sections 37, 50 and 99? transport 34 is wrong too (40 dry cells).
+  - `_confirmed!` can reject a step that mf6 accepts after one loose iteration (heads change 2 to 5 cm, OUTER_DVCLOSE 1e-3), and ATS then stops. Seen only when every first try is made to fail (transport 21 and 29,
+    exchanges 1), so check it with the test above and leave it if it does not occur otherwise.
 - From T9.24, by cause, before T9.25 (23 of 390 models WRONG, 16 that stop or take too long; seeds in `docs/dev/test_suite.md`):
   - A large conductance (GHB, CHD) times the resolution of a Float32 head, budget only: 9 models, and flow 129 (inferred). Other closures and preconditioners do not help. Compute that flow from the offset heads or detect it.
   - Accepted too early: transport 24, 120, 192, 200, flow 11, 137. See first what T9.25 leaves of them.
@@ -467,7 +472,7 @@ digits of flow models that converge now change: "We always want the results to b
 - Done when: they pass, and a split model equals the single model in the autotests that
   compare the two.
 
-**T9.11 Stepping API, BMI, builder and writer (M).** Depends: T9.4.
+**T9.11 Stepping API, BMI, builder and writer (M; done 2026-12-28).** Depends: T9.4.
 - Read: `src/stepping.jl`, `src/bmi.jl`, `src/builder.jl`, `src/mf6_writer.jl`.
 - Deliver: libmf6 addresses of the transport model (`<gwt>/X`, CNC and SRC `BOUND`, SPC
   concentrations) as host mirrors and device arrays; `build_*` functions for the GWT packages;
@@ -546,6 +551,7 @@ digits of flow models that converge now change: "We always want the results to b
 - From T9.0: the tight mf6 runs of the Elder, Goswami and rotate models take 12–24 minutes
   each. Do not repeat them with `--force` on the whole set.
 - From T9.10: add `henry_gwtgwt` to `EXCHANGE_CASES`.
+- From T9.11: add the address `<flow model>/<package>/AUXVAR_IDM`, live in libmf6: BUY6 (densities) and SSM6 (concentrations) read auxiliary variables of flow packages.
 - Random models: add BUY to the flow and transport families of T9.24. Flow and transport depend on each other here, so an error in one feeds the other: compare heads and concentrations.
 - Docs: BUY in the supported packages, and a gallery page for the Henry problem.
 - Done when: the Henry and salt lake cases meet section 4.2 for heads and concentrations.
