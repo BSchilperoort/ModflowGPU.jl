@@ -1265,7 +1265,7 @@ function solve!(
             _map!(backend, _setup_row, n, solver.rowfac, solver.colfac, _entries(amat), csr.ia, cg, scaling)
         end
         scaling == 2 && _map!(backend, _setup_l2col, n, solver.colfac, solver.rowfac, _entries(amat), csr.ia, csr.ja, csr.isym)
-        _precond_setup!(solver.precond, solver, _entries(amat), usediag ? diag : nothing, Int(offdiag_id))
+        _precond_setup!(solver.precond, solver, amat, usediag ? diag : nothing, Int(offdiag_id))
         # CG tests the scaled residual (without `colscale`).
         scaletol = !isnothing(tol) && cg && scaling != 0 && !colscale
         scaletol && _map!(backend, _scale_tolerance, n, tol, solver.rowfac)
@@ -1283,7 +1283,7 @@ function solve!(
     if !result.converged && !(result.status in (:criterion, :accepted)) && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.
-        @timed_section :precond_setup precond_setup!(solver.precond, solver, _entries(amat))
+        @timed_section :precond_setup precond_setup!(solver.precond, solver, amat)
         first = result
         result = cg ? _solve_cg!(solver, amat, kstp, res; colscale, trace, tol) : _solve_bcgs!(solver, amat, kstp, res; newton, colscale, trace, tol)
         _precond_record!(solver.precond, result)

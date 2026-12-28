@@ -273,6 +273,16 @@ const AUTO_AMG_OPTIONS = (; update_tol = 0.5)
 function with_preconditioner(ps::PicardSolver, kind::Symbol)
     k, st = ps.krylov, ps.settings
     pst = PicardSettings((f === :krylov ? _with(st.krylov; preconditioner = kind, precond_options = (;), goal = inner_goal(kind)) : getfield(st, f) for f in fieldnames(PicardSettings))...)
+    if eltype(k.x) === Float32 && st.krylov.method === :cg
+        # T9.22: CG in Float32 does not get to the end where the others are needed, in long nearly steady sections. BiCGSTAB does (`BCGS_GUARD`).
+        ks = _with(pst.krylov; method = :bicgstab)
+        pst = PicardSettings((f === :krylov ? ks : getfield(pst, f) for f in fieldnames(PicardSettings))...)
+        backend = get_backend(k)
+        krylov = KrylovSolver(backend, k.csr, _with(ks; preconditioner = :jacobi); Ts = Float32, Tp = eltype(k.minv))
+        precond = build_preconditioner(kind, backend, k.csr, krylov.minv; Ts = Float32, Tp = eltype(k.minv), (kind === :amg ? AUTO_AMG_OPTIONS : (;))...)
+        krylov = KrylovSolver((f === :settings ? ks : f === :precond ? precond : getfield(krylov, f) for f in fieldnames(KrylovSolver))...)
+        return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
+    end
     precond = build_preconditioner(kind, get_backend(k), k.csr, k.minv; Ts = eltype(k.x), Tp = eltype(k.minv), (kind === :amg ? AUTO_AMG_OPTIONS : (;))...)
     krylov = KrylovSolver((f === :settings ? pst.krylov : f === :precond ? precond : getfield(k, f) for f in fieldnames(KrylovSolver))...)
     return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
@@ -771,7 +781,7 @@ function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalMode
         new = _solver!(state.solvers, ps, kind)
         push!(tried, kind)
         k2 = new.settings.krylov
-        with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
+        with_new(s::KrylovSettings) = _with(s; k2.method, k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
         res = solve_with(limited(_with_settings(new.krylov, with_new(k))))
         iterations += res.iterations
         # (The norm may be NaN: the one before broke down.)

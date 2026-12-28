@@ -525,7 +525,19 @@ Adapt.@adapt_structure _CsrOp
     return s
 end
 
-@inline _val(op::_FineOp, ::Type{Ta}, ii, i, j) where {Ta} = @inbounds Ta(op.rowfac[i]) * Ta(op.amat[ii]) * Ta(op.colfac[j])
+@inline _val(op::_FineOp, ::Type{Ta}, ii, i, j) where {Ta} = @inbounds Ta(op.rowfac[i]) * _fine_entry(op.amat, Ta, op.ia, ii, i, j) * Ta(op.colfac[j])
+@inline _fine_entry(amat, ::Type{Ta}, ia, ii, i, j) where {Ta} = @inbounds Ta(amat[ii])
+# T9.22: the diagonal from the row sum, in `Ta`: that of Float32 has lost what a coarse level is to know of the boundaries and storage.
+@inline function _fine_entry(amat::FluxMatrix, ::Type{Ta}, ia, ii, i, j) where {Ta}
+    @inbounds begin
+        i == j || return Ta(amat[ii])
+        d = Ta(amat.rowsum[i])
+        for k in (ia[i] + Int32(1)):(ia[i + 1] - Int32(1))
+            d -= Ta(amat[k])
+        end
+        return d
+    end
+end
 @inline _val(op::_CsrOp, ::Type{Ta}, ii, i, j) where {Ta} = @inbounds Ta(op.a[ii])
 
 """
@@ -698,7 +710,13 @@ function _build!(P::AMGPreconditioner{Ts, Tp, Ta}, solver, amat) where {Ts, Tp, 
         P.host_ja = Array(csr.ja)
     end
     ia, ja = P.host_ia, P.host_ja
-    a = Float64.(Array(amat))
+    a = Float64.(Array(_entries(amat)))
+    if amat isa FluxMatrix
+        rowsum = Array(amat.rowsum)
+        for i in 1:n
+            a[ia[i]] = rowsum[i] - sum(ii -> a[ii], (ia[i] + 1):(ia[i + 1] - 1); init = 0.0)  # `_fine_entry`
+        end
+    end
     rf = Float64.(Array(solver.rowfac))
     cf = Float64.(Array(solver.colfac))
     Threads.@threads for i in 1:n
