@@ -100,7 +100,7 @@ const USEFUL_REDUCTION = 0.1
 The `InnerGoal` of the inner solves with preconditioner `kind`: `REPLACED_ILU0_GOAL`, and MF6's test for the direct solve (`:tridiagonal`). T9.25: also for one that the user
 chose and for MF6's own ILU0 (`:ilu0`); with the closures of IMS alone heads were up to 6 km off without a message.
 """
-inner_goal(kind::Symbol) = kind === :tridiagonal ? InnerGoal() : REPLACED_ILU0_GOAL
+inner_goal(kind::Symbol) = REPLACED_ILU0_GOAL
 
 """
     AUTO_ITERATIONS

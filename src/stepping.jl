@@ -1036,7 +1036,7 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
         before = copy.(kept)
         formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
         kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
-        res = _inner_solve!(check, ps, m, check.krylov, false, kw)
+        res = _inner_solve!(check, ps, m, check.krylov, kw)
         (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, _ibound(m), x)
         size = m isa GwfModel ? 1.0 : abs(_mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, _ibound(m))[1])
         near, closures = max(closure, CONFIRMED.size * size), _rewets(m) ? CONFIRMED.rewet : CONFIRMED.closures

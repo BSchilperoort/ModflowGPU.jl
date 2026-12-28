@@ -411,6 +411,8 @@ _flux_matrix(amat, ::Nothing) = amat
 _flux_matrix(amat, r::Remainder) = FluxMatrix(amat, r.rowsum)
 _entries(amat) = amat
 _entries(a::FluxMatrix) = a.values
+_row_sums(amat) = nothing
+_row_sums(a::FluxMatrix) = a.rowsum
 
 # `x + y` and what its rounding leaves (Knuth).
 @inline function _two_sum(x, y)
