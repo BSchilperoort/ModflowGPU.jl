@@ -1271,12 +1271,13 @@ function solve!(
     return result
 end
 
-# `ims`: MF6's test in the last iteration; `held`: what it gave when it was first not 0 (with a goal the solve then went on; T9.25: when it ends without its goal and the test
-# does not hold any more and the residual has grown, the solve returns that iterate).
-function _status(icnvg, iters, maxiter, ims, held)
-    icnvg == 1 && return :converged
-    icnvg == -1 && return held == 1 || ims == 1 ? :converged : :criterion
-    (ims != 0 || held != 0) && return :accepted
+# `held`: what MF6's test gave when it was first not 0 (with a goal the solve then went on; T9.25: when it ends without its goal and the test does not hold any more and the
+# residual has grown, the solve returns that iterate). T9.22: that first answer decides whether the solve has converged. Where a criterion stops MF6 (-1), the outer iterations of
+# MF6 go on, whatever the closures say of an iterate that was solved further.
+function _status(icnvg, iters, maxiter, held)
+    first = held == 0 ? icnvg : held
+    icnvg != 0 && return first == 1 ? :converged : :criterion
+    held != 0 && return :accepted
     return iters >= maxiter ? :maxiter : :stagnation
 end
 
@@ -1391,7 +1392,8 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         _map!(backend, _copy_to, n, s.x, s.saved)
         l2norm = saved
     end
-    return KrylovResult(icnvg == 1 || held == 1 || ims == 1, innerit, _status(icnvg, innerit, st.maxiter, ims, held), abs(deltax), abs(rmax), l2norm0, l2norm)
+    held == 0 && (held = ims)
+    return KrylovResult((held == 0 ? icnvg : held) == 1, innerit, _status(icnvg, innerit, st.maxiter, held), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
 
 # BiCGSTAB in Float32 (T9.17). A long solve breaks down: `dhat·r` falls to the rounding of its terms, the step
@@ -1570,5 +1572,6 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
         _map!(backend, _copy_to, n, s.x, s.saved)
         l2norm = saved == unscaled0 ? l2norm0 : saved  # `l2norm0`: nothing gained (`solve!`)
     end
-    return KrylovResult(icnvg == 1 || held == 1 || ims == 1, innerit, _status(icnvg, innerit, st.maxiter, ims, held), abs(deltax), abs(rmax), l2norm0, l2norm)
+    held == 0 && (held = ims)
+    return KrylovResult((held == 0 ? icnvg : held) == 1, innerit, _status(icnvg, innerit, st.maxiter, held), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
