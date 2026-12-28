@@ -926,7 +926,8 @@ function _load_buy(ld::_Loader, e::PackageEntry, mname)
             f.path, 0, "Invalid value for IRHOSPEC (0) detected in BUY Package. IRHOSPEC must be > 0 and <= NRHOSPECIES, and duplicate values are not allowed.",
         ),
     )
-    formulation = option(o, "dev_efh_formulation", false) ? :efh : option(o, "hhformulation_rhs", false) ? :hh_rhs : :hh
+    has_option(o, "dev_efh_formulation") && input_error(option_line(o, "DEV_EFH_FORMULATION"), "Invalid keyword 'DEV_EFH_FORMULATION' detected in block 'OPTIONS'.")
+    formulation = option(o, "hhformulation_rhs", false) ? :hh_rhs : :hh
     return BuySpec(;
         name = e.name, denseref = option(o, "denseref", 1000.0), formulation, density_file, drhodc, crhoref, modelname = model,
         auxspeciesname = aux, file = _rel(ld, f.path),

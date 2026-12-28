@@ -351,7 +351,7 @@ NRHOSPECIES) `drhodc`, `crhoref`, `modelname` (the transport model with its conc
 of the stress packages with its concentration); `file`.
 
 `formulation`: `:hh` (the hydraulic head formulation, with asymmetric terms in the matrix), `:hh_rhs` (HHFORMULATION_RHS: these terms on
-the right-hand side) or `:efh` (DEV_EFH_FORMULATION).
+the right-hand side).
 """
 Base.@kwdef struct BuySpec
     name::String = "BUY"

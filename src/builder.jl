@@ -385,6 +385,48 @@ function build_oc(;
     return OcSpec(; head_file = String(isempty(head_file) ? concentration_file : head_file), budget_file = String(budget_file), budgetcsv_file = String(budgetcsv_file), head_print_format, periods = sp, file = String(file))
 end
 
+"""
+    build_buy(species; denseref = 1000.0, formulation = :hh, density_file = "", file = "") -> BuySpec
+
+Variable density (BUY6) for the keyword `buy` of [`build_model`](@ref). The density of the water in a cell is `denseref + Σ drhodc·(c − crhoref)`, with the
+concentrations `c` of transport models in the same simulation. `species` are `transport model name => (; drhodc, crhoref = 0.0, auxname = "CONCENTRATION")`
+pairs, or `name => drhodc`, one per species. `auxname` is the auxiliary variable of GHB6 and RIV6 packages that holds the concentration of the water that
+enters there; an auxiliary variable `DENSITY` gives the density itself, and without either it is `denseref`.
+
+`formulation`: `:hh` (all terms with the head in the matrix, which is then not symmetric) or `:hh_rhs` (HHFORMULATION_RHS: part of them on the right-hand
+side). `density_file`: the binary output file of the densities, written in the steps in which the output control saves the heads.
+
+# Example
+Seawater with 35 g/L and 1025 kg/m³:
+```jldoctest
+julia> buy = build_buy(["trans" => 25 / 35]; density_file = "flow.density")
+BuySpec("BUY", 1 species, denseref 1000.0, hh)
+```
+"""
+function build_buy(species; denseref::Real = 1000.0, formulation::Symbol = :hh, density_file::AbstractString = "", file::AbstractString = "")
+    ctx = "build_buy"
+    _check_choice(ctx, "formulation", formulation, (:hh, :hh_rhs))
+    sp = species isa Pair ? [species] : collect(species)
+    isempty(sp) && _bad(ctx, "NRHOSPECIES must be greater than zero.")
+    function values(name, x)
+        v = x isa Real ? (; drhodc = x) : x
+        haskey(v, :drhodc) || _bad(ctx, "species $name has no drhodc")
+        extra = setdiff(keys(v), (:drhodc, :crhoref, :auxname))
+        isempty(extra) || _bad(ctx, "species $name: unknown $(join(extra, ", ")) (expected drhodc, crhoref, auxname)")
+        return Float64(v.drhodc), Float64(get(v, :crhoref, 0.0)), uppercase(String(get(v, :auxname, "CONCENTRATION")))
+    end
+    v = [values(String(k), x) for (k, x) in sp]
+    model = [uppercase(String(first(p))) for p in sp]
+    foreach(n -> _check_name(ctx, "transport model name", n, LENMODELNAME), model)
+    foreach(x -> _check_name(ctx, "auxiliary variable name", x[3], LENAUXNAME), v)
+    _check_finite([denseref; first.(v); getindex.(v, 2)], ctx, "denseref, drhodc or crhoref")
+    denseref > 0 || _bad(ctx, "denseref must be greater than zero")
+    return BuySpec(;
+        denseref, formulation, density_file = String(density_file), drhodc = first.(v), crhoref = getindex.(v, 2), modelname = model, auxspeciesname = last.(v),
+        file = String(file),
+    )
+end
+
 # The records of the OC package of a model: `dependent` is `"HEAD"` or `"CONCENTRATION"`.
 function _check_oc_records(ctx, oc, dependent)
     isnothing(oc) && return nothing
@@ -674,7 +716,7 @@ end
 
 """
     build_model(name; dis, npf, ic, sto = nothing, oc = nothing, boundaries = [],
-                list_file = "", print_input = false, print_flows = false,
+                buy = nothing, list_file = "", print_input = false, print_flows = false,
                 save_flows = false, newton = false, newton_under_relaxation = false,
                 file = "") -> GwfSpec
 
@@ -684,6 +726,7 @@ order; the spec holds them in MF6's order (WEL, DRN, RIV, GHB, RCH, EVT, CHD, th
 order). Unnamed stress packages get MF6's default names (`"CHD-1"`, ...). Files without a
 name get `<name>.<ext>` (lower case; `<name>.<package name>` for stress packages), the
 names [`write_simulation`](@ref) uses. Model names have at most 16 characters (MF6).
+`buy` ([`build_buy`](@ref)) makes the density depend on concentrations.
 
 # Example
 ```jldoctest; setup = :(dis = build_dis(; delr = 100.0, delc = 100.0, top = 0.0, botm = zeros(10, 5, 1) .- 10))
@@ -698,7 +741,7 @@ GwfSpec("FLOW", DisSpec, boundaries: WEL-1, CHD-1)
 """
 function build_model(
         name::AbstractString; dis::AbstractDisSpec, npf::NpfSpec, ic::IcSpec, sto::Union{Nothing, StoSpec} = nothing,
-        oc::Union{Nothing, OcSpec} = nothing, boundaries = BoundarySpec[], list_file::AbstractString = "",
+        oc::Union{Nothing, OcSpec} = nothing, boundaries = BoundarySpec[], buy::Union{Nothing, BuySpec} = nothing, list_file::AbstractString = "",
         print_input::Bool = false, print_flows::Bool = false, save_flows::Bool = false, newton::Bool = false,
         newton_under_relaxation::Bool = false, file::AbstractString = "",
     )
@@ -714,6 +757,7 @@ function build_model(
     isnothing(oc) || (oc = _with(oc; file = _default_file(oc.file, base, "oc")))
     entries = PackageEntry[PackageEntry(_ftype(dis), dis.file, "DIS"), PackageEntry("NPF6", npf.file, "NPF"), PackageEntry("IC6", ic.file, "IC")]
     isnothing(sto) || push!(entries, PackageEntry("STO6", sto.file, "STO"))
+    isnothing(buy) || (buy = _with(buy; file = _default_file(buy.file, base, "buy")); push!(entries, PackageEntry("BUY6", buy.file, buy.name)))
     counts = Dict{Symbol, Int}()
     named = BoundarySpec[]
     for b in boundaries
@@ -736,7 +780,7 @@ function build_model(
     sorted = BoundarySpec[b for k in order for b in named if boundary_kind(b) === k]
     return GwfSpec(;
         name = mname, list_file = String(list_file), print_input, print_flows, save_flows, newton, newton_under_relaxation,
-        packages = entries, dis, npf, ic, sto, oc, boundaries = sorted, file = _default_file(String(file), base, "nam"),
+        packages = entries, dis, npf, ic, sto, oc, boundaries = sorted, buy, file = _default_file(String(file), base, "nam"),
     )
 end
 
@@ -972,6 +1016,10 @@ function build_simulation(
     mxiter >= 1 || _bad(ctx, "mxiter must be at least 1")
     all(e -> e isa Union{ExchangeSpec, FlowTransportExchangeSpec, TransportExchangeSpec}, exchanges) || _bad(ctx, "exchanges must come from build_exchange")
     exs, flow_transport, transport_exchanges = _check_transport(ctx, ms, transport, exchanges, solutions, np)
+    for m in flow, t in (isnothing(m.buy) ? String[] : m.buy.modelname)
+        any(x -> x.flow == m.name && x.transport == t, flow_transport) ||
+            _bad(ctx, "BUY6 of model $(m.name) needs the concentrations of $t: add that transport model and build_exchange(<flow model>, <transport model>)")
+    end
     for e in exs
         (e.model1 in names && e.model2 in names) || _bad(ctx, "exchange $(e.file): models $(e.model1) and $(e.model2) are not both in the simulation")
     end

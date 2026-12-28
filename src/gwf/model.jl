@@ -302,7 +302,8 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
             noterm[conn.jas[p]] = !interface_buy(ex.spec, sol.models[ex.m1].spec)
         end
         buy = buy_state(
-            backend, T, conn, setup, npf, [((Int(p.offset) + 1):(Int(p.offset) + Int(p.conn.nodes)), p.spec, p.packages) for p in sol.models], packages, noterm,
+            backend, T, conn, setup, npf, [((Int(p.offset) + 1):(Int(p.offset) + Int(p.conn.nodes)), p.spec, p.packages) for p in sol.models], packages, noterm;
+            second = _interface_second(sol, conn),
         )
     end
     m = GwfModel(

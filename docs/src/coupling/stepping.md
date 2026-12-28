@@ -169,6 +169,7 @@ get_var_address(sim, "bound", "gwf"; subcomponent_name = "riv-1")   # "GWF/RIV-1
 | `<model>/<package>/SIMVALS` | the simulated flow of each record, positive into the aquifer | `(maxbound,)` | L³/T | no |
 | `<model>/<package>/NBOUND` | the number of records in force | `(1,)` | - | no |
 | `<model>/<package>/MAXBOUND` | the number of record slots | `(1,)` | - | no |
+| `<model>/<package>/AUXVAR_IDM` | the auxiliary variables of each record, in the order of `AUXILIARY` | `(naux, maxbound)` | - | yes |
 | `<model>/<package>/TSPVAR` | transport models: the concentrations of a CNC package | `(maxbound,)` | M/L³ | yes |
 | `<model>/<package>/SMASSRATE` | transport models: the mass rates of a SRC package | `(maxbound,)` | M/T | yes |
 | `__INPUT__/<model>/SSM-SPC<n>/CONCENTRATION` | the concentrations of an SPC6 file with a list, by record of the flow package | `(maxbound,)` | M/L³ | yes |
@@ -270,7 +271,9 @@ packages are mass rates (M/T).
 
 - **CNC and SRC.** libmf6 keeps the values of these packages in `TSPVAR` and `SMASSRATE`, and has a `BOUND` that stays 0. In ModflowGPU `BOUND`, of shape `(1, maxbound)`, holds
   the same values as `TSPVAR` or `SMASSRATE`, before the MULTIPLIER auxiliary variable. Use the libmf6 names in code that must run on both.
-- **Concentrations of sources.** SSM6 takes them from an SPC6 file, which can be written by address, or from an auxiliary variable of the flow package. That has no address in ModflowGPU (libmf6: `<flow model>/<package>/AUXVAR_IDM`).
+- **Concentrations of sources.** SSM6 takes them from an SPC6 file, which can be written by address, or from an auxiliary variable of the flow package, at `<flow model>/<package>/AUXVAR_IDM`.
+  Written after `prepare_time_step`, both count in that step. With `BUY6` the same auxiliary variables give the density of the water of a GHB or river cell.
+ 
   In `SSM-SPC<n>`, `n` is the number of the file in the `FILEINPUT` block; in `SPC-<i>`, `i` is the number of the flow package in the flow model. `var_addresses` lists the names.
 - **Time series.** A value linked to a time series is evaluated in `prepare_time_step`, so a value that you set after it is used in that step, as in libmf6. One exception, also as in libmf6: in an
   SPC6 file with `READASARRAYS` and a `TAS6` file, `prepare_solve` takes all arrays from the input again, and what you wrote to `DBLVEC` is lost.

@@ -283,6 +283,30 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **Immobile domains without voids.** In a cell with `POROSITY` or `VOLFRAC` 0, no sorption, and `ZETAIM` 0 (or, in a `NEWTON` model, a dry cell), MODFLOW 6 divides zero by zero and stops with a
   floating-point exception. ModflowGPU stops with an `MF6InputError` that names the cell.
 
+## [Variable density (BUY6)](@id variable-density)
+
+The density terms are those of MODFLOW 6, also where that surprises:
+
+- **`LINEAR_ACCELERATION CG`.** The default formulation of `BUY6` gives a nonsymmetric matrix, for which CG is not meant. MODFLOW 6 does not check this and runs CG; ModflowGPU then uses
+  BiCGSTAB (with convertible cells also with `HHFORMULATION_RHS`). The converged result is the same.
+- **The water balance with convertible cells is not exactly closed.** In a connection of partly saturated cells whose centres are not equally far from their common face, MODFLOW 6 uses another conductance for the density term in
+  the equation of one cell than in that of the other: it exchanges the two distances. The flow in the budget file is that of the first cell. The percent discrepancy shows it (0.7 % in one of our random models). `NEWTON`, confined cells and
+  columns of equal width do not have it. ModflowGPU does the same.
+- **`HFB6` with convertible cells, without `NEWTON`.** MODFLOW 6 puts the barrier in series with an entry of the matrix that already contains the density term. The two cells then do not see the same flow, and the difference grows with the height of the heads above
+  elevation zero. On a grid with unequal columns that made the salinity in one of our tests rise to eight times that of the inflow within a few steps, in both programs. ModflowGPU has the same equations. Use `NEWTON`, or a barrier of
+  cells with a low `K`.
+- **Unstable flow.** Dense water above fresh water (a salt lake, the problem of Elder) sinks in fingers that grow from any small difference, rounding included. After enough time two runs of
+  MODFLOW 6 with other closures have other fingers, and so do MODFLOW 6 and ModflowGPU. Compare such models over a short time, or by their total salt mass (see [Comparing results](@ref "Transport")).
+- **Dry cells with `NEWTON`.** The concentration of a dry cell is determined by flows that are only rounding, as in [other models](@ref dry-cell-flows). In the tidal Henry problems of MODFLOW 6 the concentrations in dry cells
+  differ by up to 80 % of that of the sea; two runs of MODFLOW 6 with other solver settings differ as much. In the wet cells the difference is about 1e-5.
+- **`DATA-SPDIS` next to an exchange.** The interface model of MODFLOW 6 computes the specific discharge of the cells at the exchange with the distance between the centres of the saturated parts of the cells; ModflowGPU with that of the
+  whole cells. The difference is about 1e-6 of the largest value in our tests. In a model of one row that is cut by an exchange, MODFLOW 6 also gets a discharge across the row of 1e13 instead of zero, by dividing rounding
+  by rounding; its dispersion is then wrong and the transport model does not converge. ModflowGPU has zero there.
+- **`:single`.** The head differences that drive the flow are often a few millimetres or less. Compare a run in `:single` with one in `:mixed` before you rely on it.
+
+Not supported, with an [`MF6UnsupportedError`](@ref): `BUY6` with `GNC6`; `BUY6` in a solution that also has `XT3D` in another flow model; different formulations in the models of one solution; a periodic exchange of a model with `BUY6`; and
+an exchange between models with `BUY6` and convertible cells that have different `NEWTON` or NPF options, `REWET`, or `THICKSTRT`. MODFLOW 6 itself does not allow `BUY6` with `XT3D` in one model.
+
 ## XT3D
 
 The XT3D coefficients and the matrix of the first solve equal libmf6's (to 1e-15), but:

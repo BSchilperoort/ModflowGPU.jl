@@ -51,7 +51,7 @@ const IMMOBILE_CASES = [
     ["ex-gwt-mt3dms-p02$x" for x in "def"]; ["ex-gwt-mt3dsupp632$x" for x in "abc"]
 ]
 # T9.10: several GWT models in one solution, with GWT6-GWT6 exchanges, and dsp06 without: two flow and two transport models that have nothing to do with each
-# other. Not henry_gwtgwt (BUY6, T9.14), and those with MVT6 or SFT6 (T12.9).
+# other. henry_gwtgwt (BUY6 on both sides of the exchange, and beside it the same model in one piece) runs with the cases of T9.14. Not those with MVT6 or SFT6 (T12.9).
 const EXCHANGE_CASES = [
     [
         "autotest-$g" for g in (
@@ -59,8 +59,35 @@ const EXCHANGE_CASES = [
                 "gwtgwt_oldexg__gwtgwt_oldexg", "dsp06__dsp06",
             )
     ]
-    "ex-gwt-gwtgwt-p10"
+    "ex-gwt-gwtgwt-p10"; ["autotest-henry_gwtgwt__henry01-gwtgwt-$s" for s in ("ups", "cen", "tvd", "utvd")]
 ]
+# T9.14: BUY6, always with the flow model in the same simulation, and how much of each runs here, against mf6 run here: the number of time steps of the first period
+# and of periods (0: all). The whole runs have 250 to 12,000 steps (mf6: up to 24 minutes); docs/src/compatibility/results.md has what they gave. Salt lake, Elder, rotate and Goswami
+# are physically unstable, or have a sharp front: differences of rounding grow in time, between two runs of mf6 too.
+const DENSITY_CASES = Dict(
+    "autotest-henry__henry01" => (50, 0), "autotest-henry_nr__henrynr01" => (10, 25), "autotest-buy_solute_heat__gwtbuy" => (0, 0),
+    ("autotest-henry_gwtgwt__henry01-gwtgwt-$s" => (40, 0) for s in ("ups", "cen", "tvd", "utvd"))...,
+    "ex-gwt-henry-a" => (30, 0), "ex-gwt-henry-b" => (30, 0), "ex-gwt-saltlake" => (15, 0), "ex-gwt-rotate" => (4, 0),
+    "test201_gwtbuy-henryCHD" => (30, 0), "test202_gwtbuy-henryCHDm" => (30, 0), "test203_gwtbuy-henryGHB" => (30, 0), "test204_gwtbuy-henryGHBm" => (30, 0),
+    "test205_gwtbuy-henrytidal" => (10, 25), "test1200_gwtbuy-goswami" => (20, 1), "test1201_gwtbuy-elderRa60" => (8, 1), "test2001_gwtbuy-elderRa400" => (8, 1),
+)
+# Whether the whole runs are compared with the reference runs (by hand).
+const WHOLE_DENSITY_RUNS = Ref(false)
+# The first `n` time steps of the first period (all of them have a multiplier of 1) and the first `periods` periods, with everything saved.
+function _shorten!(dir, n, periods)
+    n == 0 && return nothing
+    _edit(only(filter(endswith(".tdis"), readdir(dir; join = true)))) do s
+        s = replace(s, r"(BEGIN +perioddata *\n *)(\S+)( +)(\d+)"i => m -> (g = match(r"(BEGIN +perioddata *\n *)(\S+)( +)(\d+)"i, m); "$(g[1])$(parse(Float64, g[2]) * n / parse(Int, g[4])) $n"))
+        periods == 0 && return s
+        s = replace(s, r"NPER +\d+"i => "NPER $periods")
+        head, rest = split(s, r"BEGIN +perioddata *\n"i)
+        return head * "BEGIN perioddata\n" * join(split(rest, '\n')[1:periods], '\n') * "\nEND perioddata\n"
+    end
+    for f in filter(endswith(".oc"), readdir(dir; join = true))
+        _edit(s -> replace(s, r"BEGIN +period(.|\n)*"i => "BEGIN period 1\n  SAVE $(occursin(r"CONCENTRATION +FILEOUT"i, s) ? "CONCENTRATION" : "HEAD") ALL\n  SAVE BUDGET ALL\n  PRINT BUDGET ALL\nEND period\n"), f)
+    end
+    return nothing
+end
 # T9.7: the TVD (c) and UTVD (d) schemes; `HIGH_ORDER_SCHEMES` below has those of adv-schemes.
 const HIGH_ORDER_CASES = [
     [
@@ -74,7 +101,7 @@ const HIGH_ORDER_CASES = [
 # The flow and the transport model are simulations of their own; dsp05, mst04 and mst06 to mst08 have no flow at all.
 _from_files(case) = occursin(r"mt3dms-p02[a-f]$|keating$|supp63|dsp05|mst0[4-8]|ex-gwt-moc3d|valley|hecht", case)
 # The flows change in time, and `_use_flow_files!` saves the first.
-_in_memory(case) = case in EXCHANGE_CASES || occursin(r"mst0[13]__|stallman|p09$", case)
+_in_memory(case) = case in EXCHANGE_CASES || haskey(DENSITY_CASES, case) || occursin(r"mst0[13]__|stallman|p09$", case)
 # Period 2 of the long cases is shorter here, against mf6 run here (the texts of the TDIS file).
 # - p02c: 500 of the 1500 steps (also p02a, p02b, p02d to p02f and, 50 of 150, mst05: at the end the rates of mf6 are what its closures leave). Clean water flushes the column: the concentrations fall to 1e-5 of the inflow, and
 #   the reference run of mf6 (closures 1e-10) is then itself 8e-6 of the largest concentration from a
@@ -108,6 +135,8 @@ _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-w
     case in (
         "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
         "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c", "ex-gwt-gwtgwt-p10",
+        "autotest-henry_gwtgwt__henry01-gwtgwt-cen", "autotest-henry_gwtgwt__henry01-gwtgwt-utvd", "ex-gwt-henry-a", "ex-gwt-rotate", "test201_gwtbuy-henryCHD", "test202_gwtbuy-henryCHDm",
+        "test204_gwtbuy-henryGHBm", "test205_gwtbuy-henrytidal", "test1200_gwtbuy-goswami", "test1201_gwtbuy-elderRa60",
         ("autotest-$(x)_gwtgwt__$(x)$(y)_gwtgwt" for (x, y) in (("adv01", "b"), ("adv01", "c"), ("adv02", "a"), ("adv02", "b"), ("adv02", "d")))...,
     )
 # 38,000 to 267,000 cells and hundreds of outer iterations: minutes per run on the CPU, so only on a GPU (T9.6).
@@ -120,7 +149,7 @@ _is_large(case) = occursin(r"synthetic-valley|hecht-mendez-[bc]$", case)
 #   RELATIVE_RCLOSE and mf6 without are 4.6e-5 apart at 300 s (sin2-wave, UTVD), as ours is, and 2e-7 or less in the first 100 s.
 stable_time(case) = occursin(r"voronoi.*central", case) ? (40.0, 8) : occursin(r"schemes__(triangle.*tvd|voronoi_step.*utvd)", case) ? (100.0, 20) : nothing
 
-"The cases of T9.3 to T9.10 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
+"The cases of T9.3 to T9.10 and T9.14 and the flows each runs with: `(name, (:fmi, :memory))` or one of the two."
 transport_cases(; full = milestone_run()) = filter(
     ((c, _),) -> full || !_is_milestone(c), [
         [(c, (:fmi, :memory)) for c in [TRANSPORT_AUTOTESTS; "ex-gwt-mt3dms-p01a"]]
@@ -128,6 +157,7 @@ transport_cases(; full = milestone_run()) = filter(
         [(c, (:fmi,)) for c in [ADV_SCHEMES; HIGH_ORDER_SCHEMES]]
         [(c, _from_files(c) ? (:fmi,) : (:fmi, :memory)) for c in [DISPERSION_CASES; XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES; IMMOBILE_CASES] if !_in_memory(c)]
         [(c, (:memory,)) for c in [XT3D_CASES; HIGH_ORDER_CASES; REACTION_CASES; EXCHANGE_CASES] if _in_memory(c)]
+        [(c, (:memory,)) for c in sort!(collect(keys(DENSITY_CASES))) if !(c in EXCHANGE_CASES)]
     ]
 )
 
@@ -218,6 +248,10 @@ function transport_rundir(f, case, flow::Symbol)
             if _is_adapted(case)
                 _is_short(case) && _edit(s -> replace(s, SHORT_CASES[case]), only(filter(endswith(".tdis"), readdir(run; join = true))))
                 _is_tighter(case) && _tighten!(run)
+                _run_mf6(run)
+                src = run
+            elseif haskey(DENSITY_CASES, case) && !WHOLE_DENSITY_RUNS[]
+                _shorten!(run, DENSITY_CASES[case]...)
                 _run_mf6(run)
                 src = run
             elseif case == "ex-gwt-stallman"
@@ -330,6 +364,7 @@ function run_transport_case(case, flow::Symbol, precision::Symbol; backend = TES
             sorbate = maximum(f -> dependent_file_difference(joinpath(ref, f), joinpath(out, f); time_rtol), filter(endswith(".csrb"), readdir(ref)); init = 0.0),
             obs = maximum(f -> observation_file_difference(file(f), f), r.obs_files; init = 0.0), listing = _zero_budget(case) ? 0.0 : worst(listing_budget_difference, trans, :listing_file), iterations = its, steps = length(mine),
             mf6 = mf6_solution_iterations(ref), flows = worst(dependent_file_difference, flows, :head_file; scale = :range, time_rtol),
+            flow_budget = haskey(DENSITY_CASES, case) ? worst(budget_file_difference, flows, :budget_file) : 0.0,
         )
     end
 end

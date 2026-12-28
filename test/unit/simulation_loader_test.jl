@@ -542,8 +542,6 @@ edit(name, old, new) = Dict{String, Any}(name => replace(BASE_SIM[name], old => 
             for strict in (true, false)
                 e = unsupported_error_of(() -> load_simulation(joinpath(exdir, "ex-gwf-drn-p01a"); strict))
                 @test e.msg == "unsupported: SFR6 package 'SFR-1' in model 'EX-GWF-DRN-P01'"
-                e = unsupported_error_of(() -> load_simulation(joinpath(exdir, "ex-gwt-henry-a"); strict))
-                @test startswith(e.msg, "unsupported: BUY6 package 'BUY' in model 'FLOW'")
             end
         end
     end

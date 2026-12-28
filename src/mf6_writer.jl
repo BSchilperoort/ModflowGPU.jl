@@ -392,7 +392,6 @@ end
 function _write_buy(io, b::BuySpec)
     _write_block(io, "OPTIONS") do
         b.formulation === :hh_rhs && _put(io, "HHFORMULATION_RHS")
-        b.formulation === :efh && _put(io, "DEV_EFH_FORMULATION")
         _put(io, "DENSEREF", _mf6_fmt(b.denseref))
         isempty(b.density_file) || _put(io, "DENSITY FILEOUT", b.density_file)
     end
