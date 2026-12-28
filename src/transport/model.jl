@@ -562,6 +562,16 @@ Adapt.@adapt_structure RowStart
     return @inbounds (v[1, k], v[2, k], v[3, k], v[4, k], v[5, k], v[6, k])
 end
 
+# Adds `a·(x − y)`, in Float32 with its rounding error (T9.22): with the CENTRAL scheme the terms of a cell can be 1e6 times what its concentration
+# changes, and the outer iterations then go on with the rounding of the terms.
+@inline _add_product(s, r, a, x, y) = _sum_add(s, r, a * (x - y))
+@inline function _add_product(s::Float32, r::Float32, a::Float32, x::Float32, y::Float32)
+    d, e = _two_sum(x, -y)
+    p = a * d
+    s, r = _sum_add(s, r, p)
+    return s, r + (fma(a, d, -p) + a * e)
+end
+
 # Advection (`adv_fc`) and dispersion (`dsp_fc`) of the active cell `n`, added to `sums`; with `offdiag` the entries of the matrix.
 @inline function _add_connections!(amat, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric::Bool, offdiag::Bool, own, mask, n, remainder)
     T = eltype(amat)
@@ -578,7 +588,7 @@ end
                 q = flowja[ii] * eqnsclfac
                 a = q * face_weight(scheme, jas, n, m, ii, q)
                 d += q - a
-                s, r = _sum_add(s, r, -a * (c[m] - cn))
+                s, r = _add_product(s, r, -a, c[m], cn)
                 qs, qr = _sum_add(qs, qr, q)
                 sc += T === Float32 ? _pair_size(a, c[m], cn) : abs(a * c[m]) + abs((q - a) * cn)
                 s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, _summed(c, remainder))
@@ -590,8 +600,13 @@ end
                     a += g
                     d -= g
                 end
-                q, size = dispersion_flux(disp, jas, n, m, ii, c)
-                s, r = _sum_add(s, r, -q)
+                q, e, size = _dispersion_sums(disp, jas, n, m, ii, c)
+                if T === Float32
+                    s, r = _sum_add(s, r, -q)
+                    r -= e
+                else
+                    s, r = _sum_add(s, r, -(q + e))
+                end
                 sc += size
             end
             # `sln_ls` with a symmetric solver: the columns of constant cells.

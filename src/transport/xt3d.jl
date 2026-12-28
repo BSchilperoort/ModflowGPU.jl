@@ -480,18 +480,28 @@ end
 The dispersive mass flow into `n` from `m` over entry `ii` of row `n` (`dsp_cq`), exactly minus that into `m`, and the sum of the magnitudes of its
 terms: `disp` is DISPCOEF or an `Xt3dFlux`.
 """
-@inline function dispersion_flux(disp::AbstractVector, jas, n, m, ii, c)
-    @inbounds g = disp[jas[ii]]
-    return @inbounds g * (c[m] - c[n]), _pair_size(g, c[m], c[n])
+@inline function dispersion_flux(disp, jas, n, m, ii, c)
+    s, r, size = _dispersion_sums(disp, jas, n, m, ii, c)
+    return s + r, size
 end
-@inline function dispersion_flux(x::Xt3dFlux, jas, n, m, ii, c)
+
+# The same with the flow as a compensated sum `s + r`.
+@inline function _dispersion_sums(disp::AbstractVector, jas, n, m, ii, c)
+    @inbounds begin
+        g = disp[jas[ii]]
+        s, r = _add_product(zero(g), zero(g), g, c[m], c[n])
+        return s, r, _pair_size(g, c[m], c[n])
+    end
+end
+@inline function _dispersion_sums(x::Xt3dFlux, jas, n, m, ii, c)
     T = eltype(c)
     @inbounds begin
         i, jj = Int32(n), Int32(ii)
         a, b, ia, ib = i < m ? (i, m, jj, x.isym[jj]) : (m, i, x.isym[jj], jj)
         ca, cb = c[a], c[b]
         g = x.coef[jas[ii]]
-        s, r, sc = g * (cb - ca), zero(T), _pair_size(abs(g), ca, cb)
+        s, r = _add_product(zero(T), zero(T), g, cb, ca)
+        sc = _pair_size(abs(g), ca, cb)
         for (cell, entry, ccell, sgn) in ((a, ia, ca, one(T)), (b, ib, cb, -one(T)))
             p, k = _xt3d_row(x, cell, entry)
             for il in Int32(1):k
@@ -500,13 +510,12 @@ end
                 g = x.cross[p + il]
                 g == zero(T) && continue  # also a dry cell, with the concentration 1e30
                 ci = c[x.ja[i0]]
-                s, r = _sum_add(s, r, sgn * g * (ci - ccell))
+                s, r = _add_product(s, r, sgn * g, ci, ccell)
                 sc += _pair_size(abs(g), ci, ccell)
             end
         end
-        q = s + r
     end
-    return n < m ? q : -q, sc
+    return n < m ? (s, r, sc) : (-s, -r, sc)
 end
 
 # What the matrix diagonal gets besides the sum over the connections.
