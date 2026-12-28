@@ -366,6 +366,17 @@ end
     @test isempty(setdiff(documented, addresses))   # a documented address that does not exist
 end
 
+# T9.11 review: in `:single` no repetition in an adaptive period where cells can dry (flow model 143 of the sweep became wrong without a message).
+@testset "A step that is not repeated" begin
+    for_each_precision() do p
+        s = initialize(joinpath(@__DIR__, "..", "models", "ats", "ats02"); backend = TEST_BACKEND, precision = p.preset, write_output = false)
+        prepare_time_step(s)
+        prepare_solve(s)
+        @test isnothing(s.sols[1].start) == (p.T === Float32)
+        finalize_simulation(s)
+    end
+end
+
 # T9.11: the last `solve` of a step that does not converge does the repetition of `run_simulation`. The first try is cut off after two outer iterations.
 @testset "A step repeated in a loop over solve" begin
     sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
@@ -394,13 +405,21 @@ end
             # The CSV file has the rows of the repetition only.
             @test countlines(joinpath(out, "outer.csv")) == 1 + o.iterations
             # A value set between the calls: no repetition.
-            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
             ok, calls, finished = step!(s; write = true)
             @test !ok && calls == 4 && !finished && isnothing(s.results[1].outer.failed)
             finalize_simulation(s)
+            # Nor with the heads of a coupled model after `prepare_solve`.
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
+            prepare_time_step(s)
+            prepare_solve(s)
+            @test !isnothing(s.sols[1].start)
+            set_value(s, "RDE/X", get_value(s, "RDE/X"))
+            @test isnothing(s.sols[1].start)
+            finalize_simulation(s)
             # The rest of the run after such a step.
             r = run_simulation(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
-            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
             step!(s)
             for _ in 2:length(r.steps)
                 ModflowGPU.update(s)
