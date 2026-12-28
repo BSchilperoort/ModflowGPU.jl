@@ -467,6 +467,9 @@ The stepping API works as libmf6 and its XMI/BMI interface do, with these differ
   `prepare_time_step` or `prepare_solve`. A write between `prepare_solve` and
   `finalize_solve` is discarded with a warning at `finalize_solve`; use
   [`set_value`](@ref) to change a value during the outer iterations.
+- A value that a time series gives is evaluated in `prepare_time_step`, in MODFLOW 6 in `prepare_solve`. So a value written between the two calls is used in that step, where MODFLOW 6
+  overwrites it (with array input of SPC6 and a time-array series, it overwrites all arrays of the file).
+- The `BOUND` of CNC and SRC packages holds their values; in libmf6 it is there but stays 0, and `TSPVAR` and `SMASSRATE` hold them (ModflowGPU has these too).
 - `BOUND` is the package data before the `AUXMULTNAME` multiplier is applied. For RIV
   ModflowGPU keeps `BOUND` (stage, conductance, bottom), as earlier MODFLOW 6 versions
   and ModflowCoupling do; MODFLOW 6.8 has separate `STAGE`, `COND` and `RBOT` arrays.

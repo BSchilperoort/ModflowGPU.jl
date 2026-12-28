@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bart Schilperoort <b.schilperoort@esciencecenter.nl>
+Date: Mon, 28 Dec 2026 06:09:31 +0100
+Subject: [PATCH] T9.11: solve a time step with do_time_step
+
+A step that does not converge is then solved once more with another preconditioner, as in
+ModflowGPU's run_simulation.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ examples/global/parity_mf6.jl | 12 ++----------
+ src/gpu_engine.jl             | 27 ++++++++++++++++++---------
+ src/model.jl                  |  8 +-------
+ 3 files changed, 21 insertions(+), 26 deletions(-)
+
+diff --git a/examples/global/parity_mf6.jl b/examples/global/parity_mf6.jl
+index ad73872..ae29ac5 100644
+--- a/examples/global/parity_mf6.jl
++++ b/examples/global/parity_mf6.jl
+@@ -27,7 +27,7 @@ Modes (`mode=`):
+   10) or `tight` (OUTER_DVCLOSE 1e-9, INNER_DVCLOSE 1e-10, INNER_RCLOSE `rclose`, default
+   1e-8, OUTER_MAXIMUM 500, INNER_MAXIMUM 2000, as the T5.3 parity test). Each day is timed
+   in stages (see `DAY_COLS`): input (set the fields, `prepare_time_step`, write the BOUND
+-  arrays), solve (`prepare_solve`, the outer iterations, `finalize_solve`), output
++  arrays), solve (`engine_do_time_step`), output
+   (`finalize_time_step`: flows, budgets, listing; then the coupling outputs heads, baseflow,
+   capillary rise). Reading the recorded inputs from disk and saving the outputs are not
+   timed. With `save=1` the heads (active nodes, both layers), the baseflow and the
+@@ -271,15 +271,7 @@ function replay()
+         sync()
+         t1 = time_ns()
+         # solve
+-        MC.engine_prepare_solve(gw.mf)
+-        converged = false
+-        outer = 0
+-        for _ in 1:MC.max_outer(gw)
+-            converged = MC.engine_solve(gw.mf)
+-            outer += 1
+-            (converged || MC.engine_diverged(gw.mf)) && break
+-        end
+-        MC.engine_finalize_solve(gw.mf)
++        converged, outer = MC.engine_do_time_step(gw.mf, MC.max_outer(gw))
+         sync()
+         t2 = time_ns()
+         # output: flows and budgets, then the coupling outputs
+diff --git a/src/gpu_engine.jl b/src/gpu_engine.jl
+index 0dcd55c..05bb939 100644
+--- a/src/gpu_engine.jl
++++ b/src/gpu_engine.jl
+@@ -118,15 +118,24 @@ end
+ 
+ engine_prepare_time_step(mf::ModflowModel) = MF.prepare_time_step(mf, 0.0)
+ engine_prepare_time_step(sim::GpuSimulation) = ModflowGPU.prepare_time_step(sim)
+-engine_prepare_solve(mf::ModflowModel) = MF.prepare_solve(mf)
+-engine_prepare_solve(sim::GpuSimulation) = ModflowGPU.prepare_solve(sim)
+-engine_solve(mf::ModflowModel) = MF.solve(mf)
+-engine_solve(sim::GpuSimulation) = ModflowGPU.solve(sim)
+-"Whether the outer iterations stopped early without converging (ModflowGPU only)."
+-engine_diverged(::ModflowModel) = false
+-engine_diverged(sim::GpuSimulation) = sim.outer.diverged
+-engine_finalize_solve(mf::ModflowModel) = MF.finalize_solve(mf)
+-engine_finalize_solve(sim::GpuSimulation) = ModflowGPU.finalize_solve(sim)
++"""
++    engine_do_time_step(engine, maxiter) -> (converged, outer)
++
++Solve the time step: whether it converged, and the number of outer iterations (at most
++`maxiter` for MODFLOW 6). ModflowGPU solves a step that does not converge once more with
++another preconditioner.
++"""
++function engine_do_time_step(mf::ModflowModel, maxiter)
++    MF.prepare_solve(mf)
++    converged, outer = false, 0
++    while !converged && outer < maxiter
++        converged = MF.solve(mf)
++        outer += 1
++    end
++    MF.finalize_solve(mf)
++    return converged, outer
++end
++engine_do_time_step(sim::GpuSimulation, _) = (ModflowGPU.do_time_step(sim), last(sim.results).outer.iterations)
+ engine_finalize_time_step(mf::ModflowModel) = MF.finalize_time_step(mf)
+ engine_finalize_time_step(sim::GpuSimulation) = ModflowGPU.finalize_time_step(sim)
+ engine_finalize(mf::ModflowModel) = BMI.finalize(mf)
+diff --git a/src/model.jl b/src/model.jl
+index dee47f5..f698874 100644
+--- a/src/model.jl
++++ b/src/model.jl
+@@ -358,13 +358,7 @@ function advance!(m::GroundwaterModel)
+     engine_prepare_time_step(mf)
+     m.completed == 0 && calibrate_bmi!(m)
+     apply_stresses!(m)
+-    engine_prepare_solve(mf)
+-    converged = false
+-    for _ in 1:max_outer(m)
+-        converged = engine_solve(mf)
+-        (converged || engine_diverged(mf)) && break
+-    end
+-    engine_finalize_solve(mf)
++    converged, _ = engine_do_time_step(mf, max_outer(m))
+     engine_finalize_time_step(mf)
+     converged || error("$(engine_label(m)) did not converge for the period starting $date")
+     m.completed += 1

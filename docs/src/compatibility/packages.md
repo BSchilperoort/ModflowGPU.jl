@@ -161,9 +161,9 @@ As in MODFLOW 6:
 
 `run_simulation` returns the results of all models in `models`, in the order of the solutions.
 In the stepping API and BMI a transport model has the addresses `"<model>/X"` (concentrations),
-`XOLD`, `IBOUND`, and those of its CNC and SRC packages.
+`XOLD`, `IBOUND`, those of its CNC and SRC packages and the concentrations of its SPC6 files.
 
-[`write_simulation`](@ref) does not write transport models yet.
+Transport models can also be built in memory ([`build_transport_model`](@ref)), and [`write_simulation`](@ref) writes them as MODFLOW 6 input.
 
 ### Several transport models in one solution
 

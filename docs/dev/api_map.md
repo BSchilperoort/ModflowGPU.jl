@@ -269,8 +269,8 @@ it. Underscore-prefixed helpers are omitted.
 
 - **input/transport.jl** (T9.1; EXPORT_ARRAY_ASCII T9.3): GWT6 loader: `_load_gwt` and one `_load_*` per package,
   `_load_transport_exchange`, `_check_flow_transport` (solutions, model types),
-  `_check_flow_exchanges` (gwt.f90, exg-gwtgwt.f90 checks), `check_no_transport` (the writer's
-  rejection). Tests: transport_input (libmf6 memory via validation/libmf6_transport.jl, mf6's
+  `_check_flow_exchanges` (gwt.f90, exg-gwtgwt.f90 checks); T9.11: checks shared with builder_transport.jl
+  (`_check_dispersivities`, `_check_sorption_decay`, `_check_ist_mst`, `_check_same_solution`, `_check_transport_exchange`). Tests: transport_input (libmf6 memory via validation/libmf6_transport.jl, mf6's
   messages, the phase 9 inventory).
 - **discretization/connectivity.jl**: MF6 CSR connectivity layout (PLAN.md 3.3).
   `Connectivity` (ia/ja/jas/isym/ihc, cl1/cl2/hwva/anglex, top/bot/area/xc/yc, reduced
@@ -312,6 +312,9 @@ it. Underscore-prefixed helpers are omitted.
   spherical.
   T6.9: `build_exchange` (GWF6-GWF6 `ExchangeSpec` from cell lists, aux by name),
   `build_simulation(...; exchanges)`.
+- **builder_transport.jl** (T9.11): `build_transport_model`, `build_mst`, `build_ist`, `build_adv`, `build_dsp`, `build_ssm`, `build_spc` (list, or arrays with `dis`),
+  `build_fmi`, `build_exchange(flow, trans)` and `build_exchange(t1, t2, flow_exchange)`; `_check_transport` (the checks between the models, called by `build_simulation`).
+  In builder.jl: `build_boundary` with `:CNC` and `:SRC`, `build_simulation(...; transport_ims)`. Tests: builder.
 - **mf6_writer.jl**: `write_simulation(dir, spec)`: MF6 input files of a spec (DIS grids,
   NPF, IC, STO, OC, `BOUNDARY_KINDS` lists and arrays, TDIS, IMS; generalised from
   ModflowCoupling's `mf6_writer.jl`), round trip `load_simulation` → identical spec.
@@ -322,6 +325,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.12: TVK6 and TVS6 files with their TS6 files (`_write_tv`, `_write_tv_files`;
   FILEIN options of NPF and STO). Tests: tv (round trip).
   T6.13: GNC6 files of a model and an exchange (`_write_gnc`). Tests: gnc (round trip).
+  T9.11: GWT models and their exchanges (`_write_package` methods, `_write_spc`, `_write_series_files`), EXPORT_ARRAY_ASCII (`_exports`). Tests: builder (round trip, mf6).
   T6.16: the ATS6 file (`_write_ats`, `ATS6 FILEIN` in TDIS). Tests: ats (round trip).
   T6.10: TS6 and TAS6 files (`_write_ts`, `_write_tas`, `_series_of_file`: the series of a
   FILEIN name, matched by the path it was read from), their FILEIN options, and linked
@@ -774,7 +778,7 @@ it. Underscore-prefixed helpers are omitted.
   T6.1: `wetdry!` before each formulation; T6.5: with XT3D the rclose scale of a row
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
   T9.20, T9.25: `takeover(model, first, kind)`: which preconditioners may take over in a time step with `:auto` (the whole path: precision.md, "The decision path of `:auto`"); `with_preconditioner(ps, kind)` (shares the vectors), `_solver!`,
-  `timestep_start` / `restart_timestep!` (also in transport/model.jl), `OuterResult.preconditioner` / `.failed`; used by `_sln_ca!` (stepping.jl).
+  `timestep_start` / `restart_timestep!` (also in transport/model.jl), `OuterResult.preconditioner` / `.failed`; used by `_repeat_step!` (stepping.jl).
   T9.21: `KrylovSettings.goal::InnerGoal` (precond/precond.jl: `REPLACED_ILU0_GOAL`, `inner_goal`; tested by `_goal_testcnvg` in krylov.jl, status `:accepted`),
   how far inner solves go on after the closures; `_inner_solve!`, `_switching_solve!`, another preconditioner takes over within a solve (`:auto` only; `AUTO_ITERATIONS`, `AUTO_AMG_OPTIONS`, `OuterState.others` / `.solvers`,
   `OuterResult.switched` / `.first_preconditioner`), kept for the stress period by `finalize_solve`. Tests: krylov, transport ("A vertical cross section").
@@ -996,7 +1000,7 @@ it. Underscore-prefixed helpers are omitted.
   models' budget/AFR CSVs); `has_csv_output` over every solution, `_has_model_csv`.
   T6.16: `_csv_headers`, `csv_retry_headers!` (the outer/inner headers again at each retry
   of step 1 of period 1, `sln_ad`). Tests: ats.
-  T9.9: `CsvOutput.immobile` (IST6 BUDGETCSV).
+  T9.9: `CsvOutput.immobile` (IST6 BUDGETCSV). T9.11: `csv_start!`, `csv_again!`: a repeated step keeps the rows of its last try.
   T6.23: `ImsSpec.csv_replaced` (earlier CSV_OUTER/INNER_OUTPUT names) created empty.
 
 ## Running a simulation
@@ -1029,8 +1033,9 @@ it. Underscore-prefixed helpers are omitted.
   `device_bound_check_kernel!`);
   addresses `get_var_address`, `var_addresses`, `input_addresses`, `get_value_ptr` (host
   Float64 mirror, absolute; `device = true` for the engine array), `get_value`,
-  `set_value` (X, BOUND). Mirror sync rules in the file header; BOUND and NODELIST
-  mirrors are versioned (T4.6: copied only when the engine values changed, dirty check by
+  `set_value` (X, BOUND). Mirror sync rules in the file header.
+  T9.11: also `<gwt>/<package>/TSPVAR` / `SMASSRATE` (`_vector_name`) and the concentrations of SPC6 files (`_spc_addresses`, `_spc_variable`).
+  BOUND and NODELIST mirrors are versioned (T4.6: copied only when the engine values changed, dirty check by
   memcmp). T5.2: device BOUND writes between `prepare_time_step` and `prepare_solve` (the
   contract ModflowCoupling's device-resident coupling uses; header of the file). Tests: stepping
   (T8.5: "addresses documented" checks that `var_addresses` of a model with every stress
@@ -1054,7 +1059,7 @@ it. Underscore-prefixed helpers are omitted.
   1's / the current one's); `_check_asymmetric` per solution; `prepare_solve(sim, k)` /
   `solve` / `finalize_solve` per solution (`_check_solution(s, isol)`, `_check_current`);
   `do_time_step` → `_solution_group!` (SolutionGroup.f90 `sgp_ca`: MXITER Picard loop, the
-  passes before the last undone) → `_sln_ca!` (T9.20, T9.25: repeats a step that failed once with `:ilu0`, `_confirmed!` (solves the result further, `CONFIRMED`, `_formulation_state`); `active_solver`, `_start_with!`); addresses per view model (`_variable`,
+  passes before the last undone) → `_sln_ca!` (calls `solve` up to MXITER times); the last call of `solve` repeats a step that failed (T9.20, T9.25, T9.11: `_repeat_step!`, from `SolutionRun.start`, so in every kind of loop, ATS periods and MXITER > 1; `gaveup`: more calls return false) once with `:ilu0`, `_confirmed!` (solves the result further, `CONFIRMED`, `_formulation_state`; `active_solver`, `_start_with!`); addresses per view model (`_variable`,
   `_view_variable`, `_package`, `_sln_index`: `SLN_<k>/MXITER`); `device_writes` holds the
   packages. Tests: multimodel.
   T6.16: ATS6. `Simulation` fields `clock` (`TdisClock` or `nothing`), `retry` (MF6's

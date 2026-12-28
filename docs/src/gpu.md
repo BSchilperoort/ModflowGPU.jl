@@ -168,8 +168,8 @@ than MODFLOW 6:
   and if `:mc_ilu0` then fails again in the first solve, the next 2, 4 and at most 8 periods do. A period with time steps less than half as long (daily steps after a steady state) starts with `:mc_ilu0`, because storage makes
   the equations easier to solve.
 - In a transport model with `XT3D` (not `XT3D_OFF` or `XT3D_RHS`), in `:mixed` and `:double`, solves start with `:jacobi`, because `:mc_ilu0` has about a dozen colours there and a costly set-up. When a time step needs more than 20 iterations
-  (10 more for each further outer iteration), `:mc_ilu0` takes over for the rest of the stress period; if that happens in several periods in a row, the next 1, 2, 4 and at most 8 periods start with `:mc_ilu0`. On an AMD RX 7800 XT with 1 million cells, steps took 0.45 to 1 times as long as with `:mc_ilu0` alone. A step that does not converge is first repeated without `:jacobi`; where steps are
-  not repeated (see below) it is not used.
+  (10 more for each further outer iteration), `:mc_ilu0` takes over for the rest of the stress period; if that happens in several periods in a row, the next 1, 2, 4 and at most 8 periods start with `:mc_ilu0`. On an AMD RX 7800 XT with 1 million cells, steps took 0.45 to 1 times as long as with `:mc_ilu0` alone. A step that does not converge is first repeated without `:jacobi`; in
+  periods with adaptive time steps and with MXITER above 1 it is not used.
 
 On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 2.4 times as long per step
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm to 10 m off, 11 to 34 times (43 to 110 ms). The heads are more than 10 times closer to the exact ones.
@@ -192,8 +192,9 @@ A transport step can also fail while all its linear solves converge: with the li
 themselves may not converge, in MODFLOW 6 too. The repetition hardly ever helps then.
 The step after a failed one starts with the preconditioner it would have had. With the `CONTINUE` option the run goes on, as in MODFLOW 6.
 
-A step is never repeated in a stress period with adaptive time steps
-(ATS6 makes the step shorter), with MXITER above 1, when you choose a preconditioner yourself, or when your own code calls `solve`.
+This holds in `run_simulation` and in the [stepping API](coupling/stepping.md), also when your own code calls `ModflowGPU.solve`: the last call then does the repetition. With adaptive time steps (ATS6) the
+step is repeated before it is made shorter, and with MXITER above 1 in every pass over the solutions. The CSV files of the iterations (`CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`) have the
+rows of the repetition only. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

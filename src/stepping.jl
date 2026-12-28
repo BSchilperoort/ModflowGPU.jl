@@ -6,7 +6,8 @@
 #                            (`Mf6PrepareTimestep`: `tdis_set_timestep`, `model_rp`)
 #   prepare_solve            start the step: storage `rho`, `hold ← h`, CHD heads
 #                            (`prepareSolve`: `model_ad`)
-#   solve -> converged       one outer iteration (`xmi_solve`: `sln_ca` loop body)
+#   solve -> converged       one outer iteration (`xmi_solve`: `sln_ca` loop body); the last one also repeats a step
+#                            that does not converge with another preconditioner (T9.11, `_repeat_step!`)
 #   finalize_solve           flows and budget (`finalizeSolve`: `model_cq`, `model_bd`)
 #   finalize_time_step       output (`Mf6FinalizeTimestep`: `model_ot`)
 #   do_time_step, update     the steps above in one call; finalize_simulation
@@ -683,6 +684,10 @@ One outer (Picard) iteration of the current time step (libmf6's `solve`); return
 the step has converged. Call it up to MXITER times (`get_value(sim, "SLN_1/MXITER")`).
 `isol` is the solution number (T6.15: that of the last [`prepare_solve`](@ref)).
 
+With `preconditioner = :auto` the call that ends the step without convergence (call MXITER, or an earlier one after which more iterations are of no use) solves the whole
+step once more, as described at [`do_time_step`](@ref), and returns whether that converged (T9.11). It takes as long as a whole step. After it, more calls
+do nothing and return `false`. A step in which you set values with [`set_value`](@ref) between the calls is not repeated, because your code would have to set them again.
+
 Not exported, because `solve` is also exported by CommonSolve (the SciML packages) and
 would be ambiguous next to it: write `ModflowGPU.solve`. See [`prepare_time_step`](@ref)
 for an example.
@@ -817,7 +822,7 @@ the step (on the device), the time series are evaluated for the shorter step, an
 results, budgets and cumulative volumes of the failed try are dropped (the results are kept
 in `sim.retried`). [`get_time_step`](@ref) and [`get_current_time`](@ref) then return the
 length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update`](@ref))
-retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
+retries with a shorter step: a step solved with `prepare_solve`, `solve` and `finalize_solve` does not, as in
 libmf6.
 
 With `preconditioner = :auto` (T9.21, T9.25) another preconditioner takes over, for the rest of the stress
@@ -827,7 +832,8 @@ MXITER above 1 and in a loop over `solve` of your own. After a period whose firs
 start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long.
 A solution that does not converge within OUTER_MAXIMUM is solved once more from the start of the step, the way MODFLOW 6 does
 it: with `:ilu0`, and inner solves that stop at the closures of IMS. When that converges, `:ilu0` stays in use until the end of the stress
-period. The listing file names the step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
+period. The listing file names the step. In an adaptive period this is done before the step gets shorter, and with MXITER above 1 in every pass of the group.
+[`ModflowGPU.solve`](@ref) does it too, so a loop over `solve` of your own gives the same results (T9.11).
 
 # Example
 ```julia

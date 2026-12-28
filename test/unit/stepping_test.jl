@@ -352,6 +352,14 @@ end
     end
     addresses = Set(generic.(var_addresses(s)))
     finalize_simulation(s)
+    # T9.11: CNC and SRC of a transport model.
+    gwt = build_transport_model(
+        "all"; dis, mst = build_mst(dis; porosity = 0.2), ic = build_ic(dis; strt = 0.0), boundaries = [list(:CNC, [1.0]), build_boundary(:SRC, dis; periods = [1 => (; cells = [(1, 1, 1)], values = [1.0])])],
+    )
+    s = initialize(build_simulation(gwt; tdis = build_tdis(; perlen = 1.0)); backend = TEST_BACKEND, write_output = false)
+    pkgs = [uppercase(b.name) for b in gwt.boundaries]
+    union!(addresses, generic.(var_addresses(s)))
+    finalize_simulation(s)
     page = read(joinpath(pkgdir(ModflowGPU), "docs", "src", "coupling", "stepping.md"), String)
     documented = Set(m[1] for m in eachmatch(r"`((?:<model>|SLN_1|TDIS)(?:/(?:<package>|[A-Z0-9_-]+))+)`", page))
     @test isempty(setdiff(addresses, documented))   # an address missing from the page
