@@ -423,7 +423,7 @@ to `sb`; `q` and the residual do not change. Device-safe.
 """
 @inline function connection_terms(condsat::AbstractVector, Δr, jas, ibound, h, n, m, ii, jac::Bool = true)
     c, dr = _connection(condsat, Δr, jas, ibound, n, m, ii)
-    return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+    return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
 end
 
 @inline function connection_terms(cv::ConvertibleNpf{T}, Δr, jas, ibound, h, n, m, ii, jac::Bool = true) where {T}
@@ -436,9 +436,9 @@ end
         if nwt && (code & Int32(32)) != Int32(0)
             # T6.15: an exchange without NEWTON (`condcalc`): the standard conductance.
             c, _ = _cv_npf_conductance(cv, ibound, h, lo, hi, j)
-            return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+            return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
         elseif nwt
-            d = h[m] - h[n] + dr
+            d = _head_difference(h[m], h[n], dr)
             dlh = n == lo ? d : -d
             # Upstream: `lo` when its head is higher. MF6 compares absolute heads, which tie
             # exactly for equal starting heads; the offsets carry their rounding, so a
@@ -479,7 +479,7 @@ end
         end
         c, perched = _cv_conductance(cv, ibound, h, lo, hi, j)
         if !perched
-            return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+            return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
         end
         b = cv.botoff[lo]
         if n == lo

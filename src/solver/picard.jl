@@ -64,7 +64,7 @@ of the first outer iteration, with the row sums of `formulate!(::TransportModel)
 at least the residual of a change of its cell by the floor of INNER_DVCLOSE.
 """
 const FLOAT32_CLOSURES = (;
-    outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, dvclose_head_factor = 1.0, dvclose_head_cap = 1.0e-2, inner_rclose_factor = 0.1,
+    outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, dvclose_head_factor = 1.0, dvclose_head_cap = 1.0e-2, inner_rclose_factor = 1.0,
 )
 
 """
@@ -722,7 +722,7 @@ end
 # stays in use for the rest of the time step (longer: `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can
 # dry cells. Each takes over once per step.
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
-    solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
+    solve_with(k) = _true_result(solve!(m.δ, k, m.sys.amat, m.res; kw...), ps, m, k, kw.tol)
     confirm && return solve_with(krylov)
     chosen = m isa GwfModel && isempty(state.others) && state.switched == 0  # flow, not `:auto`
     res = _jacobi_or_switching_solve!(state, ps, m, krylov, solve_with)
@@ -732,6 +732,41 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     unsolved = res.status === :accepted && !_close(res, krylov.settings.goal) &&
         (eltype(m) === Float32 || chosen && res.l2norm > krylov.settings.goal.reduction * state.residual0)
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
+end
+
+"""
+    TRUE_RESIDUAL
+
+T9.22: in Float32 the residual that a Krylov method updates can become small while that of its result stays as large as it was: heads kilometres off, with a solve that says it has
+converged. So the residual of the result is computed after each solve (`_true_result`), and one that is not below `reduction` times the residual at its start has not converged, unless
+that of every row is within `rows` times its rounding.
+"""
+const TRUE_RESIDUAL = (; reduction = 0.1, rows = 10.0)
+
+@inline function _true_residual_term(::Type{Ta}, i, res, amat, ia, ja, δ, ibound, tol, rows) where {Ta}
+    @inbounds begin
+        ibound[i] > 0 || return _zeros4(Ta)
+        s, c = res[i], zero(res[i])
+        for ii in ia[i]:(ia[i + 1] - Int32(1))
+            s, c = _sum_add(s, c, -amat[ii] * δ[ja[ii]])
+        end
+        r = Ta(s + c)
+        return r * r, tol !== nothing && abs(r) <= rows * tol[i] ? zero(Ta) : one(Ta), Ta(res[i]) * Ta(res[i]), zero(Ta)
+    end
+end
+
+_true_result(res::KrylovResult, ps::PicardSolver, m::NumericalModel, k::KrylovSolver, tol) = _true_result(eltype(m), res, ps, m, k, tol)
+_true_result(::Type, res, ps, m, k, tol) = res
+function _true_result(::Type{Float32}, res, ps, m, k, tol)
+    (res.iterations == 0 || !isfinite(res.l2norm)) && return res
+    r2, above, r02, _ = @timed_section :true_residual _mapreduce!(
+        ps.reducer, m.backend, _true_residual_term, _SUM4, Int(m.conn.nodes), m.res, m.sys.amat, m.scsr.ia, m.scsr.ja, m.δ, _ibound(m), tol, Float32(TRUE_RESIDUAL.rows),
+    )
+    r, r0 = sqrt(r2), sqrt(r02)
+    solved = above == 0 || r <= TRUE_RESIDUAL.reduction * r0
+    # Nothing gained: the heads stay as they are.
+    solved || r < r0 || fill!(m.δ, 0.0f0)
+    return KrylovResult(res.converged && solved, res.iterations, solved ? res.status : :maxiter, res.dvmax, res.rmax, r0, solved ? min(r, r0) : r)
 end
 
 function _jacobi_or_switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)

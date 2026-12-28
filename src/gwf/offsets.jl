@@ -67,6 +67,51 @@ function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icell
 end
 
 """
+    constant_heads(model::GwfSpec) -> Vector{Tuple{Int, Float64}}
+
+The user nodes and heads of the CHD records of the first stress period that has any, for `constant_references!`.
+"""
+function constant_heads(model)
+    out = Tuple{Int, Float64}[]
+    for b in model.boundaries
+        boundary_kind(b) === :CHD || continue
+        p = isempty(b.periods.data) ? nothing : first(b.periods.data)
+        p isa PeriodList && append!(out, zip(p.nodeu, view(p.bound, 1, :)))
+    end
+    return out
+end
+
+"""
+    constant_references!(r, conn::Connectivity, constant) -> r
+
+For Float32 heads (T9.22): the constant head as the reference of its cell. The rounding of the offsets of two neighbours with the same constant head is then not a head difference,
+which a large conductance makes a flow between them.
+"""
+function constant_references!(r::Vector{Float64}, conn::Connectivity, constant)
+    isempty(constant) && return r
+    zmin, zmax = extrema(r)
+    d = max(zmax - zmin, REFERENCE_FALLBACK_MIN_DISTANCE)
+    for (nu, h) in constant
+        n = 0 < nu <= conn.nodesuser ? conn.nodereduced[nu] : 0
+        n > 0 && zmin - d <= h <= zmax + d && (r[n] = h)
+    end
+    return r
+end
+
+"""
+    round_references!(r, conn::Connectivity) -> r
+
+For Float32 heads (T9.22): round the reference heads such that their differences over the connections are exact in Float32, 24 bits of the largest one. Which value `r` has
+does not matter, but a rounding error of a difference is a flow of the conductance times that error, up to the size of the budget (flow model 129 of the sweep).
+"""
+function round_references!(r::Vector{Float64}, conn::Connectivity)
+    largest = maximum(abs, reference_differences(conn, r); init = 0.0)
+    (0.0 < largest < Inf) || return r
+    q = 2.0^(exponent(largest) - 22)
+    return map!(x -> round(x / q) * q, r, r)
+end
+
+"""
     density_head_range(models) -> Union{Nothing, Tuple{Float64, Float64}}
 
 T9.14: the range of the boundary heads (CHD, GHB, RIV stage, DRN elevation) of the models of one solution with BUY6 whose

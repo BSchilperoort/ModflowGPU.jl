@@ -576,7 +576,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 cf = x.tc[t] * (x.tside[t] == Int32(0) ? g0 : g1)
                 ta, tb = x.ta[t], x.tb[t]
                 dt = x.tdr[t]
-                v = cf * (h[ta] - h[tb] + dt)
+                v = cf * _head_difference(h[ta], h[tb], dt)
                 s, c = _sum_add(s, c, v)
                 qa += abs(v)
                 if asm

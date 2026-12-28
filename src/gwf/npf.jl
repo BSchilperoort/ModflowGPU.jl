@@ -523,11 +523,11 @@ a model, all in Float64 on the host. `float64`: the setup is for a Float64 state
 (`bottom_reference`). `headrange`: see `density_head_range`.
 """
 npf_setup(model::GwfSpec, conn::Connectivity = build_connectivity(model); float64::Bool = false, headrange = density_head_range((model,))) =
-    npf_setup(model.npf, model.ic, model.dis, conn; newton = model.newton, float64, headrange, iconvert = isnothing(model.sto) ? nothing : model.sto.iconvert)
+    npf_setup(model.npf, model.ic, model.dis, conn; newton = model.newton, float64, headrange, constant = constant_heads(model), iconvert = isnothing(model.sto) ? nothing : model.sto.iconvert)
 
 function npf_setup(
         npf::NpfSpec, ic::IcSpec, dis::AbstractDisSpec, conn::Connectivity; newton::Bool = false,
-        iconvert::Union{Nothing, AbstractVector{<:Integer}} = nothing, float64::Bool = false, headrange = nothing,
+        iconvert::Union{Nothing, AbstractVector{<:Integer}} = nothing, float64::Bool = false, headrange = nothing, constant = (),
     )
     p = npf_properties(npf, dis, conn; newton, strt = ic.strt)
     # Reference heads (PLAN.md 3.7 rule 1): clamped into the cell for cells whose
@@ -536,6 +536,7 @@ function npf_setup(
     conv = Int32[(p.icelltype[n] != 0 || (!isnothing(iconvert) && iconvert[conn.nodeuser[n]] != 0)) ? 1 : 0 for n in 1:conn.nodes]
     atbottom = float64 && !newton && bottom_reference(npf) ? p.icelltype .!= 0 : nothing
     r = reference_heads(conn, ic.strt; icelltype = conv, atbottom, headrange)
+    float64 || (constant_references!(r, conn, constant); round_references!(r, conn))
     condsat, hyl, hyh = _calc_condsat(p, conn)
     return NpfSetup(p, condsat, r, reference_differences(conn, r), hyl, hyh)
 end

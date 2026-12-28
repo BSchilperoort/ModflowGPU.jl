@@ -397,6 +397,14 @@ Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder(KernelAbstr
     return s, (x - (s - b)) + (y - b)
 end
 
+# `x − y + dr`, the difference of two heads from their offsets. In Float32 as if rounded once: the offsets can be large, and their difference is multiplied with the conductance.
+@inline _head_difference(x, y, dr) = x - y + dr
+@inline function _head_difference(x::Float32, y::Float32, dr::Float32)
+    s, e = _two_sum(x, -y)
+    t, f = _two_sum(s, dr)
+    return t + (e + f)
+end
+
 # The storage of a row: how fast the rate changes with the head at the start of the step (`_storage_slopes`).
 @inline _old_storage_slope(n, ::Nothing) = false
 @inline function _old_storage_slope(n, sto::Tuple)

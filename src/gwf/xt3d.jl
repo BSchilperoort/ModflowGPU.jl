@@ -553,7 +553,7 @@ struct NoOffset end
     @inbounds begin
         t1 = tptr[j]
         for t in t1:(tptr[j + 1] - Int32(1))
-            x = tc[t] * (h[ta[t]] - h[tb[t]] + tdr[t])
+            x = tc[t] * _head_difference(h[ta[t]], h[tb[t]], tdr[t])
             t == t1 && (qp = x)
             s, c = _sum_add(s, c, x)
             a += abs(x)
