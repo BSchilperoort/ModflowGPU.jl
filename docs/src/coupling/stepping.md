@@ -49,7 +49,7 @@ needs `prepare_time_step`, `do_time_step` and `finalize_time_step`: set inputs a
 
 A step that does not converge is solved once more with another [preconditioner](../gpu.md#Preconditioner). In a loop over `ModflowGPU.solve`, as above, the last of the
 MXITER calls does that, so it can take as long as a whole step; the results are those of `do_time_step`. The step is not repeated when your code sets values
-with `set_value` between the calls of `solve`. When the step still fails, `finalize_solve` and `finalize_time_step` (without the CONTINUE option) return `false`, and your code must check that.
+with `set_value` between the calls of `solve`, or sets `<model>/X` after `prepare_solve`. When the step still fails, `finalize_solve` and `finalize_time_step` (without the CONTINUE option) return `false`, and your code must check that.
 Only `do_time_step` and `update` also try shorter steps with ATS6.
 
 The calls must come in this order; a call out of order throws an `ArgumentError` that
@@ -281,7 +281,7 @@ sim = initialize("path/to/flow_and_transport")
 sources = "__INPUT__/TRANS/SSM-SPC1/CONCENTRATION"
 while get_current_time(sim) < get_end_time(sim)
     prepare_time_step(sim)
-    set_value(sim, sources, 2 .* get_value(sim, sources))   # concentration of each well
+    set_value(sim, sources, fill(20.0, length(get_value(sim, sources))))   # concentration of each well
     do_time_step(sim)
     finalize_time_step(sim)
 end
