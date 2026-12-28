@@ -244,7 +244,8 @@ the models of solution 1, then those of solution 2, and so on. [`do_time_step`](
 group's Picard loop when its `MXITER` > 1). Called one by one, each solution goes from
 `prepare_solve(sim, k)` through `ModflowGPU.solve(sim, k)` to `finalize_solve(sim, k)`
 before the next one starts; `prepare_time_step` and `finalize_time_step` are called once
-per step:
+per step. This is one pass over the solutions, as with libmf6: where a group has `MXITER` > 1, use `do_time_step`,
+or the results differ from those of `run_simulation`.
 
 ```julia
 prepare_time_step(sim)
