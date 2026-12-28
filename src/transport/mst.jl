@@ -155,7 +155,11 @@ Adapt.@adapt_structure SorptionTerm
     d = sorbed_derivative(t.iso, n, c)
     ds = sorbed_change(t.iso, n, c, cold)
     old = sorbed(t.iso, n, cold)
-    return -w * d, -w * ds + q * old, w * (d * abs(c) + abs(ds) + abs(old)) + abs(q * old)
+    return -w * d, -w * ds + q * old, (c isa Float32 ? abs(w * ds) : w * (d * abs(c) + abs(ds) + abs(old))) + abs(q * old)
+end
+@inline function _old_slope(t::SorptionTerm, n, cold)
+    q = @inbounds(t.rhob[n]) * (_or_zero(t.strgss, n) + _or_zero(t.strgsy, n))
+    return (@inbounds(t.bulk[n] * t.sat[n]) * t.rdelt + q) * sorbed_derivative(t.iso, n, cold)
 end
 
 "First-order decay of the dissolved mass (`mst_fc_dcy`): nothing where the concentration is not positive."

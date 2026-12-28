@@ -140,6 +140,7 @@ mutable struct TransportSolution{T <: AbstractFloat, B <: Backend, C <: CsrStruc
     kper::Int
     offdiag::Bool
     offdiag_id::Int
+    const remainder::Any
 end
 
 Base.eltype(::TransportSolution{T}) where {T} = T
@@ -169,11 +170,12 @@ function TransportSolution(
     z(k) = KernelAbstractions.zeros(backend, T, k)
     c, cold, res, δ = z(n), z(n), z(n), z(n)
     ibound = KernelAbstractions.ones(backend, Int32, n)
+    remainder = Remainder(backend, T, n)
     # XT3D without its other terms (`_dispersion`) only where that holds for the models and the interface models alike.
     lagged = any(s -> !isnothing(s.dsp) && s.dsp.xt3d === :lhs, specs) && all(_flow_saturation_constant(s, f) for (s, f) in zip(specs, flowmodels)) && all(_is_straight, conns) && all(g -> _is_straight(g.conn), setup.grids)
     parts = map(eachindex(specs)) do k
         rg = (offsets[k] + 1):offsets[k + 1]
-        state = (; c = view(c, rg), cold = view(cold, rg), res = view(res, rg), δ = view(δ, rg), ibound = view(ibound, rg), lagged)
+        state = (; c = view(c, rg), cold = view(cold, rg), res = view(res, rg), δ = view(δ, rg), ibound = view(ibound, rg), lagged, remainder = isnothing(remainder) ? nothing : Remainder(view(remainder.low, rg), view(remainder.lowold, rg)))
         TransportModel(backend, T, specs[k]; flow = flowmodels[k], simdir, conn = conns[k], state)
     end
     parts = Vector{TransportModel}(parts)
@@ -209,7 +211,7 @@ function TransportSolution(
         parts, setup, backend, (; nodes = n, ia, ja), scsr, extended, sys, c, cold, res, δ, ibound, igroups, values, start,
         map(dev, _added_entries(setup, groups, ia, ja)), Vector{Any}(collect(Any, exchangeflows)),
         Tuple{Int, VI, VI}[_exchange_entries(setup, ie, groups, group_of, dev) for ie in eachindex(setup.exchanges)],
-        BoundaryPackage[pkg for p in parts for pkg in p.packages], KernelAbstractions.zeros(backend, Int32, 1), false, 0, false, 0,
+        BoundaryPackage[pkg for p in parts for pkg in p.packages], KernelAbstractions.zeros(backend, Int32, 1), false, 0, false, 0, remainder,
     )
 end
 
@@ -660,6 +662,7 @@ function formulate!(m::TransportSolution{T}; symmetric::Bool = false, terms::Boo
     offdiag && !isempty(a.target) && interface_matrix_kernel!(b, _WG)(
         m.sys.amat, a.ptr, a.source, a.target, a.row, a.column, m.values, m.ibound, symmetric; ndrange = length(a.target),
     )
+    remainder_residual!(m.res, m.remainder, m.sys.amat, m.scsr, m.ibound, nothing)
     m.offdiag = true
     return m
 end
@@ -678,6 +681,7 @@ function _backtracking!(state::OuterState, ps::PicardSolver, m::TransportSolutio
     return nothing
 end
 _dependent(m::TransportSolution) = m.c
+_remainder(m::TransportSolution) = m.remainder
 _ibound(m::TransportSolution) = m.ibound
 _newton(::TransportSolution) = false
 _drains(::TransportSolution) = false

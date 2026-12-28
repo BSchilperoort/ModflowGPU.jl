@@ -615,7 +615,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     fine = T === Float32 && state.since < SENSITIVE_CLOSURE.iterations ? _closure_scale(m) : 1.0
     if st.relative
         size = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, ibound)
-        dvfloor = fine * st.dvclose_head_factor * eps(T) * max(abs(size[1]), abs(size[2]))
+        dvfloor = fine * st.dvclose_head_factor * eps(T) * (T === Float32 ? abs(size[2]) : max(abs(size[1]), abs(size[2])))
     end
     if state.noise_floor || st.relative
         kdv = max(st.krylov.dvclose * ds, dvfloor)

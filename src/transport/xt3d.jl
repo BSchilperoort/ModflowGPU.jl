@@ -482,7 +482,7 @@ terms: `disp` is DISPCOEF or an `Xt3dFlux`.
 """
 @inline function dispersion_flux(disp::AbstractVector, jas, n, m, ii, c)
     @inbounds g = disp[jas[ii]]
-    return @inbounds g * (c[m] - c[n]), g * (abs(c[m]) + abs(c[n]))
+    return @inbounds g * (c[m] - c[n]), _pair_size(g, c[m], c[n])
 end
 @inline function dispersion_flux(x::Xt3dFlux, jas, n, m, ii, c)
     T = eltype(c)
@@ -491,7 +491,7 @@ end
         a, b, ia, ib = i < m ? (i, m, jj, x.isym[jj]) : (m, i, x.isym[jj], jj)
         ca, cb = c[a], c[b]
         g = x.coef[jas[ii]]
-        s, r, sc = g * (cb - ca), zero(T), abs(g) * (abs(ca) + abs(cb))
+        s, r, sc = g * (cb - ca), zero(T), _pair_size(abs(g), ca, cb)
         for (cell, entry, ccell, sgn) in ((a, ia, ca, one(T)), (b, ib, cb, -one(T)))
             p, k = _xt3d_row(x, cell, entry)
             for il in Int32(1):k
@@ -501,7 +501,7 @@ end
                 g == zero(T) && continue  # also a dry cell, with the concentration 1e30
                 ci = c[x.ja[i0]]
                 s, r = _sum_add(s, r, sgn * g * (ci - ccell))
-                sc += abs(g) * (abs(ci) + abs(ccell))
+                sc += _pair_size(abs(g), ci, ccell)
             end
         end
         q = s + r

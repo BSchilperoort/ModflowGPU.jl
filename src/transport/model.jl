@@ -62,6 +62,7 @@ A transport model on a device in precision `T`; `initialize` makes one per GWT6 
 - `packages` (CNC6, then SRC6), `srctop` (a `HighestSaturated` or `nothing` per package) and
   `sources` (`SsmPackage` per flow package);
 - `eqnsclfac`: MF6's scale of the flow terms, 1 for GWT (GWE: ρ·c_p of water);
+- `remainder` (T9.22): the `Remainder` of `c` and `cold` in Float32, else `nothing`;
 - `part`: with several models in the solution (T9.10) the place of this one in it (`SolutionPart`): `c`, `cold`, `res`, `δ` and `status.ibound` are then views
   into the vectors of the `TransportSolution`, whose matrix has the rows of this model, and `sys` is empty. `nothing` for a model alone.
 """
@@ -100,6 +101,7 @@ mutable struct TransportModel{T <: AbstractFloat, S <: AbstractTransportSpec, B 
     const dry::Vector{Bool}
     const messages::Vector{String}
     part::Any
+    const remainder::Any
 end
 
 """
@@ -141,6 +143,7 @@ function TransportModel(backend::Backend, ::Type{T}, spec::GwtSpec; flow = nothi
         ImmobileDomain[ImmobileDomain(backend, T, i, conn) for i in spec.ist], ImmobileTerm((z(isempty(spec.ist) ? 0 : n) for _ in 1:3)...),
         packages, Union{Nothing, HighestSaturated}[p.spec.highest_saturated ? HighestSaturated(p) : nothing for p in packages], sources,
         c, cold, res, δ, z(conn.nja), z(), z(correct ? n : 0), 1.0, 0, 0.0, false, 0, true, zeros(Bool, n), [_flow_message(spec, flow, producer)], nothing,
+        isnothing(state) ? Remainder(backend, T, n) : state.remainder,
     )
 end
 
@@ -296,6 +299,7 @@ function start_timestep!(m::TransportModel, step::TimeStep, last::Bool; retry::B
     _restart_reactions!(m.reactions)
     advance_immobile!(m; retry)
     advance_concentration_kernel!(m.backend, _WG)(m.c, m.cold, m.status.ibound, retry; ndrange = Int(m.conn.nodes))
+    start_remainder!(m.remainder, m.status.ibound; retry)
     isnothing(m.flow) || update_flow!(m.flow, step, last)
     changed = set_active_status!(m.status, m.c, m.field, m.csr.ia, m.csr.ja)
     changed && _status_messages!(m)
@@ -389,6 +393,20 @@ without cancellation, and the size of its parts (for the scale of the residual).
 """
 function node_term end
 
+"How fast the rate of a term rises with the old concentration of the cell, for the `Remainder` of the concentrations (T9.22)."
+@inline _old_slope(term, n, cold) = zero(cold)
+
+@inline _add_old_remainder(s, r, terms, n, cold, ::Nothing) = (s, r)
+@inline _add_old_remainder(s, r, ::Tuple{}, n, cold, ::Remainder) = (s, r)
+@inline function _add_old_remainder(s, r, terms::Tuple, n, cold, x::Remainder)
+    s, r = _sum_add(s, r, -_old_slope(terms[1], n, cold) * @inbounds(x.lowold[n]))
+    return _add_old_remainder(s, r, Base.tail(terms), n, cold, x)
+end
+
+# The size of `a·(x − y)` for the tolerance of a row. In Float32 (T9.22) that of the difference: the concentrations have their `Remainder`, so their rounding does not count.
+@inline _pair_size(a, x, y) = a * (abs(x) + abs(y))
+@inline _pair_size(a::Float32, x::Float32, y::Float32) = abs(a * (x - y))
+
 "Storage in the mobile domain (`mst_fc_sto`, `mst_cq_sto`); `rdelt` is `1/Δt`."
 struct StorageTerm{V, VS, T}
     pore::V
@@ -402,8 +420,9 @@ Adapt.@adapt_structure StorageTerm
 @inline function node_term(t::StorageTerm, n, c, cold)
     v = @inbounds t.pore[n] * t.sat[n] * t.rdelt
     q = _or_zero(t.strgss, n) + _or_zero(t.strgsy, n)
-    return -v, -v * (c - cold) + q * cold, v * (abs(c) + abs(cold)) + abs(q * cold)
+    return -v, -v * (c - cold) + q * cold, _pair_size(v, c, cold) + abs(q * cold)
 end
+@inline _old_slope(t::StorageTerm, n, cold) = @inbounds t.pore[n] * t.sat[n] * t.rdelt + _or_zero(t.strgss, n) + _or_zero(t.strgsy, n)
 
 "FLOW_IMBALANCE_CORRECTION (`fmi_fc`)."
 struct CorrectionTerm{V, VI, T}
@@ -561,7 +580,7 @@ end
                 d += q - a
                 s, r = _sum_add(s, r, -a * (c[m] - cn))
                 qs, qr = _sum_add(qs, qr, q)
-                sc += abs(a * c[m]) + abs((q - a) * cn)
+                sc += T === Float32 ? _pair_size(a, c[m], cn) : abs(a * c[m]) + abs((q - a) * cn)
                 s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, c)
             end
             if disp !== nothing
@@ -585,7 +604,7 @@ end
 
 @kernel function transport_formulate_kernel!(
         amat, diag, res, scale, @Const(sia), @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(cold), @Const(ibound),
-        terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny, rows,
+        terms, eqnsclfac, symmetric::Bool, offdiag::Bool, tiny, rows, remainder,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -598,6 +617,8 @@ end
                 amat, _row_start(rows.start, n, T), ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric, offdiag, rows.own, rows.mask, n,
             )
             s, r = _sum_add(s, r, -cn * (qs + qr))
+            T === Float32 && (sc += abs(cn * (qs + qr)))
+            s, r = _add_old_remainder(s, r, terms, n, cold[n], remainder)
             d, s, r, sc = _add_node_terms(terms, n, cn, cold[n], d, s, r, sc)
             abs(d) < tiny && (d = -one(T))
             amat[sid] = d
@@ -648,8 +669,9 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     )
     transport_formulate_kernel!(m.backend, _WG)(
         amat, diag, m.res, scale, sia, csr.ia, csr.ja, csr.jas, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, m.cold, m.status.ibound,
-        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15), rows; ndrange = Int(csr.nodes),
+        _node_terms(m, _next_iteration!(m.reactions)), T(m.eqnsclfac), symmetric, offdiag && !xt3d, T(1.0e-15), rows, m.remainder; ndrange = Int(csr.nodes),
     )
+    isnothing(m.part) && remainder_residual!(m.res, m.remainder, amat, m.scsr, m.status.ibound, nothing)
     m.offdiag = true
     return m
 end
@@ -700,6 +722,7 @@ end
 function restart_timestep!(m::TransportModel, ::PicardSolver, start)
     _restart_reactions!(m.reactions)
     _map!(m.backend, _restart_concentration, length(m.c), m.c, m.cold, m.status.ibound, m.status.event, m.status.cwet)
+    start_remainder!(m.remainder, m.status.ibound; retry = true)
     # A cell can rewet in the step in which it gets a constant concentration.
     for pkg in m.packages
         pkg isa ConstantPackage && apply_chd_heads!(m.c, pkg)
@@ -707,6 +730,7 @@ function restart_timestep!(m::TransportModel, ::PicardSolver, start)
     return m
 end
 _dependent(m::TransportModel) = m.c
+_remainder(m::TransportModel) = m.remainder
 # With backtracking MF6 formulates once more for the solve (`sln_buildsystem` in `sln_calc_fc` after `sln_backtracking`), which limits
 # the zero-order decay rates again. In the first outer iteration that changes nothing.
 function _backtracking!(state::OuterState, ps::PicardSolver, m::TransportModel, it::Integer, scale)
@@ -737,7 +761,7 @@ _coef(::Nothing, csr) = nothing
 _coef(d::Dispersion, csr) = d.coef
 
 # The mass flow into `n` from `m` over entry `ii` (`adv_cq`, `dsp_cq`). `active`: advection between the cells.
-@inline function _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active::Bool = true)
+@inline function _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active::Bool = true, remainder = nothing)
     f = zero(eltype(c))
     @inbounds if scheme !== nothing && active
         q = flowja[ii] * eqnsclfac
@@ -747,34 +771,54 @@ _coef(d::Dispersion, csr) = d.coef
     if disp !== nothing
         f += first(dispersion_flux(disp, jas, n, m, ii, c))
     end
-    return f
+    return f + _low_flux(remainder, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active)
+end
+# The same for the remainders of the concentrations, without the limiters.
+@inline _low_flux(::Nothing, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active) = false
+@inline function _low_flux(x::Remainder, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active)
+    f = zero(eltype(x.low))
+    @inbounds if scheme !== nothing && active
+        q = flowja[ii] * eqnsclfac
+        w = face_weight(scheme, jas, n, m, ii, q)
+        f = q * (one(q) - w) * x.low[n] + q * w * x.low[m]
+    end
+    return disp === nothing ? f : f + first(dispersion_flux(disp, jas, n, m, ii, x.low))
 end
 
-@kernel function transport_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), eqnsclfac)
+@kernel function transport_flowja_kernel!(out, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), eqnsclfac, remainder)
     ii = @index(Global)
     T = eltype(out)
     @inbounds begin
         n = irow[ii]
         m = ja[ii]
         active = ibound[n] != Int32(0) && ibound[m] != Int32(0)
-        out[ii] = ii == ia[n] ? zero(T) : _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active)
+        out[ii] = ii == ia[n] ? zero(T) : _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, m, ii, active, remainder)
     end
 end
 
-@kernel function node_rate_kernel!(rate, flowja, @Const(ia), term, @Const(c), @Const(cold), @Const(ibound))
+@kernel function node_rate_kernel!(rate, flowja, @Const(ia), term, @Const(c), @Const(cold), @Const(ibound), remainder)
     n = @index(Global)
     @inbounds begin
-        r = ibound[n] > Int32(0) ? node_term(term, n, c[n], cold[n])[2] : zero(eltype(rate))
+        r = zero(eltype(rate))
+        if ibound[n] > Int32(0)
+            h, r, _ = node_term(term, n, c[n], cold[n])
+            remainder === nothing || (r += h * remainder.low[n] + _old_slope(term, n, cold[n]) * remainder.lowold[n])
+        end
         rate[n] = r
         flowja[ia[n]] += r
     end
 end
 
-@kernel function source_rate_kernel!(rate, term, @Const(nodelist), @Const(c), @Const(ibound))
+@kernel function source_rate_kernel!(rate, term, @Const(nodelist), @Const(c), @Const(ibound), remainder)
     i = @index(Global)
     @inbounds begin
         n = nodelist[i]
-        rate[i] = n > Int32(0) && ibound[n] > Int32(0) ? source_record(term, i, c[n])[2] : zero(eltype(rate))
+        r = zero(eltype(rate))
+        if n > Int32(0) && ibound[n] > Int32(0)
+            h, r, _ = source_record(term, i, c[n])
+            remainder === nothing || (r += h * remainder.low[n])
+        end
+        rate[i] = r
     end
 end
 
@@ -789,20 +833,20 @@ function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
     n = Int(csr.nodes)
     set_field!(m.scheme, csr, m.c)
-    transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, ibound, T(m.eqnsclfac); ndrange = Int(csr.nja))
-    node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound; ndrange = n)
+    transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, ibound, T(m.eqnsclfac), m.remainder; ndrange = Int(csr.nja))
+    node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound, m.remainder; ndrange = n)
     for (term, rate, _) in _reaction_terms(m.reactions, m, 0)
-        node_rate_kernel!(b, _WG)(rate, m.flowja, csr.ia, term, m.c, m.cold, ibound; ndrange = n)
+        node_rate_kernel!(b, _WG)(rate, m.flowja, csr.ia, term, m.c, m.cold, ibound, m.remainder; ndrange = n)
     end
     for s in m.sources
         f = s.flows
         length(s.rate) == length(f.q) || (s.rate = KernelAbstractions.zeros(b, T, length(f.q)))
         f.nbound == 0 && continue
-        source_rate_kernel!(b, _WG)(s.rate, _source_term(m, s), f.nodelist, m.c, ibound; ndrange = f.nbound)
+        source_rate_kernel!(b, _WG)(s.rate, _source_term(m, s), f.nodelist, m.c, ibound, m.remainder; ndrange = f.nbound)
         boundary_flowja_kernel!(b, _WG)(m.flowja, csr.ia, s.rate, f.nodeptr, f.noderec; ndrange = n)
     end
     isempty(m.correction) ||
-        node_rate_kernel!(b, _WG)(m.correction, m.flowja, csr.ia, CorrectionTerm(m.field.flowja, csr.ia, T(m.eqnsclfac)), m.c, m.cold, ibound; ndrange = n)
+        node_rate_kernel!(b, _WG)(m.correction, m.flowja, csr.ia, CorrectionTerm(m.field.flowja, csr.ia, T(m.eqnsclfac)), m.c, m.cold, ibound, m.remainder; ndrange = n)
     for pkg in m.packages
         if pkg isa ConstantPackage
             calc_chd_rate!(pkg, m.flowja, csr.ia, csr.ja, ibound)
