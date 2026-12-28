@@ -1748,8 +1748,8 @@ function set_value(s::Simulation, address::AbstractString, values::AbstractArray
     length(values) == length(cur) || throw(DimensionMismatch("set_value: $(length(values)) values for \"$address\" of length $(length(cur))"))
     copyto!(cur, Float64.(vec(values)))
     var.set(s, cur)
-    # T9.11: another try from the start of the step would not have the values that a coupled model sets from one outer iteration to the next.
-    s.stage === :solving && (s.sols[s.isol].start = nothing)
+    # T9.11: another try from the start of the step would not have the values that a coupled model sets from one outer iteration to the next, nor its first heads.
+    (s.stage === :solving || s.stage === :prepared_solve && endswith(uppercase(address), "/X")) && (s.sols[s.isol].start = nothing)
     mir = get(s.mirrors, uppercase(address), nothing)
     if !isnothing(mir)
         copyto!(mir.host, cur)

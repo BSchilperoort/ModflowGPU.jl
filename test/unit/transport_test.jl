@@ -969,10 +969,25 @@ test_model_selected("transport_unit") && @testset "Addresses of a transport mode
             "trans.wel.spc" => ("wellconc" => "4.0"),
         ),
     )
+    # Values from time series: written after `prepare_time_step` they count, but not those of the array SPC6 file, which `spc_ad` takes from the input again.
+    series(name, a, b) = "BEGIN attributes\n  NAME $name\n  METHOD linear\nEND attributes\nBEGIN timeseries\n  0.0 $a\n  20.0 $b\nEND timeseries\n"
+    linked(dir) = write_files(
+        mkpath(dir), merge(
+            transport_files(
+                "trans.cnc" => ("  BOUNDNAMES\n" => "  BOUNDNAMES\n  TS6 FILEIN trans.cnc.ts\n"), "trans.cnc" => ("1 3 1 2.0" => "1 3 1 inflow"),
+                "trans.src" => ("  HIGHEST_SATURATED\n" => "  HIGHEST_SATURATED\n  TS6 FILEIN trans.src.ts\n"), "trans.src" => ("0.25" => "load"),
+                "trans.rch.spc" => ("  PRINT_INPUT\n" => "  TAS6 FILEIN trans.rch.tas\n"), "trans.rch.spc" => ("BEGIN period 2" => "BEGIN period 1\n  concentration TIMEARRAYSERIES rain\nEND period\nBEGIN period 3"),
+            ), Dict(
+                "trans.cnc.ts" => series("inflow", 1.0, 21.0), "trans.src.ts" => series("load", 0.1, 2.1),
+                "trans.rch.tas" => "BEGIN attributes\n  NAME rain\n  METHOD linear\nEND attributes\nBEGIN time 0.0\n  CONSTANT 100.0\nEND time\nBEGIN time 20.0\n  CONSTANT 900.0\nEND time\n",
+            ),
+        ),
+    )
     spc = ["__INPUT__/TRANS/SSM-SPC2/CONCENTRATION", "TRANS/SPC-2/DBLVEC"]
     models = (
         ("mt3dms-p03", example, isdir(p03), "GWT_P03-MF6", ["CNC-1/TSPVAR"], String[]),
         ("all packages", small, true, "TRANS", ["CNC-1/TSPVAR", "SRC-1/SMASSRATE"], spc),
+        ("time series", linked, true, "TRANS", ["CNC-1/TSPVAR", "SRC-1/SMASSRATE"], ["__INPUT__/TRANS/SSM-SPC1/CONCENTRATION", "TRANS/SPC-2/DBLVEC"]),
     )
     for (name, make, there, model, own, others) in models
         there && libmf6_available() || (@info "Skipping the addresses of $name: no reference/ or libmf6"; continue)
@@ -994,7 +1009,8 @@ test_model_selected("transport_unit") && @testset "Addresses of a transport mode
                     prepare_time_step(s)
                     for a in sets
                         # A value written on the device is not seen on the host.
-                        how === :device && a in others || @test isapprox(get_value(s, a), d["before $a"]; rtol, atol = 1.0e-6)
+                        # (libmf6 has the arrays of a TAS6 file in DBLVEC from `prepare_solve` on.)
+                        how === :device && a in others || name == "time series" && endswith(a, "DBLVEC") || @test isapprox(get_value(s, a), d["before $a"]; rtol, atol = 1.0e-6)
                         _tm_write(s, a, how)
                     end
                     do_time_step(s)
@@ -1002,7 +1018,10 @@ test_model_selected("transport_unit") && @testset "Addresses of a transport mode
                         how === :device && a in others && continue
                         x, y = get_value(s, a), d[a]
                         @test length(x) == length(y)
-                        worst = max(worst, maximum(abs.(vec(x) .- vec(y))) / max(maximum(abs, y), 1.0))
+                        # (libmf6 leaves the SIMVALS of records that are not in force undefined, sometimes NaN.)
+                        n = endswith(a, "SIMVALS") ? Int(only(d[replace(a, "SIMVALS" => "NBOUND")])) : length(y)
+                        x, y = vec(x)[1:n], vec(y)[1:n]
+                        worst = max(worst, maximum(abs.(x .- y); init = 0.0) / max(maximum(abs, y; init = 0.0), 1.0))
                     end
                     finalize_time_step(s)
                 end

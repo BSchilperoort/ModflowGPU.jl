@@ -104,6 +104,22 @@ function spc_ad!(s::SpcInput, var::Symbol, window::NTuple{2, Float64})
     return nothing
 end
 
+# T9.11: `spc_ad` runs in `prepare_solve`: with a TAS6 file it copies the arrays of the input to `dblvec` in every step, over what a coupled model wrote after
+# `prepare_time_step` (measured with libmf6). List input has no copy: values written after `prepare_time_step` count.
+function spc_copy_arrays!(s::SpcInput, var::Symbol)
+    (s.spec.readasarrays && _ts_active(s)) || return nothing
+    name = lowercase(String(var))
+    if isnothing(s.block)
+        fill!(s.values, 0.0)
+    elseif haskey(s.block.tas, name)
+        tas_values!(s.values, _spc_series(s.spec, s.block.tas[name]), s.window...)
+    else
+        copyto!(s.values, s.block.values[name])
+    end
+    s.stale = true
+    return nothing
+end
+
 """
     spc_sync!(s::SpcInput, pf::PackageFlows, mixed::Bool) -> s
 

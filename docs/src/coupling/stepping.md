@@ -269,10 +269,10 @@ packages are mass rates (M/T).
 
 - **CNC and SRC.** libmf6 keeps the values of these packages in `TSPVAR` and `SMASSRATE`, and has a `BOUND` that stays 0. In ModflowGPU `BOUND`, of shape `(1, maxbound)`, holds
   the same values as `TSPVAR` or `SMASSRATE`, before the MULTIPLIER auxiliary variable. Use the libmf6 names in code that must run on both.
-- **Concentrations of sources.** SSM6 takes them from an SPC6 file, which can be written by address, or from an auxiliary variable of the flow package, which has no address.
+- **Concentrations of sources.** SSM6 takes them from an SPC6 file, which can be written by address, or from an auxiliary variable of the flow package. That has no address in ModflowGPU (libmf6: `<flow model>/<package>/AUXVAR_IDM`).
   In `SSM-SPC<n>`, `n` is the number of the file in the `FILEINPUT` block; in `SPC-<i>`, `i` is the number of the flow package in the flow model. `var_addresses` lists the names.
-- **Time series.** A value linked to a time series is evaluated in `prepare_time_step`. A value that you set after it is used in that step; MODFLOW 6 evaluates the series in `prepare_solve` and
-  overwrites it.
+- **Time series.** A value linked to a time series is evaluated in `prepare_time_step`, so a value that you set after it is used in that step, as in libmf6. One exception, also as in libmf6: in an
+  SPC6 file with `READASARRAYS` and a `TAS6` file, `prepare_solve` takes all arrays from the input again, and what you wrote to `DBLVEC` is lost.
 - **Solutions.** The flow model and the transport model are usually two solutions: see the loop above, or use `do_time_step`. Values of the transport model may be set until
   `prepare_solve` of its solution, for example from the heads of the flow solution of the same step.
 
