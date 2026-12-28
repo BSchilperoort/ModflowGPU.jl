@@ -102,6 +102,9 @@ else
             # A step that is repeated, and after it one that fails in the same way with `:ilu0`: that is repeated with the default.
             o = only(_sw_judge("transport", 423, others))
             @test o.verdict == "agrees" && occursin("1 ilu0, 1 mc_ilu0", o.note)
+            # T9.11: the same in a loop over `solve`.
+            loop = only(_sw_judge("transport", 423, others; engine = (a...; kw...) -> Sweep.run_engine(a...; kw..., loop = :solve)))
+            @test loop.results == o.results && loop.note == o.note
 
             # A second run takes the reference from the cache and gives the same results.
             before = mtime.(readdir(cache; join = true))

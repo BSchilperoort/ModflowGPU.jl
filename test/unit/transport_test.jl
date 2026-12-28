@@ -1050,6 +1050,20 @@ test_model_selected("transport_unit") && @testset "Addresses of SPC6 and CNC6: e
             @test_throws "LESS THAN ZERO" do_time_step(s)
             finalize_simulation(s)
         end
+        # Two transport models in one solution: each has its own part of X.
+        for_each_precision() do p
+            s = initialize(write_files(mktempdir(dir), gwtgwt_files()); backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            prepare_time_step(s)
+            a, b = get_value(s, "TRANS/X"), get_value(s, "TRANS2/X")
+            set_value(s, "TRANS2/X", b .+ 1)
+            @test get_value(s, "TRANS/X") == a && get_value(s, "TRANS2/X") ≈ b .+ 1
+            get_value_ptr(s, "TRANS2/X") .+= 1
+            do_time_step(s)
+            # (A constant concentration is that of the package.)
+            free1, free2 = (get_value(s, "$m/IBOUND") .> 0 for m in ("TRANS", "TRANS2"))
+            @test get_value(s, "TRANS/XOLD")[free1] ≈ a[free1] && get_value(s, "TRANS2/XOLD")[free2] ≈ b[free2] .+ 2
+            finalize_simulation(s)
+        end
         m = ModflowGPU.MF6Model(dir; write_output = false)
         BMI.initialize(m)
         @test BMI.get_var_type(m, list) == "DOUBLE (3)" && BMI.get_var_type(m, array) == "DOUBLE (15)"
@@ -1062,7 +1076,7 @@ end
 test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "The budget term FLOW-CORRECTION against mf6" begin
     mktempdir() do tmp
         dir = joinpath(tmp, "m")
-        files = _tm_files("trans.oc" => ("SAVE BUDGET LAST" => "SAVE BUDGET ALL"))
+        files = _tm_files()
         files["flow.ims"] = replace(files["flow.ims"], r"DVCLOSE \S+" => "DVCLOSE 0.1", r"RCLOSE \S+" => "RCLOSE 0.1")
         write_files(mkpath(dir), files)
         _run_mf6(dir)
