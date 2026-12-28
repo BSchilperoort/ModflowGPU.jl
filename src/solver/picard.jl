@@ -646,6 +646,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         )
     end
     kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
+    it == 1 && _free_level(m) && check_balance!(ps.reducer, m)
     level = _free_level(m)
     level && remove_imbalance!(ps.reducer, m)
     if ds >= _DRY_SCALE

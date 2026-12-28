@@ -315,10 +315,31 @@ _density_asymmetric(b::BuyState) = b.npf.cond.iform == Int32(2) || !isempty(b.zb
 # connection is c·(ρm·hm − ρn·hn) and terms without heads, so that heads α/ρ give no flow (α with HHFORMULATION_RHS). What level a Krylov
 # solver ends at is a matter of rounding, in mf6 too, and in ex-gwt-rotate it ran 200 to 2000 m away here, of which Float32 loses the millimetres that
 # drive the flow (concentrations 3e-2 off). So the level stays where the offsets are 0 on average, and the sum of the residuals, rounding, is taken out: no heads
-# can remove it.
+# can remove it. Where the wells and recharge do not add up to 0 there is no solution: MF6's heads run away and it stops. Nothing is taken out then (`check_balance!`),
+# so that the step does not converge here either.
 
 free_level(m) = m.buy.uniform && isnothing(m.xvar) && isnothing(m.xt3d) && !(!isnothing(m.sto) && m.sto.transient) &&
     all(p -> p.nbound == 0 || boundary_kind(p) in (:WEL, :RCH), m.packages)
+
+@inline function _rate_term(::Type{Ta}, i, rhs, nodelist, ibound, offset) where {Ta}
+    return @inbounds begin
+        k = i + offset
+        n = nodelist[k]
+        n > 0 && ibound[n] > 0 ? (zero(Ta), zero(Ta), Ta(rhs[k]), abs(Ta(rhs[k]))) : (zero(Ta), zero(Ta), zero(Ta), zero(Ta))
+    end
+end
+
+"Turn `free_level` off for this step when the wells and recharge of `m` (formulated) are out of balance by more than 1e-6 of their size."
+function check_balance!(red, m)
+    total = size = 0.0
+    n = Int(m.conn.nodes)
+    for p in m.packages, offset in 0:n:(p.nbound - 1)  # the reducer takes as many records as there are cells
+        _, _, s, a = _mapreduce!(red, m.backend, _rate_term, _CORRECTION_SIZE_OPS, min(n, p.nbound - offset), p.rhs, p.nodelist, m.ibound, offset)
+        total, size = total + s, size + a
+    end
+    abs(total) > 1.0e-6 * size && (m.buy.free[] = false)
+    return m
+end
 
 @inline _level_term(::Type{Ta}, i, h, δ, drel, ibound) where {Ta} =
     @inbounds ibound[i] > 0 ? (zero(Ta), zero(Ta), Ta(h[i]) + Ta(δ[i]), one(Ta) / (one(Ta) + Ta(drel[i]))) : (zero(Ta), zero(Ta), zero(Ta), zero(Ta))
