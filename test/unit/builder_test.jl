@@ -438,7 +438,8 @@ end
         @test occursin("Auxiliary name cannot be found: CONCENTRATION", message(() -> simulation(trans(), flow)))
         @test occursin("MAXBOUND set less than", message(() -> simulation(flow, trans(; ssm = build_ssm(["wel-1" => build_spc(; periods = [1 => [7.0]])])))))
         @test occursin("Use list-based SPC6 input instead", message(() -> simulation(flow, trans(; ssm = build_ssm(["wel-1" => rch])))))
-        @test occursin("does not detect any boundary flows", message(() -> simulation(flow, trans(); exchanges = [])))
+        @test occursin("does not detect any boundary flows", message(() -> simulation(flow, trans(; fmi = nothing); exchanges = [])))
+        @test occursin("FLOWTYPE", message(() -> simulation(flow, trans(); exchanges = [])))
         ims(m) = build_ims(; models = [m], tight...)
         @test occursin("must be solved by a different IMS", message(() -> simulation(flow, trans(); ims = [ims("trans"), ims("flow")], transport_ims = nothing)))
         @test isempty(message(() -> simulation(flow, trans(); ims = [ims("flow"), ims("trans")], transport_ims = nothing)))
@@ -455,7 +456,7 @@ end
             flow = build_model("$name-f"; dis = d, npf = build_npf(d; k = 3.0), ic = build_ic(d; strt = 4.0), boundaries = [chd])
             oc = build_oc(; concentration_file = "$name.ucn", periods = [1 => ["SAVE CONCENTRATION ALL"]])
             return flow, build_transport_model(
-                    "$name-t"; dis = d, mst = build_mst(d; porosity = 0.2), ic = build_ic(d; strt = 0.0), adv = build_adv(), dsp = build_dsp(d; alh = 5.0, ath1 = 0.5),
+                    "$name-t"; dis = d, mst = build_mst(d; porosity = 0.2), ic = build_ic(d; strt = x0 == 0 ? 0.0 : 1.0), adv = build_adv(), dsp = build_dsp(d; alh = 5.0, ath1 = 0.5),
                     ssm = build_ssm(["chd-1" => "c"]), oc,
                 )
         end

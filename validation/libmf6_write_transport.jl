@@ -17,7 +17,7 @@ using Serialization
 function main(simdir, outdir)
     ispath(outdir) && error("output directory exists: $outdir")
     mkpath(outdir)
-    lines = split.(readlines(joinpath(simdir, "addresses.txt")))
+    lines = map(l -> String.(split(l)), readlines(joinpath(simdir, "addresses.txt")))
     mf = ModflowModel(simdir)
     BMI.initialize(mf)
     value(a) = copy(BMI.get_value_ptr(mf, a))
