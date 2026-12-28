@@ -256,6 +256,11 @@ test_model_selected("transport_unit") && @testset "Closures that are met without
             # Float32 may stop, but not give other heads without a message.
             @test p.T == Float32 && !converged || maximum(abs, h .- h0) < 1
             @test p.T == Float32 || converged
+            # A preconditioner that the user chose does not get help: it may stop, but not give other heads either.
+            for preconditioner in (:mc_ilu0, :amg)
+                converged, h = heads(p.preset; preconditioner)
+                @test !converged || maximum(abs, h .- h0) < 1
+            end
         end
     end
 end

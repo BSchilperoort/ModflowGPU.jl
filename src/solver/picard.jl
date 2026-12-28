@@ -491,7 +491,7 @@ in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the las
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21, T9.25: `others`, the preconditioners that may still take over in this step when an inner solve does not reach its goal,
 `solvers`, the outer solvers by preconditioner (`SolutionRun`; built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
-`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi.
+`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi. T9.25: `residual0`, the residual norm before the first solve of the step, or of an earlier step of the stress period if that was larger.
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}())
 """
@@ -524,11 +524,12 @@ mutable struct OuterState{TR}
     since::Int
     jacobi::Union{Nothing, JacobiStart}
     quick::Bool
+    residual0::Float64
 end
 
 OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}()) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false, 0.0,
 )
 
 OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
@@ -712,9 +713,13 @@ end
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
     confirm && return solve_with(krylov)
+    chosen = m isa GwfModel && isempty(state.others) && state.switched == 0  # flow, not `:auto`
     res = _jacobi_or_switching_solve!(state, ps, m, krylov, solve_with)
-    # Float32: closures that were met while the residual stayed as large as it was (`_close`) are not enough. Heads of nearly steady sections were up to 700 m off with them (T9.25).
-    unsolved = eltype(m) === Float32 && res.status === :accepted && !_close(res, krylov.settings.goal)
+    state.kiter <= 1 && (state.residual0 = max(state.residual0, res.l2norm0))
+    # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32: heads of nearly steady sections were up to 700 m off with them (T9.25). Nor for flow with a
+    # preconditioner that the user chose (6 km), as long as the residual is not a tenth of the largest one at the start of a step of this period.
+    unsolved = res.status === :accepted && !_close(res, krylov.settings.goal) &&
+        (eltype(m) === Float32 || chosen && res.l2norm > krylov.settings.goal.reduction * state.residual0)
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
 end
 

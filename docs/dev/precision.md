@@ -2024,7 +2024,18 @@ In `:single` none of the three may get there (section 99: residual 0.046 → 0.0
 | `:ilu0` | 9 → 3 | 6 → 7 |
 | `:amg` | 3 → 1 | 10 → 10 |
 
-What stops now was wrong before, or at the edge. With the closures of IMS heads were up to 6 km off without a message (transport 24, `:mc_ilu0`); the largest error in the heads that is left is 0.8 m (transport 120 with `:ilu0`, OUTER_DVCLOSE 0.1 m). `:auto` solves all of them.
+What stops now was wrong before, or at the edge. `:auto` solves all of them.
+
+These numbers are of a version before the kept iterate (below). With it transport 24 had heads 6 km off with `:mc_ilu0` again: the closures are met in the first iteration (above), and no other preconditioner takes over. So a flow solve with a chosen preconditioner
+that ends with only the closures met has not converged while the residual is above a tenth of the largest one at the start of a step of the period (`OuterState.residual0`; a later step can start with its solution). Measured with that (review), sections, transport and flow, seeds 1 to 34 (102 models, `:double`), main → now:
+
+| | WRONG | does not converge | agreed on main and not now |
+| --- | --- | --- | --- |
+| `:mc_ilu0` | 12 → 2 | 8 → 11 | stops: sections 20 |
+| `:ilu0` | 3 → 1 | 0 → 2 | stops: transport 24 (heads 93 m off on main), 34 (mf6 stops with closures × 0.5); WRONG: transport 29 |
+| `:amg` | 1 → 1 | 3 → 4 | stops: transport 34 |
+
+Left as WRONG: flow 11 (heads 0.05 m) and sections 31 (459 m, mf6 413 m) with `:mc_ilu0`; transport 29 with `:ilu0` and `:amg` (with `:amg` on main too): one cell is dry that is not in mf6; probably it dries one ATS step earlier or later (not examined).
 
 **The limit of 100 iterations for `:amg`** (as for flow): on a steady system of 1M cells that it does not solve, 1000 iterations cost more than `:ilu0`. With it and the goal also for `:ilu0`, the final version, on the same models as the first table:
 sections 0 WRONG, 341 and 74 s; transport `:double` 2 WRONG and 1 stop, 695 s; `:mixed` 1 WRONG and 2 stop, 127 s. The new stop is 330 in `:double`: all its linear solves converge, the outer iterations stall at the edge.

@@ -655,7 +655,10 @@ _step_length(::NumericalModel) = 0.0
 # T9.21, T9.25: with `switch` another preconditioner takes over in the step when an inner solve needs it (`takeover`).
 function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing; switch::Bool = true)
     others = sol.auto && switch ? collect(Symbol, takeover(sol.model, _primary(sol), sol.kind)) : Symbol[]
+    before = sol.outer.residual0
     sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, others, sol.solvers)
+    # T9.25: a later step of a period can start with its solution.
+    s.steps[s.istep].kstp > 1 && (sol.outer.residual0 = before)
     s.outer = sol.outer
     return nothing
 end
