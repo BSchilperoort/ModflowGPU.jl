@@ -263,10 +263,18 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.22 Transport in `:single` that stops or is wrong where MF6 converges: the last solver card of this phase (M).** Depends: T9.11, T9.14, T9.24, T9.25. The limit
+**T9.22 Results that are wrong or stop where MF6 converges, mostly in `:single`: the last solver card of this phase (L).** Depends: T9.11, T9.14, T9.24, T9.25. The limit
 is decided (PLAN.md section 8, decision 16).
-- Scope: the list below and what T9.11 and T9.14 find in the solver. Part 1 (`:double` and `:mixed`) is T9.25 since 2026-12-27. Start with the standard set of T9.24 on current `main`: some counts below are from
-  before T9.23 and T9.25.
+- Scope: part 1, `:double` and `:mixed`, first, because these are wrong without a message; then part 2, `:single`, the list below. Start with the standard set of T9.24 on current `main`: some counts below are
+  from before T9.23 and T9.25.
+- **Part 1, from T9.14 (BUY6, other seeds than the standard set):**
+  - WRONG in `:double`: flow 3013 and 3135, exchanges 3163. They agree with mf6 at tight closures, so they end too early at loose ones. Exchanges 3113 dries as many cells as mf6 with RCM ordering: ill-conditioned.
+    In `:mixed` also flow 3062 (borderline) and transport 3002 (mf6 has 0 to 142 dry cells, depending on its closures). 8 of 201 models stop in both presets.
+  - Find the cause, and whether models without BUY6 have it too (new seeds of all families). The fix must fit with T9.12, which looks for solves that go further than needed.
+  - Add mf6 with another RELAXATION_FACTOR to the changes by which the sweep tool measures mf6's own variation (transport 1035: 0.019 in concentration).
+  - An older bug: THICKSTRT with STRT below the cell bottom stops with "Negative cell thickness" where mf6 runs (4 models).
+- Part 2, from T9.14: WRONG flow 1053, 1061 and 3027 (the last clearly worse with BUY6), stops flow 1026 and 1048, transport 1020, 1052 and 1068. A convertible model of 1M cells takes 250 ms per step, twice `:mixed`, with
+  and without BUY6.
 - After T9.25, 19 of 441 models WRONG without a message, 37 stop, 4 reach the time limit and 2 are undetermined (before it 27, 26, 10 and 4). Most new stops were WRONG before. Worse than before: transport 65,
   sections 5, 84 and 99.
   - transport 65: zero-order decay, LANGMUIR and DBD change by 0.026 per outer iteration (OUTER_DVCLOSE 0.0009) while all linear solves converge.
@@ -502,6 +510,8 @@ digits of flow models that converge now change: "We always want the results to b
      as in Phase 4.
 - From T9.7: `formulate!` costs 0.2 to 0.8 ms (TVD) and 0.9 to 1.5 ms (UTVD) extra on 1M cells, depending on the model: find out why. The arrays of
   UTVD take 281 MiB there.
+- From T9.14: a confined BUY6 model of 1M cells takes 102 ms per step for flow, 51 without; the rest is iterations of BiCGSTAB. Over 10 steps mf6 is 1.2e-4 m off in 80 s, ours 4e-11 m in 2 to 3 s.
+- From T9.14, tests: the full rocm suite takes 15.4 min (budget 12), the CPU suite 9.2 (8). Bring them back within the budgets.
 - From T9.23: if T9.22 solved the stalls of XT3D in `:single`, try Jacobi first there too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
   (measured with a looser goal than the final one of T9.23).
 - **More accurate than MF6 is not a goal (owner, 2026-12-28).** On nearly steady 1M-cell models T9.25 is far closer to the exact solution than mf6 at the same IMS settings. The aim is parity
@@ -535,7 +545,7 @@ digits of flow models that converge now change: "We always want the results to b
   cells (T9.19) holds in memory only, and the files have the flows of the flow model, as mf6's.
 - Done when: the docs build has no warnings. The owner then declares Milestone E.
 
-**T9.14 Variable density (BUY6) (L).** Depends: T9.4, T9.6, T9.7, T9.24, T9.25.
+**T9.14 Variable density (BUY6) (L; done 2026-12-28).** Depends: T9.4, T9.6, T9.7, T9.24, T9.25.
 - Why: saltwater intrusion is a common use of a coupled flow and transport model, and BUY was
   excluded only because there was no transport model.
 - Read: `Model/GroundWaterFlow/gwf-buy.f90`, `Exchange/exg-gwfgwt.f90`.

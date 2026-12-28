@@ -120,6 +120,7 @@ Part 1, implicit lakes:
 - Use cases: autotests `gwf_lak_implicit`, `gwf_lak_implicit_existing`, `gwf_lak_implicit_dev`.
 
 Part 2, density and viscosity (was T12.8):
+- From T9.14: BUY6 with GNC6 stops with an error, where mf6 runs; about 150 lines (estimate). Refined coastal grids need it, as BUY6 does not go with XT3D. If a user needs it, do it earlier.
 - Read: the `*_activate_density`, `*_activate_viscosity` and `*_calculate_density_exchange`
   routines of the three packages.
 - Use cases: autotests `gwf_buy_sfr01`, `gwf_buy_lak01`/`02`, `gwf_buy_maw01`, `gwf_vsc03_sfr`,
