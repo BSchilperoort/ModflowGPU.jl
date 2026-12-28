@@ -59,11 +59,10 @@ const FLOAT32_CLOSURES = (;
 """
     LIMITER_CYCLE
 
-T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
-iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
-concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
-(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this. T9.9: also with the immobile domains of `SENSITIVE_CLOSURE`, whose
-negative volumes can leave a diagonal far smaller than the terms it is the sum of.
+A transport model in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
+iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`).
+What is computed from the last concentrations in Float32 (the limiters of TVD and UTVD, T9.23; an immobile domain of `SENSITIVE_CLOSURE`, T9.9; XT3D and dry cells, T9.22) can keep the iterations
+going in a cycle of a few units in the last digit (docs/dev/precision.md). A time step that gets below the floor before that converges as without this.
 """
 const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
 
@@ -393,11 +392,9 @@ _wets(m::GwfModel) = !isnothing(m.wd)
 _scale_changes(m::GwfModel) = !isnothing(m.npf.cv) || !isnothing(m.xt3d)
 _dxmax_function(::GwfModel) = _dxmax_term
 
-# T9.23: whether the residual has a limited flux of the last iteration (TVD, UTVD), and whether it has that or another nonlinear term of a
-# transport model (sorption isotherms, zero-order decay, XT3D_RHS).
-_limits_flux(::NumericalModel) = false
 # T9.10: whether MF6 cannot converge in this time step (concentrations of 1e20 and more, `TransportSolution`).
 _cannot_converge(::NumericalModel) = false
+# T9.23: whether the residual has a nonlinear term of a transport model of the last iteration (the limited flux of TVD and UTVD, sorption isotherms, zero-order decay, XT3D_RHS).
 _lags(::NumericalModel) = false
 # T9.25: the vectors that a formulation changes and `calc_flows!` or the transport model reads (the saturations; the rates of zero-order decay), for `_confirmed!`.
 _formulation_state(m::GwfModel) = isnothing(m.npf.cv) ? () : (m.npf.cv.sat,)
@@ -630,13 +627,12 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     level && remove_level!(ps.reducer, m)
     state.inner += res.iterations
     state.unsolved += !(res.converged || res.status in (:criterion, :accepted))
-    hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
     state.dvfloor = st.relative ? fine * eps(T) * abs(hmax) : 0.0
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
     state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
-    if T === Float32 && (_limits_flux(m) || _closure_scale(m) < 1) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
+    if T === Float32 && st.relative && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
         state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
     end
     if !isfinite(hncg) || !isfinite(hmax)
@@ -663,14 +659,11 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         left = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _rounded_correction_term, _MAXSCALE_OPS, n, m.δ, m.sys.diag, ps.scale, ibound)[1]
         state.converged = left <= state.rclose * ds
     end
-    # Float32 with under-relaxation (T9.16): the largest correction stays the same in the same cell, so
-    # its relaxed change may round to nothing.
-    full = T === Float32 && ps.ur.method !== :none && lrch == lrch0 && abs(hncg - hncg0) <= 1.0e-3 * abs(hncg)
     # MF6's `xtemp` (the heads before this iteration's update) for the next backtracking
     # and for NEWTON UNDER_RELAXATION.
     nur = _newton_ur(m)
     (bt || nur) && !state.converged && save_hprev!(ps.hprev, x, ibound, ds)
-    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, full, rescale = ds / ds0, remainder = _remainder(m))
+    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, rescale = ds / ds0, remainder = _remainder(m))
     if nur && !state.converged
         # npf_nur, sln_nur_has_converged (T6.2).
         adjusted, dxold, hncg_nur, lrch_nur = @timed_section :underrelax newton_ur!(ps.reducer, m, ps.hprev)
@@ -756,9 +749,7 @@ end
 # After how many inner iterations another preconditioner may take over.
 # Transport: AMG gets there soon or, on some advective matrices, not at all.
 _switch_iterations(::NumericalModel, kind::Symbol) = kind === :amg ? AUTO_ITERATIONS : typemax(Int)
-# Float32 with cells that dry or rewet: not before INNER_MAXIMUM. Which cells convert depends on every iterate, and a head at the threshold on its
-# rounding (ex-gwf-nwt-p02b: with AMG one cell does not rewet, docs/dev/precision.md), so the preconditioner stays while it converges.
-_switch_iterations(m::GwfModel{T}, ::Symbol) where {T} = T === Float32 && !isnothing(m.wd) ? typemax(Int) : AUTO_ITERATIONS
+_switch_iterations(::GwfModel, ::Symbol) = AUTO_ITERATIONS
 
 # sln_backtracking at the start of outer iteration `it`, after the formulation at the
 # current heads. Every MF6 `sln_buildsystem` runs `npf_cf` and so the wetting and drying

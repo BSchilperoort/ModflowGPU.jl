@@ -777,9 +777,9 @@ it. Underscore-prefixed helpers are omitted.
   `OuterResult` (converged, outer and inner iterations, hncg and its node `lrch` from one
   argmax reduction, the dvclose/rclose used, `backtracking` records, `backtrack_count`;
   T6.2a: `_backtracking!` after the formulation when BACKTRACKING_NUMBER > 0); `OuterState` + `outer_iteration!` (one outer
-  iteration, T3.3; `solve_timestep!` loops over it; T5.3/T6.0: in Float32, once a
-  correction meets OUTER_DVCLOSE and only the inner test failed, `OuterState.noise_floor`
-  holds INNER_DVCLOSE >= `OuterState.dvfloor` = eps32·max|h'| for the rest of the step;
+  iteration, T3.3; `solve_timestep!` loops over it; T9.22: in Float32 `_rounded_correction_term` (a
+  converged step needs another iteration when rounding the correction leaves more than INNER_RCLOSE) and
+  `_above_tolerance_term` (converged when the residual before the solve was only rounding);
   T6.1: `wetdry!` before each formulation; T6.5: with XT3D the rclose scale of a row
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
   T9.20, T9.25: `takeover(model, first, kind)`: which preconditioners may take over in a time step with `:auto` (the whole path: precision.md, "The decision path of `:auto`"); `with_preconditioner(ps, kind)` (shares the vectors), `_solver!`,
@@ -787,14 +787,13 @@ it. Underscore-prefixed helpers are omitted.
   T9.21: `KrylovSettings.goal::InnerGoal` (precond/precond.jl: `REPLACED_ILU0_GOAL`, `inner_goal`; tested by `_goal_testcnvg` in krylov.jl, status `:accepted`),
   how far inner solves go on after the closures; `_inner_solve!`, `_switching_solve!`, another preconditioner takes over within a solve (`:auto` only; `AUTO_ITERATIONS`, `AUTO_AMG_OPTIONS`, `OuterState.others` / `.solvers`,
   `OuterResult.switched` / `.first_preconditioner`), kept for the stress period by `finalize_solve`. Tests: krylov, transport ("A vertical cross section").
-  T9.23: `LIMITER_CYCLE` (Float32, TVD and UTVD: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
+  T9.23, T9.22: `LIMITER_CYCLE` (transport in Float32: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
   meet the closures), `_limits_flux(model)`, `_lags(model)`; in stepping.jl `AmgStart`, `_start_period!`, `_record_start!` (periods that start with `:amg`) and `_nonlinear_failure`
   (the hint of the error); `JacobiStart`, `JACOBI_ITERATIONS`, `_jacobi_solve!`: solves of XT3D transport that start with Jacobi. Tests: transport ("Inner solves that start with Jacobi", "The preconditioner at the start of a stress period", "Time steps that do not converge, CONTINUE").
-  T9.9: `SENSITIVE_CLOSURE`, `_closure_scale(model)`: smaller floors of the closures in Float32 for a transport model with an immobile domain whose Freundlich coefficient is negative; `LIMITER_CYCLE` holds for those too.
+  T9.9: `SENSITIVE_CLOSURE`, `_closure_scale(model)`: smaller floors of the closures in Float32 for a transport model with an immobile domain whose Freundlich coefficient is negative.
   T6.2: Newton formulation (`jac`; with backtracking first the formulation without the
   Newton terms), PTC in steady-state Newton periods, NEWTON UNDER_RELAXATION after the
-  update, `PicardSolver.ptc`; `FLOAT32_CLOSURES.dvclose_head_cap` (the head-resolution
-  OUTER_DVCLOSE floor is at most 1 cm).
+  update, `PicardSolver.ptc`.
   Tests: picard, run, stepping.
   T6.6: the colouring of a merged model is `solution_colors`.
   T6.17: `OuterState(ps; trace)`, field `trace` (an `InnerTrace` or `nothing`), passed to `solve!`.
@@ -804,9 +803,7 @@ it. Underscore-prefixed helpers are omitted.
   T9.4: `PicardSettings(...; scaled)`, `dependent_scale` (DEPENDENT_VARIABLE_SCALING: the closures times the
   scale, `hncg` and the CSV values divided by it, `OuterState.dscale`); `solution_scaled` (gwf/exchange.jl).
   T9.16, T9.17 (Float32): a residual tolerance per row (`FLOAT32_CLOSURES.inner_rclose_factor`, `_row_tolerance`, passed to
-  `solve!` as `tol`; INNER_RCLOSE has a floor only for transport in Float64), and the confirming solve with RCLOSE options 1 to 4
-  (`OuterState.confirm`, `rounding_residual`; `OuterResult.rounding_residual`: the residual of the rounded heads the
-  step converged at, else 0; a listing line).
+  `solve!` as `tol`; INNER_RCLOSE has a floor only for transport in Float64).
 - **budget.jl**: `gwf_cq`/`gwf_bd`. `npf_flowja!` (one work item per entry, T4.5; T6.1 `connection_terms`, STO-SY term), `calc_flows!` (NPF, STO, packages with
   `bnd_cf` + `simvals`, CHD `calc_chd_rate!`, `csr_diagsum`), `BudgetTerm`, `ModelBudget`
   (`total_rate_in`/`_out`, `total_cum_in`/`_out`, `percent_discrepancy`,

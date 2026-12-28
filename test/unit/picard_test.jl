@@ -113,18 +113,11 @@ end
         h0 = Array(h)
         underrelax!(ur, h, to_test_device(ones(T, n)), ibd, 9, 1.0; converged = true)
         @test Array(h) == h0 .+ T.(ib .> 0)
-        # `full` (T9.16): only a cell whose relaxed change rounds to nothing takes the whole correction.
-        ha = fill(T(40), n)
-        δ = [i % 2 == 0 ? eps(T(40)) : T(1) for i in 1:n]
-        moved(; kw...) = (h1 = to_test_device(ha); underrelax!(UnderRelaxation(TEST_BACKEND, T, ImsSpec(; under_relaxation = :simple, under_relaxation_gamma = 0.3), n), h1, to_test_device(δ), ibd, 2, 1.0; kw...); Array(h1) .- ha)
-        a, b = moved(), moved(; full = true)
-        @test all(iszero, a[2:2:end]) && b[2:2:end] == δ[2:2:end]
-        @test a[1:2:end] == b[1:2:end] && b[1] == T(40) + T(0.3) - T(40) && b[7] == 0
     end
 end
 
-# T9.16: with strong under-relaxation the relaxed changes round to nothing in Float32 while the correction
-# is still above OUTER_DVCLOSE (before: 1000 outer iterations without convergence in steps 1 and 2).
+# With strong under-relaxation the relaxed changes round to nothing in Float32 while the correction
+# is still above OUTER_DVCLOSE (before T9.16: 1000 outer iterations without convergence in steps 1 and 2); `Remainder` keeps them.
 @testset "Float32: under-relaxation below the resolution of the heads" begin
     sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
     ims0 = only(only(sim.solution_groups).solutions)
@@ -420,5 +413,30 @@ end
         ok, h = heads(:single, amp, rclose_option, scaling)
         @test ok
         @test maximum(abs, h - ref) < 0.01
+    end
+end
+
+# T9.22: the state in two parts (`Remainder`) and the sums of the rows of the matrix (`FluxMatrix`). `conductance` 1e7: the outflow of the boundary, 49 m from the starting heads, is far below the conductance times
+# the resolution of a Float32 head (4e-6 m). 1e-5: a sink that the diagonal of its row does not resolve in Float32 carries all recharge. The exact flow and head are known. Before, the first gave 40 and the second did not converge.
+@testset "Float32: boundaries with a very large and a very small conductance, $nc columns" for nc in (30, 1)
+    dis = ModflowGPU.build_dis(; delr = fill(25.0, nc), delc = fill(25.0, 8), top = 5.0, botm = -45.0)
+    recharge = 5.0e-8
+    inflow = recharge * 625 * 8 * nc
+    for conductance in (1.0e7, 1.0e-5)
+        # The head of the boundary cell is 49 m above the start.
+        ghb = ModflowGPU.build_boundary(:GHB, dis; periods = [1 => (; cells = [(1, 4, 1)], values = [50.0 - inflow / conductance conductance])])
+        rch = ModflowGPU.build_array_boundary(:RCH, dis; periods = [1 => (; recharge)])
+        m = ModflowGPU.build_model("m"; dis, npf = ModflowGPU.build_npf(dis; k = 10.0, k33 = 1.0, icelltype = 0), ic = ModflowGPU.build_ic(dis; strt = 1.0), boundaries = [ghb, rch])
+        ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-6, outer_maximum = 50, inner_dvclose = 1.0e-6, inner_rclose = 1.0e-7, inner_maximum = 300, linear_acceleration = :cg)
+        sim = ModflowGPU.build_simulation(m; tdis = ModflowGPU.build_tdis(; perlen = 1.0), ims)
+        for_each_precision() do p
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            ModflowGPU.update(s)
+            model = only(s.sols).model
+            @test ModflowGPU.absolute_heads(model)[3nc + 1] ≈ 50 atol = 1.0e-3
+            outflow = sum(Array(only(filter(b -> b isa ModflowGPU.BoundaryPackage{:GHB}, model.packages)).simvals))
+            @test -outflow ≈ inflow rtol = 1.0e-3
+            finalize_simulation(s)
+        end
     end
 end

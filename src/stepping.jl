@@ -648,7 +648,7 @@ function _start_period!(sol::SolutionRun, kper::Integer)
     a.kper = kper
     _start_period!(sol.jacobi)
     sol.kindkper == kper || _start_with!(sol, _primary(sol), kper)
-    # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
+    # Not for transport, where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
     a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m, :mc_ilu0) < typemax(Int)
     if a.first && a.left > 0 && _step_length(m) >= a.delt / 2
         a.first = false
@@ -979,8 +979,7 @@ function _allow_repeat!(s::Simulation, sol::SolutionRun)
     m, step = sol.model, s.steps[s.istep]
     # Whether a step is solved once: not in an adaptive period, nor with MXITER above 1.
     once = (isnothing(s.clock) || !is_adaptive(s.clock, step.kper)) && s.spec.solution_groups[sol.group].mxiter <= 1
-    # Not in Float32 where cells can dry: a failed step was the only sign that a bad solve had dried half of the cells some steps before (flow model 143 of the sweep).
-    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind)) && (once || !(eltype(m) === Float32 && m isa GwfModel && _wets(m)))
+    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind))
     sol.fallback, sol.gaveup = sol.kind, false
     csv_start!(sol.csv)
     sol.start = repeats ? Some(timestep_start(m, sol.solver)) : nothing

@@ -315,6 +315,26 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
     end
 end
 
+# T9.22: the last try of a time step uses the closures of IMS alone. Loose ones are met 3.5 m from the solution: only `_confirmed!` gets there.
+test_model_selected("transport_unit") && @testset "The last try of a time step is confirmed" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, delr = 3.0)
+        loose = (; outer_dvclose = 0.1, inner_dvclose = 0.1, inner_rclose = 0.1)
+        for_each_precision() do p
+            highest = map((:_sln_ca!, :_repeat_step!)) do f
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, closures = f === :_sln_ca! ? nothing : loose)
+                ModflowGPU.prepare_time_step(s)
+                f === :_sln_ca! || ModflowGPU.prepare_solve(s, 1)
+                @test f === :_sln_ca! ? ModflowGPU._sln_ca!(s, 1) : ModflowGPU._repeat_step!(s, s.sols[1])
+                h = maximum(ModflowGPU.absolute_heads(s.sols[1].model))
+                finalize_simulation(s)
+                return h
+            end
+            @test highest[1] > 13.5 && abs(highest[2] - highest[1]) < 0.3
+        end
+    end
+end
+
 # T9.23: every stress period of this cross section needs `:amg`. A period starts with it when the one before needed it in its first solve; every now and
 # then `:mc_ilu0` is tried again.
 test_model_selected("transport_unit") && @testset "The preconditioner at the start of a stress period" begin

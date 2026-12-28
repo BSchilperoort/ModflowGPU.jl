@@ -518,10 +518,16 @@ function _node_terms(m::TransportModel{T}, iteration::Integer) where {T}
     return (_storage_term(m), map(first, _reaction_terms(m.reactions, m, iteration))..., correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads..., _immobile_terms(m)...)
 end
 
+# T9.22, Float32: in a dry cell of a NEWTON model the outflow and the imbalance of the flows can cancel and be 1e3 times the inflow that sets its concentration; `_add_product(-(qs + qr)…)` has no rounding, so
+# this term may not have it either.
+@inline _product_rounding(term, h, rate, c) = zero(c)
+@inline _product_rounding(::CorrectionTerm, h::Float32, rate::Float32, c::Float32) = fma(h, c, -rate)
+
 @inline _add_node_terms(::Tuple{}, n, c, cold, d, s, r, sc) = (d, s, r, sc)
 @inline function _add_node_terms(terms::Tuple, n, c, cold, d, s, r, sc)
     h, rate, size = node_term(terms[1], n, c, cold)
     s, r = _sum_add(s, r, -rate)
+    r -= _product_rounding(terms[1], h, rate, c)
     return _add_node_terms(Base.tail(terms), n, c, cold, d + h, s, r, sc + size)
 end
 
