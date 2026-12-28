@@ -337,4 +337,168 @@ end
             end
         end
     end
+
+    # T9.11. `TRANSPORT_SIM` has every package of GWT; without its time series and observations, which the builder does not have.
+    @testset "a transport model in memory == from files, and against mf6" begin
+        files = transport_files(
+            "trans.nam" => ("  OBS6  trans.obs\n" => ""), "trans.cnc" => ("  OBS6 FILEIN trans.cnc.obs\n" => ""),
+            "trans.wel.spc" => ("  TS6 FILEIN trans.wel.spc.ts\n" => ""), "trans.wel.spc" => ("wellconc" => "4.0"),
+        )
+        idomain = ones(Int, 5, 3)
+        idomain[5, 1] = 0
+        dis(file) = build_dis(; delr = 10.0, delc = 10.0, top = 10.0, botm = zeros(5, 3, 1), idomain, length_units = :meters, file)
+        d = dis("flow.dis")
+        save = [1 => ["SAVE HEAD ALL", "SAVE BUDGET ALL"]]
+        tight = (; print_option = :summary, outer_dvclose = 1.0e-8, outer_maximum = 100, inner_maximum = 200, inner_dvclose = 1.0e-9, inner_rclose = 1.0e-9, linear_acceleration = :bicgstab)
+        flow = build_model(
+            "flow"; dis = d, npf = build_npf(d; k = 5.0, save_specific_discharge = true, save_saturation = true), ic = build_ic(d; strt = 10.0), save_flows = true,
+            oc = build_oc(; head_file = "flow.hds", budget_file = "flow.cbc", periods = save),
+            boundaries = [
+                build_boundary(
+                    :CHD, d; auxnames = ["concentration", "other"], file = "flow.chd",
+                    periods = [1 => (; cells = [(1, 1, 1), (1, 3, 5)], values = [11.0, 10.0], aux = [35.0 1.0; 0.0 2.0])],
+                ),
+                build_boundary(:WEL, d; file = "flow.wel", periods = [1 => (; cells = [(1, 2, 2), (1, 2, 4)], values = [1.0, -0.5]), 2 => (; cells = [(1, 2, 2)], values = [2.0])]),
+                build_array_boundary(:RCH, d; file = "flow.rcha", periods = [1 => (; recharge = 1.0e-3)]),
+            ],
+        )
+        d = dis("trans.dis")
+        format = ModflowGPU.PrintFormat(5, 12, 4, "GENERAL")
+        common = (; sorption = :freundlich, decay_order = :first_order, save_flows = true)
+        spc = build_spc(; maxbound = 3, print_input = true, periods = [1 => [7.0, 8.0], 2 => [1 => 4.0]], file = "trans.wel.spc")
+        rch = build_spc(d; print_input = true, periods = [2 => reshape(1.0:15.0, 5, 3)], file = "trans.rch.spc")
+        parts = (;
+            dis = d, ic = build_ic(d; strt = 0.5), fmi = build_fmi(; save_flows = true, flow_imbalance_correction = true),
+            mst = build_mst(
+                d; common..., porosity = 0.01 .* (10:24), decay = 0.01, decay_sorbed = 0.02, bulk_density = 1.6, distcoef = 0.1, sp2 = 0.7,
+                sorbate_file = "trans.mst.sorbate",
+            ),
+            adv = build_adv(; scheme = :tvd, ats_percel = 0.5), dsp = build_dsp(d; diffc = 1.0e-4, alh = 1.0, ath1 = 0.1, xt3d = :off),
+            ssm = build_ssm(["wel-1" => spc, "rch-1" => rch, "chd-1" => "concentration"]; mixed = ["wel-1"], print_flows = true, save_flows = true),
+            ist = build_ist(
+                d; common..., porosity = 0.3, volfrac = 0.25, zetaim = 0.05, cim = 0.6, decay = 0.03, decay_sorbed = 0.04, bulk_density = 1.7, distcoef = 0.2, sp2 = 0.8,
+                budget_file = "trans.ist.bud", budgetcsv_file = "trans.ist.csv", cim_file = "trans.ist.cim", cim_print_format = format, sorbate_file = "trans.ist.sorbate",
+                file = "trans.ist",
+            ),
+            boundaries = [
+                build_boundary(:SRC, d; highest_saturated = true, file = "trans.src", periods = [2 => (; cells = [(1, 1, 2)], values = [0.25])]),
+                build_boundary(
+                    :CNC, d; auxnames = ["mult"], auxmultname = "mult", boundnames = true, file = "trans.cnc",
+                    periods = [1 => (; cells = [(1, 3, 1)], values = [2.0], aux = [1.5;;], boundnames = ["inlet"])],
+                ),
+            ],
+            oc = build_oc(;
+                concentration_file = "trans.ucn", budget_file = "trans.cbc", head_print_format = format,
+                periods = [1 => ["SAVE CONCENTRATION ALL", "SAVE BUDGET LAST", "PRINT CONCENTRATION LAST"]],
+            ),
+        )
+        trans(; kw...) = build_transport_model("trans"; print_input = true, save_flows = true, parts..., kw...)
+        simulation(models...; kw...) = build_simulation(
+            models; tdis = build_tdis(; perlen = [1.0, 5.0, 5.0], nstp = [1, 5, 5], time_units = :days, file = "sim.tdis"), ims = build_ims(; tight...),
+            transport_ims = build_ims(; tight...), exchanges = [build_exchange(flow, trans())], kw...,
+        )
+        sim = simulation(flow, trans())
+        mktempdir() do tmp
+            read_back(dir, spec) = load_simulation(write_simulation(joinpath(tmp, dir), spec))
+            loaded = load_simulation(write_files(mkpath(joinpath(tmp, "files")), files))
+            # The files name the packages in another order, and `given` has the keywords of IMS in the order of the file.
+            @test isnothing(spec_difference(sim, loaded; ignore = (:simdir, :packages, :given, :id)))
+            @test isnothing(spec_difference(sim, read_back("built", sim); ignore = (:simdir,)))
+            if isfile(BUILDER_MF6)
+                _run_mf6(joinpath(tmp, "built"))
+                for_each_precision() do p
+                    out = joinpath(tmp, String(p.preset))
+                    run_simulation(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+                    limit = p.T === Float64 ? 1.0e-8 : 1.0e-5
+                    for f in ("trans.ucn", "trans.ist.cim", "trans.mst.sorbate", "trans.ist.sorbate")
+                        dc = dependent_file_difference(joinpath(tmp, "built", f), joinpath(out, f); time_rtol = 1.0e-5)
+                        dc < limit || @info "built transport model, :$(p.preset): $f" dc
+                        @test dc < limit
+                    end
+                end
+            end
+        end
+
+        # What MF6 rejects, with its message.
+        message(f) = try
+            f()
+            ""
+        catch e
+            e isa MF6InputError ? e.msg : rethrow()
+        end
+        @test occursin("DISTCOEF must be specified", message(() -> build_mst(d; porosity = 0.1, sorption = :linear, bulk_density = 1.0)))
+        @test occursin("DECAY_SORBED not provided", message(() -> build_ist(d; porosity = 0.1, volfrac = 0.1, zetaim = 0.1, decay_order = :zero_order, decay = 0.1)))
+        @test occursin("ALH and ATH1 are required", message(() -> build_dsp(d; alh = 1.0)))
+        @test occursin("BNDNO 4 on row 1", message(() -> build_spc(; maxbound = 3, periods = [1 => [4 => 1.0]])))
+        @test occursin("DECAY must be activated consistently", message(() -> trans(; mst = build_mst(d; porosity = 0.1))))
+        @test occursin("there is no SSM package", message(() -> simulation(flow, trans(; ssm = nothing))))
+        @test occursin("Flow package cannot be found: DRN-1", message(() -> simulation(flow, trans(; ssm = build_ssm(["drn-1" => "c"])))))
+        @test occursin("Auxiliary name cannot be found: C", message(() -> simulation(flow, trans(; ssm = build_ssm(["chd-1" => "c"])))))
+        # `ssm_ar` runs in the order of the models: no auxiliary variables yet.
+        @test occursin("Auxiliary name cannot be found: CONCENTRATION", message(() -> simulation(trans(), flow)))
+        @test occursin("MAXBOUND set less than", message(() -> simulation(flow, trans(; ssm = build_ssm(["wel-1" => build_spc(; periods = [1 => [7.0]])])))))
+        @test occursin("Use list-based SPC6 input instead", message(() -> simulation(flow, trans(; ssm = build_ssm(["wel-1" => rch])))))
+        @test occursin("does not detect any boundary flows", message(() -> simulation(flow, trans(); exchanges = [])))
+        ims(m) = build_ims(; models = [m], tight...)
+        @test occursin("must be solved by a different IMS", message(() -> simulation(flow, trans(); ims = [ims("trans"), ims("flow")], transport_ims = nothing)))
+        @test isempty(message(() -> simulation(flow, trans(); ims = [ims("flow"), ims("trans")], transport_ims = nothing)))
+        other = build_transport_model("trans"; parts..., dis = build_dis(; delr = 100.0, delc = 100.0, top = 10.0, botm = zeros(5, 3, 1)))
+        @test occursin("do not have the same discretization", message(() -> simulation(flow, other)))
+        @test_throws ArgumentError build_model("flow"; dis = d, npf = build_npf(d; k = 1.0), ic = build_ic(d; strt = 0.0), boundaries = parts.boundaries)
+        @test_throws ArgumentError build_transport_model("trans"; parts..., oc = build_oc(; periods = [1 => ["SAVE HEAD ALL"]]))
+    end
+
+    @testset "build_exchange: two transport models" begin
+        function pair(name, x0)
+            d = build_dis(; delr = 50.0, delc = 50.0, top = 10.0, botm = fill(0.0, 4, 3, 1), xorigin = x0)
+            chd = build_boundary(:CHD, d; auxnames = ["c"], periods = [1 => (; cells = [(1, i, x0 == 0 ? 1 : 4) for i in 1:3], values = fill(x0 == 0 ? 5.0 : 2.0, 3), aux = fill(10.0, 3))])
+            flow = build_model("$name-f"; dis = d, npf = build_npf(d; k = 3.0), ic = build_ic(d; strt = 4.0), boundaries = [chd])
+            oc = build_oc(; concentration_file = "$name.ucn", periods = [1 => ["SAVE CONCENTRATION ALL"]])
+            return flow, build_transport_model(
+                    "$name-t"; dis = d, mst = build_mst(d; porosity = 0.2), ic = build_ic(d; strt = 0.0), adv = build_adv(), dsp = build_dsp(d; alh = 5.0, ath1 = 0.5),
+                    ssm = build_ssm(["chd-1" => "c"]), oc,
+                )
+        end
+        (f1, t1), (f2, t2) = pair("left", 0.0), pair("right", 200.0)
+        flow = build_exchange(
+            f1, f2; cells1 = [(1, i, 4) for i in 1:3], cells2 = [(1, i, 1) for i in 1:3], ihc = 1, cl1 = 25.0, cl2 = 25.0, hwva = 50.0, aux = (; ANGLDEGX = 0.0, CDIST = 50.0),
+        )
+        exchanges = [build_exchange(f1, t1), flow, build_exchange(f2, t2), build_exchange(t1, t2, flow; adv_scheme = :tvd)]
+        tight = (; outer_dvclose = 1.0e-9, inner_dvclose = 1.0e-10, inner_rclose = 1.0e-9, linear_acceleration = :bicgstab)
+        simulation(exchanges) = build_simulation([f1, t1, f2, t2]; tdis = build_tdis(; perlen = 200.0, nstp = 4), ims = build_ims(; tight...), transport_ims = build_ims(; tight...), exchanges)
+        sim = simulation(exchanges)
+        @test only(sim.transport_exchanges).id == 4 && [x.id for x in sim.flow_transport] == [1, 3]
+        @test_throws "Cannot find GWF-GWF exchange" simulation(exchanges[[1, 3, 4]])
+        mktempdir() do dir
+            write_simulation(dir, sim)
+            @test isnothing(spec_difference(sim, load_simulation(dir); ignore = (:simdir,)))
+            isfile(BUILDER_MF6) || return
+            _run_mf6(dir)
+            for_each_precision() do p
+                mktempdir() do out
+                    run_simulation(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+                    dc = maximum(n -> dependent_file_difference(joinpath(dir, "$n.ucn"), joinpath(out, "$n.ucn"); time_rtol = 1.0e-5), ("left", "right"))
+                    @test dc < (p.T === Float64 ? 1.0e-8 : 1.0e-5)
+                end
+            end
+        end
+    end
+
+    @testset "write → load round trip: transport models" begin
+        for files in (TRANSPORT_SIM, gwtgwt_files(), transport_files("trans.dis" => ("BEGIN options" => "BEGIN options\n  EXPORT_ARRAY_ASCII"); files = core_transport_files()))
+            mktempdir() do tmp
+                orig = write_files(mkpath(joinpath(tmp, "orig")), files)
+                spec, sub = load_simulation(orig), joinpath(tmp, "written")
+                write_simulation(sub, spec)
+                @test isnothing(spec_difference(spec, load_simulation(sub); ignore = (:simdir, :line, :file)))
+                isfile(BUILDER_MF6) || return
+                # mf6 gives the same results, observations and exported arrays.
+                foreach(_run_mf6, (orig, sub))
+                for f in filter(endswith(r"\.(ucn|hds|cim|sorbate|csv|txt)"), readdir(orig))
+                    @test read(joinpath(orig, f)) == read(joinpath(sub, f))
+                end
+                @test count(endswith(".txt"), readdir(sub)) == length(filter(endswith(".txt"), readdir(orig)))
+            end
+        end
+    end
 end

@@ -7,6 +7,7 @@ using ModflowGPU: TransportModel, load_simulation, initialize, run_simulation, M
     get_value, set_value, get_value_ptr, finalize_simulation, get_time_step, simulation_solutions,
     open_head_file, read_head
 using LinearAlgebra: norm
+using Serialization: deserialize
 
 const BMI = ModflowGPU.BMI  # as in the other files: a worker includes them in any order
 
@@ -930,6 +931,158 @@ test_model_selected("transport_unit") && @testset "Input MF6 rejects" begin
     # Without ADV the matrix is symmetric: CG is accepted.
     files = _tm_files("trans.ims" => ("BICGSTAB" => "CG"), "trans.nam" => ("  ADV6  trans.adv\n" => ""))
     @test isnothing(_tm_error(files; run = s -> run_simulation(s; backend = TEST_BACKEND, write_output = false)))
+end
+
+# T9.11: read and write by address as a coupled model does, against libmf6 (validation/libmf6_write_transport.jl). In every step the `set` values are read, get
+# 0.75 times their value plus 0.5, and all values are compared at the end of the step. `how`: `set_value`, the host mirror, or the device array where a value has one of its own.
+function _tm_write(s, a, how)
+    if how === :device && occursin("SPC", a)
+        p = get_value_ptr(s, a; device = true)
+        p .= eltype(p)(0.75) .* p .+ eltype(p)(0.5)
+    elseif how === :mirror
+        p = get_value_ptr(s, a)
+        p .= 0.75 .* p .+ 0.5
+    else
+        set_value(s, a, 0.75 .* get_value(s, a) .+ 0.5)
+    end
+    return nothing
+end
+
+test_model_selected("transport_unit") && @testset "Addresses of a transport model against libmf6" begin
+    p03 = joinpath(REFERENCE_DIR, "mf6examples", "ex-gwt-mt3dms-p03")
+    function example(dir)
+        mkpath(dir)
+        for f in filter(isfile, readdir(p03; join = true))
+            write(joinpath(dir, basename(f)), read(f))
+        end
+        _edit(t -> replace(t, r"365.0+ +730" => "2.5  5"), joinpath(dir, "ex-gwt-mt3dms-p03.tdis"))
+        for ims in ("gwf-p03-mf6.ims", "gwt_p03-mf6.ims")
+            _edit(t -> replace(t, r"(DVCLOSE|RCLOSE) +\S+"i => s"\1 1.0e-10"), joinpath(dir, ims))
+        end
+        return dir
+    end
+    # The array SPC6 file is the first record of FILEINPUT, but belongs to the second flow package.
+    fileinput = "  wel-1  SPC6  FILEIN  trans.wel.spc  MIXED\n", "  rch-1  SPC6  FILEIN  trans.rch.spc\n"
+    small(dir) = write_files(
+        mkpath(dir), transport_files(
+            "trans.ssm" => (join(fileinput) => join(reverse(fileinput))), "trans.wel.spc" => ("  TS6 FILEIN trans.wel.spc.ts\n" => ""),
+            "trans.wel.spc" => ("wellconc" => "4.0"),
+        ),
+    )
+    spc = ["__INPUT__/TRANS/SSM-SPC2/CONCENTRATION", "TRANS/SPC-2/DBLVEC"]
+    models = (
+        ("mt3dms-p03", example, isdir(p03), "GWT_P03-MF6", ["CNC-1/TSPVAR"], String[]),
+        ("all packages", small, true, "TRANS", ["CNC-1/TSPVAR", "SRC-1/SMASSRATE"], spc),
+    )
+    for (name, make, there, model, own, others) in models
+        there && libmf6_available() || (@info "Skipping the addresses of $name: no reference/ or libmf6"; continue)
+        mktempdir() do tmp
+            dir = make(joinpath(tmp, "m"))
+            sets = [["$model/X"]; ["$model/$a" for a in own]; others]
+            gets = ["$model/$a" for a in ["XOLD"; "IBOUND"; ["$(first(split(a, '/')))/$v" for a in own for v in ("NODELIST", "SIMVALS", "NBOUND", "MAXBOUND")]]]
+            lib = cp(dir, joinpath(tmp, "lib"))
+            write(joinpath(lib, "addresses.txt"), join([["set $a" for a in sets]; ["get $a" for a in gets]], "\n"))
+            run_libmf6_script("libmf6_write_transport.jl", lib, joinpath(tmp, "out"))
+            ref = deserialize(joinpath(tmp, "out", "values.jls"))
+            for how in (:set_value, :mirror, :device), preset in TEST_PRESETS
+                p = (; preset, T = preset === :single ? Float32 : Float64)
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+                @test issubset([sets; gets], var_addresses(s)) && issubset(sets, input_addresses(s))
+                rtol = p.T === Float64 ? 1.0e-8 : 1.0e-4
+                worst = 0.0
+                for d in ref
+                    prepare_time_step(s)
+                    for a in sets
+                        # A value written on the device is not seen on the host.
+                        how === :device && a in others || @test isapprox(get_value(s, a), d["before $a"]; rtol, atol = 1.0e-6)
+                        _tm_write(s, a, how)
+                    end
+                    do_time_step(s)
+                    for a in [sets; gets]
+                        how === :device && a in others && continue
+                        x, y = get_value(s, a), d[a]
+                        @test length(x) == length(y)
+                        worst = max(worst, maximum(abs.(vec(x) .- vec(y))) / max(maximum(abs, y), 1.0))
+                    end
+                    finalize_time_step(s)
+                end
+                @info "addresses of $name against libmf6, :$(p.preset), $how: largest relative difference $worst"
+                @test worst < rtol && length(ref) == length(s.steps)
+                # BMI: the grid of a variable has its size.
+                for a in [sets; gets]
+                    @test BMI.get_grid_size(s, BMI.get_var_grid(s, a)) == length(get_value(s, a))
+                end
+                finalize_simulation(s)
+            end
+        end
+    end
+end
+
+test_model_selected("transport_unit") && @testset "Addresses of SPC6 and CNC6: errors, and values set within a step" begin
+    mktempdir() do dir
+        write_files(dir, TRANSPORT_SIM)
+        list, array = "__INPUT__/TRANS/SSM-SPC1/CONCENTRATION", "TRANS/SPC-2/DBLVEC"
+        for_each_precision() do p
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            @test BMI.get_var_units(s, list) == "M/L3" && BMI.get_var_units(s, "TRANS/SRC-1/SMASSRATE") == "M/T"
+            @test_throws DimensionMismatch set_value(s, list, [1.0])
+            @test_throws ArgumentError get_value(s, "TRANS/SPC-1/DBLVEC")
+            prepare_time_step(s)
+            prepare_solve(s, 1)
+            while !ModflowGPU.solve(s, 1) end
+            finalize_solve(s, 1)
+            prepare_solve(s, 2)
+            ModflowGPU.solve(s, 2)
+            set_value(s, list, [50.0, 0.0, 0.0])   # used from the next outer iteration on
+            while !ModflowGPU.solve(s, 2) end
+            finalize_solve(s, 2)
+            a = get_value(s, "TRANS/X")
+            finalize_simulation(s)
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            prepare_time_step(s)
+            set_value(s, list, [50.0, 0.0, 0.0])
+            do_time_step(s)
+            @test isapprox(get_value(s, "TRANS/X"), a; rtol = p.T === Float64 ? 1.0e-8 : 1.0e-5)
+            finalize_time_step(s)
+            # A negative constant concentration on the device (`cnc_ck`).
+            prepare_time_step(s)
+            fill!(ModflowGPU.device_bound!(s, "TRANS/CNC-1/BOUND"), p.T(-1))
+            @test_throws "LESS THAN ZERO" do_time_step(s)
+            finalize_simulation(s)
+        end
+        m = ModflowGPU.MF6Model(dir; write_output = false)
+        BMI.initialize(m)
+        @test BMI.get_var_type(m, list) == "DOUBLE (3)" && BMI.get_var_type(m, array) == "DOUBLE (15)"
+        @test BMI.get_var_grid(m, list) == BMI.get_var_grid(m, array) == BMI.get_var_grid(m, "TRANS/X")
+        BMI.finalize(m)
+    end
+end
+
+# T9.11: a flow model with loose closures leaves an imbalance of the flows in most cells; FMI6 reads the flows of mf6, so that they are the same.
+test_model_selected("transport_unit") && isfile(RUN_MF6) && @testset "The budget term FLOW-CORRECTION against mf6" begin
+    mktempdir() do tmp
+        dir = joinpath(tmp, "m")
+        files = _tm_files("trans.oc" => ("SAVE BUDGET LAST" => "SAVE BUDGET ALL"))
+        files["flow.ims"] = replace(files["flow.ims"], r"DVCLOSE \S+" => "DVCLOSE 0.1", r"RCLOSE \S+" => "RCLOSE 0.1")
+        write_files(mkpath(dir), files)
+        _run_mf6(dir)
+        _flow_from_files!(dir, "flow", "trans.fmi")
+        _run_mf6(dir)
+        records(d) = [vec(x) for x in ModflowGPU.read_budget(ModflowGPU.open_budget_file(joinpath(d, "trans.cbc")); text = "FLOW-CORRECTION")]
+        ref = records(dir)
+        @test length(ref) == 11 && count(!iszero, ref[end]) > 5 && maximum(maximum.(ref)) > 1.0e-3 && minimum(minimum.(ref)) < -1.0e-3
+        for_each_precision() do p
+            out = joinpath(tmp, String(p.preset))
+            run_simulation(dir; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+            ours = records(out)
+            limit = p.T === Float64 ? 1.0e-7 : 1.0e-4
+            d = maximum(maximum(abs, a .- b) for (a, b) in zip(ours, ref)) / maximum(maximum(abs, b) for b in ref)
+            db = budget_file_difference(joinpath(dir, "trans.cbc"), joinpath(out, "trans.cbc"))
+            dl = listing_budget_difference(joinpath(dir, "trans.lst"), joinpath(out, "trans.lst"))
+            @info "FLOW-CORRECTION, :$(p.preset)" rate = d budget = db listing = dl
+            @test length(ours) == length(ref) && d < limit && db < limit && dl < limit
+        end
+    end
 end
 
 test_model_selected("transport_unit") && @testset "EXPORT_ARRAY_ASCII as mf6 writes it" begin
