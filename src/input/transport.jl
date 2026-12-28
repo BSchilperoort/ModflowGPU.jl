@@ -70,15 +70,19 @@ function _load_dsp(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec)
     b = find_block(f, "GRIDDATA")
     arrays = isnothing(b) ? Dict{String, Array}() : read_array_block(b, f.dfn, grid_dims(dis); simdir = ld.simdir)
     _export_arrays!(ld, o, mname, "DSP", arrays, grid_dims(dis))
-    # gwt-dsp.f90 `source_griddata`: `idisp` counts these four, not ATV.
-    if any(k -> haskey(arrays, k), ("alh", "alv", "ath1", "ath2")) && !(haskey(arrays, "alh") && haskey(arrays, "ath1"))
-        throw(MF6InputError(f.path, 0, "if dispersivities are specified then ALH and ATH1 are required."))
-    end
+    _check_dispersivities(f.path, k -> haskey(arrays, k))
     a(name) = _opt_array(arrays, name)
     return DspSpec(;
         xt3d = option(o, "xt3d_rhs", false) ? :rhs : option(o, "xt3d_off", false) ? :off : :lhs,
         diffc = a("diffc"), alh = a("alh"), alv = a("alv"), ath1 = a("ath1"), ath2 = a("ath2"), atv = a("atv"), file = _rel(ld, f.path),
     )
+end
+
+# gwt-dsp.f90 `source_griddata`: `idisp` counts these four, not ATV.
+function _check_dispersivities(path, has)
+    any(has, ("alh", "alv", "ath1", "ath2")) && !(has("alh") && has("ath1")) &&
+        throw(MF6InputError(path, 0, "if dispersivities are specified then ALH and ATH1 are required."))
+    return nothing
 end
 
 # The options and arrays MST6 and IST6 share (`source_options`, `source_data` of
@@ -88,8 +92,19 @@ end
 function _sorption_decay(ld::_Loader, f::InputFile, o::OptionSet, arrays, errs; sorbed_always::Bool)
     sorption = Symbol(lowercase(option(o, "sorption", "NONE")))
     decay_order = option(o, "zero_order_decay", false) ? 2 : option(o, "first_order_decay", false) ? 1 : 0
-    has(name) = haskey(arrays, name)
-    warn(msg) = @warn "$(f.path): $msg"
+    _check_sorption_decay(f.path, name -> haskey(arrays, name), sorption, decay_order, errs; sorbed_always)
+    return (;
+        save_flows = option(o, "save_flows", false), sorption, decay_order,
+        sorbate_file = _fileout(ld, o, "sorbatefile", "SORBATE"; binary = true),
+        decay = _opt_array(arrays, "decay"), decay_sorbed = _opt_array(arrays, "decay_sorbed"),
+        bulk_density = _opt_array(arrays, "bulk_density"), distcoef = _opt_array(arrays, "distcoef"), sp2 = _opt_array(arrays, "sp2"),
+        file = _rel(ld, f.path),
+    )
+end
+
+# T9.11: also for the builder; `has(name)`: whether the array is given.
+function _check_sorption_decay(path, has, sorption, decay_order, errs; sorbed_always::Bool)
+    warn(msg) = @warn "$path: $msg"
     if sorption !== :none
         has("bulk_density") || push!(errs, "Sorption is active but BULK_DENSITY not specified.  BULK_DENSITY must be specified in GRIDDATA block.")
         has("distcoef") || push!(errs, "Sorption is active but distribution coefficient not specified.  DISTCOEF must be specified in GRIDDATA block.")
@@ -108,13 +123,7 @@ function _sorption_decay(ld::_Loader, f::InputFile, o::OptionSet, arrays, errs; 
         has("decay") && warn("First- or zero-order decay is not active but decay was specified.  DECAY will have no affect on simulation results.")
         has("decay_sorbed") && warn("First- or zero-order decay is not active but DECAY_SORBED was specified.  DECAY_SORBED will have no affect on simulation results.")
     end
-    return (;
-        save_flows = option(o, "save_flows", false), sorption, decay_order,
-        sorbate_file = _fileout(ld, o, "sorbatefile", "SORBATE"; binary = true),
-        decay = _opt_array(arrays, "decay"), decay_sorbed = _opt_array(arrays, "decay_sorbed"),
-        bulk_density = _opt_array(arrays, "bulk_density"), distcoef = _opt_array(arrays, "distcoef"), sp2 = _opt_array(arrays, "sp2"),
-        file = _rel(ld, f.path),
-    )
+    return errs
 end
 
 function _load_mst(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec)
@@ -146,18 +155,25 @@ function _load_ist(ld::_Loader, e::PackageEntry, mname, dis::AbstractDisSpec, ms
             "This is a new requirement for MODFLOW versions later than version 6.4.1.",
     )
     _throw_errors(f.path, errs)
-    common.decay_order == mst.decay_order || push!(
-        errs, "DECAY must be activated consistently between the MST and IST Packages.  Activate or deactivate DECAY for both Packages.",
-    )
-    common.sorption === mst.sorption || push!(
-        errs, "SORPTION must be activated consistently between the MST and IST Packages.  Activate or deactivate SORPTION for both Packages.  " *
-            "If activated, the same type of sorption (LINEAR, FREUNDLICH, or LANGMUIR) must be specified in the options block of both the MST and IST Packages.",
-    )
-    _throw_errors(f.path, errs)
-    return IstSpec(;
+    ist = IstSpec(;
         name = e.name, budget_file, budgetcsv_file, cim_file, cim_print_format = _print_format(o),
         porosity = vec(arrays["porosity"]), volfrac = vec(arrays["volfrac"]), zetaim = vec(arrays["zetaim"]), cim = _opt_array(arrays, "cim"), common...,
     )
+    _check_ist_mst(ist, mst, f.path)
+    return ist
+end
+
+# gwt-ist.f90 `ist_ar`
+function _check_ist_mst(ist::IstSpec, mst::MstSpec, path)
+    errs = String[]
+    ist.decay_order == mst.decay_order || push!(
+        errs, "DECAY must be activated consistently between the MST and IST Packages.  Activate or deactivate DECAY for both Packages.",
+    )
+    ist.sorption === mst.sorption || push!(
+        errs, "SORPTION must be activated consistently between the MST and IST Packages.  Activate or deactivate SORPTION for both Packages.  " *
+            "If activated, the same type of sorption (LINEAR, FREUNDLICH, or LANGMUIR) must be specified in the options block of both the MST and IST Packages.",
+    )
+    return _throw_errors(path, errs)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -382,26 +398,12 @@ function _load_transport_exchange(ld::_Loader, fname, m1::GwtSpec, m2::GwtSpec, 
     data = _exchange_data(f, m1, m2)
     name = "GWT-GWT_$id"
     # exg-gwtgwt.f90 `gwt_gwt_df`, `source_options`, `validate_exchange`
-    solution[m1.name] == solution[m2.name] || throw(
-        MF6InputError(
-            f.path, 0, "Two models are connected in a GWT exchange but they are in different solutions. " *
-                "GWT models must be in same solution: $(m1.name) $(m2.name)",
-        ),
-    )
+    _check_same_solution(f.path, m1.name, m2.name, solution)
     off, rhs = option(o, "dsp_xt3d_off", false), option(o, "dsp_xt3d_rhs", false)
     off && rhs && throw(MF6InputError(f.path, 0, "DSP_XT3D_OFF and DSP_XT3D_RHS cannot both be set as options."))
     flow1, flow2 = option(o, "gwfmodelname1", ""), option(o, "gwfmodelname2", "")
     obs_files, obs = _load_exchange_obs(ld, o, m1.dis, data, :GWTGWT, name)
-    errs = String[]
-    isempty(flow1) && push!(errs, "GWT-GWT exchange $name requires that GWFMODELNAME1 be entered in the OPTIONS block.")
-    isempty(flow2) && push!(errs, "GWT-GWT exchange $name requires that GWFMODELNAME2 be entered in the OPTIONS block.")
-    m1.name == m2.name && !off && push!(errs, "GWT-GWT exchange $name is a periodic boundary condition which cannot be configured with XT3D")
-    if !("ANGLDEGX" in data.auxnames)
-        need = "GWT-GWT exchange $name requires that ANGLDEGX be specified as an auxiliary variable because "
-        (isnothing(m1.dsp) && isnothing(m2.dsp)) || push!(errs, need * "dispersion was specified in one or both transport models.")
-        off || push!(errs, need * "XT3D is enabled")
-    end
-    _throw_errors(f.path, errs)
+    _check_transport_exchange(f.path, name, m1, m2, flow1, flow2, off, data.auxnames)
     return TransportExchangeSpec(;
         model1 = m1.name, model2 = m2.name, id, flowmodel1 = flow1, flowmodel2 = flow2,
         adv_scheme = Symbol(lowercase(option(o, "adv_scheme", "UPSTREAM"))), dsp_xt3d = rhs ? :rhs : off ? :off : :lhs,
@@ -411,14 +413,23 @@ function _load_transport_exchange(ld::_Loader, fname, m1::GwtSpec, m2::GwtSpec, 
     )
 end
 
-"""
-    check_no_transport(sim::SimulationSpec)
+_check_same_solution(path, name1, name2, solution) = solution[name1] == solution[name2] || throw(
+    MF6InputError(
+        path, 0, "Two models are connected in a GWT exchange but they are in different solutions. " *
+            "GWT models must be in same solution: $name1 $name2",
+    ),
+)
 
-Throw an `MF6UnsupportedError` when `sim` has transport models, which `write_simulation` cannot
-write yet (T9.11).
-"""
-function check_no_transport(sim::SimulationSpec)
-    isempty(sim.transport) && return nothing
-    m = first(sim.transport)
-    return unsupported(isempty(m.file) ? m.name : m.file, "writing a GWT6 model ('$(m.name)')")
+# exg-gwtgwt.f90 `validate_exchange`; `off`: DSP_XT3D_OFF.
+function _check_transport_exchange(path, name, m1, m2, flow1, flow2, off::Bool, auxnames)
+    errs = String[]
+    isempty(flow1) && push!(errs, "GWT-GWT exchange $name requires that GWFMODELNAME1 be entered in the OPTIONS block.")
+    isempty(flow2) && push!(errs, "GWT-GWT exchange $name requires that GWFMODELNAME2 be entered in the OPTIONS block.")
+    m1.name == m2.name && !off && push!(errs, "GWT-GWT exchange $name is a periodic boundary condition which cannot be configured with XT3D")
+    if !("ANGLDEGX" in auxnames)
+        need = "GWT-GWT exchange $name requires that ANGLDEGX be specified as an auxiliary variable because "
+        (isnothing(m1.dsp) && isnothing(m2.dsp)) || push!(errs, need * "dispersion was specified in one or both transport models.")
+        off || push!(errs, need * "XT3D is enabled")
+    end
+    return _throw_errors(path, errs)
 end

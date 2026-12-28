@@ -327,7 +327,7 @@ end
 
 One OC PERIOD record: `oc_record(:save, "HEAD")`, `oc_record(:print, "BUDGET", :steps,
 [1, 5])` or `oc_record("SAVE HEAD FREQUENCY 2")`. `action` is `:save` or `:print`,
-`rtype` `"HEAD"` or `"BUDGET"`, `setting` `:all`, `:first`, `:last`, `:frequency` (one
+`rtype` `"HEAD"` (`"CONCENTRATION"` in a transport model) or `"BUDGET"`, `setting` `:all`, `:first`, `:last`, `:frequency` (one
 step number) or `:steps`. Used in the `periods` of [`build_oc`](@ref).
 
 # Example
@@ -339,7 +339,7 @@ true
 function oc_record(action::Symbol, rtype::AbstractString, setting::Symbol = :all, steps = Int[])
     ctx = "oc_record"
     _check_choice(ctx, "action", action, (:save, :print))
-    _check_choice(ctx, "rtype", uppercase(rtype), ("HEAD", "BUDGET"))
+    _check_choice(ctx, "rtype", uppercase(rtype), ("HEAD", "CONCENTRATION", "BUDGET"))
     _check_choice(ctx, "setting", setting, (:all, :first, :last, :frequency, :steps))
     st = Int[Int(s) for s in steps]
     setting === :frequency && length(st) != 1 && _bad(ctx, "FREQUENCY takes one step interval")
@@ -349,20 +349,22 @@ function oc_record(action::Symbol, rtype::AbstractString, setting::Symbol = :all
 end
 
 function oc_record(text::AbstractString)
-    r = _oc_record(InputLine(text, "oc_record", 0), OC_RTYPES["gwf-oc"])
+    dfn = occursin(r"\bCONCENTRATION\b"i, text) ? "gwt-oc" : "gwf-oc"
+    r = _oc_record(InputLine(text, "oc_record", 0), OC_RTYPES[dfn])
     return oc_record(r.action, r.rtype, r.setting, r.steps)
 end
 
 _oc_records(recs) = OcRecord[r isa OcRecord ? oc_record(r.action, r.rtype, r.setting, r.steps) : oc_record(r) for r in recs]
 
 """
-    build_oc(; head_file = "", budget_file = "", budgetcsv_file = "",
+    build_oc(; head_file = "", budget_file = "", budgetcsv_file = "", concentration_file = "",
              head_print_format = nothing, periods = (), file = "") -> OcSpec
 
 Output control. `periods` are `kper => records` pairs, the records `OcRecord`s or their
 text (`"SAVE HEAD ALL"`, see [`oc_record`](@ref)); an empty list turns output off from
 that period on. `head_file` and `budget_file` are the names of the binary output files
-(none written when empty).
+(none written when empty). For a transport model ([`build_transport_model`](@ref)) give `concentration_file` instead of `head_file` and
+records of `CONCENTRATION` instead of `HEAD`; `head_print_format` is then the format of the concentrations.
 
 # Example
 Save heads and budgets at every time step:
@@ -375,18 +377,28 @@ julia> length(oc.periods.data[1])
 ```
 """
 function build_oc(;
-        head_file::AbstractString = "", budget_file::AbstractString = "", budgetcsv_file::AbstractString = "",
+        head_file::AbstractString = "", budget_file::AbstractString = "", budgetcsv_file::AbstractString = "", concentration_file::AbstractString = "",
         head_print_format::Union{Nothing, PrintFormat} = nothing, periods = (), file::AbstractString = "",
     )
+    isempty(head_file) || isempty(concentration_file) || _bad("build_oc", "give head_file (flow model) or concentration_file (transport model), not both")
     sp = _stress_periods(Vector{OcRecord}, periods, "build_oc", (_, r) -> _oc_records(r))
-    return OcSpec(; head_file = String(head_file), budget_file = String(budget_file), budgetcsv_file = String(budgetcsv_file), head_print_format, periods = sp, file = String(file))
+    return OcSpec(; head_file = String(isempty(head_file) ? concentration_file : head_file), budget_file = String(budget_file), budgetcsv_file = String(budgetcsv_file), head_print_format, periods = sp, file = String(file))
+end
+
+# The records of the OC package of a model: `dependent` is `"HEAD"` or `"CONCENTRATION"`.
+function _check_oc_records(ctx, oc, dependent)
+    isnothing(oc) && return nothing
+    for r in Iterators.flatten(oc.periods.data)
+        r.rtype in (dependent, "BUDGET") || _bad(ctx, "OC record $(r.rtype): this model has $dependent and BUDGET")
+    end
+    return nothing
 end
 
 # ---------------------------------------------------------------------------------------
 # Stress packages
 # ---------------------------------------------------------------------------------------
 
-_dfn_list_name(kind::Symbol) = "gwf-" * lowercase(String(kind))
+_dfn_list_name(kind::Symbol) = (kind in TRANSPORT_BOUNDARY_KINDS ? "gwt-" : "gwf-") * lowercase(String(kind))
 
 # User nodes of a cell list: MF6 cellids (tuples `(k, i, j)`), array indices into the grid
 # shape (`CartesianIndex(j, i, k)`, or `CartesianIndex(j, i)` with `layer`) or user nodes.
@@ -456,7 +468,8 @@ function _period_list(rec, s::ListSchema, idom, ctx)
 end
 
 function _boundary_options(ctx, kind, auxnames, auxmultname)
-    kind in BOUNDARY_KINDS || _bad(ctx, "unknown stress package kind $kind (expected one of $(join(BOUNDARY_KINDS, ", ")))")
+    kind in (BOUNDARY_KINDS..., TRANSPORT_BOUNDARY_KINDS...) ||
+        _bad(ctx, "unknown stress package kind $kind (expected one of $(join((BOUNDARY_KINDS..., TRANSPORT_BOUNDARY_KINDS...), ", ")))")
     aux = [uppercase(String(a)) for a in auxnames]
     for a in aux
         _check_name(ctx, "auxiliary name", a, LENAUXNAME)
@@ -472,9 +485,10 @@ end
     build_boundary(kind, dis; periods, name = "", auxnames = String[], auxmultname = "",
                    auxdepthname = "", boundnames = false, maxbound = 0, nseg = 1,
                    surf_rate_specified = false, fixed_cell = false, print_input = false,
-                   print_flows = false, save_flows = false, file = "") -> BoundarySpec{kind}
+                   print_flows = false, save_flows = false, highest_saturated = false,
+                   file = "") -> BoundarySpec{kind}
 
-A list stress package (`kind` one of `BOUNDARY_KINDS`) on grid `dis`. `periods` are
+A list stress package (`kind` one of `BOUNDARY_KINDS`, or `:CNC` and `:SRC` of a transport model) on grid `dis`. `periods` are
 `kper => (; cells, values, aux, boundnames, layer)` pairs, the records of each PERIOD
 block (they apply until the next block; an empty `cells` list removes all stresses):
 
@@ -484,10 +498,11 @@ block (they apply until the next block; an empty `cells` list removes all stress
 - `values`: `(nrecords, ncolumns)`, the double columns of the DFN record in order (CHD
   head; WEL q; RCH recharge; GHB bhead cond; RIV stage cond rbot; DRN elev cond; EVT
   surface rate depth, then `pxdp`, `petm` (`nseg - 1` each) and `petm0` with
-  `surf_rate_specified`); a vector when there is one column.
+  `surf_rate_specified`; CNC concentration; SRC mass rate); a vector when there is one column.
 - `aux`: `(nrecords, length(auxnames))`; `boundnames`: one name per record (with
   `boundnames = true`).
 
+`highest_saturated` (SRC) puts a source in the highest saturated cell at or below its cell.
 `maxbound = 0` uses the largest number of records of a period. An empty `name` gets
 MF6's default (`"WEL-1"`, ...) in [`build_model`](@ref).
 
@@ -511,7 +526,8 @@ function build_boundary(
         kind::Symbol, dis::AbstractDisSpec; periods, name::AbstractString = "", auxnames = String[],
         auxmultname::AbstractString = "", auxdepthname::AbstractString = "", boundnames::Bool = false,
         maxbound::Integer = 0, nseg::Integer = 1, surf_rate_specified::Bool = false, fixed_cell::Bool = false,
-        print_input::Bool = false, print_flows::Bool = false, save_flows::Bool = false, file::AbstractString = "",
+        print_input::Bool = false, print_flows::Bool = false, save_flows::Bool = false, highest_saturated::Bool = false,
+        file::AbstractString = "",
     )
     ctx = "build_boundary($(repr(kind))$(isempty(name) ? "" : ", \"$name\""))"
     aux, mult, col = _boundary_options(ctx, kind, auxnames, auxmultname)
@@ -521,6 +537,7 @@ function build_boundary(
     nseg >= 1 || _bad(ctx, "nseg must be at least 1")
     (kind !== :EVT && (nseg != 1 || surf_rate_specified)) && _bad(ctx, "nseg and surf_rate_specified are EVT options")
     (fixed_cell && !(kind in (:RCH, :EVT))) && _bad(ctx, "fixed_cell is an RCH/EVT option")
+    (highest_saturated && kind !== :SRC) && _bad(ctx, "highest_saturated is an SRC option")
     ps = periods isa AbstractDict ? collect(pairs(periods)) : collect(periods)
     nmax = maximum((length(last(p) isa PeriodList ? last(p).nodeu : last(p).cells) for p in ps); init = 0)
     mb = maxbound == 0 ? max(nmax, 1) : Int(maxbound)
@@ -532,8 +549,51 @@ function build_boundary(
     return BoundarySpec{kind}(;
         name = uppercase(String(name)), auxnames = aux, auxmultname = mult, auxmultcol = col, auxdepthname = depth,
         boundnames, fixed_cell, nseg = Int32(nseg), surf_rate_specified, maxbound = Int32(mb), print_input, print_flows,
-        save_flows, schema, periods = sp, file = String(file),
+        save_flows, highest_saturated, schema, periods = sp, file = String(file),
     )
+end
+
+# The PERIOD arrays of a READASARRAYS package (DFN `dfn`; `layername`: its layer array, or "") from `kper => (; name = array, ...)` pairs.
+function _array_periods(ctx, dfn, layername, aux, dis, periods)
+    g = grid_dims(dis)
+    length(g.mshape) == 1 && _bad(ctx, "READASARRAYS input needs a DIS or DISV grid")
+    nlay = g.mshape[1]
+    ncpl = prod(g.mshape[2:end])
+    pb = dfn_block(dfn_definition(dfn), "PERIOD")
+    # read_array_periods: the state carried from block to block.
+    layer = fill(Int32(1), ncpl)
+    values = Dict{String, Vector{Float64}}(v.name => zeros(ncpl) for v in pb.variables if v.type === :double && v.name != "aux")
+    auxvar = zeros(length(aux), ncpl)
+    function period(k, arrays)
+        pctx = "$ctx, period $k"
+        arrays isa Union{NamedTuple, AbstractDict} || _bad(pctx, "period data must be a NamedTuple or a dict of arrays")
+        values = copy(values)
+        auxvar = copy(auxvar)
+        given = String[]
+        for (key, x) in pairs(arrays)
+            kname = String(key)
+            iaux = findfirst(==(uppercase(kname)), aux)
+            if !isnothing(iaux)
+                auxvar[iaux, :] .= _cpl_array(x, dis, pctx, kname)
+                push!(given, aux[iaux])
+            elseif !isempty(layername) && lowercase(kname) == layername
+                layer = _cpl_array(x, dis, pctx, kname; int = true)
+                for (j, l) in enumerate(layer)
+                    1 <= l <= nlay || _bad(pctx, "$layername[$j] = $l is not a layer (1..$nlay)")
+                end
+                push!(given, layername)
+            elseif haskey(values, lowercase(kname))
+                values[lowercase(kname)] = _cpl_array(x, dis, pctx, kname)
+                push!(given, lowercase(kname))
+            else
+                _bad(pctx, "\"$kname\" is not a PERIOD array ($(join(filter(!isempty, [layername; sort!(collect(keys(values)))]), ", "))) nor an auxiliary variable")
+            end
+        end
+        allunique(given) || _bad(pctx, "an array is given twice")
+        return ArrayPeriod(layer, values, auxvar, Dict{String, Symbol}(), given)
+    end
+    return periods isa StressPeriods ? StressPeriods(periods.iper, ArrayPeriod[period(k, x) for (k, x) in zip(periods.iper, periods.data)]) :
+        _stress_periods(ArrayPeriod, periods, ctx, period)
 end
 
 """
@@ -565,45 +625,7 @@ function build_array_boundary(
     ctx = "build_array_boundary($(repr(kind))$(isempty(name) ? "" : ", \"$name\""))"
     kind in (:RCH, :EVT) || _bad(ctx, "READASARRAYS input exists for RCH and EVT only")
     aux, mult, col = _boundary_options(ctx, kind, auxnames, auxmultname)
-    g = grid_dims(dis)
-    length(g.mshape) == 1 && _bad(ctx, "READASARRAYS input needs a DIS or DISV grid")
-    nlay = g.mshape[1]
-    ncpl = prod(g.mshape[2:end])
-    pb = dfn_block(dfn_definition(_dfn_list_name(kind) * "a"), "PERIOD")
-    layername = kind === :RCH ? "irch" : "ievt"
-    # read_array_periods: the state carried from block to block.
-    layer = fill(Int32(1), ncpl)
-    values = Dict{String, Vector{Float64}}(v.name => zeros(ncpl) for v in pb.variables if v.type === :double && v.name != "aux")
-    auxvar = zeros(length(aux), ncpl)
-    function period(k, arrays)
-        pctx = "$ctx, period $k"
-        arrays isa Union{NamedTuple, AbstractDict} || _bad(pctx, "period data must be a NamedTuple or a dict of arrays")
-        values = copy(values)
-        auxvar = copy(auxvar)
-        given = String[]
-        for (key, x) in pairs(arrays)
-            kname = String(key)
-            iaux = findfirst(==(uppercase(kname)), aux)
-            if !isnothing(iaux)
-                auxvar[iaux, :] .= _cpl_array(x, dis, pctx, kname)
-                push!(given, aux[iaux])
-            elseif lowercase(kname) == layername
-                layer = _cpl_array(x, dis, pctx, kname; int = true)
-                for (j, l) in enumerate(layer)
-                    1 <= l <= nlay || _bad(pctx, "$layername[$j] = $l is not a layer (1..$nlay)")
-                end
-                push!(given, layername)
-            elseif haskey(values, lowercase(kname))
-                values[lowercase(kname)] = _cpl_array(x, dis, pctx, kname)
-                push!(given, lowercase(kname))
-            else
-                _bad(pctx, "\"$kname\" is not a PERIOD array ($(join([layername; sort!(collect(keys(values)))], ", "))) nor an auxiliary variable")
-            end
-        end
-        allunique(given) || _bad(pctx, "an array is given twice")
-        return ArrayPeriod(layer, values, auxvar, Dict{String, Symbol}(), given)
-    end
-    sp = _stress_periods(ArrayPeriod, periods, ctx, period)
+    sp = _array_periods(ctx, _dfn_list_name(kind) * "a", kind === :RCH ? "irch" : "ievt", aux, dis, periods)
     return BoundarySpec{kind}(;
         name = uppercase(String(name)), readasarrays = true, auxnames = aux, auxmultname = mult, auxmultcol = col,
         fixed_cell, print_input, print_flows, save_flows, schema = nothing, periods = sp, file = String(file),
@@ -697,6 +719,7 @@ function build_model(
     for b in boundaries
         b isa BoundarySpec || _bad(ctx, "boundaries must be BoundarySpecs (build_boundary), got $(typeof(b))")
         kind = boundary_kind(b)
+        kind in BOUNDARY_KINDS || _bad(ctx, "$kind is a package of a transport model (build_transport_model)")
         counts[kind] = get(counts, kind, 0) + 1
         bname = isempty(b.name) ? "$kind-$(counts[kind])" : uppercase(b.name)
         _check_name(ctx, "package name", bname, LENPACKAGENAME)
@@ -707,6 +730,7 @@ function build_model(
         push!(entries, PackageEntry("$(kind)6", b.file, bname))
     end
     isnothing(oc) || push!(entries, PackageEntry("OC6", oc.file, "OC"))
+    _check_oc_records(ctx, oc, "HEAD")
     allunique(e.file for e in entries) || _bad(ctx, "two packages share a file name: $(join((e.file for e in entries), ", "))")
     order = Symbol.(rstrip.(_GWF_MULTI_FTYPES, '6'))
     sorted = BoundarySpec[b for k in order for b in named if boundary_kind(b) === k]
@@ -870,15 +894,19 @@ function build_exchange(
 end
 
 """
-    build_simulation(models; tdis, ims = build_ims(), mxiter = 1, simdir = "",
+    build_simulation(models; tdis, ims = build_ims(), transport_ims = nothing, mxiter = 1, simdir = "",
                      continue_on_nonconvergence = false, nocheck = false,
                      memory_print_option = "", profile_option = "", maxerrors = 0,
                      print_input = false, exchanges = ExchangeSpec[]) -> SimulationSpec
 
-A simulation of one or more GWF models (`build_model`) solved by one IMS solution in one
-solution group, connected by the GWF6-GWF6 `exchanges` ([`build_exchange`](@ref), T6.9). The IMS solution gets the model names when its `models` is empty; TDIS
+A simulation of one or more models ([`build_model`](@ref), [`build_transport_model`](@ref)), connected by the
+`exchanges` ([`build_exchange`](@ref)), in one solution group. The flow models are solved by the IMS solution `ims` and the transport models after them by
+`transport_ims` (by default `build_ims(; linear_acceleration = :bicgstab)`: with advection the matrix is not symmetric).
+For other solutions give `ims` a list of `build_ims(; models = [...], ...)` in the order in which they are solved.
+
+An IMS solution without `models` gets those names. TDIS
 and IMS files without a name get `<first model>.tdis` / `.ims`. Period data must not
-refer to stress periods after the last one.
+refer to stress periods after the last one. List a flow model before its transport model, as MODFLOW 6 needs for the auxiliary variables of SSM.
 
 The result can be run directly ([`run_simulation`](@ref), with `outdir` for the output
 files) or written as MF6 input ([`write_simulation`](@ref)).
@@ -901,23 +929,36 @@ julia> gwf = build_model("flow"; dis, npf = build_npf(dis; k = 10.0), ic = build
 julia> sim = build_simulation(gwf; tdis = build_tdis(; perlen = 1.0))
 SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 ```
+Transport with these flows; the well and the constant heads have concentration 0:
+```jldoctest; setup = :(dis = build_dis(; delr = 100.0, delc = 100.0, top = 0.0, botm = fill(-10.0, 10, 5, 1)); chd = build_boundary(:CHD, dis; periods = [1 => (; cells = [(1, 1, 1), (1, 5, 10)], values = [0.0, -2.0])]); gwf = build_model("flow"; dis, npf = build_npf(dis; k = 10.0), ic = build_ic(dis; strt = 0.0), boundaries = [chd]))
+julia> gwt = build_transport_model("trans"; dis, mst = build_mst(dis; porosity = 0.2), ic = build_ic(dis; strt = 1.0),
+                                   adv = build_adv(), ssm = build_ssm(),
+                                   oc = build_oc(; concentration_file = "trans.ucn", periods = [1 => ["SAVE CONCENTRATION ALL"]]));
+
+julia> sim = build_simulation([gwf, gwt]; tdis = build_tdis(; perlen = 100.0, nstp = 10), exchanges = [build_exchange(gwf, gwt)])
+SimulationSpec(2 model(s): FLOW, TRANS; 1 period(s); 1 exchange(s))
+```
 """
 function build_simulation(
-        models; tdis::TdisSpec, ims::ImsSpec = build_ims(), mxiter::Integer = 1, simdir::AbstractString = "",
+        models; tdis::TdisSpec, ims = nothing, transport_ims::Union{Nothing, ImsSpec} = nothing, mxiter::Integer = 1, simdir::AbstractString = "",
         continue_on_nonconvergence::Bool = false, nocheck::Bool = false, memory_print_option::AbstractString = "",
         profile_option::AbstractString = "", maxerrors::Integer = 0, print_input::Bool = false,
-        exchanges = ExchangeSpec[],
+        exchanges = [],
     )
     ctx = "build_simulation"
-    ms = models isa GwfSpec ? GwfSpec[models] : GwfSpec[m for m in models]
+    ms = models isa Union{GwfSpec, AbstractTransportSpec} ? Any[models] : Any[m for m in models]
     isempty(ms) && _bad(ctx, "no models")
+    all(m -> m isa Union{GwfSpec, AbstractTransportSpec}, ms) || _bad(ctx, "models must come from build_model or build_transport_model")
+    flow, transport = GwfSpec[m for m in ms if m isa GwfSpec], AbstractTransportSpec[m for m in ms if m isa AbstractTransportSpec]
     names = [m.name for m in ms]
     allunique(names) || _bad(ctx, "model names are not unique: $(join(names, ", "))")
     files = [m.file for m in ms]
     allunique(files) || _bad(ctx, "model name files are not unique: $(join(files, ", "))")
     np = nper(tdis)
     for m in ms
-        sps = Any[("STO", m.sto), ("OC", m.oc)]
+        sps = Any[("OC", m.oc)]
+        m isa GwfSpec && push!(sps, ("STO", m.sto))
+        m isa GwfSpec || isnothing(m.ssm) || append!(sps, (("SPC of $(x.package)", x.spc) for x in m.ssm.sources))
         append!(sps, ((b.name, b) for b in m.boundaries))
         for (pname, p) in sps
             isnothing(p) && continue
@@ -926,22 +967,44 @@ function build_simulation(
         end
     end
     base = lowercase(ms[1].name)
-    ims_models = isempty(ims.models) ? names : ims.models
-    sort(ims_models) == sort(names) || _bad(ctx, "the IMS solution's models ($(join(ims_models, ", "))) are not the simulation's ($(join(names, ", ")))")
-    ims = _with(ims; models = ims_models, file = _default_file(ims.file, base, "ims"))
+    solutions = _build_solutions(ctx, ims, transport_ims, [m.name for m in flow], [m.name for m in transport])
     tdis = _with(tdis; file = _default_file(tdis.file, base, "tdis"))
     mxiter >= 1 || _bad(ctx, "mxiter must be at least 1")
-    exs = ExchangeSpec[e for e in exchanges]
+    all(e -> e isa Union{ExchangeSpec, FlowTransportExchangeSpec, TransportExchangeSpec}, exchanges) || _bad(ctx, "exchanges must come from build_exchange")
+    exs, flow_transport, transport_exchanges = _check_transport(ctx, ms, transport, exchanges, solutions, np)
     for e in exs
         (e.model1 in names && e.model2 in names) || _bad(ctx, "exchange $(e.file): models $(e.model1) and $(e.model2) are not both in the simulation")
     end
-    allunique(e.file for e in exs) || _bad(ctx, "exchange files are not unique")
+    allunique([[e.file for e in exs]; [e.file for e in transport_exchanges]]) || _bad(ctx, "exchange files are not unique")
     return SimulationSpec(;
         simdir = String(simdir), continue_on_nonconvergence, nocheck, memory_print_option = String(memory_print_option),
-        profile_option = String(profile_option), maxerrors = Int32(maxerrors), print_input, tdis, models = ms,
-        exchanges = exs, solution_groups = [SolutionGroupSpec(; mxiter = Int32(mxiter), solutions = [ims])],
+        profile_option = String(profile_option), maxerrors = Int32(maxerrors), print_input, tdis, models = flow,
+        exchanges = exs, solution_groups = [SolutionGroupSpec(; mxiter = Int32(mxiter), solutions)],
+        transport, flow_transport, transport_exchanges, model_names = isempty(transport) ? String[] : names,
     )
 end
+
+# The IMS solutions of `build_simulation`, with the names of their models and files.
+function _build_solutions(ctx, ims, transport_ims, flow, transport)
+    sols = if ims isa Union{Nothing, ImsSpec}
+        a = ImsSpec[]
+        isempty(flow) || push!(a, _solution_models(something(ims, build_ims()), flow))
+        # Without flow models `ims` is that of the transport models.
+        t = something(transport_ims, isempty(flow) ? ims : nothing, build_ims(; linear_acceleration = :bicgstab))
+        isempty(transport) || push!(a, _solution_models(t, transport))
+        a
+    else
+        isnothing(transport_ims) || _bad(ctx, "transport_ims goes with a single `ims`, not with a list of solutions")
+        ImsSpec[x for x in ims]
+    end
+    names, given = sort([flow; transport]), sort(reduce(vcat, (x.models for x in sols); init = String[]))
+    given == names || _bad(ctx, "the models of the IMS solution(s) ($(join(given, ", "))) are not the simulation's ($(join(names, ", ")))")
+    any(x -> isempty(x.models), sols) && _bad(ctx, "an IMS solution has no models")
+    sols = ImsSpec[_with(x; file = _default_file(x.file, lowercase(first(x.models)), "ims")) for x in sols]
+    allunique(x.file for x in sols) || _bad(ctx, "IMS files are not unique: $(join((x.file for x in sols), ", "))")
+    return sols
+end
+_solution_models(ims, names) = isempty(ims.models) ? _with(ims; models = names) : ims
 
 # ---------------------------------------------------------------------------------------
 # Structural equality
