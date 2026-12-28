@@ -24,12 +24,50 @@ function repeated_steps(steps)
     return isempty(again) ? "" : "repeated steps: " * join(("$(count(==(k), again)) $k" for k in sort!(unique(again))), ", ")
 end
 
-"Run the engine on the model in `dir`, with the output in `out`."
-function run_engine(dir, out, input; backend, preset, preconditioner = :auto)
+"""
+    LOOPS
+
+How the engine is run (option `loop`; T9.11): `run`, with `run_simulation`; the others are the loops of a user of the stepping API: `steps` calls `do_time_step`, and `solve` the outer iterations
+one by one, up to OUTER_MAXIMUM. With ATS6 a loop over `solve` does not retry with a shorter step, and with MXITER above 1 it solves each solution once, as with libmf6.
+"""
+const LOOPS = Dict{Symbol, Any}(
+    :run => ModflowGPU.run_simulation,
+    :steps => (dir; kw...) -> own_loop(ModflowGPU.do_time_step, dir; kw...),
+    :solve => (dir; kw...) -> own_loop(outer_iterations, dir; kw...),
+)
+
+function outer_iterations(s)
+    for k in eachindex(s.sols)
+        ModflowGPU.prepare_solve(s, k)
+        for _ in 1:only(ModflowGPU.get_value(s, "SLN_$k/MXITER"))
+            ModflowGPU.solve(s, k) && break
+        end
+        ModflowGPU.finalize_solve(s, k)
+    end
+    return s
+end
+
+function own_loop(step, dir; kw...)
+    s = ModflowGPU.initialize(dir; kw...)
+    try
+        # As `run_simulation`, which with ATS6 can stop before the end time.
+        while !ModflowGPU._simulation_ended(s)
+            ModflowGPU.prepare_time_step(s)
+            step(s)
+            ModflowGPU.finalize_time_step(s) || throw(ModflowGPU.ConvergenceError(s.steps[end].kper, s.steps[end].kstp, 0, "in an own loop"))
+        end
+        return (; converged = all(r -> r.outer.converged, s.results), steps = s.results)
+    finally
+        ModflowGPU.finalize_simulation(s)
+    end
+end
+
+"Run the engine on the model in `dir`, with the output in `out`; `loop`: one of `LOOPS`."
+function run_engine(dir, out, input; backend, preset, preconditioner = :auto, loop = :run)
     t = time()
     run(ended, message = "", results = nothing, iterations = (0, 0)) = EngineRun(ended, message, results, iterations, time() - t)
     try
-        r = ModflowGPU.run_simulation(dir; backend, precision = preset, outdir = out, preconditioner)
+        r = LOOPS[loop](dir; backend, precision = preset, outdir = out, preconditioner)
         iterations = sum(s -> Int(s.outer.iterations), r.steps; init = 0), sum(s -> Int(s.outer.inner), r.steps; init = 0)
         return run(r.converged ? :converged : :stopped, repeated_steps(r.steps), read_results(out, input), iterations)
     catch e
