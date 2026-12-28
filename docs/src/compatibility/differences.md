@@ -298,9 +298,9 @@ The density terms are those of MODFLOW 6, also where that surprises:
 - **A closed box in steady state.** Without storage and with no other boundaries than wells and recharge the equations give the heads up to a level (`ex-gwt-rotate`). In MODFLOW 6 the level depends on the rounding of the solver. ModflowGPU keeps the average head at that of the starting
   heads; the flow and the concentrations are the same.
 - **Unstable flow.** Dense water above fresh water (a salt lake, the problem of Elder) sinks in fingers that grow from any small difference, rounding included. After enough time two runs of
-  MODFLOW 6 with other closures have other fingers, and so do MODFLOW 6 and ModflowGPU. Compare such models over a short time, or by their total salt mass (see [Comparing results](@ref "Transport")).
+  MODFLOW 6 with other closures have other fingers, and so do MODFLOW 6 and ModflowGPU. Compare such models over a short time, or by their total salt mass (see [Comparing results](@ref transport-results)).
 - **Dry cells with `NEWTON`.** The concentration of a dry cell is determined by flows that are only rounding, as in [other models](@ref dry-cell-flows). In the tidal Henry problems of MODFLOW 6 the concentrations in dry cells
-  differ by up to 80 % of that of the sea; two runs of MODFLOW 6 with other solver settings differ as much. In the wet cells the difference is about 1e-5.
+  differ by up to 80 % of that of the sea; two runs of MODFLOW 6 with other solver settings differ as much. In the wet cells ModflowGPU differs by at most 5e-4 of that (`:double`), and MODFLOW 6 from itself by up to 2e-3.
 - **`DATA-SPDIS` next to an exchange.** The interface model of MODFLOW 6 computes the specific discharge of the cells at the exchange with the distance between the centres of the saturated parts of the cells; ModflowGPU with that of the
   whole cells. The difference is about 1e-6 of the largest value in our tests. In a model of one row that is cut by an exchange, MODFLOW 6 also gets a discharge across the row of 1e13 instead of zero, by dividing rounding
   by rounding; its dispersion is then wrong and the transport model does not converge. ModflowGPU has zero there.

@@ -72,7 +72,7 @@ const DENSITY_CASES = Dict(
     "test205_gwtbuy-henrytidal" => (10, 25), "test1200_gwtbuy-goswami" => (20, 1), "test1201_gwtbuy-elderRa60" => (8, 1), "test2001_gwtbuy-elderRa400" => (8, 1),
 )
 # Newton models in which cells dry: the head of a dry cell is a small number over a small number, and the density makes its concentration anything
-# (mf6 against itself with another RELAXATION_FACTOR: 0.8 of the largest concentration in dry cells, 1e-5 to 2e-5 in the others). Compared are the cells with water.
+# (mf6 against itself with another RELAXATION_FACTOR: 0.8 of the largest concentration in dry cells, 2e-4 to 2e-3 in the others). Compared are the cells with water.
 _dries(case) = occursin(r"henry_nr__|henrytidal", case)
 function _wet_cells(dir, heads)
     f, bot = open_head_file(heads), only(m for m in load_simulation(dir).models if m isa ModflowGPU.GwfSpec).dis.botm

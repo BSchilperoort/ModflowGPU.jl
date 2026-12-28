@@ -89,7 +89,7 @@ const TEST_TIERS = Dict(
         # Their unit tests, and against mf6 one or two models.
         "hfb" => "hfb_conv_newton,hfb_disu",
         "ats" => "ats02_retry",
-        "exchange", "riv_drn_evt", "krylov", "picard",
+        "exchange", "riv_drn_evt", "buy" => "buy_unit", "krylov", "picard",
         # Against mf6: DIS, DISV and DISU, wetting, Newton, XT3D, AMG (rad_disu_confined), several
         # models and exchanges.
         "run" => [

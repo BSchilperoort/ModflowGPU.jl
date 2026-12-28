@@ -111,7 +111,7 @@ The table is produced by the script `docs/parity/collect.jl` in the repository, 
 runs the parity tests of the test suite on a machine with a GPU and the MODFLOW 6
 reference runs. It is not regenerated when the manual is built.
 
-### Transport
+### [Transport](@id transport-results)
 
 The transport examples and MODFLOW 6 autotests whose packages ModflowGPU runs (see
 [Transport models](@ref)). Each runs with the flows of MODFLOW 6 from files, so that only the

@@ -525,6 +525,6 @@ end
     if missing_dirs > 0
         @info "Skipping $missing_dirs of $(length(sims)) transport simulations: not in $REFERENCE_DIR (docs/dev/reference_tooling.md)"
     else
-        @test (ntransport, nflow, nrejected) == (162, 62, 15)
+        @test (ntransport, nflow, nrejected) == (172, 62, 5)
     end
 end
