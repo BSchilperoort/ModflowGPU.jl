@@ -304,7 +304,8 @@ is decided (PLAN.md section 8, decision 16).
   Jacobi for XT3D in `:single` went to T9.12, the check of rearranged formulas to the rules above.
 - **End:** one implementation round and its review. What is left then is a documented limit in `differences.md`, with an error that points to `:mixed`. No further solver card in this phase, unless `:double` or
   `:mixed` gives wrong results.
-- Done when: in the standard set `:single` meets decision 16 or stops with an error that names `:mixed`, and the limits are documented; `:double` and `:mixed` bitwise unchanged; both full suites pass.
+- Done when: in the standard set `:single` meets decision 16 or stops with an error that names `:mixed`, and the limits are documented; part 1 has no WRONG model in `:double` and `:mixed`
+  left that mf6 solves stably, and part 2 leaves these presets bitwise unchanged; both full suites pass.
 
 **T9.23 When to change and keep the preconditioner (S; done 2026-12-26).** Depends: T9.21, T9.8.
 - From the review of T9.21: every stress period starts with MC-ILU0 again and can lose up to 100 iterations before AMG takes over
