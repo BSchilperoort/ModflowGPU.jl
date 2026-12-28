@@ -245,7 +245,8 @@ end
 
 BUY6 of a `GwfModel` (T9.14): `npf`, what the row kernels take in place of the `NpfModel`; `zbot` and `half`, the bottom (offset) and half the thickness of the cells of a model
 with convertible cells (`buy_elevations!`; empty otherwise, where the elevation is constant); `parts`, the flow models with BUY6; per stress package of
-the model `kinds`, what makes its record kind (`_buy_kind`), or `nothing`.
+the model `kinds`, what makes its record kind (`_buy_kind`), or `nothing`; `uniform`: every connection has density terms and constant conductances; `free`: in this
+time step the heads are defined up to a level only (`free_level`).
 """
 struct BuyState{N, V}
     npf::N
@@ -253,6 +254,8 @@ struct BuyState{N, V}
     half::V
     parts::Vector{BuyPart}
     kinds::Vector{Any}
+    uniform::Bool
+    free::Base.RefValue{Bool}
 end
 
 const _BUY_FORMS = Dict(:hh_rhs => Int32(1), :hh => Int32(2))
@@ -288,6 +291,7 @@ function buy_state(backend::Backend, ::Type{T}, conn::Connectivity, setup::NpfSe
     return BuyState(
         BuyNpfModel(npf, cond, npf.Δr), dev(moves ? conn.bot .- setup.r : Float64[]), dev(moves ? 0.5 .* thick : Float64[]),
         [BuyPart(rg, spec.buy, spec.name, Any[nothing for _ in spec.buy.drhodc]) for (rg, spec, _) in with], kinds,
+        !moves && !any(noterm) && length(with) == length(parts), Ref(false),
     )
 end
 
@@ -295,13 +299,58 @@ function _adapt_buy(to, b::BuyState, npf::NpfModel)
     c = b.npf.cond
     cond = BuyNpf(_cond_arg(npf), adapt(to, c.drel), adapt(to, c.z), adapt(to, c.wlo), adapt(to, c.rabs), c.iform)
     parts = [BuyPart(p.range, p.spec, p.model, Any[isnothing(s) ? s : adapt(to, s) for s in p.sources]) for p in b.parts]
-    return BuyState(BuyNpfModel(npf, cond, npf.Δr), adapt(to, b.zbot), adapt(to, b.half), parts, Any[adapt(to, k) for k in b.kinds])
+    return BuyState(BuyNpfModel(npf, cond, npf.Δr), adapt(to, b.zbot), adapt(to, b.half), parts, Any[adapt(to, k) for k in b.kinds], b.uniform, Ref(b.free[]))
 end
 _adapt_buy(to, ::Nothing, npf) = nothing
 
 # Whether the matrix can be not symmetric because of the density terms: with convertible cells also with HHFORMULATION_RHS (see the header).
 _density_asymmetric(::Nothing) = false
 _density_asymmetric(b::BuyState) = b.npf.cond.iform == Int32(2) || !isempty(b.zbot)
+
+# --- A closed box in steady state
+#
+# Without storage, and with no boundary but wells and recharge, the equations fix the heads up to a level: with the density terms (iform 2) the flow of a
+# connection is c·(ρm·hm − ρn·hn) and terms without heads, so that heads α/ρ give no flow (α with HHFORMULATION_RHS). What level a Krylov
+# solver ends at is a matter of rounding, in mf6 too, and in ex-gwt-rotate it ran 200 to 2000 m away here, of which Float32 loses the millimetres that
+# drive the flow (concentrations 3e-2 off). So the level stays where the offsets are 0 on average, and the sum of the residuals, rounding, is taken out: no heads
+# can remove it.
+
+free_level(m) = m.buy.uniform && isnothing(m.xvar) && isnothing(m.xt3d) && !(!isnothing(m.sto) && m.sto.transient) &&
+    all(p -> p.nbound == 0 || boundary_kind(p) in (:WEL, :RCH), m.packages)
+
+@inline _level_term(::Type{Ta}, i, h, δ, drel, ibound) where {Ta} =
+    @inbounds ibound[i] > 0 ? (zero(Ta), zero(Ta), Ta(h[i]) + Ta(δ[i]), one(Ta) / (one(Ta) + Ta(drel[i]))) : (zero(Ta), zero(Ta), zero(Ta), zero(Ta))
+@inline _imbalance_term(::Type{Ta}, i, res, ibound) where {Ta} =
+    @inbounds ibound[i] > 0 ? (zero(Ta), zero(Ta), Ta(res[i]), one(Ta)) : (zero(Ta), zero(Ta), zero(Ta), zero(Ta))
+
+@kernel function level_kernel!(δ, @Const(drel), @Const(ibound), α)
+    n = @index(Global)
+    T = eltype(δ)
+    @inbounds ibound[n] > 0 && (δ[n] -= α / (one(T) + drel[n]))
+end
+
+@kernel function imbalance_kernel!(res, @Const(ibound), mean)
+    n = @index(Global)
+    @inbounds ibound[n] > 0 && (res[n] -= mean)
+end
+
+"Take the level out of the correction `m.δ` (`free_level`)."
+function remove_level!(red, m)
+    c = m.buy.npf.cond
+    drel = c.iform == Int32(2) ? c.drel : fill!(similar(c.drel), 0)
+    n = Int(m.conn.nodes)
+    _, _, s, w = _mapreduce!(red, m.backend, _level_term, _CORRECTION_SIZE_OPS, n, m.h, m.δ, drel, m.ibound)
+    w > 0 && level_kernel!(m.backend, _WG)(m.δ, drel, m.ibound, eltype(m.δ)(s / w); ndrange = n)
+    return m
+end
+
+"Take the mean out of the residual `m.res` (`free_level`)."
+function remove_imbalance!(red, m)
+    n = Int(m.conn.nodes)
+    _, _, s, w = _mapreduce!(red, m.backend, _imbalance_term, _CORRECTION_SIZE_OPS, n, m.res, m.ibound)
+    w > 0 && imbalance_kernel!(m.backend, _WG)(m.res, m.ibound, eltype(m.res)(s / w); ndrange = n)
+    return m
+end
 
 # --- Density
 

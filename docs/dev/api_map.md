@@ -310,7 +310,7 @@ it. Underscore-prefixed helpers are omitted.
   `spec_identical` (types, shapes, order, Float64 bits; `ignore` fields). Tests: builder.
   T7.2: `build_dis(...; spherical)` (a `SphericalGeometry`, DELR/DELC in degrees). Tests:
   spherical.
-  T6.9: `build_exchange` (GWF6-GWF6 `ExchangeSpec` from cell lists, aux by name),
+  T9.14: `build_buy` (`buy` of `build_model`). T6.9: `build_exchange` (GWF6-GWF6 `ExchangeSpec` from cell lists, aux by name),
   `build_simulation(...; exchanges)`.
 - **builder_transport.jl** (T9.11): `build_transport_model`, `build_mst`, `build_ist`, `build_adv`, `build_dsp`, `build_ssm`, `build_spc` (list, or arrays with `dis`),
   `build_fmi`, `build_exchange(flow, trans)` and `build_exchange(t1, t2, flow_exchange)`; `_check_transport` (the checks between the models, called by `build_simulation`).
@@ -376,6 +376,11 @@ it. Underscore-prefixed helpers are omitted.
   `_newton_jacobian`, `connection_terms(...; jac)` (the Jacobian term of the upstream cell in
   `a`/`dd`/`sb`; `q` unchanged); DEWATERED guard: a saturation below `sqrt(floatmin(T))` is 0
   (`_min_saturation`; T6.1 follow-up, eps(T) until T9.15). Tests: newton (FD Jacobian), convertible, assembly (libmf6 oracle), run.
+- **gwf/buy.jl** (T9.14; gwf-buy.f90): BUY6. `BuyNpf` / `BuyNpfModel`: what the row kernels take in place of the `NpfModel` (`_flow_npf(m)`): `connection_terms` and `connection_flow` with the density terms
+  (`calchhterms`; both formulations; `_buy_conductance`, `_barrier_terms` with HFB6), `_CV_BUYHI` (bit in `cv.ihcx`: the lower-numbered cell is the second one of the connection, `_interface_second`); `BuyRecord`, `BuyDrain`: the record
+  kinds of GHB6, RIV6 and DRN6 (`buy_cf_ghb`, `_riv`, `_drn`); `BuyState` (`GwfModel.buy`), `buy_state`, `buy_density!` (`buy_calcdens`, from `start_timestep!`), `link_density!` (the concentrations, from stepping.jl), `buy_elevations!`,
+  `buy_records!` (densities and elevations of the records), `buy_densities` (output); `free_level`, `remove_level!`, `remove_imbalance!` (a closed box in steady state: the level of the heads, from `outer_iteration!`); `_check_exchange_buy`.
+  `_density_asymmetric`: BiCGSTAB in place of CG. Reference heads: `density_head_range` (gwf/offsets.jl). Tests: buy (against mf6 and libmf6), transport (`DENSITY_CASES`), kernel_hygiene, sweep seeds from 1001.
 - **gwf/hfb.jl** (T6.11; included after gwf/convertible.jl): HFB6 (gwf-hfb.f90 `source_data`,
   `check_data`, `hfb_rp`, `condsat_reset`, `condsat_modify`, `hfb_fc`). `HfbBarriers` /
   `hfb_barriers` (a block's barriers on the grid: reduced nodes, `jas`, static or dynamic;
@@ -1142,7 +1147,8 @@ it. Underscore-prefixed helpers are omitted.
   T9.9: `random_transport(...; ist)` with `immobile_ist(i; seed, sorption, decay, factor, volfrac, empty, n)`, one text per IST6 package.
   T9.6: `random_transport(...; xt3d, strips)`, `reversed_row_transport(dir)` (a DISU row with ANGLDEGX 180).
 - **transport_exchange_models.jl** (T9.10): `random_transport_exchange(dir; seed, layout, grids, flow, exg_scheme, exg_options, model, ...)`: two or three GWF and GWT models (DIS, DISV, DISU) beside, below or in front of each other (`GX_LAYOUTS`) with exchanges.
-- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) T9.8 (`REACTION_CASES`) and T9.9 (`IMMOBILE_CASES`, `_save_immobile!`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; T9.10 `EXCHANGE_CASES`; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
+- **buy_models.jl** (T9.14): `_by_files(; cells, buy, npf, barrier, aux, mxiter, ats, cuts, closed, ...)`: a section with two species and BUY6, as one model or several.
+- **transport_runs.jl** (T9.3): the cases of T9.3, T9.4, T9.5, T9.7 (`HIGH_ORDER_CASES`, `HIGH_ORDER_SCHEMES`) T9.8 (`REACTION_CASES`) and T9.9 (`IMMOBILE_CASES`, `_save_immobile!`; `SHORT_CASES`: fewer steps; T9.6 `XT3D_CASES`; `stable_time`: a shorter end time; `_is_adapted`: mf6 run again; T9.10 `EXCHANGE_CASES`; T9.14 `DENSITY_CASES`, `_shorten!`, `_wet_cells`, `density_limits`; `_tighten!`: smaller closures): `transport_cases(; full)` (`_is_milestone`: only with `full`), `transport_limit(case, preset, flow)`,
   `run_transport_case(case, flow, preset)` with `flow` `:fmi` (mf6's flows from files) or `:memory`,
   `mf6_solution_iterations`, `transport_presets`, `observation_file_difference`. Used by the parity test and docs/parity/collect.jl.
 - **libmf6_oracle.jl**: libmf6 subprocess oracle. `LIBMF6_ENV`, `libmf6_available`,
@@ -1235,7 +1241,7 @@ How to use it, add an option or a family, and the results on main: `docs/dev/tes
 
 - **run.jl**: the command line (`run`, `table`, `compare`, `keep`); hands the models out to worker processes (**worker.jl**). Does not load ModflowGPU.
 - **draws.jl**: `Draws(family, seed)` with `pick`, `chance`, `between`, `logbetween`, `normal`: random numbers by name, independent of the order.
-- **families.jl** (`FAMILIES`: flow, transport, exchanges, sections), **flow_model.jl** (`flow_model`: large models), **ims.jl** (`draw_ims`, `set_ims`): the generators, on those of the tests. **standard.jl**: `STANDARD_SEEDS`, `standard_seeds`.
+- **families.jl** (`FAMILIES`: flow, transport, exchanges, sections), **flow_model.jl** (`flow_model`: large models; `add_buoyancy!`, `BUY_SEEDS`: BUY6), **ims.jl** (`draw_ims`, `set_ims`): the generators, on those of the tests. **standard.jl**: `STANDARD_SEEDS`, `standard_seeds`.
 - **reference.jl**: `reference` (tight run of mf6, its own error and changes; cached), `errors`, `FIELD_FILES`, `REFERENCE_VERSION`. **verdict.jl**: `verdict`, `LIMITS`.
 - **sweep.jl**: module `Sweep`; `judge(family, seed; presets, backend, cache, tmp, engine)`. **tables.jl**: `print_table`, `print_passing`, `print_comparison`.
 

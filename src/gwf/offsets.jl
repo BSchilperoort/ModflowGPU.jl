@@ -21,7 +21,7 @@ range before `reference_heads` falls back to the clamp (PLAN.md section 3.7, rul
 const REFERENCE_FALLBACK_MIN_DISTANCE = 1000.0
 
 """
-    reference_heads(conn::Connectivity, strt; icelltype = nothing, atbottom = nothing) -> Vector{Float64}
+    reference_heads(conn::Connectivity, strt; icelltype = nothing, atbottom = nothing, headrange = nothing) -> Vector{Float64}
 
 Per reduced node, the reference head `r_n` (PLAN.md section 3.7, rule 1) in Float64.
 `strt` is the IC6 starting head by user node (`IcSpec.strt`), `icelltype` the NPF
@@ -37,9 +37,9 @@ convertible).
   `zmax` or below the lowest cell bottom `zmin` of the model. Such values are sentinels
   (1e30, −999 in a model at 2000 m), not heads; the clamp keeps their offsets bounded by
   the distance to the cell and the result does not depend on `r`. The number of cells that
-  fall back is logged.
+  fall back is logged. T9.14: `headrange = (lo, hi)` (`density_head_range`) also clamps `r_n` to that range.
 """
-function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icelltype::Union{Nothing, AbstractVector{<:Integer}} = nothing, atbottom = nothing)
+function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icelltype::Union{Nothing, AbstractVector{<:Integer}} = nothing, atbottom = nothing, headrange = nothing)
     length(strt) == conn.nodesuser ||
         throw(ArgumentError("reference_heads: length(strt) = $(length(strt)), expected $(conn.nodesuser) user nodes"))
     isnothing(icelltype) || length(icelltype) == conn.nodes ||
@@ -56,7 +56,7 @@ function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icell
         if isnothing(icelltype) || icelltype[n] != 0
             r[n] = !isnothing(atbottom) && atbottom[n] ? conn.bot[n] : c
         elseif isfinite(s) && zmin - d <= s <= zmax + d
-            r[n] = s
+            r[n] = isnothing(headrange) ? s : clamp(s, headrange...)
         else
             r[n] = isnan(s) ? conn.bot[n] : c
             nfallback += 1
@@ -64,6 +64,35 @@ function reference_heads(conn::Connectivity, strt::AbstractVector{<:Real}; icell
     end
     nfallback > 0 && @info "reference_heads: STRT of $nfallback confined cell(s) is more than $d m outside the model's elevation range [$zmin, $zmax]; using clamp(STRT, bot, top) as their reference head"
     return r
+end
+
+"""
+    density_head_range(models) -> Union{Nothing, Tuple{Float64, Float64}}
+
+T9.14: the range of the boundary heads (CHD, GHB, RIV stage, DRN elevation) of the models of one solution with BUY6 whose
+first stress period is steady state; `nothing` for other models, or without such boundaries. The density flow hangs on head
+differences of millimetres, and a steady first step moves the heads into this range whatever STRT is. With STRT = 35 m and heads
+near 1 m (ex-gwt-henry-a) the Float32 offsets from STRT had lost those differences: concentrations 1.6e-2 off, 2e-6 with this
+range. Models without BUY6 keep STRT.
+"""
+function density_head_range(models)
+    any(m -> !isnothing(m.buy), models) || return nothing
+    any(m -> is_transient(m.sto, 1), models) && return nothing
+    lo, hi = Inf, -Inf
+    for m in models, b in m.boundaries
+        boundary_kind(b) in (:CHD, :GHB, :RIV, :DRN) || continue
+        for p in b.periods.data
+            for i in axes(p.bound, 2)
+                v = p.bound[1, i]
+                isfinite(v) && ((lo, hi) = (min(lo, v), max(hi, v)))
+            end
+            for t in p.ts
+                (t.aux || t.col != 1 || !haskey(b.timeseries, t.name)) && continue
+                lo, hi = min(lo, minimum(b.timeseries[t.name].values)), max(hi, maximum(b.timeseries[t.name].values))
+            end
+        end
+    end
+    return lo <= hi ? (lo, hi) : nothing
 end
 
 """

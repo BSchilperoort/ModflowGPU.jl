@@ -2070,3 +2070,23 @@ Time against accuracy (review; other models than above, rocm, 1M cells, two runs
 | plan view, steady, CENTRAL (`:amg` fails) | `:mixed` | 1914 \| 1093 86 60 | 8.0e-4 | 2757 \| 1275 771 402 | 4.3e-6 |
 
 So the steps that got slower are those that main ended 50 to 1500 times further from the solution.
+
+## Variable density (T9.14)
+
+**Form.** With `drel = ρ/ρref − 1` and heads and elevations as offsets from the same `r` (`z' = z − r`), the flow of a connection is that without density plus `c·(ρ̄ − 1)·(h_m − h_n) + c·Δρ·((1 − w)(h_n − z_n) + w(h_m − z_m))`: only differences of heads and heights above the cell, never `ρ·h`. The
+errors in `:single` of the same section at elevations of 0 and 4000 m are the same.
+
+**The reference head.** Rule 1 takes STRT for confined cells. The flow of a density problem hangs on head differences of millimetres, and in ex-gwt-henry-a and -b STRT is 35 m while the heads are near 1 m, so all heads had offsets of 34 m (`eps32·34 = 4e-6 m`). In a solution with BUY6 whose first period is steady
+state, `r` is now clamped to the range of the boundary heads (`density_head_range`); the first step moves the heads there anyway. Largest error of the concentrations, relative to the largest concentration, first 20 or 30 steps, against mf6:
+
+| Model, `:single` | `r = STRT` | clamped |
+| --- | --- | --- |
+| ex-gwt-henry-a | 1.6e-2 | 2.4e-6 |
+| ex-gwt-henry-b | 1.6e-2 | 1.4e-6 |
+| goswami | 1.2e-4 | 2.2e-6 |
+
+**A closed box** (ex-gwt-rotate: steady flow, no boundary at all). The heads are defined up to a level `α/ρ`. The Krylov solver leaves any level: 328 m away in `:double`, 219 to 2000 m in `:single`, where the concentrations were then 3 to 30 % off. The level is taken out of every correction, and the mean out of every
+residual (`remove_level!`, `remove_imbalance!`): `:single` 5.2e-5 after 4 steps and 1.5e-4 after 60, `:double` as before (2.3e-7).
+
+**What is left:** heads far from hydrostatic zero. buy_solute_heat has cells down to 990 m below the surface with heads near 1000 m: fresh-water heads of 1000 to 1061 m in the salt water and `h − z` up to 2000 m, so `Δρ·(h − z)` of 60 m balances against the heads. Its concentrations are 4.8e-3 off in `:single`, with any
+closures or preconditioner, and 1.3e-7 in `:double` and `:mixed`. (Wells changed by 1e-6 in mf6 change them by 1.5e-6: the model is not sensitive, the rounding is large.)

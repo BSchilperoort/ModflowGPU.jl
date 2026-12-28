@@ -21,7 +21,8 @@ const ROOT = normpath(joinpath(@__DIR__, "..", ".."))
 const TESTDIR = joinpath(ROOT, "test")
 # PARITY_OUT: another output file; PARITY_ONLY: comma-separated model names (for trying
 # the script; the committed toml has every model). `PARITY_ONLY=transport` runs only the
-# transport cases (test/transport_runs.jl) and keeps the other rows of the existing toml.
+# transport cases (test/transport_runs.jl) and keeps the other rows of the existing toml;
+# `PARITY_ONLY=transport,case,...` runs these cases and puts their rows in place of the ones they had (T9.14).
 const OUTFILE = get(ENV, "PARITY_OUT", joinpath(ROOT, "docs", "src", "assets", "parity.toml"))
 const ONLY = filter(!isempty, strip.(split(get(ENV, "PARITY_ONLY", ""), ',')))
 const BACKENDS = isempty(ARGS) ? ["cpu", "rocm"] : lowercase.(ARGS)
@@ -134,24 +135,25 @@ function model_list(mod)
 end
 
 """
-The rows of the transport cases (T9.3 to T9.10; the largest on a GPU only; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
+The rows of the transport cases (T9.3 to T9.10, T9.14; the largest on a GPU only; `keating` and `stallman` with all their steps, as in a milestone run): the concentration and budget differences of `run_transport_case`
 per backend and preset, with the flows of MF6 (`fmi`) or of our flow model (`memory`).
 """
 function transport_rows()
     rows = Dict{String, Any}[]
     for (case, flows) in first(MODULES).transport_cases(; full = true), flow in flows
+        length(ONLY) < 2 || case in ONLY || continue
         row = Dict{String, Any}("name" => replace(case, "autotest-" => ""), "flow" => string(flow), "passed" => true, "results" => Dict{String, Any}())
         for (b, mod) in zip(BACKENDS, MODULES)
             mod.TEST_BACKEND isa mod.CPU && mod._is_large(case) && continue
             res = Dict{String, Any}()
             for p in mod.transport_presets(case, (:single, :mixed, :double))
                 r = withenv(() -> mod.run_transport_case(case, flow, p), "MFGPU_TEST_TIER" => "milestone")
-                limit = mod.transport_limit(case, p, flow)
-                row["passed"] &= r.converged && max(r.conc, r.immobile, r.budget) < limit && r.listing < max(limit, mod.listing_rounding(case, p)) && # digits as printed
+                limit, more = mod.transport_limit(case, p, flow), mod.density_limits(case, p, flow)
+                row["passed"] &= r.converged && r.conc < more.conc && r.immobile < limit && max(r.budget, r.flow_budget) < more.budget && r.flows < more.heads && r.listing < max(more.budget, mod.listing_rounding(case, p)) && # digits as printed
                     r.obs < max(limit, mod.observation_rounding(case))
                 row["time_steps"] = r.steps
                 res[string(p)] = Dict{String, Any}(
-                    "max_dc" => r3(max(r.conc, r.immobile)), "max_budget" => r3(max(r.budget, r.listing)), "outer" => r.iterations[1], "inner" => r.iterations[2],
+                    "max_dc" => r3(max(r.conc, r.immobile)), "max_budget" => r3(max(r.budget, r.flow_budget, r.listing)), "outer" => r.iterations[1], "inner" => r.iterations[2],
                     "mf6_outer" => r.mf6[1], "mf6_inner" => r.mf6[2],
                 )
             end
@@ -176,7 +178,12 @@ end
 
 function main_transport()
     doc = TOML.parsefile(OUTFILE)
-    doc["transport"] = transport_rows()
+    rows = transport_rows()
+    if length(ONLY) > 1
+        new = Set((r["name"], r["flow"]) for r in rows)
+        rows = [filter(r -> !((r["name"], r["flow"]) in new), doc["transport"]); rows]
+    end
+    doc["transport"] = rows
     doc["transport_date"], doc["transport_commit"] = string(Dates.today()), git_commit()
     write_toml(doc)
     nfail = count(r -> !r["passed"], doc["transport"])
@@ -185,7 +192,7 @@ function main_transport()
 end
 
 function main()
-    ONLY == ["transport"] && return main_transport()
+    !isempty(ONLY) && first(ONLY) == "transport" && return main_transport()
     t0 = time()
     rows = Dict{String, Dict{String, Any}}()
     order = String[]

@@ -569,7 +569,8 @@ end
 
 function solution_setup(models::Vector{GwfSpec}, exchanges::Vector{ExchangeSpec}; ids::AbstractVector{<:Integer} = eachindex(exchanges), float64::Bool = false)
     conns = Connectivity[build_connectivity(m) for m in models]
-    setups = NpfSetup[npf_setup(m, c; float64) for (m, c) in zip(models, conns)]
+    headrange = density_head_range(models)
+    setups = NpfSetup[npf_setup(m, c; float64, headrange) for (m, c) in zip(models, conns)]
     _check_solution(models, setups, exchanges, ids)
     byname = Dict(m.name => i for (i, m) in enumerate(models))
     # T9.14: the interface model of an exchange with BUY6 has the options of the models.

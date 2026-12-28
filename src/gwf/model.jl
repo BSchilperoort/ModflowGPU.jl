@@ -411,7 +411,7 @@ function start_timestep!(m::GwfModel, delt::Float64)
     isnothing(m.sto) || set_timestep!(m.sto, delt)
     copyto!(m.hold, m.h)
     # buy_ad (T9.14): with the concentrations the transport models have now.
-    isnothing(m.buy) || (buy_density!(m.buy) && (m.offdiag = nothing))
+    isnothing(m.buy) || (buy_density!(m.buy) && (m.offdiag = nothing); m.buy.free[] = free_level(m))
     # npf_ad (T6.1): the old head of a dry cell that can rewet is its bottom.
     isnothing(m.wd) || npf_ad!(m.wd, m.npf.cv, m.hold, m.ibound)
     for pkg in m.packages
