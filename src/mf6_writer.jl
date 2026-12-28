@@ -12,6 +12,8 @@
 # packages of `BOUNDARY_KINDS`, STO, OC, OBS6 (T6.9), TDIS, IMS and GWF6-GWF6 exchanges
 # (T6.9, with their OBS6), and the TS6 and TAS6 files of the stress packages (T6.10).
 # TVK6 and TVS6 files (T6.12) with their TS6 files; the ATS6 file of TDIS (T6.16).
+# T9.11: GWT models with all their packages, GWF6-GWT6 and GWT6-GWT6 exchanges, and the option
+# EXPORT_ARRAY_ASCII. The files that FMI6 names are not written: they are output of another simulation.
 
 "Shortest round-trip decimal representation, readable by Fortran (ModflowCoupling `fmt`)."
 function _mf6_fmt(x::Real)
@@ -78,6 +80,13 @@ function _check_writable(cond, what)
     return nothing
 end
 
+# T9.11: EXPORT_ARRAY_ASCII of the packages with arrays in `spec.array_exports` (`<model>-<package>.<array>`, lower case). `exports`: the names of these arrays
+# by package. IDOMAIN is written (and so exported) only if the input had it.
+_exports(spec::SimulationSpec) = (d = Dict{String, Set{String}}(); foreach(e -> push!(get!(d, _export_package(e), Set{String}()), last(rsplit(e.name, '.'; limit = 2))), spec.array_exports); d)
+_export_package(e::ArrayExport) = String(first(rsplit(e.name, '.'; limit = 2)))
+_export_option(io, exported) = isnothing(exported) || _put(io, "EXPORT_ARRAY_ASCII")
+_writes_idomain(exported) = isnothing(exported) || "idomain" in exported
+
 _bool_options(io, x, fields) = foreach(f -> getfield(x, f) && _put(io, uppercase(String(f))), fields)
 
 # ---------------------------------------------------------------------------------------
@@ -86,8 +95,9 @@ _bool_options(io, x, fields) = foreach(f -> getfield(x, f) && _put(io, uppercase
 
 const _LENGTH_UNIT_WORDS = Dict(:feet => "FEET", :meters => "METERS", :centimeters => "CENTIMETERS")
 
-function _write_dis(io, d::DisSpec)
+function _write_dis(io, d::DisSpec, exported = nothing)
     _write_block(io, "OPTIONS") do
+        _export_option(io, exported)
         d.length_units === :undefined || _put(io, "LENGTH_UNITS", _LENGTH_UNIT_WORDS[d.length_units])
         d.nogrb && _put(io, "NOGRB")
         isempty(d.grb_file) || _put(io, "GRB6 FILEOUT", d.grb_file)
@@ -108,12 +118,13 @@ function _write_dis(io, d::DisSpec)
         println(io, "  TOP")
         _write_layer(io, d.top)
         _write_array(io, "BOTM", d.botm)
-        _write_array(io, "IDOMAIN", d.idomain)
+        _writes_idomain(exported) && _write_array(io, "IDOMAIN", d.idomain)
     end
     return nothing
 end
 
-function _write_grid_options(io, d::AbstractDisSpec)
+function _write_grid_options(io, d::AbstractDisSpec, exported)
+    _export_option(io, exported)
     d.length_units === :undefined || _put(io, "LENGTH_UNITS", _LENGTH_UNIT_WORDS[d.length_units])
     d.nogrb && _put(io, "NOGRB")
     isempty(d.grb_file) || _put(io, "GRB6 FILEOUT", d.grb_file)
@@ -139,8 +150,8 @@ function _write_vertices(io, d::Union{DisvSpec, DisuSpec})
 end
 
 # T6.9: DISV6 (Disv.f90 input).
-function _write_dis(io, d::DisvSpec)
-    _write_block(() -> _write_grid_options(io, d), io, "OPTIONS")
+function _write_dis(io, d::DisvSpec, exported = nothing)
+    _write_block(() -> _write_grid_options(io, d, exported), io, "OPTIONS")
     _write_block(io, "DIMENSIONS") do
         _put(io, "NLAY", d.nlay)
         _put(io, "NCPL", d.ncpl)
@@ -150,16 +161,16 @@ function _write_dis(io, d::DisvSpec)
         println(io, "  TOP")
         _write_layer(io, d.top)
         _write_node_array(io, "BOTM", vec(d.botm), d)
-        _write_node_array(io, "IDOMAIN", vec(d.idomain), d)
+        _writes_idomain(exported) && _write_node_array(io, "IDOMAIN", vec(d.idomain), d)
     end
     _write_vertices(io, d)
     return nothing
 end
 
 # T6.9: DISU6 (Disu.f90 input; CONNECTIONDATA as given, user node numbers).
-function _write_dis(io, d::DisuSpec)
+function _write_dis(io, d::DisuSpec, exported = nothing)
     _write_block(io, "OPTIONS") do
-        _write_grid_options(io, d)
+        _write_grid_options(io, d, exported)
         d.vertical_offset_tolerance === 0.0 || _put(io, "VERTICAL_OFFSET_TOLERANCE", _mf6_fmt(d.vertical_offset_tolerance))
     end
     _write_block(io, "DIMENSIONS") do
@@ -169,6 +180,7 @@ function _write_dis(io, d::DisuSpec)
     end
     _write_block(io, "GRIDDATA") do
         for (name, a) in (("TOP", d.top), ("BOT", d.bot), ("AREA", d.area), ("IDOMAIN", d.idomain))
+            name == "IDOMAIN" && !_writes_idomain(exported) && continue
             _write_node_array(io, name, a, d)
         end
     end
@@ -184,9 +196,10 @@ end
 
 const _CELL_AVERAGING_WORDS = Dict(:logarithmic => "LOGARITHMIC", :amt_lmk => "AMT-LMK", :amt_hmk => "AMT-HMK")
 
-function _write_npf(io, n::NpfSpec, dis)
+function _write_npf(io, n::NpfSpec, dis, exported = nothing)
     _check_tv_writable(n.tvk_files, n.tvk, "NPF TVK6")
     _write_block(io, "OPTIONS") do
+        _export_option(io, exported)
         foreach(f -> _put(io, "TVK6 FILEIN", f), n.tvk_files)
         n.cell_averaging === :harmonic || _put(io, "ALTERNATIVE_CELL_AVERAGING", _CELL_AVERAGING_WORDS[n.cell_averaging])
         _bool_options(io, n, (:thickstrt,))
@@ -207,15 +220,16 @@ function _write_npf(io, n::NpfSpec, dis)
     return nothing
 end
 
-function _write_ic(io, ic::IcSpec, dis)
-    _write_block(() -> nothing, io, "OPTIONS")
+function _write_ic(io, ic::IcSpec, dis, exported = nothing)
+    _write_block(() -> _export_option(io, exported), io, "OPTIONS")
     _write_block(() -> _write_node_array(io, "STRT", ic.strt, dis), io, "GRIDDATA")
     return nothing
 end
 
-function _write_sto(io, s::StoSpec, dis)
+function _write_sto(io, s::StoSpec, dis, exported = nothing)
     _check_tv_writable(s.tvs_files, s.tvs, "STO TVS6")
     _write_block(io, "OPTIONS") do
+        _export_option(io, exported)
         _bool_options(io, s, (:storagecoefficient, :ss_confined_only, :save_flows))
         foreach(f -> _put(io, "TVS6 FILEIN", f), s.tvs_files)
     end
@@ -236,13 +250,16 @@ function _oc_text(r::OcRecord)
     return join(w, " ")
 end
 
-function _write_oc(io, o::OcSpec)
+_put_print_format(io, name, ::Nothing) = nothing
+_put_print_format(io, name, f::PrintFormat) = _put(io, name, "PRINT_FORMAT COLUMNS", f.columns, "WIDTH", f.width, "DIGITS", f.digits, f.format)
+
+# `dependent`: HEAD, or CONCENTRATION in a GWT model.
+function _write_oc(io, o::OcSpec, dependent = "HEAD")
     _write_block(io, "OPTIONS") do
         isempty(o.budget_file) || _put(io, "BUDGET FILEOUT", o.budget_file)
         isempty(o.budgetcsv_file) || _put(io, "BUDGETCSV FILEOUT", o.budgetcsv_file)
-        isempty(o.head_file) || _put(io, "HEAD FILEOUT", o.head_file)
-        pf = o.head_print_format
-        isnothing(pf) || _put(io, "HEAD PRINT_FORMAT COLUMNS", pf.columns, "WIDTH", pf.width, "DIGITS", pf.digits, pf.format)
+        isempty(o.head_file) || _put(io, "$dependent FILEOUT", o.head_file)
+        _put_print_format(io, dependent, o.head_print_format)
     end
     for (k, recs) in zip(o.periods.iper, o.periods.data)
         _write_block(() -> foreach(r -> _put(io, _oc_text(r)), recs), io, "PERIOD $k")
@@ -258,7 +275,7 @@ function _write_boundary_options(io, b::BoundarySpec)
         isempty(b.auxnames) || _put(io, "AUXILIARY", b.auxnames...)
         isempty(b.auxmultname) || _put(io, "AUXMULTNAME", b.auxmultname)
         isempty(b.auxdepthname) || _put(io, "AUXDEPTHNAME", b.auxdepthname)
-        _bool_options(io, b, (:boundnames, :print_input, :print_flows, :save_flows, :surf_rate_specified))
+        _bool_options(io, b, (:boundnames, :print_input, :print_flows, :save_flows, :surf_rate_specified, :highest_saturated))
         foreach(f -> _put(io, "TS6 FILEIN", f), b.ts_files)
         foreach(f -> _put(io, "TAS6 FILEIN", f), b.tas_files)
         foreach(f -> _put(io, "OBS6 FILEIN", f), b.obs_files)
@@ -373,13 +390,16 @@ end
 
 function _write_array_boundary(io, b::BoundarySpec, dis::Union{DisSpec, DisvSpec})
     _write_boundary_options(io, b)
-    layername = boundary_kind(b) === :RCH ? "irch" : "ievt"
-    for (k, p) in zip(b.periods.iper, b.periods.data)
+    return _write_array_periods(io, b.periods, b.auxnames, boundary_kind(b) === :RCH ? "irch" : "ievt", dis)
+end
+
+function _write_array_periods(io, periods::StressPeriods{ArrayPeriod}, auxnames, layername, dis)
+    for (k, p) in zip(periods.iper, periods.data)
         _write_block(io, "PERIOD $k") do
             for name in p.given
                 # T6.10: an array linked to a time-array series.
                 haskey(p.tas, name) && (_put(io, uppercase(name), "TIMEARRAYSERIES", p.tas[name]); continue)
-                iaux = findfirst(==(name), b.auxnames)
+                iaux = findfirst(==(name), auxnames)
                 a = !isnothing(iaux) ? p.auxvar[iaux, :] : name == layername ? p.layer : p.values[name]
                 println(io, "  ", uppercase(name))
                 _write_layer(io, _layer_shape(a, dis))
@@ -454,7 +474,6 @@ end
 
 # T6.9: a GWF6-GWF6 exchange file (exg-gwfgwf.f90 input).
 function _write_exchange(io, e::ExchangeSpec, m1::GwfSpec, m2::GwfSpec)
-    d = e.data
     _write_block(io, "OPTIONS") do
         isempty(e.auxnames) || _put(io, "AUXILIARY", e.auxnames...)
         _bool_options(io, e, (:boundnames, :print_input, :print_flows, :save_flows))
@@ -464,6 +483,25 @@ function _write_exchange(io, e::ExchangeSpec, m1::GwfSpec, m2::GwfSpec)
         isnothing(e.gnc) || _put(io, "GNC6 FILEIN", e.gnc.file)
         foreach(f -> _put(io, "OBS6 FILEIN", f), e.obs_files)
     end
+    return _write_exchange_data(io, e, m1, m2)
+end
+
+# T9.11: a GWT6-GWT6 exchange file (exg-gwtgwt.f90 input).
+function _write_exchange(io, e::TransportExchangeSpec, m1::GwtSpec, m2::GwtSpec)
+    _write_block(io, "OPTIONS") do
+        _put(io, "GWFMODELNAME1", e.flowmodel1)
+        _put(io, "GWFMODELNAME2", e.flowmodel2)
+        isempty(e.auxnames) || _put(io, "AUXILIARY", e.auxnames...)
+        _bool_options(io, e, (:boundnames, :print_input, :print_flows, :save_flows))
+        e.adv_scheme === :upstream || _put(io, "ADV_SCHEME", uppercase(String(e.adv_scheme)))
+        e.dsp_xt3d === :lhs || _put(io, "DSP_XT3D_$(uppercase(String(e.dsp_xt3d)))")
+        foreach(f -> _put(io, "OBS6 FILEIN", f), e.obs_files)
+    end
+    return _write_exchange_data(io, e, m1, m2)
+end
+
+function _write_exchange_data(io, e, m1, m2)
+    d = e.data
     _write_block(() -> _put(io, "NEXG", length(d.nodem1)), io, "DIMENSIONS")
     g1, g2 = grid_dims(m1.dis), grid_dims(m2.dis)
     _write_block(io, "EXCHANGEDATA") do
@@ -479,14 +517,118 @@ function _write_exchange(io, e::ExchangeSpec, m1::GwfSpec, m2::GwfSpec)
 end
 
 # ---------------------------------------------------------------------------------------
+# Transport packages (T9.11)
+# ---------------------------------------------------------------------------------------
+
+function _write_package(io, a::AdvSpec, dis, exported)
+    _write_block(io, "OPTIONS") do
+        _put(io, "SCHEME", uppercase(String(a.scheme)))
+        isnan(a.ats_percel) || _put(io, "ATS_PERCEL", _mf6_fmt(a.ats_percel))
+    end
+    return nothing
+end
+
+function _write_griddata(io, x, dis, fields)
+    _write_block(io, "GRIDDATA") do
+        for f in fields
+            a = getfield(x, f)
+            isnothing(a) || _write_node_array(io, uppercase(String(f)), a, dis)
+        end
+    end
+    return nothing
+end
+
+function _write_package(io, d::DspSpec, dis, exported)
+    _write_block(io, "OPTIONS") do
+        _export_option(io, exported)
+        d.xt3d === :lhs || _put(io, "XT3D_$(uppercase(String(d.xt3d)))")
+    end
+    return _write_griddata(io, d, dis, (:diffc, :alh, :alv, :ath1, :ath2, :atv))
+end
+
+function _put_sorption_options(io, x::Union{MstSpec, IstSpec}, exported)
+    _export_option(io, exported)
+    _bool_options(io, x, (:save_flows,))
+    x.sorption === :none || _put(io, "SORPTION", uppercase(String(x.sorption)))
+    x.decay_order == 0 || _put(io, x.decay_order == 1 ? "FIRST_ORDER_DECAY" : "ZERO_ORDER_DECAY")
+    isempty(x.sorbate_file) || _put(io, "SORBATE FILEOUT", x.sorbate_file)
+    return nothing
+end
+const _SORPTION_ARRAYS = (:decay, :decay_sorbed, :bulk_density, :distcoef, :sp2)
+
+function _write_package(io, x::MstSpec, dis, exported)
+    _write_block(() -> _put_sorption_options(io, x, exported), io, "OPTIONS")
+    return _write_griddata(io, x, dis, (:porosity, _SORPTION_ARRAYS...))
+end
+
+function _write_package(io, x::IstSpec, dis, exported)
+    _write_block(io, "OPTIONS") do
+        _put_sorption_options(io, x, exported)
+        isempty(x.budget_file) || _put(io, "BUDGET FILEOUT", x.budget_file)
+        isempty(x.budgetcsv_file) || _put(io, "BUDGETCSV FILEOUT", x.budgetcsv_file)
+        isempty(x.cim_file) || _put(io, "CIM FILEOUT", x.cim_file)
+        _put_print_format(io, "CIM", x.cim_print_format)
+    end
+    return _write_griddata(io, x, dis, (:porosity, :volfrac, :zetaim, :cim, _SORPTION_ARRAYS...))
+end
+
+function _write_package(io, x::FmiSpec, dis, exported)
+    _write_block(() -> _bool_options(io, x, (:save_flows, :flow_imbalance_correction)), io, "OPTIONS")
+    isempty(x.files) || _write_block(() -> foreach(f -> _put(io, first(f), "FILEIN", last(f)), x.files), io, "PACKAGEDATA")
+    return nothing
+end
+
+function _write_package(io, x::SsmSpec, dis, exported)
+    _write_block(() -> _bool_options(io, x, (:print_flows, :save_flows)), io, "OPTIONS")
+    aux, files = filter(s -> isnothing(s.spc), x.sources), filter(s -> !isnothing(s.spc), x.sources)
+    _write_block(() -> foreach(s -> _put(io, s.package, uppercase(String(s.srctype)), s.auxname), aux), io, "SOURCES")
+    isempty(files) && return nothing
+    _write_block(() -> foreach(s -> _put(io, s.package, "SPC6 FILEIN", s.spc.file, s.srctype === :spc6mixed ? "MIXED" : ""), files), io, "FILEINPUT")
+    return nothing
+end
+
+function _write_spc(io, s::SpcSpec, dis)
+    _write_block(io, "OPTIONS") do
+        s.readasarrays && _put(io, "READASARRAYS")
+        s.print_input && _put(io, "PRINT_INPUT")
+        foreach(f -> _put(io, "TS6 FILEIN", f), s.ts_files)
+        foreach(f -> _put(io, "TAS6 FILEIN", f), s.tas_files)
+    end
+    s.readasarrays && return _write_array_periods(io, s.periods, String[], "", dis)
+    _write_block(() -> _put(io, "MAXBOUND", s.maxbound), io, "DIMENSIONS")
+    for (k, p) in zip(s.periods.iper, s.periods.data)
+        _write_block(io, "PERIOD $k") do
+            for r in eachindex(p.bndno)
+                _put(io, p.bndno[r], p.var[r], p.ts[r] === Symbol("") ? _mf6_fmt(p.value[r]) : p.ts[r])
+            end
+        end
+    end
+    return nothing
+end
+
+# The TS6 and TAS6 files of `b` (a stress package or an SPC6 file).
+function _write_series_files(dir, b, name, dis, simdir)
+    for f in b.ts_files
+        ss = _series_of_file(b.timeseries, f, simdir, (; name), "TS6")
+        _write_file(io -> _write_ts(io, ss), dir, f)
+    end
+    for f in b.tas_files
+        ss = _series_of_file(b.timearrayseries, f, simdir, (; name), "TAS6")
+        _write_file(io -> _write_tas(io, only(ss), dis), dir, f)
+    end
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
 # Name files, TDIS, IMS
 # ---------------------------------------------------------------------------------------
 
-function _write_model_nam(io, m::GwfSpec)
+function _write_model_nam(io, m::Union{GwfSpec, GwtSpec})
     _write_block(io, "OPTIONS") do
         isempty(m.list_file) || _put(io, "LIST", m.list_file)
         _bool_options(io, m, (:print_input, :print_flows, :save_flows))
-        m.newton && _put(io, "NEWTON", m.newton_under_relaxation ? "UNDER_RELAXATION" : "")
+        m isa GwtSpec && _bool_options(io, m, (:dependent_variable_scaling,))
+        m isa GwfSpec && m.newton && _put(io, "NEWTON", m.newton_under_relaxation ? "UNDER_RELAXATION" : "")
     end
     _write_block(() -> foreach(e -> _put(io, e.ftype, e.file, e.name), m.packages), io, "PACKAGES")
     return nothing
@@ -561,6 +703,9 @@ function _write_ims(io, s::ImsSpec)
     return nothing
 end
 
+# The file of a GWF6-GWT6 exchange has no input, so the spec has no name for it.
+_flow_transport_file(e::FlowTransportExchangeSpec) = lowercase("$(e.flow)_$(e.transport).gwfgwt")
+
 function _write_mfsim(io, spec::SimulationSpec)
     _write_block(io, "OPTIONS") do
         spec.continue_on_nonconvergence && _put(io, "CONTINUE")
@@ -571,8 +716,18 @@ function _write_mfsim(io, spec::SimulationSpec)
         spec.print_input && _put(io, "PRINT_INPUT")
     end
     _write_block(() -> _put(io, "TDIS6", spec.tdis.file), io, "TIMING")
-    _write_block(() -> foreach(m -> _put(io, "GWF6", m.file, m.name), spec.models), io, "MODELS")
-    _write_block(() -> foreach(e -> _put(io, e.exgtype, e.file, e.model1, e.model2), spec.exchanges), io, "EXCHANGES")
+    # T9.11: flow and transport models in the order of `model_names`, the exchanges by their number.
+    names = isempty(spec.model_names) ? [m.name for m in spec.models] : spec.model_names
+    _write_block(io, "MODELS") do
+        for n in names
+            m = model_spec(spec, n)
+            _put(io, m isa GwfSpec ? "GWF6" : "GWT6", m.file, m.name)
+        end
+    end
+    exchanges = Dict{Int, Any}(id => (e.exgtype, e.file, e.model1, e.model2) for (id, e) in zip(gwf_exchange_ids(spec), spec.exchanges))
+    foreach(e -> exchanges[e.id] = (e.exgtype, _flow_transport_file(e), e.flow, e.transport), spec.flow_transport)
+    foreach(e -> exchanges[e.id] = (e.exgtype, e.file, e.model1, e.model2), spec.transport_exchanges)
+    _write_block(() -> foreach(k -> _put(io, exchanges[k]...), sort!(collect(keys(exchanges)))), io, "EXCHANGES")
     for (g, sg) in enumerate(spec.solution_groups)
         _write_block(io, "SOLUTIONGROUP $g") do
             sg.mxiter == 1 || _put(io, "MXITER", sg.mxiter)
@@ -605,10 +760,12 @@ file under the name in its spec (`file` fields, `PackageEntry`s), as `build_mode
 
 Supported: GWF models on DIS, DISV and DISU grids with NPF, IC, STO, OC, OBS6, HFB6 (T6.11), TVK6
 and TVS6 (T6.12, with their TS6 files), GNC6 (T6.13, also on exchanges), the
-stress packages of `BOUNDARY_KINDS` (lists, and READASARRAYS on DIS and DISV), TDIS, IMS and
+stress packages of `BOUNDARY_KINDS` (lists, and READASARRAYS on DIS and DISV), TDIS, ATS6, IMS and
 GWF6-GWF6 exchanges (with their OBS6), and the TS6 and TAS6 files of the stress packages
 (T6.10: the series as loaded, SFAC applied; values linked to a series written as its
-name). ATS input is an `ArgumentError`, and so is a DIS grid with spherical geometry
+name). T9.11: GWT models with MST, IST, IC, ADV, DSP, SSM (with SPC6), FMI, CNC, SRC, OC and OBS6, their GWF6-GWT6 and
+GWT6-GWT6 exchanges, and the option EXPORT_ARRAY_ASCII. The flow files named in FMI6 are not copied: their names stay as they are, relative to `dir`.
+An `ArgumentError`: AUTO_FLOW_REDUCE of WEL6 and a DIS grid with spherical geometry
 (T7.2, [`SphericalGeometry`](@ref): MODFLOW 6 has none). Ported from ModflowCoupling's `write_simulation` (src/mf6_writer.jl
 there).
 
@@ -632,8 +789,7 @@ SimulationSpec(1 model(s): FLOW; 1 period(s); 0 exchange(s))
 ```
 """
 function write_simulation(dir::AbstractString, spec::SimulationSpec)
-    check_no_transport(spec)  # T9.1
-    for m in spec.models
+    for m in Iterators.flatten((spec.models, spec.transport))
         # T7.2: MF6 has no spherical DIS; a DIS file would be read with plane geometry.
         m.dis isa DisSpec && !isnothing(m.dis.spherical) && throw(
             ArgumentError(
@@ -648,40 +804,59 @@ function write_simulation(dir::AbstractString, spec::SimulationSpec)
     for sg in spec.solution_groups, s in sg.solutions
         _write_file(io -> _write_ims(io, s), dir, s.file)
     end
+    exports = _exports(spec)
+    exported(m, package) = get(exports, lowercase("$(m.name)-$package"), nothing)
     for m in spec.models
         dis = m.dis
         _write_file(io -> _write_model_nam(io, m), dir, m.file)
         isnothing(m.obs) || _write_file(io -> _write_obs(io, m.obs), dir, only(m.obs_files))
-        _write_file(io -> _write_dis(io, dis), dir, dis.file)
-        _write_file(io -> _write_npf(io, m.npf, dis), dir, m.npf.file)
-        _write_file(io -> _write_ic(io, m.ic, dis), dir, m.ic.file)
-        isnothing(m.sto) || _write_file(io -> _write_sto(io, m.sto, dis), dir, m.sto.file)
+        _write_file(io -> _write_dis(io, dis, exported(m, rstrip(_ftype(dis), '6'))), dir, dis.file)
+        _write_file(io -> _write_npf(io, m.npf, dis, exported(m, "npf")), dir, m.npf.file)
+        _write_file(io -> _write_ic(io, m.ic, dis, exported(m, "ic")), dir, m.ic.file)
+        isnothing(m.sto) || _write_file(io -> _write_sto(io, m.sto, dis, exported(m, "sto")), dir, m.sto.file)
         isnothing(m.oc) || _write_file(io -> _write_oc(io, m.oc), dir, m.oc.file)
         isnothing(m.hfb) || _write_file(io -> _write_hfb(io, m.hfb, dis), dir, m.hfb.file)
         isnothing(m.gnc) || _write_file(io -> _write_gnc(io, m.gnc, dis), dir, m.gnc.file)
         isnothing(m.npf.tvk) || _write_tv_files(dir, m.npf.tvk, only(m.npf.tvk_files), dis, spec.simdir)
         (isnothing(m.sto) || isnothing(m.sto.tvs)) || _write_tv_files(dir, m.sto.tvs, only(m.sto.tvs_files), dis, spec.simdir)
-        for b in m.boundaries
-            b.readasarrays && _check_writable(!(dis isa DisuSpec), "READASARRAYS on DISU (package $(b.name))")
-            _write_file(dir, b.file) do io
-                b.readasarrays ? _write_array_boundary(io, b, dis) : _write_list_boundary(io, b)
-            end
-            isnothing(b.obs) || _write_file(io -> _write_obs(io, b.obs), dir, only(b.obs_files))
-            for f in b.ts_files
-                ss = _series_of_file(b.timeseries, f, spec.simdir, b, "TS6")
-                _write_file(io -> _write_ts(io, ss), dir, f)
-            end
-            for f in b.tas_files
-                ss = _series_of_file(b.timearrayseries, f, spec.simdir, b, "TAS6")
-                _write_file(io -> _write_tas(io, only(ss), dis), dir, f)
-            end
-        end
+        _write_boundaries(dir, m, spec.simdir)
     end
-    byname = Dict(m.name => m for m in spec.models)
-    for e in spec.exchanges
+    for m in spec.transport
+        dis = m.dis
+        _write_file(io -> _write_model_nam(io, m), dir, m.file)
+        isnothing(m.obs) || _write_file(io -> _write_obs(io, m.obs), dir, only(m.obs_files))
+        _write_file(io -> _write_dis(io, dis, exported(m, rstrip(_ftype(dis), '6'))), dir, dis.file)
+        _write_file(io -> _write_ic(io, m.ic, dis, exported(m, "ic")), dir, m.ic.file)
+        for (name, x) in (("mst", m.mst), ("fmi", m.fmi), ("adv", m.adv), ("dsp", m.dsp), ("ssm", m.ssm), ((i.name, i) for i in m.ist)...)
+            isnothing(x) || _write_file(io -> _write_package(io, x, dis, exported(m, name)), dir, x.file)
+        end
+        for s in (isnothing(m.ssm) ? SsmSource[] : m.ssm.sources)
+            isnothing(s.spc) && continue
+            _write_file(io -> _write_spc(io, s.spc, dis), dir, s.spc.file)
+            _write_series_files(dir, s.spc, s.package, dis, spec.simdir)
+        end
+        isnothing(m.oc) || _write_file(io -> _write_oc(io, m.oc, "CONCENTRATION"), dir, m.oc.file)
+        _write_boundaries(dir, m, spec.simdir)
+    end
+    foreach(x -> _write_file(io -> _write_block(() -> nothing, io, "OPTIONS"), dir, _flow_transport_file(x)), spec.flow_transport)
+    byname = Dict(m.name => m for m in Iterators.flatten((spec.models, spec.transport)))
+    for e in Iterators.flatten((spec.exchanges, spec.transport_exchanges))
         _write_file(io -> _write_exchange(io, e, byname[e.model1], byname[e.model2]), dir, e.file)
         isnothing(e.obs) || _write_file(io -> _write_obs(io, e.obs), dir, only(e.obs_files))
-        isnothing(e.gnc) || _write_file(io -> _write_gnc(io, e.gnc, byname[e.model1].dis, byname[e.model2].dis), dir, e.gnc.file)
+        e isa TransportExchangeSpec || isnothing(e.gnc) || _write_file(io -> _write_gnc(io, e.gnc, byname[e.model1].dis, byname[e.model2].dis), dir, e.gnc.file)
     end
     return dir
+end
+
+function _write_boundaries(dir, m, simdir)
+    dis = m.dis
+    for b in m.boundaries
+        b.readasarrays && _check_writable(!(dis isa DisuSpec), "READASARRAYS on DISU (package $(b.name))")
+        _write_file(dir, b.file) do io
+            b.readasarrays ? _write_array_boundary(io, b, dis) : _write_list_boundary(io, b)
+        end
+        isnothing(b.obs) || _write_file(io -> _write_obs(io, b.obs), dir, only(b.obs_files))
+        _write_series_files(dir, b, b.name, dis, simdir)
+    end
+    return nothing
 end

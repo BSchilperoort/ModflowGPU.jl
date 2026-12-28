@@ -13,7 +13,7 @@
 # - 2: the model nodes (cells with IDOMAIN > 0), "points" at the cell centres ("vector"
 #   for a DISU grid without vertices);
 # - 1 + 2i and 2 + 2i: the records (NODELIST, SIMVALS) and the BOUND values of stress
-#   package i, "vector".
+#   package i, "vector"; after those of the packages one grid per SPC6 file (T9.11).
 #
 # Model-node variables (X, TOP, ...) are on grid 1 when every cell is a model node, else on
 # grid 2, so that their length is always the size of their grid.
@@ -228,7 +228,7 @@ _bmi_kind(::BoundaryPackage{K}) where {K} = K
 function _bmi_units(s::Simulation, name::AbstractString)
     var = _variable(s, name)
     parts = split(uppercase(name), '/')
-    mv = _find_view(s, parts[1])
+    mv = _find_view(s, _address_model(parts))
     L = get(_BMI_LENGTH_UNITS, (isnothing(mv) ? s.model.spec : _vspec(mv)).dis.length_units, "L")
     T = get(_BMI_TIME_UNITS, s.spec.tdis.time_units, "T")
     u = var.units
@@ -246,9 +246,9 @@ function _bmi_units(s::Simulation, name::AbstractString)
 end
 
 # T6.6: the grids of the models of a multi-model solution, one model after the other: the
-# grids of model `k` (1: model grid, 2: nodes, then two per package, as for a single model)
+# grids of model `k` (1: model grid, 2: nodes, then two per package and one per SPC6 file, as for a single model)
 # have the ids `base_k + g - 1`, with `base_1 = 1` (a single model keeps its ids).
-_bmi_ngrids(v) = 2 + 2 * length(_vpackages(v))
+_bmi_ngrids(v) = 2 + 2 * length(_vpackages(v)) + length(_spc_addresses(v))
 function _bmi_grid_base(s::Simulation, mv)
     base = 1
     for v in s.views
@@ -274,9 +274,11 @@ function _bmi_var_grid(s::Simulation, name::AbstractString)
     _variable(s, name)   # checks the address
     parts = split(uppercase(name), '/')
     (parts[1] == "TDIS" || startswith(parts[1], "SLN_")) && return 0
-    mv = _find_view(s, parts[1])
+    mv = _find_view(s, _address_model(parts))
     c = _vconn(mv)
     b = _bmi_grid_base(s, mv) - 1
+    k = findfirst(a -> first(a) == uppercase(name), _spc_addresses(mv))
+    isnothing(k) || return b + 2 + 2 * length(_vpackages(mv)) + k
     node_grid = c.nodes == c.nodesuser ? 1 : 2
     length(parts) == 2 && return b + node_grid
     v = parts[3]
@@ -370,6 +372,9 @@ function _bmi_grid(s::Simulation, grid::Integer)
     elseif 3 <= grid <= 2 + 2np
         pkg = m.packages[pkgs[(grid - 1) ÷ 2]]
         n = isodd(grid) ? length(pkg.nodelist_host) : length(pkg.bound_user)
+        return (; type = "vector", rank = 1, size = n, shape = [n])
+    elseif 2 + 2np < grid <= _bmi_ngrids(mv)
+        n = length(last(_spc_addresses(mv)[grid - 2 - 2np]).spc.values)
         return (; type = "vector", rank = 1, size = n, shape = [n])
     end
     throw(ArgumentError("unknown grid $grid (grids are 0 to $ntot)"))

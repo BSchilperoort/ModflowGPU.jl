@@ -1972,14 +1972,14 @@ Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the
 
 | Where | Flow | Transport |
 | --- | --- | --- |
-| Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, only where steps are repeated) |
+| Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, adaptive periods or with MXITER above 1) |
 | An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual), also with a preconditioner that the user chose; `:tridiagonal`: the closures of IMS | the same; `:jacobi`: `JACOBI_GOAL` |
 | Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
 | In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a tenth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
 | When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if it also reduced the residual to a tenth | the same |
 | The next steps of the stress period start with | the one that took over last | the same |
 | The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those; a step that started with `:ilu0`, because the one before needed the repetition, first with the default) | the same |
-| Not repeated | adaptive periods, MXITER above 1, a loop over `solve` of the user | the same |
+| Where (T9.11) | in `run`, `do_time_step` and a loop over `solve` of the user (the last call does it); adaptive periods: before the step gets shorter; MXITER above 1: in every pass (these two not in `:single` where cells can dry: flow model 143 of the sweep). Not with a preconditioner that the user chose, or after `set_value` between the calls of `solve` | the same |
 
 Before T9.25 transport had `:ilu0` only, which handed back to `:mc_ilu0`, and a failed step was repeated up to three times: with the other preconditioner and all of the above, then with each of the two alone and the closures of IMS. In transport 120 and 184 (nearly
 steady sections) the last of these tries (`:mc_ilu0`, closures of IMS) was accepted with concentrations 29 and 83 % off.

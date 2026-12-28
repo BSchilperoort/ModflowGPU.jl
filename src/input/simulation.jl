@@ -1193,8 +1193,7 @@ and their packages, the exchanges between them and the IMS6 solutions) into a `S
 MF6's checks and error messages (`MF6InputError`; design and differences in the header of
 `src/input/simulation.jl`).
 
-GWT6 models are read, but the engine cannot run them yet: `run_simulation`, `initialize` and
-`write_simulation` give an `MF6UnsupportedError` for them. Other model types and their
+Other model types and their
 exchanges, EMS6 and the out-of-scope packages (`UNSUPPORTED_PACKAGES`,
 `UNSUPPORTED_TRANSPORT_PACKAGES`) are always an `MF6UnsupportedError`
 ("unsupported: SFR6 package 'SFR-1' in model 'GWF'"). With `strict = true`, so are

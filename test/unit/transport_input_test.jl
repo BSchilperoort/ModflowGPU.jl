@@ -167,14 +167,7 @@ end
     end
 end
 
-@testset "GWT models: not written, unsupported packages" begin
-    s = load_files(TRANSPORT_SIM)
-    e = try
-        mktempdir(d -> write_simulation(d, s))
-    catch err
-        err
-    end
-    @test e isa MF6UnsupportedError && startswith(e.msg, "unsupported: writing a GWT6 model ('TRANS')")
+@testset "GWT models: unsupported packages" begin
     unsupported_of(files; strict = true) = try
         load_files(files; strict)
     catch err

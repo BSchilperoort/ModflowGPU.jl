@@ -343,7 +343,7 @@ function BMI.get_var_grid(m::MF6Model, name::AbstractString)
         s = _mf6sim(m)
         _variable(s, name)
         # T6.6: model k of a multi-model solution has grid k (libmf6: the model id).
-        k = findfirst(v -> uppercase(_vname(v)) == first(split(uppercase(name), '/')), s.views)
+        k = findfirst(v -> uppercase(_vname(v)) == _address_model(split(uppercase(name), '/')), s.views)
         isnothing(k) ? -1 : k
     end
 end

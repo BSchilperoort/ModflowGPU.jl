@@ -280,7 +280,7 @@ exchanges (`FlowTransportExchangeSpec`) and `transport_exchanges` the GWT6-GWT6 
 of the exchange among all exchanges; the GWF6-GWF6 `exchanges` have the numbers left over, in
 order (`gwf_exchange_ids(spec)`). T9.3: `model_names` lists all models in `mfsim.nam` order
 (empty without transport models) and `array_exports` the arrays of EXPORT_ARRAY_ASCII
-(`ArrayExport`; `write_simulation` does not write the option).
+(`ArrayExport`).
 
 A plain host-side description in Float64, with no device data. It is made by
 [`load_simulation`](@ref) (from MF6 input files) or [`build_simulation`](@ref) (from

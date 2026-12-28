@@ -352,6 +352,8 @@ them, those models can change. The output has a hash of every input, and `compar
 - *A family:* a function `(dir, d::Draws) -> description` that writes the input, a line in `FAMILIES` (families.jl) and its seeds in `standard.jl`.
 - *A new kind of output* (temperature, stage, tracks in a grid-like binary file): a line in `FIELD_FILES` (reference.jl) and, for a new kind of result, one in `LIMITS` (verdict.jl).
   A change in the comparison or the reference runs needs another `REFERENCE_VERSION`.
+- *Another loop over the time steps:* `loop=steps` runs the models with `prepare_time_step`, `do_time_step` and `finalize_time_step`, `loop=solve` with a loop over `solve` in the way
+  ModflowCoupling did (`own_loop` in sweep.jl; T9.11), by default `run_simulation`. `compare` of two outputs then compares the loops. With `loop=solve` ATS models stop at a failed step, which it does not make shorter, and MXITER models are WRONG, because it solves every solution once (libmf6 has no more in its XMI).
 - *Another way to run the engine* (for example a BMI loop): `Sweep.judge(family, seed; engine)` takes any function with the arguments of `run_engine`.
 
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left

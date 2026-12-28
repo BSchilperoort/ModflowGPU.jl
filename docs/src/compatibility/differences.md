@@ -467,6 +467,10 @@ The stepping API works as libmf6 and its XMI/BMI interface do, with these differ
   `prepare_time_step` or `prepare_solve`. A write between `prepare_solve` and
   `finalize_solve` is discarded with a warning at `finalize_solve`; use
   [`set_value`](@ref) to change a value during the outer iterations.
+- `BOUND` holds the values of a stress package and can be written, also for CNC and SRC packages. In MODFLOW 6.8.2 `BOUND` exists but stays 0, and what is written to it has no effect; `TSPVAR` (CNC)
+  and `SMASSRATE` (SRC), which hold the values there, are in ModflowGPU too.
+- The auxiliary variables of a flow package (`AUXVAR_IDM` in libmf6), which SSM6 can take concentrations from, have no address.
+- With a TAS6 file, `DBLVEC` of an array SPC6 file has the values of the new time step after `prepare_time_step`, in libmf6 after `prepare_solve`.
 - `BOUND` is the package data before the `AUXMULTNAME` multiplier is applied. For RIV
   ModflowGPU keeps `BOUND` (stage, conductance, bottom), as earlier MODFLOW 6 versions
   and ModflowCoupling do; MODFLOW 6.8 has separate `STAGE`, `COND` and `RBOT` arrays.

@@ -16,7 +16,8 @@ files with [`write_simulation`](@ref), which MF6 runs too.
 example from a loaded simulation) are accepted by the other builders and by
 [`write_simulation`](@ref). Several models are connected by GWF6-GWF6 exchanges
 ([`build_exchange`](@ref), passed to [`build_simulation`](@ref) as `exchanges`), solved in
-one IMS solution. [`write_simulation`](@ref) also writes the OBS6, TS6 and TAS6 files of a loaded
+one IMS solution. Transport (GWT) models are built with [`build_transport_model`](@ref) and connected to their flow model with
+`build_exchange(flow, transport)`. [`write_simulation`](@ref) also writes the OBS6, TS6 and TAS6 files of a loaded
 simulation (the series as read, with `SFAC` applied; a value linked to a series is written
 as the series name). Units are those of the model: lengths in its length
 units (`length_units` of [`build_dis`](@ref)), times in its time units (`time_units` of
@@ -49,6 +50,14 @@ build_model
 build_tdis
 build_ims
 build_exchange
+build_transport_model
+build_mst
+build_ist
+build_adv
+build_dsp
+build_ssm
+build_spc
+build_fmi
 build_simulation
 write_simulation
 ```

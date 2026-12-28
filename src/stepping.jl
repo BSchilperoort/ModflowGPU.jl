@@ -6,7 +6,8 @@
 #                            (`Mf6PrepareTimestep`: `tdis_set_timestep`, `model_rp`)
 #   prepare_solve            start the step: storage `rho`, `hold ← h`, CHD heads
 #                            (`prepareSolve`: `model_ad`)
-#   solve -> converged       one outer iteration (`xmi_solve`: `sln_ca` loop body)
+#   solve -> converged       one outer iteration (`xmi_solve`: `sln_ca` loop body); the last one also repeats a step
+#                            that does not converge with another preconditioner (T9.11, `_repeat_step!`)
 #   finalize_solve           flows and budget (`finalizeSolve`: `model_cq`, `model_bd`)
 #   finalize_time_step       output (`Mf6FinalizeTimestep`: `model_ot`)
 #   do_time_step, update     the steps above in one call; finalize_simulation
@@ -216,7 +217,9 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
 T9.20, T9.25: `solvers`, the outer solvers by preconditioner (`solver` and what `takeover` names, made when a time step needs it), `kind`, the preconditioner with which the next time
 step starts, and `kindkper`, the stress period for which that is not the one of `solver` (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
-`jacobi`, a `JacobiStart` or `nothing`.
+`jacobi`, a `JacobiStart` or `nothing`. T9.11: `start`, the start of the time step for another try (`Some(timestep_start(...))`; `nothing` when the step is not
+solved again, or not once more), `fallback`, the preconditioner that the next step starts with when this one does not converge, and `gaveup`, whether the other
+tries have failed too: `solve` then does nothing more.
 """
 mutable struct SolutionRun
     const model::NumericalModel
@@ -234,6 +237,9 @@ mutable struct SolutionRun
     kindkper::Int
     const amg::AmgStart
     const jacobi::Union{Nothing, JacobiStart}
+    start::Any
+    fallback::Symbol
+    gaveup::Bool
 end
 
 active_solver(sol::SolutionRun) = _solver!(sol.solvers, sol.solver, sol.kind)
@@ -424,6 +430,7 @@ function initialize(
             SolutionRun(
                 r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, exflows[k], exobs[k], csvs[k],
                 preconditioner === :auto, Dict{Symbol, PicardSolver}(r.ps.settings.krylov.preconditioner => r.ps), r.ps.settings.krylov.preconditioner, 0, AmgStart(), preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
+                nothing, r.ps.settings.krylov.preconditioner, false,
             ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
@@ -611,6 +618,7 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     @timed_section :start_timestep _start_timestep!(s, sol.model, step)
     sol.amg.kper == step.kper || _start_period!(sol, step.kper)
     _start_outer!(s, sol)
+    _allow_repeat!(s, sol)
     s.isol = isol
     s.stage = :prepared_solve
     _pull_mirrors!(s)
@@ -676,6 +684,10 @@ One outer (Picard) iteration of the current time step (libmf6's `solve`); return
 the step has converged. Call it up to MXITER times (`get_value(sim, "SLN_1/MXITER")`).
 `isol` is the solution number (T6.15: that of the last [`prepare_solve`](@ref)).
 
+With `preconditioner = :auto` the call that ends the step without convergence (call MXITER, or an earlier one after which more iterations are of no use) solves the whole
+step once more, as described at [`do_time_step`](@ref), and returns whether that converged (T9.11). It takes as long as a whole step. After it, more calls
+do nothing and return `false`. A step in which you set values with [`set_value`](@ref) between the calls is not repeated, because your code would have to set them again.
+
 Not exported, because `solve` is also exported by CommonSolve (the SciML packages) and
 would be ambiguous next to it: write `ModflowGPU.solve`. See [`prepare_time_step`](@ref)
 for an example.
@@ -685,8 +697,16 @@ function solve(s::Simulation, isol::Integer = 1)
     _check_stage(s, :solve, :prepared_solve, :solving)
     _check_current(s, :solve, isol)
     s.stage = :solving
-    step = s.steps[s.istep]
     sol = s.sols[isol]
+    sol.gaveup && return false
+    converged = _outer_iteration!(s, sol)
+    # T9.11: the last iteration of `sln_ca`, or one after which more are of no use.
+    failed = !converged && (sol.outer.diverged || sol.outer.kiter >= sol.solver.settings.maxiter)
+    return failed && !isnothing(sol.start) ? _repeat_step!(s, sol) : converged
+end
+
+function _outer_iteration!(s::Simulation, sol::SolutionRun)
+    step = s.steps[s.istep]
     isnothing(sol.csv) && return outer_iteration!(sol.outer, active_solver(sol), sol.model, step.kstp)
     # T6.17: the outer and inner CSV rows of this outer iteration.
     inner0, kiter0 = sol.outer.inner, sol.outer.kiter
@@ -733,11 +753,14 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
     # The next steps of the stress period start with the preconditioner that took over.
     _start_with!(sol, sol.outer.krylov.settings.preconditioner, step.kper)
     _record_start!(sol)
+    sol.start = nothing
     r = StepResult(step, OuterResult(sol.outer))
     push!(s.results, r)
     s.stepres[isol] = r
     s.stage = :finalized_solve
     _pull_mirrors!(s; lost = true)
+    # A step that fails changes nothing for the next one: `:ilu0` is slow.
+    sol.outer.converged || _start_with!(sol, sol.fallback, step.kper)
     return sol.outer.converged
 end
 
@@ -799,7 +822,7 @@ the step (on the device), the time series are evaluated for the shorter step, an
 results, budgets and cumulative volumes of the failed try are dropped (the results are kept
 in `sim.retried`). [`get_time_step`](@ref) and [`get_current_time`](@ref) then return the
 length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update`](@ref))
-retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
+retries with a shorter step: a step solved with `prepare_solve`, `solve` and `finalize_solve` does not, as in
 libmf6.
 
 With `preconditioner = :auto` (T9.21, T9.25) another preconditioner takes over, for the rest of the stress
@@ -809,7 +832,9 @@ MXITER above 1 and in a loop over `solve` of your own. After a period whose firs
 start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long.
 A solution that does not converge within OUTER_MAXIMUM is solved once more from the start of the step, the way MODFLOW 6 does
 it: with `:ilu0`, and inner solves that stop at the closures of IMS. When that converges, `:ilu0` stays in use until the end of the stress
-period. The listing file names the step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
+period. The listing file names the step. In an adaptive period this is done before the step gets shorter, and with MXITER above 1 in every pass of the group
+(both not in `:single` for a flow model in which cells can dry).
+[`ModflowGPU.solve`](@ref) does it too, so a loop over `solve` of your own gives the same results (T9.11).
 
 # Example
 ```julia
@@ -918,48 +943,65 @@ _has_next_step(s::Simulation) = isnothing(s.clock) ? s.istep < length(s.steps) :
 _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.steps) : s.clock.endofsimulation
 
 # One `sln_ca`: the outer iterations of solution `k` (prepare_solve, solve, finalize_solve).
-#
+function _sln_ca!(s::Simulation, k::Integer)
+    prepare_solve(s, k)
+    _outer_iterations!(s, k)
+    return finalize_solve(s, k)
+end
+
 # With `preconditioner = :auto` a step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MF6 does it
 # (T9.20 to T9.25; docs/dev/precision.md, "The decision path of `:auto`"): with ILU0 in natural order alone and the closures of IMS, without
 # the `InnerGoal`. Cells that dry and rewet can go on doing that with accurate corrections and settle with these. With CONTINUE the run goes on
 # from what this leaves, which is the closest to what MF6 goes on from (T9.23). When it converges, the other steps of the stress period start
-# with `:ilu0`. Not in an adaptive period, where the step is made shorter first (`do_time_step`), nor in the Picard loop of a solution group
-# (`repeat = false`).
-function _sln_ca!(s::Simulation, k::Integer; repeat::Bool = true)
-    prepare_solve(s, k)
-    sol = s.sols[k]
+# with `:ilu0`.
+#
+# T9.11: this is part of the last `solve` of a step (`_repeat_step!`), so that a loop over `solve` gets it as `run_simulation` does, and it is done in every
+# `sln_ca`: also in an adaptive period, before the step is made shorter (mf6 makes it shorter only when its own solver fails), and in every pass of the
+# Picard loop of a solution group.
+function _allow_repeat!(s::Simulation, sol::SolutionRun)
     m, step = sol.model, s.steps[s.istep]
-    kind = sol.kind
-    repeat &= sol.auto && !isempty(takeover(m, _primary(sol), kind)) && (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
-    start = repeat ? timestep_start(m, sol.solver) : nothing
-    # Solve the step again from its start with preconditioner `new`; `failed`: the try before it. `mf6`: `new` alone, with the closures of IMS.
+    # Whether a step is solved once: not in an adaptive period, nor with MXITER above 1.
+    once = (isnothing(s.clock) || !is_adaptive(s.clock, step.kper)) && s.spec.solution_groups[sol.group].mxiter <= 1
+    # Not in Float32 where cells can dry: a failed step was the only sign that a bad solve had dried half of the cells some steps before (flow model 143 of the sweep).
+    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind)) && (once || !(eltype(m) === Float32 && m isa GwfModel && _wets(m)))
+    sol.fallback, sol.gaveup = sol.kind, false
+    csv_start!(sol.csv)
+    sol.start = repeats ? Some(timestep_start(m, sol.solver)) : nothing
+    # The solves with Jacobi (T9.23).
+    repeats && once && (sol.outer.jacobi = sol.jacobi)
+    return nothing
+end
+
+# The outer iterations of the step of `sol` have failed: solve it again from its start; returns whether it converged.
+function _repeat_step!(s::Simulation, sol::SolutionRun)
+    m, step, start, kind = sol.model, s.steps[s.istep], something(sol.start), sol.kind
+    sol.start = nothing
+    # `new`: the preconditioner; `failed`: the try before it. `mf6`: `new` alone, with the closures of IMS.
     function again!(new, failed; mf6 = false)
         _start_with!(sol, new, step.kper)
         restart_timestep!(m, sol.solver, start)
+        csv_again!(sol.csv)
         _start_outer!(s, sol, failed; switch = !mf6)
         mf6 && (sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal())))
-        return _outer_iterations!(s, k)
+        for _ in 1:sol.solver.settings.maxiter
+            (_outer_iteration!(s, sol) || sol.outer.diverged) && break
+        end
+        return sol.outer.converged
     end
-    repeat && (sol.outer.jacobi = sol.jacobi)
-    converged = _outer_iterations!(s, k)
-    if !converged && sol.outer.quick
-        # T9.23: first as without the solves with Jacobi.
+    # T9.23: first as without the solves with Jacobi.
+    if sol.outer.quick
         _stop!(sol.jacobi)
-        converged = again!(kind, OuterResult(sol.outer; preconditioner = :jacobi))
+        again!(kind, OuterResult(sol.outer; preconditioner = :jacobi)) && return true
     end
-    if !converged && repeat && kind === :ilu0
+    if kind === :ilu0
         # The step before needed `:ilu0`; another repetition with it could be the same iterations: first as every other step.
-        kind = _primary(sol)
-        converged = again!(kind, OuterResult(sol.outer))
+        kind = sol.fallback = _primary(sol)
+        again!(kind, OuterResult(sol.outer)) && return true
     end
-    if !converged && repeat
-        failed = OuterResult(sol.outer)
-        @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(sol.outer.kiter) outer iterations); repeating it with ilu0 (the listing file names such steps)" maxlog = 1
-        converged = again!(:ilu0, failed; mf6 = true) && _confirmed!(sol, step.kstp)
-    end
-    finalize_solve(s, k)
-    # A step that fails changes nothing for the next one: `:ilu0` is slow.
-    converged || _start_with!(sol, kind, step.kper)
+    failed = OuterResult(sol.outer)
+    @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(sol.outer.kiter) outer iterations); repeating it with ilu0 (the listing file names such steps)" maxlog = 1
+    converged = again!(:ilu0, failed; mf6 = true) && _confirmed!(sol, step.kstp)
+    sol.gaveup = !converged
     return converged
 end
 
@@ -1022,7 +1064,7 @@ _nonlinear_failure(m::NumericalModel, r::Union{OuterState, OuterResult}) = _lags
 function _outer_iterations!(s::Simulation, k::Integer)
     sol = s.sols[k]
     for _ in 1:sol.solver.settings.maxiter
-        (solve(s, k) || sol.outer.diverged) && break
+        (solve(s, k) || sol.outer.diverged || sol.gaveup) && break
     end
     return sol.outer.converged
 end
@@ -1055,7 +1097,7 @@ function _solution_group!(s::Simulation, g::Integer)
         end
         conv = true
         for k in ks
-            conv &= _sln_ca!(s, k; repeat = false)
+            conv &= _sln_ca!(s, k)
         end
         return conv
     end
@@ -1160,7 +1202,7 @@ Returns the engine array, as `get_value_ptr(sim, address; device = true)`: preci
 `(ncol, maxbound)`, head-like columns as offsets from the reference of the record's cell
 (`rrec`), multiplier applied. `prepare_solve` then checks the first `NBOUND` records of
 every opened BOUND on the device (one kernel and one host-mapped flag per package): all
-values finite, and for RIV stage ≥ bottom and conductance ≥ 0 (`riv_ck`); a violation
+values finite, for RIV stage ≥ bottom and conductance ≥ 0 (`riv_ck`), and for CNC concentrations ≥ 0 (`cnc_ck`); a violation
 throws an `MF6InputError` naming the first bad record. The written values are used by the
 step and kept in later steps until new period data or a host write of BOUND replace them
 (T6.9: a time series of the package rewrites only its own entries, and RCH/EVT records
@@ -1206,6 +1248,8 @@ end
 @inline _device_record_ok(::BoundaryKind, bound, i) = _finite_record(bound, i)
 # With NOCHECK (T6.10) only the finite-value check, which is not an MF6 check.
 _device_check_kind(pkg::BoundaryPackage{K}) where {K} = pkg.nocheck ? BoundaryKind{:NOCHECK}() : BoundaryKind{K}()
+# `cnc_ck`
+@inline _device_record_ok(::BoundaryKind{:CNC}, bound, i) = _finite_record(bound, i) && bound[1, i] >= zero(eltype(bound))
 @inline _device_record_ok(::BoundaryKind{:RIV}, bound, i) =
     _finite_record(bound, i) && bound[1, i] >= bound[3, i] && bound[2, i] >= zero(eltype(bound))
 
@@ -1248,6 +1292,7 @@ function _device_bound_error(pkg::BoundaryPackage{K}) where {K}
         _device_record_ok(_device_check_kind(pkg), bound, i) && continue
         rec = Float64.(bound[:, i])
         reason = !all(isfinite, rec) ? "non-finite value" :
+            K === :CNC ? "CONCENTRATION IS LESS THAN ZERO" :
             rec[1] < rec[3] ? "RIVER STAGE IS LESS THAN RIVER BOTTOM" : "CONDUCTANCE IS LESS THAN ZERO"
         throw(MF6InputError(pkg.spec.file, 0, "$(pkg.spec.name): BOUND record $i written on the device: $reason (values as offsets: $(join(rec, ", ")))"))
     end
@@ -1379,6 +1424,8 @@ end
 function _variable(s::Simulation, address::AbstractString)
     parts = split(uppercase(address), '/')
     T = s.T
+    spc = _spc_source(s, uppercase(address))
+    isnothing(spc) || return _spc_variable(spc...)
     # T6.6: a model of a multi-model solution; T6.15: the model of any solution.
     mv = length(parts) in (2, 3) ? _find_view(s, parts[1]) : nothing
     mv isa ModelView && return _view_variable(s, mv, address, parts)
@@ -1401,7 +1448,7 @@ function _variable(s::Simulation, address::AbstractString)
     elseif length(parts) == 2 && parts[1] == mname
         v = parts[2]
         if m isa TransportModel
-            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> copyto!(m.c, T.(vec(x))), _ -> m.c, "M/L3")
+            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _copy_values!(m.c, T.(vec(x))), _ -> m.c, "M/L3")
             v == "XOLD" && return _Variable(_ -> Float64.(Array(m.cold)), nothing, _ -> m.cold, "M/L3")
             v == "IBOUND" && return _Variable(_ -> Array(m.status.ibound), nothing, _ -> m.status.ibound, "-")
             v = ""
@@ -1434,6 +1481,12 @@ function _variable(s::Simulation, address::AbstractString)
             (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), isnothing(r) ? m.conn.bot : r)),
             s -> pkg(s).bound, "-", s -> pkg(s).bound_version, s -> bound_user!(pkg(s)),
         )
+        # T9.11: the only column of BOUND as a vector, under libmf6's name.
+        v == _vector_name(pkg(s)) && return _Variable(
+            s -> vec(copy(bound_user!(pkg(s)))),
+            (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), m.conn.bot)),
+            s -> vec(pkg(s).bound), v == "TSPVAR" ? "M/L3" : "M/T", s -> pkg(s).bound_version, s -> vec(bound_user!(pkg(s))),
+        )
         v == "NODELIST" && return _Variable(
             s -> copy(pkg(s).nodelist_host), nothing, s -> pkg(s).nodelist, "-", s -> pkg(s).bound_version, s -> pkg(s).nodelist_host,
         )
@@ -1443,6 +1496,57 @@ function _variable(s::Simulation, address::AbstractString)
     end
     throw(ArgumentError("unknown address \"$address\"; supported: $(join(var_addresses(s), ", "))"))
 end
+
+# gwt-cnc.f90, gwt-src.f90: the name of the array with the values of a transport package. (BOUND exists too in libmf6 6.8.2, but stays 0.)
+_vector_name(::BoundaryPackage) = nothing
+_vector_name(::BoundaryPackage{:CNC}) = "TSPVAR"
+_vector_name(::BoundaryPackage{:SRC}) = "SMASSRATE"
+
+# To the device; `dest` can be the part of a model in the arrays of its solution.
+_copy_values!(dest::AbstractVector, x::Vector) = copyto!(dest, x)
+_copy_values!(dest::SubArray, x::Vector) = copyto!(parent(dest), first(only(parentindices(dest))), x, 1, length(x))
+
+# T9.11: the concentrations of the SPC6 files of model `v` by address. List input is read into the input context of SSM6: `SSM-SPC<n>`, `n` the number of the
+# record in FILEINPUT (Mf6FileKeystring.f90). Array input into `DBLVEC` of `SPC-<ip>`, `ip` the number of the flow package (tsp-ssm.f90 `set_ssmivec`).
+_spc_addresses(v) = _spc_addresses(v, _vmodel(v))
+_spc_addresses(v, ::NumericalModel) = Pair{String, SsmPackage}[]
+function _spc_addresses(v, m::TransportModel)
+    a = Pair{String, SsmPackage}[]
+    isnothing(m.spec.ssm) && return a
+    name, records = uppercase(m.spec.name), [x.package for x in m.spec.ssm.sources if !isnothing(x.spc)]
+    for (ip, src) in enumerate(m.sources)
+        isnothing(src.spc) && continue
+        n = findfirst(==(src.flows.name), records)
+        push!(a, (src.spc.spec.readasarrays ? "$name/SPC-$ip/DBLVEC" : "__INPUT__/$name/SSM-SPC$n/$(uppercase(String(dependent_name(m.spec))))") => src)
+    end
+    return a
+end
+
+# The model and the source of an address (upper case) of SPC6 concentrations, or `nothing`.
+function _spc_source(s::Simulation, address)
+    occursin("SPC", address) || return nothing
+    for v in s.views, (a, src) in _spc_addresses(v)
+        a == address && return _vmodel(v), src
+    end
+    return nothing
+end
+
+function _spc_variable(m::TransportModel, src::SsmPackage)
+    spc = src.spc
+    function set(s, x)
+        copyto!(spc.values, x)
+        spc.stale = true
+        # `prepare_solve` has sent the values of the step already.
+        s.stage in (:prepared_solve, :solving) && _solves(s.sols[s.isol].model, m) && spc_sync!(spc, src.flows, src.mixed)
+        return nothing
+    end
+    return _Variable(_ -> copy(spc.values), set, _ -> vec(spc_sync!(spc, src.flows, src.mixed).conc), "M/L3")
+end
+_solves(a::NumericalModel, m::TransportModel) = a === m
+_solves(a::TransportSolution, m::TransportModel) = any(p -> p === m, a.parts)
+
+# The name of the model in an address split at `/`.
+_address_model(parts) = first(parts) == "__INPUT__" ? parts[2] : first(parts)
 
 # T6.6: the variables of model `v` of a multi-model solution: its slice of the merged
 # model's arrays (`X`, `XOLD`, `IBOUND`: device views), its own grid and packages. NODELIST
@@ -1506,7 +1610,11 @@ libmf6 names them, for a model `<model>` with stress packages `<package>`:
   concentrations and there is no `HREF`;
 - `<model>/DIS/NODEUSER`, `NODEREDUCED`, `TOP`, `BOT`, `AREA`, `NODES`, `NODESUSER`;
 - `<model>/<package>/BOUND`, `NODELIST`, `SIMVALS` (simulated flows), `NBOUND`,
-  `MAXBOUND`;
+  `MAXBOUND`; for a transport model (T9.11) also `TSPVAR` of a CNC6 and `SMASSRATE` of a SRC6 package: the
+  values of BOUND as a vector, the name that libmf6 uses for them;
+- `__INPUT__/<model>/SSM-SPC<n>/CONCENTRATION` (T9.11): the concentrations of an SPC6 file with list input, by record of the flow
+  package (length MAXBOUND of the file); `n` is the number of the file in the FILEINPUT block of SSM6. With READASARRAYS
+  `<model>/SPC-<i>/DBLVEC`, one value per cell of a layer; `i` is the number of the flow package in the flow model;
 - `SLN_1/MXITER` and `TDIS/DELT`, `TOTIM`, `PERTIM`, `KPER`, `KSTP`, `NPER`.
 
 With several models in the solution (T6.6) the model addresses are there for every model
@@ -1532,7 +1640,9 @@ function var_addresses(s::Simulation)
         for ip in _vpackages(mv)
             p = _vmodel(mv).packages[ip]
             append!(a, ["$mn/$(uppercase(p.spec.name))/$v" for v in ("BOUND", "NODELIST", "SIMVALS", "NBOUND", "MAXBOUND")])
+            isnothing(_vector_name(p)) || push!(a, "$mn/$(uppercase(p.spec.name))/$(_vector_name(p))")
         end
+        append!(a, first.(_spc_addresses(mv)))
     end
     append!(a, ["SLN_$k/MXITER" for k in eachindex(s.sols)])
     append!(a, ["TDIS/$v" for v in ("DELT", "TOTIM", "PERTIM", "KPER", "KSTP", "NPER")])
@@ -1543,7 +1653,8 @@ end
     input_addresses(sim::Simulation) -> Vector{String}
 
 The addresses that [`set_value`](@ref) accepts (and whose [`get_value_ptr`](@ref) mirrors
-may be written): `"<model>/X"` and `"<model>/<package>/BOUND"` of every stress package.
+may be written): `"<model>/X"`, `"<model>/<package>/BOUND"` of every stress package and, for transport models, `TSPVAR`, `SMASSRATE` and
+the concentrations of SPC6 files.
 """
 input_addresses(s::Simulation) = filter(a -> !isnothing(_variable(s, a).set), var_addresses(s))
 
@@ -1564,8 +1675,11 @@ at the next `prepare_time_step` or `prepare_solve`; writes between `prepare_solv
 
 With `device = true`: the engine array itself, on the device (values in the precision `T`
 of the simulation, indices Int32), with head-like values as offsets from `"<model>/HREF"` and BOUND with the
-multiplier applied; only for `X`, `XOLD`, `HREF`, `IBOUND`, `BOUND`, `NODELIST` and
-`SIMVALS` (`HREF` is the host Float64 vector of the references). No mirror is made.
+multiplier applied; only for `X`, `XOLD`, `HREF`, `IBOUND`, `BOUND`, `NODELIST`,
+`SIMVALS` (`HREF` is the host Float64 vector of the references) and, for transport models, `TSPVAR`, `SMASSRATE` and the
+concentrations of SPC6. No mirror is made. The device array of SPC6 concentrations may be written between `prepare_time_step` and
+`prepare_solve`; it is not checked, and what is in it stays until period data, a time series or a write on the host replaces it.
+Fetch it in every step: with array input and FMI6 files it can be another array.
 Write a device BOUND only through [`ModflowGPU.device_bound!`](@ref).
 
 # Example
@@ -1637,6 +1751,8 @@ function set_value(s::Simulation, address::AbstractString, values::AbstractArray
     length(values) == length(cur) || throw(DimensionMismatch("set_value: $(length(values)) values for \"$address\" of length $(length(cur))"))
     copyto!(cur, Float64.(vec(values)))
     var.set(s, cur)
+    # T9.11: another try from the start of the step would not have the values that a coupled model sets from one outer iteration to the next, nor its first heads.
+    (s.stage === :solving || s.stage === :prepared_solve && endswith(uppercase(address), "/X")) && (s.sols[s.isol].start = nothing)
     mir = get(s.mirrors, uppercase(address), nothing)
     if !isnothing(mir)
         copyto!(mir.host, cur)

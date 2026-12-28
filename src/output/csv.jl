@@ -53,6 +53,8 @@ mutable struct CsvOutput
     const names::Vector{String}
     # total inner iterations of the run (`itertot_sim`)
     itertot::Int
+    # T9.11: the ends of `outer` and `inner` and `itertot` at the start of the time step
+    start::NTuple{3, Int}
 end
 
 """
@@ -130,7 +132,7 @@ function CsvOutput(sim::SimulationSpec, ims::ImsSpec, m::NumericalModel, ps::Pic
             end
         end
         foreach(flush, ios)
-        return CsvOutput(outer, inner, trace, bcgs, budget, fill(false, length(views)), afr, immobile, paths, ids, ranges, nodeuser, names, 0)
+        return CsvOutput(outer, inner, trace, bcgs, budget, fill(false, length(views)), afr, immobile, paths, ids, ranges, nodeuser, names, 0, (0, 0, 0))
     catch
         foreach(close, ios)
         rethrow()
@@ -168,6 +170,20 @@ The outer and inner CSV headers again, as MF6 writes them in `sln_ad` at every t
 step 1 of period 1 (T6.16: a retried ATS step).
 """
 csv_retry_headers!(c::CsvOutput) = _csv_headers(c.outer, c.inner, c.bcgs, c.names)
+
+# T9.11: a time step that is solved again from its start (`_repeat_step!`) has the rows of its last try only: MF6 tries once.
+csv_start!(::Nothing) = nothing
+csv_start!(c::CsvOutput) = (c.start = (_end(c.outer), _end(c.inner), c.itertot); nothing)
+_end(::Nothing) = 0
+_end(io::IOStream) = position(io)
+csv_again!(::Nothing) = nothing
+function csv_again!(c::CsvOutput)
+    for (io, at) in ((c.outer, c.start[1]), (c.inner, c.start[2]))
+        isnothing(io) || (flush(io); truncate(io, at); seek(io, at))
+    end
+    c.itertot = c.start[3]
+    return nothing
+end
 
 function Base.close(c::CsvOutput)
     for io in (c.outer, c.inner, c.budget...)

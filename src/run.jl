@@ -163,7 +163,7 @@ Keywords:
   or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`,
   or a direct solve on rows of cells without branches; inner solves go on to 0.05 times the
   closures, `:amg` takes over where they need too many iterations, and a time step that does
-  not converge is repeated with `:ilu0`, see [`do_time_step`](@ref)),
+  not converge is solved once more with `:ilu0`, see [`do_time_step`](@ref)),
   `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0` or `:amg`;
 - `precond_options = (;)`: keywords for the preconditioner: `degree` for `:chebyshev`,
   `relax` for `:mc_sgs`, `:mc_ilu0` and `:ilu0`, the AMG options for `:amg` (developer notes,

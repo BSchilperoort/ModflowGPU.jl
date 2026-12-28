@@ -352,8 +352,80 @@ end
     end
     addresses = Set(generic.(var_addresses(s)))
     finalize_simulation(s)
+    # T9.11: CNC and SRC of a transport model.
+    gwt = build_transport_model(
+        "all"; dis, mst = build_mst(dis; porosity = 0.2), ic = build_ic(dis; strt = 0.0), boundaries = [list(:CNC, [1.0]), build_boundary(:SRC, dis; periods = [1 => (; cells = [(1, 1, 1)], values = [1.0])])],
+    )
+    s = initialize(build_simulation(gwt; tdis = build_tdis(; perlen = 1.0)); backend = TEST_BACKEND, write_output = false)
+    pkgs = [uppercase(b.name) for b in gwt.boundaries]
+    union!(addresses, generic.(var_addresses(s)))
+    finalize_simulation(s)
     page = read(joinpath(pkgdir(ModflowGPU), "docs", "src", "coupling", "stepping.md"), String)
     documented = Set(m[1] for m in eachmatch(r"`((?:<model>|SLN_1|TDIS)(?:/(?:<package>|[A-Z0-9_-]+))+)`", page))
     @test isempty(setdiff(addresses, documented))   # an address missing from the page
     @test isempty(setdiff(documented, addresses))   # a documented address that does not exist
+end
+
+# T9.11 review: in `:single` no repetition in an adaptive period where cells can dry (flow model 143 of the sweep became wrong without a message).
+@testset "A step that is not repeated" begin
+    for_each_precision() do p
+        s = initialize(joinpath(@__DIR__, "..", "models", "ats", "ats02"); backend = TEST_BACKEND, precision = p.preset, outdir = mktempdir(), write_output = false)
+        prepare_time_step(s)
+        prepare_solve(s)
+        @test isnothing(s.sols[1].start) == (p.T === Float32)
+        finalize_simulation(s)
+    end
+end
+
+# T9.11: the last `solve` of a step that does not converge does the repetition of `run_simulation`. The first try is cut off after two outer iterations.
+@testset "A step repeated in a loop over solve" begin
+    sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
+    solutions = sim.solution_groups[1].solutions
+    solutions[1] = ModflowGPU._with(solutions[1]; csv_outer_output = "outer.csv")
+    for_each_precision() do p
+        mktempdir() do out
+            function step!(s; write = false)
+                prepare_time_step(s)
+                prepare_solve(s)
+                maxiter, bound = only(get_value(s, "SLN_1/MXITER")), first(filter(endswith("/BOUND"), input_addresses(s)))
+                s.outer.kiter = maxiter - 2
+                converged, calls = ModflowGPU.solve(s), 1
+                write && set_value(s, bound, get_value(s, bound))
+                while !converged && calls < 4
+                    converged = ModflowGPU.solve(s)
+                    calls += 1
+                end
+                return finalize_solve(s), calls, finalize_time_step(s)
+            end
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+            @test step!(s) == (true, 2, true)
+            o = s.results[1].outer
+            @test o.preconditioner === :ilu0 && o.failed.preconditioner === :mc_ilu0 && o.iterations == s.outer.kiter > 2
+            finalize_simulation(s)
+            # The CSV file has the rows of the repetition only.
+            @test countlines(joinpath(out, "outer.csv")) == 1 + o.iterations
+            # A value set between the calls: no repetition.
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
+            ok, calls, finished = step!(s; write = true)
+            @test !ok && calls == 4 && !finished && isnothing(s.results[1].outer.failed)
+            finalize_simulation(s)
+            # Nor with the heads of a coupled model after `prepare_solve`.
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
+            prepare_time_step(s)
+            prepare_solve(s)
+            @test !isnothing(s.sols[1].start)
+            set_value(s, "RDE/X", get_value(s, "RDE/X"))
+            @test isnothing(s.sols[1].start)
+            finalize_simulation(s)
+            # The rest of the run after such a step.
+            r = run_simulation(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out)
+            s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, outdir = out, write_output = false)
+            step!(s)
+            for _ in 2:length(r.steps)
+                ModflowGPU.update(s)
+            end
+            @test maximum(abs, get_value(s, "RDE/X") .- r.heads) < (p.T === Float64 ? 1.0e-4 : 1.0e-3)
+            finalize_simulation(s)
+        end
+    end
 end

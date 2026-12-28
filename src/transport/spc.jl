@@ -11,7 +11,7 @@ input, by cell column with READASARRAYS; zero at the start), `ts` (list input: t
 linked to each BNDNO), `block` (array input: the arrays in force, a working copy with time-array
 series), `iblock` (the last PERIOD block applied), `window` (the time step the series were
 evaluated for), and `conc`, the `(1, n)` device array of the concentrations per flow record, up to
-date unless `stale`. `nbound`: the number of records `conc` is for (array input).
+date unless `stale`. `nbound`: the number of values in `conc`.
 """
 mutable struct SpcInput{T <: AbstractFloat, M <: AbstractMatrix{T}}
     const spec::SpcSpec
@@ -104,6 +104,22 @@ function spc_ad!(s::SpcInput, var::Symbol, window::NTuple{2, Float64})
     return nothing
 end
 
+# T9.11: `spc_ad` runs in `prepare_solve`: with a TAS6 file it copies the arrays of the input to `dblvec` in every step, over what a coupled model wrote after
+# `prepare_time_step` (measured with libmf6). List input has no copy: values written after `prepare_time_step` count.
+function spc_copy_arrays!(s::SpcInput, var::Symbol)
+    (s.spec.readasarrays && _ts_active(s)) || return nothing
+    name = lowercase(String(var))
+    if isnothing(s.block)
+        fill!(s.values, 0.0)
+    elseif haskey(s.block.tas, name)
+        tas_values!(s.values, _spc_series(s.spec, s.block.tas[name]), s.window...)
+    else
+        copyto!(s.values, s.block.values[name])
+    end
+    s.stale = true
+    return nothing
+end
+
 """
     spc_sync!(s::SpcInput, pf::PackageFlows, mixed::Bool) -> s
 
@@ -119,7 +135,7 @@ sink without MIXED; for any other record its result is undefined, and here it is
 function spc_sync!(s::SpcInput{T}, pf::PackageFlows, mixed::Bool) where {T}
     n = length(s.values)
     nb = pf.nbound
-    bynode = s.spec.readasarrays && nb != n
+    bynode = s.spec.readasarrays && nb != n && nb > 0
     # The index into `values` of record `i`.
     at(i) = bynode ? Int(s.nodeuser[i]) : i
     if nb > n || (bynode && any(i -> at(i) > n, 1:nb))
@@ -134,7 +150,9 @@ function spc_sync!(s::SpcInput{T}, pf::PackageFlows, mixed::Bool) where {T}
             ),
         )
     end
-    s.stale || (nb != s.nbound && (s.spec.readasarrays || nb > size(s.conc, 2))) || return s
+    # T9.11: while the order is that of `values`, the number of records changes nothing (values written to `conc` on the device stay).
+    now = bynode ? nb : n
+    s.stale || (s.spec.readasarrays && now != s.nbound) || nb > size(s.conc, 2) || return s
     if max(n, nb) > size(s.conc, 2)
         s.conc = KernelAbstractions.zeros(get_backend(s.conc), T, 1, nb)
         s.host = zeros(T, 1, nb)
@@ -144,7 +162,7 @@ function spc_sync!(s::SpcInput{T}, pf::PackageFlows, mixed::Bool) where {T}
         at(i) <= n && (s.host[1, i] = T(s.values[at(i)]))
     end
     copyto!(s.conc, s.host)
-    s.nbound = nb
+    s.nbound = now
     s.stale = false
     return s
 end

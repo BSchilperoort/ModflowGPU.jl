@@ -112,7 +112,7 @@ Variable names are the addresses of the [stepping API](@ref "Addresses"), e.g.
 
 | Method | ModflowGPU |
 | :--- | :--- |
-| `BMI.get_input_var_names(sim)`, `get_input_item_count` | [`input_addresses`](@ref): `<model>/X` and the `BOUND` of every stress package |
+| `BMI.get_input_var_names(sim)`, `get_input_item_count` | [`input_addresses`](@ref): `<model>/X`, the `BOUND` of every stress package, and the CNC, SRC and SPC6 values of transport models |
 | `BMI.get_output_var_names(sim)`, `get_output_item_count` | [`var_addresses`](@ref): every address (the input ones too) |
 | `BMI.get_var_type(sim, name)` | `"Float64"` or `"Int32"` |
 | `BMI.get_var_units(sim, name)` | UDUNITS units, see [Units](@ref "Units") |
@@ -159,7 +159,7 @@ The length units are `"m"`, `"ft"` or `"cm"`, the time units `"s"`, `"min"`, `"h
 or `"yr"`. MODFLOW itself does not use units, so a model may leave them out; the BMI then
 gives the placeholders `"L"` and `"T"`, which are not UDUNITS units. `BOUND` has the
 units of its column for the packages with one column (CHD: L, WEL: L³/T, RCH and RCHA:
-L/T), and `"none"` for the others, whose columns have different units (see the
+L/T, CNC: M/L³, SRC: M/T), and `"none"` for the others, whose columns have different units (see the
 [BOUND columns](@ref "BOUND columns")).
 
 ## Grids
@@ -175,14 +175,15 @@ Every variable is on one of these grids:
 | 2 + 2i | the `BOUND` of the i-th stress package, `ncol · MAXBOUND` values | `"vector"` |
 
 The i-th stress package is the i-th package with `BOUND` in
-`BMI.get_output_var_names`. With this layout the length of every variable is the size of
+`BMI.get_output_var_names`. `TSPVAR` and `SMASSRATE` of a CNC or SRC package are on the grid of its `BOUND`. In a transport model each SPC6 file with an address
+has one more `"vector"` grid, after those of the packages. With this layout the length of every variable is the size of
 its grid (`get_grid_size`), or for a variable at `"face"` the number of faces
 (`get_grid_face_count`). Without IDOMAIN (or with IDOMAIN > 0 everywhere) the heads are
 on grid 1, otherwise on grid 2; `BMI.get_var_grid(sim, "<model>/X")` tells which.
 
 With several models in the solution (GWF–GWF exchanges), every model has these grids
 (except grid 0, which they share), one model after the other in the order of `sim.models`:
-the grids of the second model start after the `2 + 2·npackages` grids of the first (with
+the grids of the second model start after the `2 + 2·npackages` grids (and those of SPC6 files) of the first (with
 one CHD package in the first model, the second model's grid 1 is grid 5). Ask
 `BMI.get_var_grid(sim, "<model>/X")` rather than counting. libmf6's BMI (`MF6Model`) gives
 each model one grid, its number in the solution, as libmf6 does.

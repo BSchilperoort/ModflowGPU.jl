@@ -47,9 +47,10 @@ in one call, and [`ModflowGPU.update`](@ref) a whole time step. Most coupling co
 needs `prepare_time_step`, `do_time_step` and `finalize_time_step`: set inputs after
 `prepare_time_step`, read outputs after `finalize_time_step` (or after `do_time_step`).
 
-Only `do_time_step` and `update` solve a step that does not converge once more with another
-[preconditioner](../gpu.md#Preconditioner) or, with ATS6, with shorter steps. After a loop over `ModflowGPU.solve`, as above,
-such a step is not repeated: `finalize_solve` and `finalize_time_step` (without the CONTINUE option) return `false`, and your code must check that.
+A step that does not converge is solved once more with another [preconditioner](../gpu.md#Preconditioner). In a loop over `ModflowGPU.solve`, as above, the last of the
+MXITER calls does that, so it can take as long as a whole step; the results are those of `do_time_step`. The step is not repeated when your code sets values
+with `set_value` between the calls of `solve`, or sets `<model>/X` after `prepare_solve`. When the step still fails, `finalize_solve` and `finalize_time_step` (without the CONTINUE option) return `false`, and your code must check that.
+Only `do_time_step` and `update` also try shorter steps with ATS6.
 
 The calls must come in this order; a call out of order throws an `ArgumentError` that
 says which calls may come before it. After `prepare_time_step`,
@@ -75,7 +76,7 @@ depends on the outer iterations of the previous step and on whether the step con
   set for the retry, except time-series values, which are evaluated again for the shorter
   step. `sim.retried` (and `RunResult.retried`) holds the failed tries.
 - A step solved with `prepare_solve`, `ModflowGPU.solve` and `finalize_solve` is not
-  retried (as with libmf6's calls of the same names): `finalize_solve` returns `false`.
+  retried with a shorter step (as with libmf6's calls of the same names): `finalize_solve` returns `false`.
   Use `do_time_step` to get the retries.
 - `get_end_time` is the sum of the period lengths. A step never ends after the end of its
   period, but the end times of the steps are known only as they are taken: loop on
@@ -128,8 +129,7 @@ What is different from libmf6:
 
 - `get_value_ptr` returns a host copy of the engine data, not the engine memory itself;
   see [Host mirrors and device arrays](@ref).
-- IMS solutions with one GWF model or several connected by GWF–GWF exchanges (see
-  [Several models](@ref)), and the addresses below. There are no other model types.
+- GWF and GWT models (see [Several models](@ref) and [Transport models](@ref "Transport models in the stepping API")), and the addresses below. There are no other model types.
 - `prepare_time_step(sim, dt)` ignores `dt`, as libmf6 does: the step length is TDIS's,
   or ATS's (see [Time steps with ATS6](@ref)).
 - Boundary values written through the API are not checked each time step as in MF6.
@@ -169,6 +169,10 @@ get_var_address(sim, "bound", "gwf"; subcomponent_name = "riv-1")   # "GWF/RIV-1
 | `<model>/<package>/SIMVALS` | the simulated flow of each record, positive into the aquifer | `(maxbound,)` | L³/T | no |
 | `<model>/<package>/NBOUND` | the number of records in force | `(1,)` | - | no |
 | `<model>/<package>/MAXBOUND` | the number of record slots | `(1,)` | - | no |
+| `<model>/<package>/TSPVAR` | transport models: the concentrations of a CNC package | `(maxbound,)` | M/L³ | yes |
+| `<model>/<package>/SMASSRATE` | transport models: the mass rates of a SRC package | `(maxbound,)` | M/T | yes |
+| `__INPUT__/<model>/SSM-SPC<n>/CONCENTRATION` | the concentrations of an SPC6 file with a list, by record of the flow package | `(maxbound,)` | M/L³ | yes |
+| `<model>/SPC-<i>/DBLVEC` | the concentrations of an SPC6 file with `READASARRAYS` | `(ncpl,)` | M/L³ | yes |
 | `SLN_1/MXITER` | maximum number of outer iterations (IMS `OUTER_MAXIMUM`; with several solutions `SLN_<k>/MXITER` of solution `k`) | `(1,)` | - | no |
 | `TDIS/DELT` | length of the current time step | `(1,)` | T | no |
 | `TDIS/TOTIM` | time at the end of the current time step | `(1,)` | T | no |
@@ -240,7 +244,8 @@ the models of solution 1, then those of solution 2, and so on. [`do_time_step`](
 group's Picard loop when its `MXITER` > 1). Called one by one, each solution goes from
 `prepare_solve(sim, k)` through `ModflowGPU.solve(sim, k)` to `finalize_solve(sim, k)`
 before the next one starts; `prepare_time_step` and `finalize_time_step` are called once
-per step:
+per step. This is one pass over the solutions, as with libmf6: where a group has `MXITER` > 1, use `do_time_step`,
+or the results differ from those of `run_simulation`.
 
 ```julia
 prepare_time_step(sim)
@@ -258,6 +263,32 @@ finalize_time_step(sim)
 the budgets of each solution's models in the order the solutions were finalized. In BMI
 the grids of the models of every solution follow each other in the order of `sim.models`.
 
+### Transport models in the stepping API
+
+A transport model (GWT) has the addresses of the table with its own name, without `HREF`. `<model>/X` and `XOLD` are concentrations; `SIMVALS` of its CNC and SRC
+packages are mass rates (M/T).
+
+- **CNC and SRC.** libmf6 keeps the values of these packages in `TSPVAR` and `SMASSRATE`, and has a `BOUND` that stays 0. In ModflowGPU `BOUND`, of shape `(1, maxbound)`, holds
+  the same values as `TSPVAR` or `SMASSRATE`, before the MULTIPLIER auxiliary variable. Use the libmf6 names in code that must run on both.
+- **Concentrations of sources.** SSM6 takes them from an SPC6 file, which can be written by address, or from an auxiliary variable of the flow package. That has no address in ModflowGPU (libmf6: `<flow model>/<package>/AUXVAR_IDM`).
+  In `SSM-SPC<n>`, `n` is the number of the file in the `FILEINPUT` block; in `SPC-<i>`, `i` is the number of the flow package in the flow model. `var_addresses` lists the names.
+- **Time series.** A value linked to a time series is evaluated in `prepare_time_step`, so a value that you set after it is used in that step, as in libmf6. One exception, also as in libmf6: in an
+  SPC6 file with `READASARRAYS` and a `TAS6` file, `prepare_solve` takes all arrays from the input again, and what you wrote to `DBLVEC` is lost.
+- **Solutions.** The flow model and the transport model are usually two solutions: see the loop above, or use `do_time_step`. Values of the transport model may be set until
+  `prepare_solve` of its solution, for example from the heads of the flow solution of the same step.
+
+```julia
+sim = initialize("path/to/flow_and_transport")
+sources = "__INPUT__/TRANS/SSM-SPC1/CONCENTRATION"
+while get_current_time(sim) < get_end_time(sim)
+    prepare_time_step(sim)
+    set_value(sim, sources, fill(20.0, length(get_value(sim, sources))))   # concentration of each well
+    do_time_step(sim)
+    finalize_time_step(sim)
+end
+concentrations = get_value(sim, "TRANS/X")
+```
+
 ### BOUND columns
 
 The rows of `BOUND` are the values of the PERIOD block, in the order of the MF6 input,
@@ -269,6 +300,8 @@ auxiliary variable (`AUXMULTNAME`) is applied.
 | :--- | :--- |
 | CHD | 1 head (h) |
 | WEL | 1 rate q (L³/T, negative for pumping) |
+| CNC | 1 concentration (M/L³) |
+| SRC | 1 mass rate (M/T, positive into the model) |
 | RCH, RCHA | 1 recharge rate (L/T) |
 | GHB | 1 boundary head (h), 2 conductance (L²/T) |
 | RIV | 1 stage (h), 2 conductance (L²/T), 3 river bottom (h) |
@@ -298,7 +331,7 @@ There are three ways to reach the data.
 [`get_value`](@ref) returns a new host array, read from the engine when you call it:
 `Float64`, absolute heads, `BOUND` before the multiplier. `get_value(sim, address, dest)`
 fills `dest` instead. [`set_value`](@ref) writes an address of [`input_addresses`](@ref)
-(`X` and every `BOUND`) and sends the values to the device at once, through the same
+(`X`, every `BOUND`, and the CNC, SRC and SPC6 values of transport models) and sends the values to the device at once, through the same
 conversion as period data (multiplier, offsets, precision). `BOUND` may be given as a
 `(ncol, maxbound)` matrix or flattened.
 
@@ -338,7 +371,7 @@ apart from new period data and time-series values, and the heads that OC saves o
 that runs on the same device (for example a coupled model written with
 KernelAbstractions; see the [GPU guide](../gpu.md#Sharing-the-GPU-with-another-model)).
 No copy is made and no mirror is kept. It exists for `X`, `XOLD`, `HREF`, `IBOUND`,
-`BOUND`, `NODELIST` and `SIMVALS`; the other addresses throw an `ArgumentError`. The
+`BOUND`, `NODELIST` and `SIMVALS`, and for transport models `TSPVAR`, `SMASSRATE` and the concentrations of SPC6 files; the other addresses throw an `ArgumentError`. The
 values differ from the host forms:
 
 - they are in the precision `T` of the simulation (`sim.T`); indices are `Int32`;
@@ -358,10 +391,13 @@ whole-array operations (see
 [Scalar indexing is disallowed](../gpu.md#Scalar-indexing-is-disallowed) in the GPU
 guide). Do not use them after `finalize_simulation`, which frees them.
 
-Treat the device arrays as read-only, with one exception: to write `BOUND` on the
+The concentrations of SPC6 files may be written in place between `prepare_time_step` and `prepare_solve`; they are not checked, and stay until new period data, a
+time series or a host write replace them. Get the array in every step, as it can be another one.
+
+Treat the other device arrays as read-only, with one exception: to write `BOUND` on the
 device, open it with [`ModflowGPU.device_bound!`](@ref) between `prepare_time_step` and
 `prepare_solve`. It returns the same array, and `prepare_solve` then checks the records in
-force on the device (all values finite; for RIV stage ≥ bottom and conductance ≥ 0,
+force on the device (all values finite; for RIV stage ≥ bottom and conductance ≥ 0, for CNC concentration ≥ 0,
 unless the simulation has the `NOCHECK` option) and
 throws an `MF6InputError` naming the first bad record. Values written this way are used
 until new period data or a host write of the same `BOUND` replace them, and are not seen
@@ -459,9 +495,8 @@ ModflowCoupling couples MODFLOW 6 to the mGV hydrology model. Its patched versio
 API, and is the production example of it:
 
 - `[solver] engine = "gpu"` (`src/gpu_engine.jl`) builds the model in memory with the
-  builder functions and runs each period with `prepare_time_step`, `prepare_solve`,
-  `ModflowGPU.solve`, `finalize_solve` and `finalize_time_step` (`advance!`), the same
-  call sequence as its libmf6 engine;
+  builder functions and runs each period with `prepare_time_step`, `do_time_step` and
+  `finalize_time_step` (`advance!`);
 - with `coupling = "host"`, the RCH, RIV and WEL values of the period are written into
   the `BOUND` host mirrors after `prepare_time_step` (river stages as absolute heads),
   and heads and `SIMVALS` are read from mirrors, as the libmf6 engine does with libmf6's
@@ -475,5 +510,4 @@ API, and is the production example of it:
 - the coupling exchanges water with mGV at a fixed interval (one MODFLOW period, a day)
   and checks that the time step is that interval (`get_time_step`). Its writer gives TDIS
   no `ATS6`, and adaptive time stepping must stay off for it: with ATS a period has steps
-  of varying length, and its engine solves a step with `prepare_solve`, `ModflowGPU.solve`
-  and `finalize_solve`, which do not retry a failed step.
+  of varying length.

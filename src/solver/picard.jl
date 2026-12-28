@@ -333,7 +333,7 @@ const JACOBI_GOAL = InnerGoal(0.001, 1.0e-6)
 The first attempt of inner solves with Jacobi (`JACOBI_ITERATIONS`) of one solution, in a simulation with `preconditioner = :auto`: `solver`, the outer solver with it;
 `use`: until a solve needs `:mc_ilu0`, which then does the rest of the period alone; `failed`, how many periods in a row
 that happened, and `left`, how many periods start without Jacobi because of it (1, 2, 4 and then 8). A time step that does not converge is repeated without
-Jacobi (`_sln_ca!`), so it is not used where steps are not repeated (adaptive periods, MXITER above 1, a loop over `solve` of the user).
+Jacobi (`_repeat_step!`). Not used in adaptive periods and with MXITER above 1.
 """
 mutable struct JacobiStart
     const solver::PicardSolver
@@ -491,7 +491,7 @@ in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the las
 `dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21, T9.25: `others`, the preconditioners that may still take over in this step when an inner solve does not reach its goal,
 `solvers`, the outer solvers by preconditioner (`SolutionRun`; built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
-`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `_sln_ca!`), and `quick`, whether a solve of the step ended with Jacobi. T9.25: `residual0`, the residual norm before the first solve of the step, or of an earlier step of the stress period if that was larger.
+`smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `prepare_solve`), and `quick`, whether a solve of the step ended with Jacobi. T9.25: `residual0`, the residual norm before the first solve of the step, or of an earlier step of the stress period if that was larger.
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}())
 """
