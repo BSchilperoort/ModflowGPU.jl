@@ -145,8 +145,8 @@ _is_milestone(case) = case in HIGH_ORDER_SCHEMES ? !occursin(r"structured_sin2-w
     case in (
         "ex-gwt-moc3d-p01c", "ex-gwt-moc3d-p02", "ex-gwt-mt3dms-p06", "ex-gwt-mt3dms-p04a", "ex-gwt-mt3dms-p04c", "ex-gwt-mt3dms-p08", "ex-gwt-mt3dms-p09", "ex-gwt-mt3dms-p10",
         "ex-gwt-synthetic-valley", "ex-gwt-moc3d-p02tg", "ex-gwt-hecht-mendez-b", "ex-gwt-hecht-mendez-c", "ex-gwt-gwtgwt-p10",
-        # With BUY6 the suite has henry01, henry_nr, henry-b, henryGHB and henry_gwtgwt-tvd.
-        "autotest-henry_gwtgwt__henry01-gwtgwt-ups", "autotest-buy_solute_heat__gwtbuy", "ex-gwt-saltlake", "test2001_gwtbuy-elderRa400",
+        # With BUY6 the suite has henry01, henry_nr, henry-b and henry_gwtgwt-tvd (rocm against the CPU: unit/buy_test.jl).
+        "autotest-henry_gwtgwt__henry01-gwtgwt-ups", "autotest-buy_solute_heat__gwtbuy", "ex-gwt-saltlake", "test2001_gwtbuy-elderRa400", "test203_gwtbuy-henryGHB",
         "autotest-henry_gwtgwt__henry01-gwtgwt-cen", "autotest-henry_gwtgwt__henry01-gwtgwt-utvd", "ex-gwt-henry-a", "ex-gwt-rotate", "test201_gwtbuy-henryCHD", "test202_gwtbuy-henryCHDm",
         "test204_gwtbuy-henryGHBm", "test205_gwtbuy-henrytidal", "test1200_gwtbuy-goswami", "test1201_gwtbuy-elderRa60",
         ("autotest-$(x)_gwtgwt__$(x)$(y)_gwtgwt" for (x, y) in (("adv01", "b"), ("adv01", "c"), ("adv02", "a"), ("adv02", "b"), ("adv02", "d")))...,

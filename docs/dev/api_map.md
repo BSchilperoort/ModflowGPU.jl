@@ -379,7 +379,7 @@ it. Underscore-prefixed helpers are omitted.
 - **gwf/buy.jl** (T9.14; gwf-buy.f90): BUY6. `BuyNpf` / `BuyNpfModel`: what the row kernels take in place of the `NpfModel` (`_flow_npf(m)`): `connection_terms` and `connection_flow` with the density terms
   (`calchhterms`; both formulations; `_buy_conductance`, `_barrier_terms` with HFB6), `_CV_BUYHI` (bit in `cv.ihcx`: the lower-numbered cell is the second one of the connection, `_interface_second`); `BuyRecord`, `BuyDrain`: the record
   kinds of GHB6, RIV6 and DRN6 (`buy_cf_ghb`, `_riv`, `_drn`); `BuyState` (`GwfModel.buy`), `buy_state`, `buy_density!` (`buy_calcdens`, from `start_timestep!`), `link_density!` (the concentrations, from stepping.jl), `buy_elevations!`,
-  `buy_records!` (densities and elevations of the records), `buy_densities` (output); `free_level`, `remove_level!`, `remove_imbalance!` (a closed box in steady state: the level of the heads, from `outer_iteration!`); `_check_exchange_buy`.
+  `buy_records!` (densities and elevations of the records), `buy_densities` (output); `free_level`, `check_balance!`, `remove_level!`, `remove_imbalance!` (a closed box in steady state: the level of the heads, from `outer_iteration!`); `_check_exchange_buy`.
   `_density_asymmetric`: BiCGSTAB in place of CG. Reference heads: `density_head_range` (gwf/offsets.jl). Tests: buy (against mf6 and libmf6), transport (`DENSITY_CASES`), kernel_hygiene, sweep seeds from 1001.
 - **gwf/hfb.jl** (T6.11; included after gwf/convertible.jl): HFB6 (gwf-hfb.f90 `source_data`,
   `check_data`, `hfb_rp`, `condsat_reset`, `condsat_modify`, `hfb_fc`). `HfbBarriers` /

@@ -419,6 +419,19 @@ All models without `BUY6` are bitwise those of 2a028ce in `:double`, `:mixed` an
 On rocm seeds 1001 to 1012 of each family (108 runs with those that mf6 cannot solve) have the verdicts of the CPU, and bitwise its results in 60 of the 66 runs that are in the standard set (not transport 1001 and 1009).
 
 Seeds 1029 to 1070, outside the standard set, each family and preset:
-- WRONG: transport 1035 in all presets. A nearly dry NEWTON cell with CENTRAL gets a concentration of -782, which sets its density; from that step on the errors grow by 1e4 to 1e5 per step. With tight closures ours agrees with mf6 to 1e-10 up to that step (m), so it is
-  the model that is ill-conditioned (i). In `:single` also flow 1053 and 1061, budget only.
+- WRONG: transport 1035 in all presets. A nearly dry NEWTON cell with CENTRAL gets a concentration of -782, which sets its density; from that step on the errors grow by 1e4 to 1e5 per step. The model is ill-conditioned (m): mf6 with tight closures and
+  RELAXATION_FACTOR 0.97 is as far from its own tight run (concentrations 0.019, heads 0.015 m) as we are. The changes of the sweep do not include RELAXATION_FACTOR. In `:single` also flow 1053 and 1061, budget only.
 - Stops, `:single` only: flow 1048, transport 1052 and 1068.
+
+Review of T9.14, seeds 3001 to 3165 of each family (3121 on only `:double` and `:mixed`): 201 models with `BUY6` that mf6 solves with a usable tight run (m).
+
+| Preset | agrees | WRONG | does not converge | undetermined |
+| --- | --- | --- | --- | --- |
+| `:double` | 187 | 4 | 8 | 2 |
+| `:mixed` | 185 | 6 | 8 | 2 |
+| `:single` (142 models) | 126 | 8 | 7 (and 1 over the time limit) | 1 |
+
+- WRONG in `:double`: with tight closures all four agree with mf6 or, exchanges 3113, dry the same cells as mf6 with RCM ordering. Flow 3013 and 3135 and exchanges 3163 stop too early with loose closures (flow 3013: transport closures of 0.1; exchanges 3163: 0.0022 m with an OUTER_DVCLOSE of 0.01).
+  In `:mixed` also flow 3062 (head 27 m, limit 24) and transport 3002 (mf6 with closures x 0.1 to 0.9 has 0 to 142 dry cells there).
+- Stops in `:double`: mf6 fails too with another ordering, relaxation, closures or an input of 1 + 1e-14 (flow 3015, 3054, 3065, 3114 and 3117, transport 3130), or both fail without `BUY6` (exchanges 3029); in flow 3076 mf6 is 53 m off.
+- `:single`, those looked at one by one: flow 3002 and 3119, transport 3015 and 3070 are off without `BUY6` too, by as much or half; flow 3027 (perched, budget 44 against 1.3 without) is worse with it.
