@@ -1,16 +1,19 @@
 # The solver settings (IMS6 files) of the models, and the changes the reference runs make to them.
 
+const IMS_KINDS = ("SIMPLE", "MODERATE", "COMPLEX", "explicit", "explicit", "explicit", "tight")
+
 """
-    draw_ims(d, name; newton = false) -> String
+    draw_ims(d, name; newton = false, kinds = IMS_KINDS, outer = (1.0e-6, 1.0e-2)) -> String
 
 Settings as users have them: COMPLEXITY SIMPLE, MODERATE or COMPLEX with its closures, explicit closures between 1e-6 and 1e-2, or (one in
-seven) tight ones; with every INNER_RCLOSE option, BICGSTAB or CG (`newton`: BICGSTAB, as a NEWTON or transport model needs), scaling, and backtracking or DBD sometimes.
+seven) tight ones; with every INNER_RCLOSE option, BICGSTAB or CG (`newton`: BICGSTAB, as a NEWTON or transport model needs), scaling, and backtracking or DBD sometimes. `kinds`: what to draw from, `outer`: the
+range of the explicit OUTER_DVCLOSE.
 """
-function draw_ims(d::Draws, name; newton = false)
+function draw_ims(d::Draws, name; newton = false, kinds = IMS_KINDS, outer = (1.0e-6, 1.0e-2))
     p(x, values) = pick(d, "$name/$x", values)
-    kind = p("kind", ("SIMPLE", "MODERATE", "COMPLEX", "explicit", "explicit", "explicit", "tight"))
+    kind = p("kind", kinds)
     explicit = kind in ("explicit", "tight")
-    outer = kind == "tight" ? 1.0e-9 : logbetween(d, "$name/outer", 1.0e-6, 1.0e-2)
+    outer = kind == "tight" ? 1.0e-9 : logbetween(d, "$name/outer", outer...)
     option = kind == "tight" ? "" : p("rclose", ("", "", "STRICT", "L2NORM_RCLOSE", "RELATIVE_RCLOSE", "L2NORM_RELATIVE_RCLOSE"))
     rclose = kind == "tight" ? 1.0e-8 : logbetween(d, "$name/inner_rclose", occursin("RELATIVE", option) ? 1.0e-4 : 1.0e-6, 1.0e-1)
     nonlinear = ["  OUTER_MAXIMUM $(p("outer_maximum", (100, 200, 500)))"]

@@ -110,9 +110,9 @@ function _convergence_hint(s::Simulation)
     r = isnothing(s.stepres[k]) ? nothing : s.stepres[k].outer
     tried = Symbol[]
     while !isnothing(r)
-        # Back to the first: AMG was tried in between (`_inner_solve!`).
-        back = r.switched > 0 && r.first_preconditioner === r.preconditioner
-        prepend!(tried, back ? (r.preconditioner, :amg) : (r.first_preconditioner, r.preconditioner))
+        # Every change goes to or from AMG (`takeover`), but on a row of cells.
+        between = r.switched > 0 && r.first_preconditioner !== :tridiagonal ? (:amg,) : ()
+        prepend!(tried, (r.first_preconditioner, between..., r.preconditioner))
         r = r.failed
     end
     unique!(tried)
@@ -127,7 +127,7 @@ function _convergence_hint(s::Simulation)
     # The perched flow is in the row of the cell below only: the matrix is not symmetric.
     st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
     push!(what, "a larger INNER_MAXIMUM or OUTER_MAXIMUM")
-    both = length(tried) > 1 ? "Tried with the preconditioners $(join(tried, " and ")). " : ""
+    both = length(tried) > 1 ? "Tried with the preconditioners $(join(tried, ", ", " and ")). " : ""
     return both * "What may help: " * join(what, ", ")
 end
 
@@ -162,8 +162,8 @@ Keywords:
 - `preconditioner = :auto`: the linear-solver preconditioner, replacing the ILU0, MILU0
   or ILUT of IMS (a ModflowGPU option, not in MF6 input): `:auto` (`:mc_ilu0`,
   or a direct solve on rows of cells without branches; inner solves go on to 0.05 times the
-  closures, and `:amg` (flow) or `:ilu0` (transport) takes over where they need too many
-  iterations or a time step does not converge, see [`do_time_step`](@ref)),
+  closures, `:amg` takes over where they need too many iterations, and a time step that does
+  not converge is repeated with `:ilu0`, see [`do_time_step`](@ref)),
   `:jacobi`, `:chebyshev`, `:mc_sgs`, `:mc_ilu0`, `:ilu0` or `:amg`;
 - `precond_options = (;)`: keywords for the preconditioner: `degree` for `:chebyshev`,
   `relax` for `:mc_sgs`, `:mc_ilu0` and `:ilu0`, the AMG options for `:amg` (developer notes,
@@ -264,7 +264,7 @@ function _listing_header(io::IO, m, mm::NumericalModel, ps::PicardSolver, T, Ts,
     @printf(io, " OUTER_DVCLOSE = %.4e, OUTER_MAXIMUM = %d, UNDER_RELAXATION = %s\n", st.dvclose, st.maxiter, uppercase(String(st.ims.under_relaxation)))
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
     if k.goal.factor < 1
-        @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL, AS THE PRECONDITIONER IS NOT THE ILU0 OF MODFLOW 6\n", k.goal.factor, k.goal.reduction)
+        @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL\n", k.goal.factor, k.goal.reduction)
     end
     _starts_with_jacobi(k, mm) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")

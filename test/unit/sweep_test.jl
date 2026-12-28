@@ -82,6 +82,7 @@ if !isfile(Sweep.RUN_MF6)
 else
     @testset "Random models against mf6" begin
         mktempdir() do cache
+            others = mktempdir()  # the references of the models that the tests of the cache do not count
             # The models of the standard set stay the same (the generators of the tests use Julia's random numbers, so not checked with another Julia).
             mktempdir() do dir
                 h(family, seed) = (d = joinpath(dir, "$family$seed"); Sweep.FAMILIES[family](d, Sweep.Draws(family, seed)); Sweep.model_hash(d))
@@ -92,6 +93,15 @@ else
             @test all(o -> o.verdict == "agrees", outcomes)
             @test all(o -> 0 < maximum(values(o.ours)) < 1, outcomes)
             @test sort(readdir(cache)) == ["flow-28.ref", "transport-11.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
+
+            # T9.25: nearly steady sections that were wrong without a message: with `:ilu0` after `:mc_ilu0` the concentrations were 1 to 3 times the largest one off.
+            # Now they are closer to the tight run than mf6 is.
+            for seed in (43, 87), o in _sw_judge("sections", seed, others; presets = (:double, :mixed))
+                @test o.verdict == "agrees" && o.ours[:conc] < o.mf6[:conc]
+            end
+            # A step that is repeated, and after it one that fails in the same way with `:ilu0`: that is repeated with the default.
+            o = only(_sw_judge("transport", 423, others))
+            @test o.verdict == "agrees" && occursin("1 ilu0, 1 mc_ilu0", o.note)
 
             # A second run takes the reference from the cache and gives the same results.
             before = mtime.(readdir(cache; join = true))

@@ -187,7 +187,7 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
     limits = (:double => (1.0e-6, 1.0e-6), :mixed => (1.0e-6, 1.0e-6), :single => (1.0e-3, 1.0e-3))
     make(dir) = long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
     _tm_against_mf6(make, "trans"; limits) do p, r, dir, out
-        for (k, name, kind) in ((1, "flow", :amg), (2, "trans", :ilu0))
+        for (k, name, kind) in ((1, "flow", :amg), (2, "trans", :amg))
             a, b = (x.outer for x in r.steps[k:2:end])
             @test (a.first_preconditioner, a.preconditioner, a.switched, a.failed) == (:mc_ilu0, kind, 1, nothing)
             @test (b.first_preconditioner, b.preconditioner, b.switched, b.failed) == (kind, kind, 0, nothing)
@@ -232,6 +232,85 @@ test_model_selected("transport_unit") && @testset "A vertical cross section agai
             e
         end
         @test e isa ModflowGPU.ConvergenceError
+    end
+end
+
+# T9.25: the closures of COMPLEXITY COMPLEX are met by a first iteration that changes the heads by 1e-5 m, 3 km from the solution. Neither `:mc_ilu0` nor `:amg` solves this
+# system in `:mixed`; `:ilu0` does.
+test_model_selected("transport_unit") && @testset "Closures that are met without solving anything" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 54, layers = 30, delr = 110.0)
+        write(joinpath(dir, "flow.ims"), "BEGIN options\n  COMPLEXITY COMPLEX\nEND options\nBEGIN nonlinear\n  OUTER_MAXIMUM 20\nEND nonlinear\nBEGIN linear\n  LINEAR_ACCELERATION BICGSTAB\nEND linear\n")
+        function heads(preset; kw...)
+            s = initialize(dir; backend = TEST_BACKEND, precision = preset, write_output = false, kw...)
+            ModflowGPU.prepare_time_step(s)
+            converged = ModflowGPU._sln_ca!(s, 1)
+            h = ModflowGPU.absolute_heads(s.sols[1].model)
+            finalize_simulation(s)
+            return converged, h
+        end
+        exact, h0 = heads(:double; preconditioner = :ilu0, closures = (; outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-7, inner_rclose = 1.0e-7))
+        @test exact && maximum(h0) - minimum(h0) > 1000
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            converged, h = heads(p.preset)
+            # Float32 may stop, but not give other heads without a message.
+            @test p.T == Float32 && !converged || maximum(abs, h .- h0) < 1
+            @test p.T == Float32 || converged
+            # A preconditioner that the user chose does not get help: it may stop, but not give other heads either.
+            for preconditioner in (:mc_ilu0, :amg)
+                converged, h = heads(p.preset; preconditioner)
+                @test !converged || maximum(abs, h .- h0) < 1
+            end
+        end
+    end
+end
+
+# T9.25: the last try of a time step stops at the closures of IMS; its result counts only when it is near the solution of its equations, or gets there with the solves of the check.
+test_model_selected("transport_unit") && @testset "The result of the last try of a time step" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, flow_limits = (10, 50))
+        for_each_precision() do p
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            ModflowGPU.prepare_time_step(s)
+            for k in 1:2
+                @test ModflowGPU._sln_ca!(s, k)
+                sol = s.sols[k]
+                x = ModflowGPU._dependent(sol.model)
+                solved = Array(x)
+                @test ModflowGPU._confirmed!(sol, 1) && Array(x) == solved
+                near = max(sol.outer.dvclose, ModflowGPU.CONFIRMED.size)
+                # 2 cm or 2 % of the largest concentration off in the middle: a smooth error, of which the residual is small. The check corrects it.
+                error = [0.02 * sinpi((j - 0.5) / 48) for j in 1:48, _ in 1:8]
+                copyto!(x, eltype(x).(solved .+ vec(error)))
+                @test ModflowGPU._confirmed!(sol, 1) && sol.outer.converged && maximum(abs, Array(x) .- solved) <= 2near
+                # Within the limits: it stays as it is.
+                copyto!(x, eltype(x).(solved .+ vec(error) ./ 100))
+                off = Array(x)
+                @test ModflowGPU._confirmed!(sol, 1) && Array(x) == off
+                copyto!(x, solved)
+                sol.outer.converged = true
+            end
+            finalize_simulation(s)
+        end
+        # Heads that could dry or rewet a cell are not corrected: the step has not converged, and the heads and saturations are those of the try.
+        _edit(t -> replace(t, "icelltype\n    CONSTANT 0" => "icelltype\n    CONSTANT 1"), joinpath(dir, "flow.npf"))
+        npf = read(joinpath(dir, "flow.npf"), String)
+        for rewet in (false, true), closure in (1.0e-8, 1.0e-3), p in ((; preset = :double), (; preset = :mixed))
+            wetdry = "  wetdry\n    CONSTANT 0.1\nEND griddata"
+            rewet && write(joinpath(dir, "flow.npf"), replace(npf, "BEGIN options" => "BEGIN options\n  REWET WETFCT 1.0 IWETIT 1 IHDWET 0", "END griddata" => wetdry))
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, closures = (; outer_dvclose = closure))
+            ModflowGPU.prepare_time_step(s)
+            @test ModflowGPU._sln_ca!(s, 1)
+            sol = s.sols[1]
+            x, sat = sol.model.h, sol.model.npf.cv.sat
+            copyto!(x, eltype(x).(Array(x) .+ [0.02 * sinpi((j - 0.5) / 48) for _ in 1:8 for j in 1:48]))
+            off = Array(x)
+            fill!(sat, eltype(sat)(0.5))
+            # Without REWET a correction that dries no cell is made. With it the limit is 100 times OUTER_DVCLOSE.
+            @test ModflowGPU._confirmed!(sol, 1) == sol.outer.converged == (!rewet || closure == 1.0e-3)
+            @test rewet ? Array(x) == off && all(==(0.5), Array(sat)) : Array(x) != off
+            finalize_simulation(s)
+        end
     end
 end
 
@@ -497,8 +576,9 @@ test_model_selected("transport_unit") && @testset "Flows below dry NEWTON cells"
         for (name, make) in makes
             dir = make(joinpath(tmp, name))
             for_each_precision() do p
-                # Not the default: its heads are so close to the exact ones that no rounding flows are left (T9.21).
-                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0)
+                # With the closures of the model the heads are so close to the exact ones that no rounding flows are left (T9.21, T9.25).
+                closures = (; outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-7, inner_rclose = 1.0e-7)
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, preconditioner = :mc_ilu0, closures)
                 taken, kept = sum(_ -> (ModflowGPU.update(s); _tm_check_dry_flows(s)), 1:(name == "disu" ? 2 : 8))
                 @info "flows below dry cells, $name, :$(p.preset)" taken kept
                 p.T === Float64 && @test taken > 0  # in :single the heads can be equal
@@ -524,14 +604,13 @@ test_model_selected("transport_unit") && @testset "Repeating a transport step wi
                 for (i, s) in enumerate(sims)
                     ModflowGPU._sln_ca!(s, 1)
                     sol = s.sols[2]
-                    step == 1 && (sol.fallback = ModflowGPU.with_preconditioner(sol.solver, :ilu0))
                     period = s.steps[s.istep].kper
-                    sol.fallkper = i == 1 ? period : 0
+                    ModflowGPU._start_with!(sol, i == 1 ? :ilu0 : :mc_ilu0, period)
                     ModflowGPU.prepare_solve(s, 2)
                     if i == 2
                         start = ModflowGPU.timestep_start(sol.model, sol.solver)
                         ModflowGPU.solve(s, 2)
-                        sol.fallkper = period
+                        ModflowGPU._start_with!(sol, :ilu0, period)
                         ModflowGPU.restart_timestep!(sol.model, sol.solver, start)
                         ModflowGPU._start_outer!(s, sol)
                     end

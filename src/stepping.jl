@@ -214,9 +214,9 @@ or the merged model of a multi-model solution; T9.3: or a transport model), the 
 `outer` of the current time step, the `ims` settings, `views` (its models' indices in
 `Simulation.views`), `group` (its solution group), the exchange flows and observations
 (`exflows`, `exobs`; `nothing` without exchanges) and its `csv` output (`nothing` without).
-T9.20: `fallback`, the outer solver with `fallback_preconditioner` (`nothing` until a time step needs it), and `fallkper`, the
-stress period in which it is in use (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
-`stuck`: a transport step failed on what makes the model nonlinear and no other preconditioner helped, so the next ones are repeated once (`_sln_ca!`), and `jacobi`, a `JacobiStart` or `nothing`.
+T9.20, T9.25: `solvers`, the outer solvers by preconditioner (`solver` and what `takeover` names, made when a time step needs it), `kind`, the preconditioner with which the next time
+step starts, and `kindkper`, the stress period for which that is not the one of `solver` (0: none); `active_solver(sol)` is the one in use. T9.23: `amg`, see `AmgStart`, and
+`jacobi`, a `JacobiStart` or `nothing`.
 """
 mutable struct SolutionRun
     const model::NumericalModel
@@ -229,14 +229,22 @@ mutable struct SolutionRun
     const exobs::Any
     const csv::Union{Nothing, CsvOutput}
     const auto::Bool  # preconditioner = :auto
-    fallback::Union{Nothing, PicardSolver}
-    fallkper::Int
+    const solvers::Dict{Symbol, PicardSolver}
+    kind::Symbol
+    kindkper::Int
     const amg::AmgStart
-    stuck::Bool
     const jacobi::Union{Nothing, JacobiStart}
 end
 
-active_solver(sol::SolutionRun) = sol.fallkper > 0 ? sol.fallback::PicardSolver : sol.solver
+active_solver(sol::SolutionRun) = _solver!(sol.solvers, sol.solver, sol.kind)
+_primary(sol::SolutionRun) = sol.solver.settings.krylov.preconditioner
+
+# Start the next time steps of stress period `kper` with `kind`.
+function _start_with!(sol::SolutionRun, kind::Symbol, kper::Integer)
+    sol.kind = kind
+    sol.kindkper = kind === _primary(sol) ? 0 : kper
+    return sol
+end
 
 Base.show(io::IO, s::Simulation) = print(
     io, "Simulation(\"", join(s.models, "\", \""), "\", T = ", s.T, ", step ", s.istep, isnothing(s.clock) ? " of $(length(s.steps))" : " (ATS)", ", ",
@@ -415,7 +423,7 @@ function initialize(
         sols = Any[
             SolutionRun(
                 r.m, r.ps, OuterState(r.ps), r.sol.ims, ranges[k], r.sol.group, exflows[k], exobs[k], csvs[k],
-                preconditioner === :auto, nothing, 0, AmgStart(), false, preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
+                preconditioner === :auto, Dict{Symbol, PicardSolver}(r.ps.settings.krylov.preconditioner => r.ps), r.ps.settings.krylov.preconditioner, 0, AmgStart(), preconditioner === :auto ? JacobiStart(r.ps, r.m) : nothing,
             ) for (k, r) in enumerate(runs)
         ]
         s1 = first(sols)
@@ -614,13 +622,13 @@ function _start_period!(sol::SolutionRun, kper::Integer)
     a, m = sol.amg, sol.model
     a.kper = kper
     _start_period!(sol.jacobi)
-    sol.fallkper == kper || (sol.fallkper = 0)
+    sol.kindkper == kper || _start_with!(sol, _primary(sol), kper)
     # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
-    a.first = sol.auto && fallback_preconditioner(m, sol.solver.settings.krylov.preconditioner) === :amg && _switch_iterations(m) < typemax(Int)
-    if a.first && a.left > 0 && !isnothing(sol.fallback) && _step_length(m) >= a.delt / 2
+    a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m, :mc_ilu0) < typemax(Int)
+    if a.first && a.left > 0 && _step_length(m) >= a.delt / 2
         a.first = false
         a.left -= 1
-        sol.fallkper = kper
+        _start_with!(sol, :amg, kper)
     end
     return sol
 end
@@ -628,7 +636,7 @@ end
 # After a time step: what the first solve of the stress period needed.
 function _record_start!(sol::SolutionRun)
     a, length = sol.amg, _step_length(sol.model)
-    if a.first && sol.fallkper > 0 && sol.outer.switched == 1
+    if a.first && sol.kindkper > 0 && sol.outer.switched == 1
         a.delt = length
         a.needed += 1
         a.left = min(2^(a.needed - 1), 8)
@@ -637,21 +645,20 @@ function _record_start!(sol::SolutionRun)
     end
     a.first = false
     # `:mc_ilu0` took over again.
-    sol.outer.first === :amg && sol.fallkper == 0 && (a.needed = a.left = 0)
+    sol.outer.first === :amg && sol.kindkper == 0 && (a.needed = a.left = 0)
     return nothing
 end
 
 _step_length(m::GwfModel) = !isnothing(m.sto) && m.sto.transient ? m.delt : Inf
 _step_length(::NumericalModel) = 0.0
 
-function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing)
-    # T9.21: the other of the two preconditioners of `:auto` takes over in a step when an inner solve needs it.
-    other = sol.auto ? fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner) : nothing
-    second = sol.fallback
-    if sol.fallkper > 0
-        other, second = sol.solver.settings.krylov.preconditioner, sol.solver
-    end
-    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, other, second)
+# T9.21, T9.25: with `switch` another preconditioner takes over in the step when an inner solve needs it (`takeover`).
+function _start_outer!(s::Simulation, sol::SolutionRun, failed = nothing; switch::Bool = true)
+    others = sol.auto && switch ? collect(Symbol, takeover(sol.model, _primary(sol), sol.kind)) : Symbol[]
+    before = sol.outer.residual0
+    sol.outer = OuterState(active_solver(sol); trace = isnothing(sol.csv) ? nothing : sol.csv.trace, failed, others, sol.solvers)
+    # T9.25: a later step of a period can start with its solution.
+    s.steps[s.istep].kstp > 1 && (sol.outer.residual0 = before)
     s.outer = sol.outer
     return nothing
 end
@@ -723,9 +730,8 @@ function finalize_solve(s::Simulation, isol::Integer = 1)
             s.stepbud[k] = b
         end
     end
-    sol.fallkper > 0 || (sol.fallback = sol.outer.second)  # also when it was built and not used: AMG has a costly set-up
     # The next steps of the stress period start with the preconditioner that took over.
-    sol.fallkper = sol.outer.krylov.settings.preconditioner === sol.solver.settings.krylov.preconditioner ? 0 : step.kper
+    _start_with!(sol, sol.outer.krylov.settings.preconditioner, step.kper)
     _record_start!(sol)
     r = StepResult(step, OuterResult(sol.outer))
     push!(s.results, r)
@@ -796,17 +802,14 @@ length and end of the retried step. Only `do_time_step` (and [`ModflowGPU.update
 retries: a step solved with `prepare_solve`, `solve` and `finalize_solve` is not, as in
 libmf6.
 
-With `preconditioner = :auto` (T9.21) another preconditioner takes over, for the rest of the stress
+With `preconditioner = :auto` (T9.21, T9.25) another preconditioner takes over, for the rest of the stress
 period, when an inner solve needs too many iterations: `:amg` for flow (after 100 iterations or
-INNER_MAXIMUM), `:ilu0` for transport (at INNER_MAXIMUM). This also holds in adaptive periods, with
+INNER_MAXIMUM), `:amg` and then `:ilu0` for transport (at INNER_MAXIMUM). This also holds in adaptive periods, with
 MXITER above 1 and in a loop over `solve` of your own. After a period whose first solve needed `:amg` (T9.23), the next periods
-start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long. And (T9.20) a solution that does not converge within OUTER_MAXIMUM is
-solved again from the start of the step with another preconditioner (the same
-two), which stays in use until the end of the stress period; if that fails too, with each of them and inner solves that
-stop at the closures of IMS. The listing file names the
-step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own. When a transport step fails although
-all its linear solves converged (T9.23: a limiter, sorption, zero-order decay, XT3D_RHS), and all this has failed once, the later ones are repeated
-only once, with `:ilu0`, and the next steps do not keep it.
+start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long.
+A solution that does not converge within OUTER_MAXIMUM is solved once more from the start of the step, the way MODFLOW 6 does
+it: with `:ilu0`, and inner solves that stop at the closures of IMS. When that converges, `:ilu0` stays in use until the end of the stress
+period. The listing file names the step. Not in an adaptive period, not with MXITER above 1, and not in a loop over `solve` of your own.
 
 # Example
 ```julia
@@ -916,67 +919,100 @@ _simulation_ended(s::Simulation) = isnothing(s.clock) ? s.istep >= length(s.step
 
 # One `sln_ca`: the outer iterations of solution `k` (prepare_solve, solve, finalize_solve).
 #
-# T9.20: with `preconditioner = :auto` a step that does not converge within OUTER_MAXIMUM is repeated once from its start,
-# with `fallback_preconditioner`. MF6 has an ILU0 in natural order; the multicolour one that replaces it needs more
-# iterations on long or thin grids than the limits of the model allow. The other steps of the stress period then start
-# with the preconditioner that worked. Not in an adaptive period, where the step is made shorter first (`do_time_step`),
-# nor in the Picard loop of a solution group (`fallback = false`).
-# T9.23: when the outer iterations of a transport model fail on its nonlinearity (`_nonlinear_failure`), as they do in MF6, this hardly ever
-# helps (1 of 573 steps of random models). Once that has failed in the simulation, such a step is repeated only with `:ilu0` and the closures of
-# IMS, the last of the tries: with CONTINUE the run goes on from what that leaves, which is the closest to what MF6 goes on from. After a step that
-# fails, the next starts with the preconditioner it would have without the repetition: `:ilu0` is slow.
-function _sln_ca!(s::Simulation, k::Integer; fallback::Bool = true)
+# With `preconditioner = :auto` a step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MF6 does it
+# (T9.20 to T9.25; docs/dev/precision.md, "The decision path of `:auto`"): with ILU0 in natural order alone and the closures of IMS, without
+# the `InnerGoal`. Cells that dry and rewet can go on doing that with accurate corrections and settle with these. With CONTINUE the run goes on
+# from what this leaves, which is the closest to what MF6 goes on from (T9.23). When it converges, the other steps of the stress period start
+# with `:ilu0`. Not in an adaptive period, where the step is made shorter first (`do_time_step`), nor in the Picard loop of a solution group
+# (`repeat = false`).
+function _sln_ca!(s::Simulation, k::Integer; repeat::Bool = true)
     prepare_solve(s, k)
     sol = s.sols[k]
-    step = s.steps[s.istep]
-    fallkper = sol.fallkper
-    nonlinear = false
-    other = fallback_preconditioner(sol.model, sol.solver.settings.krylov.preconditioner)
-    fallback &= sol.auto && !isnothing(other) &&
-        (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
-    start = fallback ? timestep_start(sol.model, sol.solver) : nothing
-    fallback && (sol.outer.jacobi = sol.jacobi)
+    m, step = sol.model, s.steps[s.istep]
+    kind = sol.kind
+    repeat &= sol.auto && !isempty(takeover(m, _primary(sol), kind)) && (isnothing(s.clock) || !is_adaptive(s.clock, step.kper))
+    start = repeat ? timestep_start(m, sol.solver) : nothing
+    # Solve the step again from its start with preconditioner `new`; `failed`: the try before it. `mf6`: `new` alone, with the closures of IMS.
+    function again!(new, failed; mf6 = false)
+        _start_with!(sol, new, step.kper)
+        restart_timestep!(m, sol.solver, start)
+        _start_outer!(s, sol, failed; switch = !mf6)
+        mf6 && (sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal())))
+        return _outer_iterations!(s, k)
+    end
+    repeat && (sol.outer.jacobi = sol.jacobi)
     converged = _outer_iterations!(s, k)
     if !converged && sol.outer.quick
         # T9.23: first as without the solves with Jacobi.
-        failed = OuterResult(sol.outer; preconditioner = :jacobi)
         _stop!(sol.jacobi)
-        sol.fallback = sol.outer.second
-        restart_timestep!(sol.model, sol.solver, start)
-        _start_outer!(s, sol, failed)
-        converged = _outer_iterations!(s, k)
+        converged = again!(kind, OuterResult(sol.outer; preconditioner = :jacobi))
     end
-    if !converged && fallback
-        nonlinear = _nonlinear_failure(sol)
+    if !converged && repeat && kind === :ilu0
+        # The step before needed `:ilu0`; another repetition with it could be the same iterations: first as every other step.
+        kind = _primary(sol)
+        converged = again!(kind, OuterResult(sol.outer))
+    end
+    if !converged && repeat
         failed = OuterResult(sol.outer)
-        sol.fallkper > 0 || (sol.fallback = sol.outer.second)
-        isnothing(sol.fallback) && (sol.fallback = with_preconditioner(sol.solver, other))
-        if !(nonlinear && sol.stuck)
-            sol.fallkper = sol.fallkper > 0 ? 0 : step.kper
-            new = active_solver(sol).settings.krylov.preconditioner
-            @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(failed.iterations) outer iterations); repeating it with $new (the listing file names such steps)" maxlog = 1
-            restart_timestep!(sol.model, sol.solver, start)
-            _start_outer!(s, sol, failed)
-            converged = _outer_iterations!(s, k)
-        end
-        # T9.21: then as before the `InnerGoal`, each preconditioner alone with the closures of IMS. Cells that dry and
-        # rewet can go on doing that with accurate corrections and settle with those of MF6's test.
-        for kind in (sol.solver.settings.krylov.preconditioner, other)
-            (converged || kind === :tridiagonal || nonlinear && sol.stuck && kind !== other) && continue
-            failed = OuterResult(sol.outer)
-            sol.fallkper = kind === other ? step.kper : 0
-            restart_timestep!(sol.model, sol.solver, start)
-            _start_outer!(s, sol, failed)
-            sol.outer.other = nothing
-            sol.outer.krylov = _with_settings(sol.outer.krylov, _with(sol.outer.krylov.settings; goal = InnerGoal()))
-            converged = _outer_iterations!(s, k)
-        end
-        sol.stuck |= nonlinear && !converged
+        @info "Time step $(step.kstp) of stress period $(step.kper) did not converge with the preconditioner $(failed.preconditioner) ($(sol.outer.kiter) outer iterations); repeating it with ilu0 (the listing file names such steps)" maxlog = 1
+        converged = again!(:ilu0, failed; mf6 = true) && _confirmed!(sol, step.kstp)
     end
     finalize_solve(s, k)
-    nonlinear && !converged && (sol.fallkper = fallkper)
+    # A step that fails changes nothing for the next one: `:ilu0` is slow.
+    converged || _start_with!(sol, kind, step.kper)
     return converged
 end
+
+# T9.25: the closures of IMS alone can accept heads that are far from the solution. After the last try: solve the equations of the final heads (or concentrations)
+# further, with `:amg` or `:ilu0`. The change is the distance to their solution, in random models to two digits. When it is above the closures, it is applied and the equations are solved again, up to
+# `CONFIRMED.passes` times; but not where a cell could dry or rewet, because cells could go on doing that. The step has converged if the last change is within `CONFIRMED`; if not, the result of the try is put back.
+function _confirmed!(sol::SolutionRun, kstp::Integer)
+    m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
+    x, n = _dependent(m), Int(m.conn.nodes)
+    kept = (_formulation_state(m)..., x)
+    first = copy.(kept)
+    check = OuterState(ps; others = [:ilu0], sol.solvers)
+    closure, ok = state.dvclose * state.dscale, false
+    for pass in 1:CONFIRMED.passes
+        before = copy.(kept)
+        formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
+        kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
+        res = _inner_solve!(check, ps, m, check.krylov, false, kw)
+        (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, _ibound(m), x)
+        size = m isa GwfModel ? 1.0 : abs(_mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, _ibound(m))[1])
+        near, closures = max(closure, CONFIRMED.size * size), _rewets(m) ? CONFIRMED.rewet : CONFIRMED.closures
+        far = max(near, m isa GwfModel ? closures * closure : min(closures * closure, CONFIRMED.concentration * size))
+        solved = isfinite(change) && (res.converged || _reached(res))
+        ok = solved && abs(change) <= far
+        if !solved || abs(change) <= near || pass == CONFIRMED.passes || _converts(ps, m)
+            copyto!.(kept, before)
+            break
+        end
+        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true)
+    end
+    ok || copyto!.(kept, first)
+    state.converged &= ok
+    return ok
+end
+
+"""
+    CONFIRMED
+
+How far the result of the last try of a time step may be from the solution of its equations (`_confirmed!`): OUTER_DVCLOSE, or `size` times the largest concentration (heads: `size` m). Where the
+iterations of the check do not get there, `closures` times OUTER_DVCLOSE (`rewet` times in a model with REWET), for concentrations at most `concentration` times the largest one. `passes`: the most iterations of the check.
+"""
+const CONFIRMED = (; closures = 10.0, rewet = 100.0, size = 1.0e-3, concentration = 1.0e-2, passes = 5)
+
+# Whether the correction `m.δ` could dry a cell or make one wet again.
+_rewets(::NumericalModel) = false
+_rewets(m::GwfModel) = _wets(m) && m.wd.rewet
+_converts(::PicardSolver, ::NumericalModel) = false
+function _converts(ps::PicardSolver, m::GwfModel)
+    (_wets(m) && !m.wd.rewet) || return _wets(m)
+    return _mapreduce!(ps.reducer, m.backend, _drying_term, _MAXSCALE_OPS, Int(m.conn.nodes), m.h, m.δ, m.ibound, m.npf.cv.icelltype, m.npf.cv.botoff)[1] > 0
+end
+@inline _drying_term(::Type{Ta}, i, h, δ, ibound, icelltype, botoff) where {Ta} =
+    @inbounds (ibound[i] > 0 && icelltype[i] != 0 && h[i] + δ[i] <= botoff[i] ? one(Ta) : zero(Ta), zero(Ta), zero(Ta), zero(Ta))
 
 # T9.23: whether the outer iterations of the current step failed on what the residual takes from the last iteration
 # (`_lags`): every inner solve met its closures, and the correction is still too large.
@@ -1019,7 +1055,7 @@ function _solution_group!(s::Simulation, g::Integer)
         end
         conv = true
         for k in ks
-            conv &= _sln_ca!(s, k; fallback = false)
+            conv &= _sln_ca!(s, k; repeat = false)
         end
         return conv
     end
@@ -1096,7 +1132,7 @@ function finalize_simulation(s::Simulation; free::Bool = true)
         backend = get_backend(s.model)
         backend isa CPU || KernelAbstractions.synchronize(backend)
         for sol in s.sols
-            free_device_arrays!((sol.model, sol.solver, sol.fallback, sol.outer, sol.exflows))
+            free_device_arrays!((sol.model, sol.solver, sol.solvers, sol.outer, sol.exflows))
         end
         free_device_arrays!((s.accs, s.check, s.outputs, s.obsonly))
         s.stage = :freed

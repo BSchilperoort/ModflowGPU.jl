@@ -434,10 +434,26 @@ _tight(T, method; kw...) = KrylovSettings(;
                 @test !m.converged && m.status === :maxiter
             end
         end
-        # `:auto` only: a preconditioner that the user chose has MF6's test.
+        # T9.25: a solve that gets worse after it met the closures, on the way to a goal out of reach, returns the iterate that met them (vectors in
+        # Float32 have a rule of their own, `BCGS_GUARD`). The residual of this matrix is 0.017 after 10 iterations and 0.12 after 13.
+        ia1, ja1, isym1 = _csr_from_neighbours([filter(j -> 1 <= j <= 200, [i - 1, i + 1]) for i in 1:200])
+        csr1 = _device_csr(ia1, ja1, isym1)
+        a1 = [ii == ia1[i] ? 1.0 : ja1[ii] < i ? -1.5 : 1.0 for i in 1:200 for ii in ia1[i]:(ia1[i + 1] - 1)]
+        b1 = [sin(3.0 * i) for i in 1:200]
+        A1 = _dense(ia1, ja1, a1)
+        for_each_precision(; presets = SOLVER_TEST_PRESETS) do p
+            p.Ts == Float64 || return
+            closures = (; method = :bicgstab, preconditioner = :jacobi, maxiter = 13, dvclose = 1.0e3)
+            x, r = _device_solve(p, csr1, a1, b1, KrylovSettings(; closures..., rclose = 1.0e-30))
+            @test r.status === :maxiter && norm(b1 - A1 * x, Inf) > 0.05
+            x, r = _device_solve(p, csr1, a1, b1, KrylovSettings(; closures..., rclose = 0.02, goal = ModflowGPU.InnerGoal(1.0e-12)))
+            @test r.converged && r.status === :accepted && r.iterations == 13 && norm(b1 - A1 * x, Inf) <= 0.02 * (1 + 1.0e-10)
+        end
+        # T9.25: also with a preconditioner that the user chose, but not with a direct solve.
         ims = only(only(ModflowGPU.load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde")).solution_groups).solutions)
         @test KrylovSettings(ims).goal == ModflowGPU.REPLACED_ILU0_GOAL
-        @test KrylovSettings(ims; preconditioner = :mc_ilu0).goal == ModflowGPU.InnerGoal()
+        @test KrylovSettings(ims; preconditioner = :mc_ilu0).goal == KrylovSettings(ims; preconditioner = :ilu0).goal == ModflowGPU.REPLACED_ILU0_GOAL
+        @test KrylovSettings(ims; preconditioner = :tridiagonal).goal == ModflowGPU.InnerGoal()
 
         # GPU backend vs the CPU backend (PLAN.md section 4): same iterations, δ within
         # 1e-10 relative (:double) or 1e-4 (:single).

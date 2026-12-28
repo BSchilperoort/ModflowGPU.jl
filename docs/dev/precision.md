@@ -1965,3 +1965,108 @@ The table is from before the review: with the goal of 1e-4 for Jacobi and withou
 
 In A the errors that grew stay below those of mf6 with the same closures in `:double` and `:mixed` (1.3e-4 at most). In B two models that need one outer iteration per step, with COMPLEX closures, went from 3.7e-3 to 1.8e-2 and from 7.9e-3 to 1.7e-2 in `:mixed`; `:double` went from 1.9e-2 to 5.0e-3
 and stayed at 5.7e-3 there, and mf6 is 3.1e-2 and 1.0e-2 off. In `:double` one with TVD, Freundlich and REWET went from 4.8e-3 to 1.1e-2, where the version before has 8.9e-3 in `:mixed` and 9.7e-3 with `:ilu0`. Such closures leave that much to chance.
+
+## The decision path of `:auto` (T9.25)
+
+Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the whole path; the sections of those cards tell how it got there.
+
+| Where | Flow | Transport |
+| --- | --- | --- |
+| Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, only where steps are repeated) |
+| An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual), also with a preconditioner that the user chose; `:tridiagonal`: the closures of IMS | the same; `:jacobi`: `JACOBI_GOAL` |
+| Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
+| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a tenth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
+| When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if it also reduced the residual to a tenth | the same |
+| The next steps of the stress period start with | the one that took over last | the same |
+| The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those; a step that started with `:ilu0`, because the one before needed the repetition, first with the default) | the same |
+| Not repeated | adaptive periods, MXITER above 1, a loop over `solve` of the user | the same |
+
+Before T9.25 transport had `:ilu0` only, which handed back to `:mc_ilu0`, and a failed step was repeated up to three times: with the other preconditioner and all of the above, then with each of the two alone and the closures of IMS. In transport 120 and 184 (nearly
+steady sections) the last of these tries (`:mc_ilu0`, closures of IMS) was accepted with concentrations 29 and 83 % off.
+
+**The options for transport**, on 51 nearly steady sections (the family `sections` of the sweep tool, seeds 1 to 110) and 213 models of the family `transport` (seeds 1 to 380; UPSTREAM, CENTRAL, TVD, UTVD, XT3D, sorption, decay, IST6, ATS, NEWTON, strips and rows) that mf6 solves. WRONG and stopped
+as in docs/dev/test_suite.md, seconds of the engine in 7 processes on the CPU (compilation included):
+
+| After `:mc_ilu0` | sections `:double` | sections `:mixed` | transport `:double` | transport `:mixed` |
+| --- | --- | --- | --- | --- |
+| `:ilu0`, back to `:mc_ilu0` (before) | 4 WRONG, 494 s | 5 WRONG, 126 s | 5 WRONG, 684 s | 3 WRONG, 2 stop, 178 s |
+| `:ilu0` | 1 WRONG, 397 s | 4 WRONG, 101 s | 3 WRONG, 714 s | 2 WRONG, 2 stop, 165 s |
+| `:amg` | 0, 335 s | 0, 75 s | 2 WRONG, 5 stop, 940 s | 1 WRONG, 5 stop, 401 s |
+| **`:amg`, then `:ilu0`** | 0, 336 s | 0, 72 s | 2 WRONG, 652 s | 1 WRONG, 2 stop, 121 s |
+| `:ilu0`, then `:amg` | 1 WRONG, 345 s | 2 WRONG, 80 s | 2 WRONG, 698 s | 1 WRONG, 2 stop, 140 s |
+
+- The models that are left with the choice are 210 and 310: the outer iterations stop at a loose OUTER_DVCLOSE as in mf6 (1.99e-2 with a limit of 1.97e-2, and a flow model 0.058 m off where mf6 changes its own result by 0.052 m). They are not in the standard set.
+- The two that stop are 66 (below) and 330 (MXITER, TVD, Langmuir, XT3D: a later pass over the solutions does not converge; before too).
+- Against the version before no model is more than twice as far off, and 49 of 51 sections and 25 of 213 transport models are more than twice as close (`:double`). The errors of the sections were 0.8 times those of mf6 (geometric mean), and are 1e-4 times.
+- MF6's ILU0 is not enough in itself: it stops at the closures of IMS too, and mf6 has ILUT for COMPLEXITY COMPLEX and MILU0 for MODERATE.
+
+**The repeated step.** 420 random models with REWET (736 runs in `:double` and `:mixed` of models that mf6 solves): all converge with the three tries of before, with the takeover and `:ilu0`, and with `:ilu0` alone, in 453, 599 and 399 s. One of them needs the repetition. Of the runs that mf6 fails 40, 37 and 37 converge.
+So one try is enough, and it is the one that is closest to MF6; it also replaces the rule for steps that fail on the limiter or sorption (T9.23), which ended with this same try.
+
+**Is the result of that try accepted too easily?** `:ilu0` with the closures of IMS stops as early as mf6 does, and with some closures that is anywhere (the table below: heads up to 957 m off, where mf6 itself is up to 929 m off). So when it has converged, `_confirmed!` solves the equations of
+the final heads or concentrations further, with `:amg` and else `:ilu0`, up to `REPLACED_ILU0_GOAL`. The change is the distance to the solution of the current equations. Measured in the review with every step of 640 other random models solved by
+`:ilu0` with the closures of IMS (`:double`): where the heads are off, the change is the real error to two digits. So the change is also the cure:
+- When it is above OUTER_DVCLOSE and 1 mm (1e-3 of the largest concentration), it is applied and the equations are solved again, up to 5 times (`CONFIRMED`). Rejecting such results instead, as this card did first, was wrong in 60 of 70 cases: mf6 itself is as far off there.
+- Not where a cell could dry or rewet: cells could start doing that again. Such a result stays as it is.
+- The step has converged if the last change is at most 10 times OUTER_DVCLOSE, for concentrations also at most 1 % of the largest one (with OUTER_DVCLOSE 0.1 and concentrations of 1 the closures say nothing: 84 % off was accepted). With REWET the limit is 100 times: in 228 models with REWET
+  (456 runs) all 47 results between 10 and 160 times OUTER_DVCLOSE were as good as those of mf6. Transport 1438, which the first version stopped, converges.
+- Else the step has not converged, and the result of the try is put back. The saturations and the rates of zero-order decay are always those of the last iteration, as in MF6: the budget and the transport model read them.
+
+**Closures that are met without solving anything** (review). Flow with COMPLEXITY COMPLEX (INNER_DVCLOSE and INNER_RCLOSE 0.1) can meet them in the first iteration, in which the heads change by 1e-5 m, while they are thousands of metres off. When neither `:mc_ilu0` nor `:amg` got to the goal, that iterate was accepted: two layered sections of 78 × 12 and
+54 × 30 cells had heads 9010 and 3260 m off in `:mixed` without a message, also before T9.25. Now `:ilu0` solves such a system too when the residual is still above a tenth of the first one (0.003 m off, mf6 0.2 and 0.7 m). In 1292 runs of random models 12 steps ended with an accepted solve, so this costs nothing elsewhere.
+In `:single` none of the three may get there (section 99: residual 0.046 → 0.051); then the solve has not converged, and the step stops with a message that names `:mixed`.
+
+**A preconditioner that the user chose** now has the goal too (T9.21 left it with the closures of IMS, for the same bits as before). 234 models (30 sections, 87 transport, 117 flow; `:double`), closures of IMS → with the goal:
+
+| | WRONG | does not converge |
+| --- | --- | --- |
+| `:mc_ilu0` | 33 → 7 | 21 → 29 |
+| `:ilu0` | 9 → 3 | 6 → 7 |
+| `:amg` | 3 → 1 | 10 → 10 |
+
+What stops now was wrong before, or at the edge. `:auto` solves all of them.
+
+These numbers are of a version before the kept iterate (below). With it transport 24 had heads 6 km off with `:mc_ilu0` again: the closures are met in the first iteration (above), and no other preconditioner takes over. So a flow solve with a chosen preconditioner
+that ends with only the closures met has not converged while the residual is above a tenth of the largest one at the start of a step of the period (`OuterState.residual0`; a later step can start with its solution). Measured with that (review), sections, transport and flow, seeds 1 to 34 (102 models, `:double`), main → now:
+
+| | WRONG | does not converge | agreed on main and not now |
+| --- | --- | --- | --- |
+| `:mc_ilu0` | 12 → 2 | 8 → 11 | stops: sections 20 |
+| `:ilu0` | 3 → 1 | 0 → 2 | stops: transport 24 (heads 93 m off on main), 34 (mf6 stops with closures × 0.5); WRONG: transport 29 |
+| `:amg` | 1 → 1 | 3 → 4 | stops: transport 34 |
+
+Left as WRONG: flow 11 (heads 0.05 m) and sections 31 (459 m, mf6 413 m) with `:mc_ilu0`; transport 29 with `:ilu0` and `:amg` (with `:amg` on main too): one cell is dry that is not in mf6; probably it dries one ATS step earlier or later (not examined).
+
+**The limit of 100 iterations for `:amg`** (as for flow): on a steady system of 1M cells that it does not solve, 1000 iterations cost more than `:ilu0`. With it and the goal also for `:ilu0`, the final version, on the same models as the first table:
+sections 0 WRONG, 341 and 74 s; transport `:double` 2 WRONG and 1 stop, 695 s; `:mixed` 1 WRONG and 2 stop, 127 s. The new stop is 330 in `:double`: all its linear solves converge, the outer iterations stall at the edge.
+Without the goal for `:ilu0` it does not stop, but one section is then undetermined and two or three are more than twice as far off as mf6; with it none is.
+
+**A solve that gets worse on its way to the goal** (transport 66, `:mixed`; the diagonal of the flow matrix spans eight orders of magnitude). BiCGSTAB met the closures of IMS, went on to the goal and diverged: the residual rose from 6e-5 to 13, with corrections of 16 m, and that iterate was
+accepted because the closures had been met before. Now the solver keeps the iterate that met them first (`KrylovSolver.saved`, one more vector) and returns it when the last one does not meet them and has a larger residual (vectors in Float32 have the rule of T9.17 instead). The
+hierarchy of `:amg` is also not rebuilt any more, and the system solved again, after a solve that only STRICT ended: that is a solved system. 66 now runs to the end.
+
+**Cost** on rocm, `:mixed`, 1M cells, ms of the first and of the next steps and GiB, before → after. Models that do not switch take the same iterations and time:
+
+| Model | first | next | memory |
+| --- | --- | --- | --- |
+| plan view, UPSTREAM | 1120 → 1135 | 18.7 → 18.8 | 1.44 → 1.46 |
+| box, TVD | 1496 → 1489 | 83.7 → 83.8 | 1.71 → 1.73 |
+| section, UPSTREAM | 1117 → 1063 | 42.3 → 42.4 | 1.42 → 1.43 |
+| box, flow only | 1252 → 1266 | 19.4 → 19.2 | 0.78 → 0.79 |
+| plan view, nearly steady transport (switches) | 5586 → 7033 | 3980 → 4615 | 1.54 → 1.74 |
+| box, nearly steady transport (switches) | 4235 → 3648 | 1949 → 4156 | 1.81 → 2.05 |
+
+The last two solve further than before (the goal, also with `:ilu0`). A nearly steady section of 1M cells takes more than 10 min for 3 steps on both: `:ilu0` has 10,099 levels there.
+
+Time against accuracy (review; other models than above, rocm, 1M cells, two runs of each engine at the same state of the machine, one for CENTRAL): ms of the first step | the next steps, and the largest error of the concentrations against a run with tight closures, relative to the largest one.
+
+| Model | Preset | main: ms | error | T9.25: ms | error |
+| --- | --- | --- | --- | --- | --- |
+| box, nearly steady, UPSTREAM | `:mixed` | 3183 \| 308 47 58 | 1.4e-2 | 3369 \| 160 112 110 | 9.4e-6 |
+| | `:double` | 2895 \| 334 53 53 | 1.1e-2 | 3037 \| 186 131 117 | 9.4e-6 |
+| plan view, nearly steady, UPSTREAM | `:mixed` | 4921 \| 3627 59 59 | 1.5e-3 | 1511 \| 52 25 25 | 5.0e-6 |
+| | `:double` | 4955 \| 6764 62 62 | 4.8e-3 | 1373 \| 65 30 30 | 5.0e-6 |
+| box, steady, CENTRAL | `:mixed` | 2904 \| 1665 48 69 | 1.3e-3 | 3443 \| 165 134 82 | 2.3e-5 |
+| plan view, steady, CENTRAL (`:amg` fails) | `:mixed` | 1914 \| 1093 86 60 | 8.0e-4 | 2757 \| 1275 771 402 | 4.3e-6 |
+
+So the steps that got slower are those that main ended 50 to 1500 times further from the solution.

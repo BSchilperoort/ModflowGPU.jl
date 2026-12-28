@@ -286,7 +286,7 @@ end
         l2 = sqrt(v[3])
         rc = _tested_residual(p.icnvgopt, v[2], l2, p.rowtol)
         ic = ims_testcnvg(p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose)
-        ic, _ = _goal_testcnvg(p.goal, ic, false, p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose, l2, p.l2norm0)
+        ic = _goal_testcnvg(p.goal, ic, p.icnvgopt, 1, v[1], rc, p.l2norm0, p.epfact, p.dvclose, p.rclose, l2, p.l2norm0)
         stop = ic != 0 || (p.rowtol ? l2 : rc) == zero(rc) ? one(eltype(sa)) : zero(eltype(sa))
         sa[4] = stop
         return (v[1], v[2], v[3], stop)
@@ -495,7 +495,7 @@ Inner solver settings (host): `method` (`:cg` or `:bicgstab`, IMS LINEAR_ACCELER
 SCALING_METHOD), `preconditioner` (one of `PRECONDITIONERS`: `:jacobi`, `:chebyshev`,
 `:mc_sgs`, `:mc_ilu0`, `:ilu0`, `:amg`; a ModflowGPU option, not in IMS) and `precond_options` (a
 NamedTuple of keywords for its constructor, see `build_preconditioner`), and `goal` (T9.21, `InnerGoal`: how far
-a solve goes on after it has met the closures; from an `ImsSpec` `inner_goal` for `:auto`, else MF6's test).
+a solve goes on after it has met the closures; from an `ImsSpec` `inner_goal`, else MF6's test).
 
 From an `ImsSpec` (with its COMPLEXITY defaults already applied by the loader), IMS's
 preconditioner (`resolve_ipc`: ILU0, MILU0 when RELAXATION_FACTOR > 0, ILUT/MILUT when
@@ -573,8 +573,7 @@ _log_id(msg::AbstractString) = Symbol(msg)
 
 function KrylovSettings(ims::ImsSpec; preconditioner::Symbol = :auto, precond_options::NamedTuple = (;))
     pc = ims_preconditioner(ims.preconditioner_levels, ims.relaxation_factor)
-    # T9.21: a preconditioner that the user chose gets MF6's test: with a tighter goal some solves run out of iterations.
-    goal = preconditioner === :auto ? inner_goal(resolve_preconditioner(:auto)) : InnerGoal()
+    goal = inner_goal(preconditioner)
     if preconditioner === :auto
         preconditioner = resolve_preconditioner(preconditioner)
         msg = "IMS preconditioner $(uppercase(String(pc))) is replaced by $preconditioner (multicolour ILU0: red–black on DIS grids, greedy colouring on DISV and DISU and with XT3D; the default, see the `preconditioner` option)"
@@ -643,18 +642,14 @@ function ims_testcnvg(icnvgopt, iiter, dvmax, rmax, rmax0, epfact, dvclose, rclo
     return 0
 end
 
-# T9.21: the test of `st.goal` after an iteration in which the closures of IMS gave `icnvg` (`ims_testcnvg`). `met`: whether
-# they were met (with STRICT in the first iteration, else in this one). `l2norm`, `first`: the L2 norm of the residual now and at the
-# start. Returns `(icnvg, met)`: whether to stop, and
-# `met`, with which a solve that ends before its goal has still converged as in MF6.
-@inline function _goal_testcnvg(goal, icnvg, met, icnvgopt, iiter, dvmax, rmax, rmax0, epfact, dvclose, rclose, l2norm, first)
-    goal.factor < 1 || return icnvg, false
-    met = icnvg == 1 || (icnvgopt == 1 && met)
+# T9.21: the test of `goal` after an iteration in which MF6's test gave `icnvg` (`ims_testcnvg`): 0 to go on. `l2norm`, `first`: the L2 norm of
+# the residual now and at the start.
+@inline function _goal_testcnvg(goal, icnvg, icnvgopt, iiter, dvmax, rmax, rmax0, epfact, dvclose, rclose, l2norm, first)
+    goal.factor < 1 || return icnvg
     f = goal.factor
     icnvg = ims_testcnvg(icnvgopt, iiter, dvmax, rmax, rmax0, f * epfact, min(dvclose, max(f * dvclose, goal.dvmin)), f * rclose)
     # `rmax == 0`: with row tolerances (`tol` of `solve!`) every row is within its rounding.
-    rmax != 0 && l2norm > goal.reduction * first && (icnvg = 0)
-    return icnvg, met
+    return rmax != 0 && l2norm > goal.reduction * first ? zero(icnvg) : icnvg
 end
 
 # MathUtil.f90 is_close with the defaults (rtol = DSAME = 100·eps, atol = 0, symmetric).
@@ -669,8 +664,8 @@ _is_close(a, b) = a == b || abs(a - b) <= 100 * eps(Float64) * max(abs(a), abs(b
 Outcome of one `solve!`: `converged` (`ims_base_testcnvg` returned 1), `iterations`
 (inner iterations of this call), `status` (`:converged`, `:criterion` (stopped by the
 STRICT or relative test without convergence), `:maxiter`, `:stagnation` (`is_close`
-or zero rho/omega exits), `:accepted` (T9.21: converged by the closures, but stopped by one of the last two before the
-`InnerGoal`)), `dvmax` and `rmax` (`max |δ update|` and the residual
+or zero rho/omega exits), `:accepted` (T9.21: it met the closures of IMS, or MF6 would have stopped it by a criterion (then not `converged`), but ended by one of the last two before the
+`InnerGoal`; T9.25: when that made it worse, the result is the iterate that met them)), `dvmax` and `rmax` (`max |δ update|` and the residual
 measure of the last iteration, as tested), `l2norm0` (initial residual L2 norm),
 `l2norm` (last residual L2 norm). Norms are in the units the IMS test uses (scaled for
 CG, see the header of src/solver/krylov.jl).
@@ -785,7 +780,7 @@ struct KrylovSolver{Ts, Tp, Ta, VS <: AbstractVector{Ts}, VP <: AbstractVector{T
     reducer3::R
     sa::VA
     ss::VS
-    saved::VS  # BiCGSTAB in Float32: the best iterate (T9.17)
+    saved::VS  # the iterate at which the closures of IMS were first met (T9.25); BiCGSTAB in Float32: the best iterate (T9.17)
 end
 
 function KrylovSolver(
@@ -802,7 +797,7 @@ function KrylovSolver(
     return KrylovSolver(
         settings, csr, z(n), z(n), z(n), z(n), z(cg), z(settings.north > 0 ? n : 0),
         z(bc), z(n), z(bc), z(bc), z(bc), minv, z(n), z(n), red(), precond, red(), red(),
-        KernelAbstractions.zeros(backend, Ta, 4), z(4), z(Ts === Float32 ? bc : 0),
+        KernelAbstractions.zeros(backend, Ta, 4), z(4), z(n),
     )
 end
 
@@ -1258,9 +1253,8 @@ function solve!(
         result = KrylovResult(result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax, result.l2norm0, result.l2norm)
     end
     _precond_record!(solver.precond, result)
-    # A confirming solve (T9.16: no test on the change) ends with :criterion when it succeeds.
-    confirmed = !isnothing(tol) && st.dvclose == 0 && result.status === :criterion
-    if !result.converged && !confirmed && _precond_retry!(solver.precond)
+    # A solve that a criterion of MF6 stopped (STRICT, the relative ones, a confirming solve (T9.16)) got where it should (T9.25: before, AMG solved those again).
+    if !result.converged && !(result.status in (:criterion, :accepted)) && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.
         @timed_section :precond_setup precond_setup!(solver.precond, solver, amat)
@@ -1277,10 +1271,12 @@ function solve!(
     return result
 end
 
-function _status(icnvg, iters, maxiter, met)
+# `ims`: MF6's test in the last iteration; `held`: what it gave when it was first not 0 (with a goal the solve then went on; T9.25: when it ends without its goal and the test
+# does not hold any more and the residual has grown, the solve returns that iterate).
+function _status(icnvg, iters, maxiter, ims, held)
     icnvg == 1 && return :converged
-    icnvg == -1 && return met ? :converged : :criterion
-    met && return :accepted
+    icnvg == -1 && return held == 1 || ims == 1 ? :converged : :criterion
+    (ims != 0 || held != 0) && return :accepted
     return iters >= maxiter ? :maxiter : :stagnation
 end
 
@@ -1335,7 +1331,8 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
     Ta = eltype(sa)
     rclose = _attainable_rclose(st, l2norm0, Ts, tol)
     stoppost = _CgStopPost{Ta}(Int32(st.icnvgopt), Ta(st.dvclose), Ta(rclose), Ta(l2norm0), Ta(epfact), !isnothing(tol), _convert_goal(Ta, st.goal))
-    met = false
+    ims = held = 0  # MF6's test in this iteration, and when it was first not 0 (that iterate is kept in `s.saved`)
+    saved = l2norm0
     pold, p = s.p, s.phat
     for iiter in 1:itmax
         innerit += 1
@@ -1369,10 +1366,15 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         stopped = !jac && rz != 0
         l2norm = sqrt(l2sq)
         rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
-        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
-        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose, l2norm, l2norm0)
+        ims = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
+        icnvg = _goal_testcnvg(st.goal, ims, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose, l2norm, l2norm0)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
+        if ims != 0 && held == 0
+            held = ims
+            @timed_section :vector_update _map!(backend, _copy_to, n, s.saved, s.x)
+            saved = l2norm
+        end
         _is_close(rho, rho0) && break
         rho == 0 && break
         if stopped
@@ -1385,7 +1387,11 @@ function _solve_cg!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; fac::Tuple = (
         rho0 = rho
         rho = rho_next
     end
-    return KrylovResult(icnvg == 1 || met, innerit, _status(icnvg, innerit, st.maxiter, met), abs(deltax), abs(rmax), l2norm0, l2norm)
+    if icnvg == 0 && held != 0 && ims == 0 && !(l2norm <= saved)
+        _map!(backend, _copy_to, n, s.x, s.saved)
+        l2norm = saved
+    end
+    return KrylovResult(icnvg == 1 || held == 1 || ims == 1, innerit, _status(icnvg, innerit, st.maxiter, ims, held), abs(deltax), abs(rmax), l2norm0, l2norm)
 end
 
 # BiCGSTAB in Float32 (T9.17). A long solve breaks down: `dhat·r` falls to the rounding of its terms, the step
@@ -1433,7 +1439,7 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
     deltax = rmax = 0.0
     l2norm = l2norm0
     dnorm = l2norm0  # |dhat|
-    met = false
+    ims = held = 0  # MF6's test in this iteration, and when it was first not 0 (Float64: that iterate is kept in `s.saved`)
     # `l2norm0` is that of the scaled rows, as in MF6; the residuals that are tested are unscaled.
     unscaled0 = sqrt(ru2)
     rclose = _attainable_rclose(st, unscaled0, Ts, tol)
@@ -1493,10 +1499,17 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
             rnorm = sqrt(max(qq - omega * (2 * tq - omega * tt), 0.0))
         end
         rcnvg = _tested_residual(st.icnvgopt, rmax, l2norm, !isnothing(tol))
-        icnvg = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
-        icnvg, met = _goal_testcnvg(st.goal, icnvg, met, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose, l2norm, unscaled0)
+        ims = ims_testcnvg(st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose)
+        icnvg = _goal_testcnvg(st.goal, ims, st.icnvgopt, innerit, deltax, rcnvg, l2norm0, epfact, st.dvclose, rclose, l2norm, unscaled0)
         (isnothing(tol) ? rcnvg : l2norm) == 0 && (icnvg = 1)
         icnvg != 0 && break
+        if ims != 0 && held == 0
+            held = ims
+            if !guard
+                @timed_section :vector_update _map!(backend, _copy_to, n, s.saved, s.x)
+                saved = l2norm
+            end
+        end
         if guard
             stalled += 1
             if l2norm < saved
@@ -1550,9 +1563,12 @@ function _solve_bcgs!(s::KrylovSolver{Ts}, amat, kstp, res, rf, cf; newton::Bool
             restart = true
         end
     end
-    if guard && icnvg == 0 && !(l2norm <= min(unscaled0, BCGS_GUARD.growth * saved))
+    if !guard && icnvg == 0 && held != 0 && ims == 0 && !(l2norm <= saved)
+        _map!(backend, _copy_to, n, s.x, s.saved)
+        l2norm = saved
+    elseif guard && icnvg == 0 && !(l2norm <= min(unscaled0, BCGS_GUARD.growth * saved))
         _map!(backend, _copy_to, n, s.x, s.saved)
         l2norm = saved == unscaled0 ? l2norm0 : saved  # `l2norm0`: nothing gained (`solve!`)
     end
-    return KrylovResult(icnvg == 1 || met, innerit, _status(icnvg, innerit, st.maxiter, met), abs(deltax), abs(rmax), l2norm0, l2norm)
+    return KrylovResult(icnvg == 1 || held == 1 || ims == 1, innerit, _status(icnvg, innerit, st.maxiter, ims, held), abs(deltax), abs(rmax), l2norm0, l2norm)
 end

@@ -669,7 +669,7 @@ _matrix_csr(m::TransportSolution) = m.scsr
 _matrix_colors(m::TransportSolution) = m.extended ? greedy_colors(m.conn.ia, m.conn.ja) :
     solution_colors((; models = m.setup.models, exchanges = m.setup.exchanges, conn = m.conn))
 auto_preconditioner(m::TransportSolution) = !m.extended && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
-fallback_preconditioner(::TransportSolution, kind::Symbol) = kind === :mc_ilu0 ? :ilu0 : nothing
+takeover(::TransportSolution, first::Symbol, kind::Symbol) = _transport_takeover(first, kind)
 timestep_start(::TransportSolution, ::PicardSolver) = nothing
 restart_timestep!(m::TransportSolution, ps::PicardSolver, start) = (foreach(p -> restart_timestep!(p, ps, start), m.parts); m)
 function _backtracking!(state::OuterState, ps::PicardSolver, m::TransportSolution, it::Integer, scale)
@@ -687,6 +687,7 @@ _scale_changes(::TransportSolution) = true
 _cannot_converge(m::TransportSolution) = m.unsolvable
 _limits_flux(m::TransportSolution) = any(_limits_flux, m.parts) || any(g -> g.scheme isa HighOrderScheme, m.groups)
 _lags(m::TransportSolution) = _limits_flux(m) || any(_lags, m.parts)
+_formulation_state(m::TransportSolution) = Tuple(v for p in m.parts for v in _formulation_state(p))
 _closure_scale(m::TransportSolution) = minimum(_closure_scale, m.parts)
 _wide_matrix(m::TransportSolution{T}) where {T} = T === Float64 && m.extended
 _dxmax_function(::TransportSolution) = _dxmax_wet_term

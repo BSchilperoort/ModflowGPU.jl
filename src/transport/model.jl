@@ -688,7 +688,7 @@ end
 _matrix_csr(m::TransportModel) = m.scsr
 _matrix_colors(m::TransportModel) = m.scsr === m.csr ? grid_colors(m.conn, m.spec.dis) : greedy_colors(Array(m.scsr.ia), Array(m.scsr.ja))
 auto_preconditioner(m::TransportModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
-fallback_preconditioner(::TransportModel, kind::Symbol) = kind === :mc_ilu0 ? :ilu0 : nothing
+takeover(::TransportModel, first::Symbol, kind::Symbol) = _transport_takeover(first, kind)
 timestep_start(::TransportModel, ::PicardSolver) = nothing
 
 # The concentrations after `start_timestep!`: the old ones, and those of the cells that dried or rewetted in it.
@@ -722,6 +722,7 @@ _scale_changes(::TransportModel) = true
 _limits_flux(m::TransportModel) = m.scheme isa Union{TvdScheme, UtvdScheme}
 # The immobile domains (T9.9) do not: they are linear in this solve, whatever their isotherm and decay (src/transport/ist.jl).
 _lags(m::TransportModel) = _limits_flux(m) || _nonlinear(m.reactions) || m.dsp isa Xt3dDispersion && m.spec.dsp.xt3d === :rhs
+_formulation_state(m::TransportModel) = isnothing(m.reactions) ? () : (m.reactions.last, m.reactions.last_sorbed)
 _closure_scale(m::TransportModel) = any(d -> d.sensitive, m.immobile) ? SENSITIVE_CLOSURE.scale : 1.0
 _wide_matrix(m::TransportModel{T}) where {T} = T === Float64 && m.scsr !== m.csr
 _dxmax_function(::TransportModel) = _dxmax_wet_term

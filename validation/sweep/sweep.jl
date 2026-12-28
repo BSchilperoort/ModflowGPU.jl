@@ -18,14 +18,20 @@ end
 "One line of text of an error, without tabs."
 one_line(e, n = 300) = first(replace(sprint(showerror, e), r"\s+" => " "), n)
 
+"The steps that the engine solved more than once, by the preconditioner of the last try, for the notes: these are the results to be suspicious of."
+function repeated_steps(steps)
+    again = [String(s.outer.preconditioner) for s in steps if !isnothing(s.outer.failed)]
+    return isempty(again) ? "" : "repeated steps: " * join(("$(count(==(k), again)) $k" for k in sort!(unique(again))), ", ")
+end
+
 "Run the engine on the model in `dir`, with the output in `out`."
-function run_engine(dir, out, input; backend, preset)
+function run_engine(dir, out, input; backend, preset, preconditioner = :auto)
     t = time()
     run(ended, message = "", results = nothing, iterations = (0, 0)) = EngineRun(ended, message, results, iterations, time() - t)
     try
-        r = ModflowGPU.run_simulation(dir; backend, precision = preset, outdir = out)
+        r = ModflowGPU.run_simulation(dir; backend, precision = preset, outdir = out, preconditioner)
         iterations = sum(s -> Int(s.outer.iterations), r.steps; init = 0), sum(s -> Int(s.outer.inner), r.steps; init = 0)
-        return run(r.converged ? :converged : :stopped, "", read_results(out, input), iterations)
+        return run(r.converged ? :converged : :stopped, repeated_steps(r.steps), read_results(out, input), iterations)
     catch e
         e isa InterruptException && rethrow()
         e isa ModflowGPU.ConvergenceError && return run(:stopped, one_line(e, 2000))
@@ -59,13 +65,13 @@ text(x) = replace(string(x), r"\s+" => " ")
 line(o::Outcome) = join((text(getfield(o, f)) for f in fieldnames(Outcome)), '\t')
 
 """
-    judge(family, seed; presets, backend, cache, tmp, engine = run_engine, report = identity) -> Vector{Outcome}
+    judge(family, seed; presets, backend, cache, tmp, preconditioner = :auto, engine = run_engine, report = identity) -> Vector{Outcome}
 
 Make a model in the folder `tmp`, take or make its reference, and run and judge the engine in each preset; `report` gets a line
 `model <hash> <description>` when the reference is there, and the line of each outcome at once. Everything written to
 `tmp` is removed.
 """
-function judge(family, seed; presets = (:double, :mixed, :single), backend = CPU(), cache = nothing, tmp = tempdir(), engine = run_engine, report = identity)
+function judge(family, seed; presets = (:double, :mixed, :single), backend = CPU(), cache = nothing, tmp = tempdir(), preconditioner = :auto, engine = run_engine, report = identity)
     return mktempdir(tmp) do top
         dir = joinpath(top, "model")
         description = FAMILIES[family](dir, Draws(family, seed))
@@ -76,7 +82,7 @@ function judge(family, seed; presets = (:double, :mixed, :single), backend = CPU
         foreach(e -> isnothing(e) || mergewith!(max, largest, e), values(ref.changed))
         map(collect(presets)) do preset
             out = mkpath(joinpath(top, "out"))
-            r = engine(dir, out, input; backend, preset)
+            r = engine(dir, out, input; backend, preset, preconditioner)
             v, e, note = verdict(ref, r, preset)
             note = join(filter(!isempty, unique([note, r.message])), ": ")
             hash = isnothing(r.results) ? zero(UInt64) : results_hash(r.results)
