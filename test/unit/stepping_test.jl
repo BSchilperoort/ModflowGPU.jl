@@ -369,7 +369,7 @@ end
 # T9.11 review: in `:single` no repetition in an adaptive period where cells can dry (flow model 143 of the sweep became wrong without a message).
 @testset "A step that is not repeated" begin
     for_each_precision() do p
-        s = initialize(joinpath(@__DIR__, "..", "models", "ats", "ats02"); backend = TEST_BACKEND, precision = p.preset, write_output = false)
+        s = initialize(joinpath(@__DIR__, "..", "models", "ats", "ats02"); backend = TEST_BACKEND, precision = p.preset, outdir = mktempdir(), write_output = false)
         prepare_time_step(s)
         prepare_solve(s)
         @test isnothing(s.sols[1].start) == (p.T === Float32)
