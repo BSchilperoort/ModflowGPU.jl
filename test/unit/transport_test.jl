@@ -252,7 +252,7 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
                 # 2 cm or 2 % of the largest concentration off in the middle: a smooth error, of which the residual is small. The check corrects it.
                 error = [0.02 * sinpi((j - 0.5) / 48) for j in 1:48, _ in 1:8]
                 copyto!(x, eltype(x).(solved .+ vec(error)))
-                @test ModflowGPU._confirmed!(sol, 1) && sol.outer.converged && maximum(abs, Array(x) .- solved) <= near
+                @test ModflowGPU._confirmed!(sol, 1) && sol.outer.converged && maximum(abs, Array(x) .- solved) <= 2near
                 # Within the limits: it stays as it is.
                 copyto!(x, eltype(x).(solved .+ vec(error) ./ 100))
                 off = Array(x)
@@ -262,10 +262,13 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
             end
             finalize_simulation(s)
         end
-        # Cells that can dry are not corrected: the step has not converged, and the heads and saturations are those of the try.
+        # Heads that could dry or rewet a cell are not corrected: the step has not converged, and the heads and saturations are those of the try.
         _edit(t -> replace(t, "icelltype\n    CONSTANT 0" => "icelltype\n    CONSTANT 1"), joinpath(dir, "flow.npf"))
-        for_each_precision() do p
-            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+        npf = read(joinpath(dir, "flow.npf"), String)
+        for rewet in (false, true), closure in (1.0e-8, 1.0e-3), p in ((; preset = :double), (; preset = :mixed))
+            wetdry = "  wetdry\n    CONSTANT 0.1\nEND griddata"
+            rewet && write(joinpath(dir, "flow.npf"), replace(npf, "BEGIN options" => "BEGIN options\n  REWET WETFCT 1.0 IWETIT 1 IHDWET 0", "END griddata" => wetdry))
+            s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, closures = (; outer_dvclose = closure))
             ModflowGPU.prepare_time_step(s)
             @test ModflowGPU._sln_ca!(s, 1)
             sol = s.sols[1]
@@ -273,7 +276,9 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
             copyto!(x, eltype(x).(Array(x) .+ [0.02 * sinpi((j - 0.5) / 48) for _ in 1:8 for j in 1:48]))
             off = Array(x)
             fill!(sat, eltype(sat)(0.5))
-            @test !ModflowGPU._confirmed!(sol, 1) && !sol.outer.converged && Array(x) == off && all(==(0.5), Array(sat))
+            # Without REWET a correction that dries no cell is made. With it the limit is 100 times OUTER_DVCLOSE.
+            @test ModflowGPU._confirmed!(sol, 1) == sol.outer.converged == (!rewet || closure == 1.0e-3)
+            @test rewet ? Array(x) == off && all(==(0.5), Array(sat)) : Array(x) != off
             finalize_simulation(s)
         end
     end

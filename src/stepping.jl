@@ -962,7 +962,7 @@ end
 
 # T9.25: the closures of IMS alone can accept heads that are far from the solution. After the last try: solve the equations of the final heads (or concentrations)
 # further, with `:amg` or `:ilu0`. The change is the distance to their solution, in random models to two digits. When it is above the closures, it is applied and the equations are solved again, up to
-# `CONFIRMED.passes` times; but not where cells can dry or rewet, because they could go on doing that. The step has converged if the last change is within `CONFIRMED`; if not, the result of the try is put back.
+# `CONFIRMED.passes` times; but not where a cell could dry or rewet, because cells could go on doing that. The step has converged if the last change is within `CONFIRMED`; if not, the result of the try is put back.
 function _confirmed!(sol::SolutionRun, kstp::Integer)
     m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
     x, n = _dependent(m), Int(m.conn.nodes)
@@ -977,11 +977,11 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
         res = _inner_solve!(check, ps, m, check.krylov, false, kw)
         (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, _ibound(m), x)
         size = m isa GwfModel ? 1.0 : abs(_mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, _ibound(m))[1])
-        near = max(closure, CONFIRMED.size * size)
-        far = max(near, m isa GwfModel ? CONFIRMED.closures * closure : min(CONFIRMED.closures * closure, CONFIRMED.concentration * size))
+        near, closures = max(closure, CONFIRMED.size * size), _rewets(m) ? CONFIRMED.rewet : CONFIRMED.closures
+        far = max(near, m isa GwfModel ? closures * closure : min(closures * closure, CONFIRMED.concentration * size))
         solved = isfinite(change) && (res.converged || _reached(res))
         ok = solved && abs(change) <= far
-        if !solved || abs(change) <= near || _wets(m) || pass == CONFIRMED.passes
+        if !solved || abs(change) <= near || pass == CONFIRMED.passes || _converts(ps, m)
             copyto!.(kept, before)
             break
         end
@@ -996,9 +996,20 @@ end
     CONFIRMED
 
 How far the result of the last try of a time step may be from the solution of its equations (`_confirmed!`): OUTER_DVCLOSE, or `size` times the largest concentration (heads: `size` m). Where the
-iterations of the check do not get there, `closures` times OUTER_DVCLOSE, for concentrations at most `concentration` times the largest one. `passes`: the most iterations of the check.
+iterations of the check do not get there, `closures` times OUTER_DVCLOSE (`rewet` times in a model with REWET), for concentrations at most `concentration` times the largest one. `passes`: the most iterations of the check.
 """
-const CONFIRMED = (; closures = 10.0, size = 1.0e-3, concentration = 1.0e-2, passes = 5)
+const CONFIRMED = (; closures = 10.0, rewet = 100.0, size = 1.0e-3, concentration = 1.0e-2, passes = 5)
+
+# Whether the correction `m.δ` could dry a cell or make one wet again.
+_rewets(::NumericalModel) = false
+_rewets(m::GwfModel) = _wets(m) && m.wd.rewet
+_converts(::PicardSolver, ::NumericalModel) = false
+function _converts(ps::PicardSolver, m::GwfModel)
+    (_wets(m) && !m.wd.rewet) || return _wets(m)
+    return _mapreduce!(ps.reducer, m.backend, _drying_term, _MAXSCALE_OPS, Int(m.conn.nodes), m.h, m.δ, m.ibound, m.npf.cv.icelltype, m.npf.cv.botoff)[1] > 0
+end
+@inline _drying_term(::Type{Ta}, i, h, δ, ibound, icelltype, botoff) where {Ta} =
+    @inbounds (ibound[i] > 0 && icelltype[i] != 0 && h[i] + δ[i] <= botoff[i] ? one(Ta) : zero(Ta), zero(Ta), zero(Ta), zero(Ta))
 
 # T9.23: whether the outer iterations of the current step failed on what the residual takes from the last iteration
 # (`_lags`): every inner solve met its closures, and the correction is still too large.
