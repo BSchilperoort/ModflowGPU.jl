@@ -277,39 +277,8 @@ end
     end
 end
 
-# T5.3/T6.0: once a correction meets OUTER_DVCLOSE and only the inner test failed, Float32
-# raises INNER_DVCLOSE to the head resolution eps32·max|h'|, never to a loose OUTER_DVCLOSE
-# (here 1e-3); Float64 is unchanged. With one inner iteration the step does not converge
-# within the 70 outer iterations here (heads up to 6.4 m, so eps32·max|h'| < 1e-6 and the
-# floor stays 1e-6: 99 outer iterations in Float32, 83 in Float64). T5.3's raise to
-# OUTER_DVCLOSE converged in 46 by accepting inner changes up to 1e-3 m; this test fails on it.
-@testset "Float32: INNER_DVCLOSE raised when only the inner test blocks convergence" begin
-    sim = load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde"))
-    spec = only(sim.models)
-    ims = only(only(sim.solution_groups).solutions)
-    cl = (; inner_maximum = 1, outer_dvclose = 1.0e-3, inner_dvclose = 1.0e-6, inner_rclose = 1.0e10, outer_maximum = 70)
-    for_each_precision() do p
-        m = GwfModel(TEST_BACKEND, p.T, spec, 3)
-        ps = PicardSolver(m, PicardSettings(ims, p.T; closures = cl))
-        ModflowGPU.apply_period!(m, 1)
-        start_timestep!(m, 1.0)
-        s = ModflowGPU.OuterState(ps)
-        for _ in 1:70
-            ModflowGPU.outer_iteration!(s, ps, m, 1) && break
-        end
-        if p.T === Float32
-            hmax = maximum(abs, Float64.(Array(m.h)))
-            @test s.noise_floor
-            @test 1.0e-6 <= s.krylov.settings.dvclose <= max(1.0e-6, 2 * eps(Float32) * hmax) < 1.0e-3
-        else
-            @test !s.noise_floor
-            @test s.krylov.settings.dvclose == 1.0e-6 && s.krylov.settings == ps.krylov.settings
-        end
-    end
-end
-
-# T6.0: the same rule under STRICT (inner convergence only in the first inner iteration) on
-# ex-gwf-lgrv-gc, offsets up to 49 m: Float32 converged in no outer iteration before.
+# T6.0: STRICT (inner convergence only in the first inner iteration) on ex-gwf-lgrv-gc, offsets up to 49 m:
+# with rounded heads (before T9.22) Float32 needs a larger INNER_DVCLOSE for it.
 @testset "Float32: STRICT converges at the head resolution (ex-gwf-lgrv-gc)" begin
     rundir = joinpath(REFERENCE_DIR, "runs", "ex-gwf-lgrv-gc", "tight")
     if !isdir(rundir)
@@ -329,13 +298,7 @@ end
                 ModflowGPU.outer_iteration!(s, ps, m, 1) && break
             end
             @test s.converged && s.kiter <= 5
-            if p.T === Float32
-                hmax = maximum(abs, Float64.(Array(m.h)))
-                @test s.noise_floor
-                @test 1.0e-6 < s.krylov.settings.dvclose <= 2 * eps(Float32) * hmax
-            else
-                @test !s.noise_floor && s.krylov.settings.dvclose == ps.krylov.settings.dvclose
-            end
+            @test s.krylov.settings.dvclose == ps.krylov.settings.dvclose
         end
     end
 end
@@ -354,45 +317,25 @@ end
                 @test r.converged && length(r.steps) == 20
                 @test sum(s -> s.outer.iterations, r.steps) <= (p.T === Float32 ? 80 : 41)
                 @test dependent_file_difference(joinpath(rundir, "ex-gwf-fhb.hds"), r.head_file; scale = :range) < (p.T === Float32 ? 1.0e-6 : 1.0e-9)
-                p.T === Float32 || @test all(s -> s.outer.rounding_residual == 0, r.steps)
             end
         end
-        # The rule by itself: STRICT with an INNER_RCLOSE that no Float32 state can meet.
+        # T9.22: in Float32 a step has not converged while rounding the correction leaves more than INNER_RCLOSE.
         sim = load_simulation(rundir)
         ims = only(only(sim.solution_groups).solutions)
-        st = PicardSettings(ims, Float32; closures = (; inner_rclose = 1.0e-9))
-        @test st.krylov.icnvgopt == 1
         m = GwfModel(TEST_BACKEND, Float32, only(sim.models), 1)
-        ps = PicardSolver(m, st)
+        ps = PicardSolver(m, PicardSettings(ims, Float32; closures = (; inner_rclose = 1.0e-9)))
         delt = first(time_steps(sim.tdis)).delt
         ModflowGPU.apply_period!(m, 1; window = (0.0, delt))
         start_timestep!(m, delt)
         s = ModflowGPU.OuterState(ps)
         while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
         end
-        @test s.converged && !s.confirm && s.rclose == 1.0e-9
-        ib = Array(m.ibound) .> 0
-        rmax, l2norm = ModflowGPU.rounding_residual(ps, m)  # of the last formulation
-        res = Float64.(Array(m.res)) .* ib
+        left = eps(Float32) / 2 .* abs.(Array(m.sys.diag) .* Array(m.δ))
+        @test s.converged && s.rclose == 1.0e-9 && all((left .<= 1.0f-9) .| (left .<= Array(ps.scale)) .| (Array(m.ibound) .<= 0))
+        rmax, l2norm = ModflowGPU.residual_norms(ps, m)  # of the last formulation
+        res = Float64.(Array(m.res)) .* (Array(m.ibound) .> 0)
         @test rmax ≈ maximum(abs, res) rtol = 1.0e-6
         @test l2norm ≈ sqrt(sum(abs2, res)) rtol = 1.0e-5
-        @test s.rounding_residual == rmax > s.rclose
-        @test ModflowGPU.OuterResult(s).rounding_residual == s.rounding_residual
-        # T9.17: the accepted solve met the tolerance of each row (`ps.scale`), a fraction of the
-        # rounding of its terms.
-        r, tol = Float64.(Array(ps.krylov.r)), Float64.(Array(ps.scale))
-        @test all(abs.(r[ib]) .<= tol[ib]) && maximum(tol[ib]) > 3 * minimum(tol[ib]) > 0
-        # No convergence where solving the residual changes the heads: a confirming solve from heads that
-        # are off by 1e-3 m applies its correction and the iterations go on.
-        h = Float64.(Array(m.h))
-        s = ModflowGPU.OuterState(ps)
-        s.confirm = true
-        m.h .+= ifelse.(m.ibound .> 0, 1.0f-3, 0.0f0)
-        @test !ModflowGPU.outer_iteration!(s, ps, m, 1)
-        @test !s.confirm && abs(s.hncg) > 5.0e-4 && s.rounding_residual == 0
-        while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, 1)
-        end
-        @test s.converged && maximum(abs, Array(m.h) .- h) < 2.0e-6
     end
 end
 

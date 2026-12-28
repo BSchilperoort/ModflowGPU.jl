@@ -1279,7 +1279,7 @@ function solve!(
         result = KrylovResult(result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax, result.l2norm0, result.l2norm)
     end
     _precond_record!(solver.precond, result)
-    # A solve that a criterion of MF6 stopped (STRICT, the relative ones, a confirming solve (T9.16)) got where it should (T9.25: before, AMG solved those again).
+    # A solve that a criterion of MF6 stopped (STRICT, the relative ones) got where it should (T9.25: before, AMG solved those again).
     if !result.converged && !(result.status in (:criterion, :accepted)) && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.

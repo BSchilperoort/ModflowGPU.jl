@@ -631,7 +631,7 @@ end
             s, r, sc, d, qs, qr = _add_connections!(
                 amat, _row_start(rows.start, n, T), ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric, offdiag, rows.own, rows.mask, n, remainder,
             )
-            s, r = _sum_add(s, r, -cn * (qs + qr))
+            s, r = _add_product(s, r, -(qs + qr), cn, zero(T))
             T === Float32 && (sc += abs(cn * (qs + qr)))
             s, r = _add_old_remainder(s, r, terms, n, cold[n], remainder)
             if remainder === nothing

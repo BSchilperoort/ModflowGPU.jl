@@ -279,7 +279,6 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     oc = _vspec(m).oc
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
-    r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
     tries = [r]
     while !isnothing(first(tries).failed)
         pushfirst!(tries, first(tries).failed)
