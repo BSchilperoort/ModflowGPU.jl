@@ -712,6 +712,13 @@ end
 function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
     solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
     confirm && return solve_with(krylov)
+    res = _jacobi_or_switching_solve!(state, ps, m, krylov, solve_with)
+    # Float32: closures that were met while the residual stayed as large as it was (`_close`) are not enough. Heads of nearly steady sections were up to 700 m off with them (T9.25).
+    unsolved = eltype(m) === Float32 && res.status === :accepted && !_close(res, krylov.settings.goal)
+    return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
+end
+
+function _jacobi_or_switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, solve_with)
     quick = _jacobi_solve!(state, krylov.settings, solve_with)
     isnothing(quick) && return _switching_solve!(state, ps, m, krylov, solve_with)
     quick.status in (:converged, :criterion) && return quick
@@ -721,6 +728,9 @@ end
 
 # Whether a solve got as far as it was asked to (or MF6's test stopped it: the outer iterations go on).
 _reached(res::KrylovResult) = res.status in (:converged, :criterion)
+
+# Whether a solve that ended before its goal has done something. The closures of IMS can be met by a first iteration that solves nothing.
+_close(res::KrylovResult, goal::InnerGoal) = res.status === :accepted && res.l2norm <= goal.reduction * res.l2norm0
 
 # The outer solver with preconditioner `kind`, made when first needed.
 _solver!(solvers::Dict{Symbol, PicardSolver}, ps::PicardSolver, kind::Symbol) = get!(() -> with_preconditioner(ps, kind), solvers, kind)
@@ -734,8 +744,7 @@ function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalMode
     slow(i) = m isa GwfModel && state.others[i] === :ilu0
     # Fewer iterations while another one can take over in this solve.
     limited(s::KrylovSolver) = (i = next(); isnothing(i) || slow(i)) ? s : _with_settings(s, _with(s.settings; maxiter = min(s.settings.maxiter, _switch_iterations(m, s.settings.preconditioner))))
-    # The closures of IMS can be met by a first iteration that solves nothing.
-    close(r) = r.status === :accepted && r.l2norm <= k.goal.reduction * r.l2norm0
+    close(r) = _close(r, k.goal)
     res = solve_with(limited(krylov))
     (_reached(res) || !isfinite(res.l2norm0)) && return res
     # The closures of IMS are met: good enough, except where AMG can do better.

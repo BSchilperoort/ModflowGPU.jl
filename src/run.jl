@@ -127,7 +127,7 @@ function _convergence_hint(s::Simulation)
     # The perched flow is in the row of the cell below only: the matrix is not symmetric.
     st.symmetric && _drains(s.sols[k].model) && push!(what, "LINEAR_ACCELERATION BICGSTAB (PERCHED makes the matrix nonsymmetric)")
     push!(what, "a larger INNER_MAXIMUM or OUTER_MAXIMUM")
-    both = length(tried) > 1 ? "Tried with the preconditioners $(join(tried, " and ")). " : ""
+    both = length(tried) > 1 ? "Tried with the preconditioners $(join(tried, ", ", " and ")). " : ""
     return both * "What may help: " * join(what, ", ")
 end
 
