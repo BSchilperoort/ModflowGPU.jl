@@ -194,7 +194,7 @@ The step after a failed one starts with the preconditioner it would have had. Wi
 
 This holds in `run_simulation` and in the [stepping API](coupling/stepping.md), also when your own code calls `ModflowGPU.solve`: the last call then does the repetition. With adaptive time steps (ATS6) the
 step is repeated before it is made shorter, and with MXITER above 1 in every pass over the solutions. The CSV files of the iterations (`CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`) have the
-rows of the repetition only. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
+rows of the repetition only. In `:single`, a flow model in which cells can dry is not repeated with adaptive time steps or MXITER above 1. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

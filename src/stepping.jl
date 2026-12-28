@@ -832,7 +832,8 @@ MXITER above 1 and in a loop over `solve` of your own. After a period whose firs
 start with it (1, 2, 4 and then 8 of them before `:mc_ilu0` is tried again), unless their time step is less than half as long.
 A solution that does not converge within OUTER_MAXIMUM is solved once more from the start of the step, the way MODFLOW 6 does
 it: with `:ilu0`, and inner solves that stop at the closures of IMS. When that converges, `:ilu0` stays in use until the end of the stress
-period. The listing file names the step. In an adaptive period this is done before the step gets shorter, and with MXITER above 1 in every pass of the group.
+period. The listing file names the step. In an adaptive period this is done before the step gets shorter, and with MXITER above 1 in every pass of the group
+(both not in `:single` for a flow model in which cells can dry).
 [`ModflowGPU.solve`](@ref) does it too, so a loop over `solve` of your own gives the same results (T9.11).
 
 # Example
@@ -959,12 +960,14 @@ end
 # Picard loop of a solution group.
 function _allow_repeat!(s::Simulation, sol::SolutionRun)
     m, step = sol.model, s.steps[s.istep]
-    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind))
+    # Whether a step is solved once: not in an adaptive period, nor with MXITER above 1.
+    once = (isnothing(s.clock) || !is_adaptive(s.clock, step.kper)) && s.spec.solution_groups[sol.group].mxiter <= 1
+    # Not in Float32 where cells can dry: a failed step was the only sign that a bad solve had dried half of the cells some steps before (flow model 143 of the sweep).
+    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind)) && (once || !(eltype(m) === Float32 && m isa GwfModel && _wets(m)))
     sol.fallback, sol.gaveup = sol.kind, false
     csv_start!(sol.csv)
     sol.start = repeats ? Some(timestep_start(m, sol.solver)) : nothing
-    # The solves with Jacobi (T9.23) only where a step is solved once: not in an adaptive period, nor with MXITER above 1.
-    once = (isnothing(s.clock) || !is_adaptive(s.clock, step.kper)) && s.spec.solution_groups[sol.group].mxiter <= 1
+    # The solves with Jacobi (T9.23).
     repeats && once && (sol.outer.jacobi = sol.jacobi)
     return nothing
 end
