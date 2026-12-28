@@ -57,3 +57,6 @@ function scale_closures(text, factor)
         end,
     )
 end
+
+"The IMS6 file `text` with another RELAXATION_FACTOR of the preconditioner: 0 where it is 0.97 (the default of COMPLEXITY MODERATE), and else 0.97."
+other_relaxation(text) = set_ims(text, ("RELAXATION_FACTOR" => occursin(r"^\s*COMPLEXITY\s+MODERATE"im, text) ? 0.0 : 0.97,))

@@ -166,7 +166,7 @@ Base.eltype(::ConvertibleNpf{T}) where {T} = T
 function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing, tielo = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
     p = s.properties
-    all(==(0), p.icelltype) && return nothing
+    _any_convertible(p) || return nothing
     dev(x) = backend === Array ? x : _device_copy(backend, x)
     top, bot, r = conn.top, conn.bot, s.r
     ihcx = Vector{Int32}(undef, conn.njas)

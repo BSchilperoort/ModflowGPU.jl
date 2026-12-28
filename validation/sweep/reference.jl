@@ -139,9 +139,10 @@ const CHANGES = [
     # With ILUT: mf6's ILU0 often does not converge on a reordered matrix.
     "RCM ordering" => each_ims(s -> set_ims(s, ("REORDERING_METHOD" => "RCM", "PRECONDITIONER_LEVELS" => 5, "PRECONDITIONER_DROP_TOLERANCE" => 1.0e-4))),
     "input x (1 + 1e-14)" => each_real(last_digits),
+    "RELAXATION_FACTOR" => each_ims(other_relaxation),  # T9.22
 ]
 const FLOAT32_CHANGE = each_real(x -> Float64(Float32(x)))
-const REFERENCE_VERSION = 2  # another number when anything above changes
+const REFERENCE_VERSION = 3  # another number when anything above changes
 
 "The reference of one model; see `reference`. `changed` has `nothing` for a change with which mf6 does not converge."
 struct Reference

@@ -111,7 +111,7 @@ function Base.copy(s::TvkState)
     p = s.props
     props = NpfProperties(
         p.icelltype, copy(p.k11), copy(p.k22), copy(p.k33), p.angle1, p.angle2, p.angle3, p.ik22, p.ik33, p.icellavg,
-        p.thickstart, p.sat0, p.wetdry,
+        p.thickstart, p.sat0, p.wetdry, p.drystart,
     )
     return TvkState(copy(s.source), s.conn, s.dis, props, s.k22overk, s.k33overk, copy(s.condsat), copy(s.hyl), copy(s.hyh), copy(s.nodes))
 end
@@ -134,7 +134,7 @@ function tvk_state(spec::GwfSpec, conn::Connectivity, setup::NpfSetup)
     p = setup.properties
     props = NpfProperties(
         p.icelltype, copy(p.k11), copy(p.k22), copy(p.k33), p.angle1, p.angle2, p.angle3, p.ik22, p.ik33, p.icellavg,
-        p.thickstart, p.sat0, p.wetdry,
+        p.thickstart, p.sat0, p.wetdry, p.drystart,
     )
     return TvkState(
         TvSource(t), conn, spec.dis, props, spec.npf.k22overk, spec.npf.k33overk, copy(setup.condsat), copy(setup.hyl), copy(setup.hyh),

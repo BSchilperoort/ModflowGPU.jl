@@ -260,7 +260,7 @@ end
 # with convertible cells or NEWTON (as HFB6, TVK6 and TVS6 in any multi-model solution), and
 # NEWTON models with STO6 next to NEWTON models without it (the pseudo-transient
 # continuation of steady-state periods per model).
-_any_convertible(s::NpfSetup) = any(!=(0), s.properties.icelltype)
+_any_convertible(s::NpfSetup) = _any_convertible(s.properties)
 _any_iconvert(m::GwfSpec) = !isnothing(m.sto) && any(!=(0), m.sto.iconvert)
 
 function _check_solution_convertible(models::Vector{GwfSpec}, setups, exchanges::Vector{ExchangeSpec}, ids)
@@ -463,7 +463,7 @@ function _merge_properties(ps::Vector{NpfProperties})
     kc = something(findfirst(p -> any(!=(0), p.icelltype), ps), 1)
     return NpfProperties(
         cat(:icelltype), cat(:k11), cat(:k22), cat(:k33), angles(:angle1), angles(:angle2), angles(:angle3),
-        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[kc].icellavg, cat(:thickstart), cat(:sat0), wetdry,
+        any(p -> p.ik22, ps), any(p -> p.ik33, ps), ps[kc].icellavg, cat(:thickstart), cat(:sat0), wetdry, cat(:drystart),
     )
 end
 

@@ -130,7 +130,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     xvar = nothing
     xs = nothing
     # `variable` (tests): force the path for a model with XT3D or GNC6.
-    if (spec.npf.xt3d || !isnothing(spec.gnc)) && something(variable, xt3d_variable(spec, setup.properties.icelltype))
+    if (spec.npf.xt3d || !isnothing(spec.gnc)) && something(variable, xt3d_variable(spec, setup.properties.icelltype) || any(setup.properties.drystart))
         xvar = spec.npf.xt3d ? xt3d_var_setup(conn, setup.properties, setup.r; rhs = spec.npf.xt3d_rhs, newton) :
             gnc_var_setup(spec, conn, setup)
         xt3d = Xt3dVarNpf(backend, T, xvar)
@@ -164,7 +164,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
     )
     # `preprocess_input`: `wd(0, hnew)` with the starting heads (IBOUND without the
     # constant heads, which `chd_rp` sets later).
-    isnothing(wd) || wetdry!(m, 0)
+    isnothing(wd) || (wetdry!(m, 0); _dry_start!(m))
     return m
 end
 
@@ -314,7 +314,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy,
     )
     # `preprocess_input` of every model: `wd(0, hnew)` with the starting heads.
-    isnothing(wd) || wetdry!(m, 0)
+    isnothing(wd) || (wetdry!(m, 0); _dry_start!(m))
     return m
 end
 
@@ -534,6 +534,18 @@ function wetdry!(m::GwfModel, kiter::Integer)
     (isempty(wet) && isempty(dry)) || push!(m.conversions, (Int(kiter), wet, dry))
     _ibound_changed!(m)
     return true
+end
+
+# T9.22: the THICKSTRT cells that `wd(0, hnew)` of `preprocess_input` dries (`NpfProperties.drystart`), after the convertible ones. All cells are active before
+# that, so none rewets there.
+function _dry_start!(m::GwfModel)
+    dry = findall(m.setup.properties.drystart)
+    isempty(dry) && return nothing
+    m.ibound_host[dry] .= 0
+    copyto!(m.ibound, m.ibound_host)
+    others = isempty(m.conversions) ? Int32[] : pop!(m.conversions)[3]
+    push!(m.conversions, (0, Int32[], sort!([others; Int32.(dry)])))
+    return _ibound_changed!(m)
 end
 
 # What follows the cells that are active, after they dried or rewetted, or a dry cell got a constant head.

@@ -210,8 +210,10 @@ end
     # T6.9 review: the ICELLTYPE of the binary grid file and DATA-SPDIS is the processed one.
     @test ModflowGPU._mf6_icelltype(npf([-1, 0])) == [1, 0]
     @test ModflowGPU._mf6_icelltype(npf([-1, 1]; thickstrt = true)) == [0, 1]
-    # STRT below the cell bottom is an error.
-    @test_throws MF6InputError npf_setup(npf([-1, -1]; thickstrt = true), IcSpec(; strt = [-1.0, 5.0]), dis, c)
+    # T9.22: with STRT at or below the bottom the cell starts dry (`wd(0, hnew)` comes before the check); with NEWTON it is an error.
+    dry = npf_setup(npf([-1, -1]; thickstrt = true), IcSpec(; strt = [-1.0, 5.0]), dis, c).properties
+    @test dry.drystart == [true, false] && dry.sat0 == [1.0, 0.5] && dry.icelltype == [0, 0]
+    @test_throws MF6InputError npf_setup(npf([-1, -1]; thickstrt = true), IcSpec(; strt = [-1.0, 5.0]), dis, c; newton = true)
 end
 
 # A host stand-in for a package in `check_records`.
@@ -289,15 +291,15 @@ end
 # T6.10: DATA-SAT (NPF SAVE_SATURATION; gwf-npf.f90 `sav_sat`) against mf6 6.8.2: the
 # wetting/drying and Newton test models with SAVE_SATURATION added (dry cells: 0; the
 # smoothed Newton saturation), and two THICKSTRT models built here (confined cells with
-# the saturation of STRT: one with only such cells, `cv === nothing`, one mixed).
+# the saturation of STRT: one with only such cells, `cv === nothing`, one mixed). T9.22: with a cell that starts dry.
 const _SAT_MF6 = get(ENV, "MF6", joinpath(REFERENCE_DIR, "mf6.8.2_linux", "bin", "mf6"))
 
-function _thickstrt_model(ict)
+function _thickstrt_model(ict; strt = [6.0, 5.5, 5.0, 4.0])
     dis = ModflowGPU.build_dis(; delr = 100.0, delc = 100.0, top = 10.0, botm = zeros(4, 1, 1))
     chd = ModflowGPU.build_boundary(:CHD, dis; periods = [1 => (; cells = [(1, 1, 1), (1, 1, 4)], values = [6.0, 4.0])])
     oc = ModflowGPU.build_oc(; head_file = "t.hds", budget_file = "t.cbc", periods = [1 => ["SAVE HEAD ALL", "SAVE BUDGET ALL"]])
     npf = ModflowGPU.build_npf(dis; k = 2.0, icelltype = ict, thickstrt = true, save_saturation = true, save_flows = true)
-    m = ModflowGPU.build_model("t"; dis, npf, ic = ModflowGPU.build_ic(dis; strt = [6.0, 5.5, 5.0, 4.0]), oc, boundaries = [chd])
+    m = ModflowGPU.build_model("t"; dis, npf, ic = ModflowGPU.build_ic(dis; strt), oc, boundaries = [chd])
     ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-9, inner_dvclose = 1.0e-10, inner_rclose = 1.0e-8, linear_acceleration = :bicgstab)
     return ModflowGPU.build_simulation(m; tdis = ModflowGPU.build_tdis(; perlen = 1.0), ims)
 end
@@ -311,6 +313,8 @@ end
             ("newton", joinpath(@__DIR__, "..", "models", "newton"), "nwt.npf", "nwt.cbc"),
             ("thickstrt", _thickstrt_model(-1), "", "t.cbc"),
             ("thickstrt-mixed", _thickstrt_model([-1, 1, 1, -1]), "", "t.cbc"),
+            ("thickstrt-dry", _thickstrt_model(-1; strt = [6.0, 5.5, -1.0, 4.0]), "", "t.cbc"),
+            ("thickstrt-mixed-dry", _thickstrt_model([-1, 1, -1, -1]; strt = [6.0, 5.5, 0.0, 4.0]), "", "t.cbc"),
         ]
         for (name, src, npffile, cbc) in cases
             mktempdir() do dir
@@ -348,6 +352,10 @@ end
                         worst = max(worst, maximum(abs.(qa.aux .- qb.aux)))
                     end
                     @test worst < (p.T === Float64 ? 1.0e-8 : 1.0e-5)
+                    if startswith(name, "thickstrt")
+                        heads(d) = ModflowGPU.read_head(ModflowGPU.open_head_file(joinpath(d, "t.hds")), 1)
+                        @test isapprox(heads(ours), heads(ref); atol = p.T === Float64 ? 1.0e-8 : 1.0e-4, norm = x -> maximum(abs, x))
+                    end
                     @info "DATA-SAT $name vs mf6, :$(p.preset): max |Δsat| = $(round(worst; sigdigits = 3))"
                 end
             end

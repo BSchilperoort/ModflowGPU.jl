@@ -161,7 +161,8 @@ after `source_griddata` and `prepcheck`:
   confined (ICELLTYPE 0) with the saturated thickness of the starting head;
 - `sat0` (T6.1): the initial saturation of each cell (`calc_initial_sat`: 1, or
   `(STRT − bot)/(top − bot)` for `thickstart` cells), used by `calc_condsat`;
-- `wetdry` (T6.1): WETDRY by reduced node with REWET, `nothing` without.
+- `wetdry` (T6.1): WETDRY by reduced node with REWET, `nothing` without;
+- `drystart` (T9.22): `thickstart` cells whose STRT is not above their bottom: they start dry.
 """
 struct NpfProperties
     icelltype::Vector{Int32}
@@ -177,7 +178,11 @@ struct NpfProperties
     thickstart::Vector{Bool}
     sat0::Vector{Float64}
     wetdry::Union{Nothing, Vector{Float64}}
+    drystart::Vector{Bool}
 end
+
+# Whether cells can be dry: convertible ones, or THICKSTRT cells that start dry (T9.22).
+_any_convertible(p::NpfProperties) = any(!=(0), p.icelltype) || any(p.drystart)
 
 # gwf-npf.f90 `prepcheck` fmtkerr: "Hydraulic property <name> is <= 0 for cell <cellid> <1PG15.6>".
 function _check_positive!(errors, name, k, nodeuser, g::GridDims)
@@ -266,25 +271,31 @@ function npf_properties(
 
     # gwf-npf.f90 `preprocess_input`: without THICKSTRT, negative ICELLTYPE means 1; with
     # it, such a cell is confined (ICELLTYPE 0) with the saturation of the starting head
-    # (`ithickstartflag`, `calc_initial_sat`: `thksat` of STRT, not clamped), and STRT below
-    # the cell bottom is an error.
+    # (`ithickstartflag`, `calc_initial_sat`: `thksat` of STRT, not clamped). With NEWTON, STRT below
+    # the cell bottom is an error. T9.22: without it `wd(0, hnew)` comes first, so a cell with STRT at or below its bottom goes dry
+    # (IBOUND 0, saturation 1) and is never checked.
     nodes = Int(conn.nodes)
     icelltype = Vector{Int32}(undef, nodes)
     thickstart = falses(nodes)
     sat0 = ones(nodes)
+    drystart = falses(nodes)
     for n in 1:nodes
         ict = npf.icelltype[nu[n]]
         if ict < 0 && npf.thickstrt
             isnothing(strt) && throw(ArgumentError("npf_properties: THICKSTRT needs the starting heads (`strt`)"))
             s = Float64(strt[nu[n]])
             topn, botn = conn.top[n], conn.bot[n]
+            thickstart[n] = true
+            icelltype[n] = 0
+            if !newton && min(s, topn) <= botn
+                drystart[n] = true
+                continue
+            end
             if botn > s
                 push!(errors, "Negative cell thickness at cell $(_shape_string(cellid(g, nu[n])))")
                 push!(errors, rstrip(" Initial head, bottom elevation:" * _fortran_1pg(s; w = 13, d = 5) * _fortran_1pg(botn; w = 13, d = 5)))
             end
             sat0[n] = s >= topn ? 1.0 : (s - botn) / (topn - botn)
-            thickstart[n] = true
-            icelltype[n] = 0
         else
             icelltype[n] = ict < 0 ? Int32(1) : ict
         end
@@ -294,7 +305,7 @@ function npf_properties(
     check_xt3d(npf, dis, icelltype; newton)
     wetdry = npf.rewet && !isnothing(npf.wetdry) ? npf.wetdry[nu] : nothing
     return NpfProperties(
-        icelltype, k11, k22, k33, angle1, angle2, angle3, ik22, ik33, _ICELLAVG[npf.cell_averaging], thickstart, sat0, wetdry,
+        icelltype, k11, k22, k33, angle1, angle2, angle3, ik22, ik33, _ICELLAVG[npf.cell_averaging], thickstart, sat0, wetdry, drystart,
     )
 end
 
