@@ -183,7 +183,7 @@ written on the device through `device_bound!` since it was last staged in full f
 host and device index and value buffers, built on first use; `nothing` otherwise) and
 `nocheck` (T6.10: the simulation option NOCHECK, set by `initialize`; skips the `bnd_ck`
 checks of `check_records`, i.e. all but EVT's `check_pxdp`, and the RIV part of the
-device BOUND check; `false` on construction).
+device BOUND check; `false` on construction) and `aux_version` (T9.14: the number of `set_aux!` calls).
 `bound_values(pkg, r)` gives the Float64 values of `bound`.
 """
 mutable struct BoundaryPackage{K, T <: AbstractFloat, VI <: AbstractVector{Int32}, VT <: AbstractVector{T}, MT <: AbstractMatrix{T}}
@@ -220,6 +220,7 @@ mutable struct BoundaryPackage{K, T <: AbstractFloat, VI <: AbstractVector{Int32
     device_written::Bool
     tsscatter::Any
     nocheck::Bool
+    aux_version::Int
 end
 
 # The staging buffer of `bound` on the host, and the result of `pin_memory!` (kept so the
@@ -248,7 +249,7 @@ function BoundaryPackage{K, T}(
         zeros(Int32, maxbound), zeros(Float64, ncol, maxbound), String[], 0, false, staging, pinned,
         zeros(Int32, conn.nodes + 1), zeros(Int32, maxbound),
         zeros(isempty(head_columns(BoundaryKind{K}())) ? 0 : maxbound), nothing, nothing, (NaN, NaN),
-        Vector{Int32}(icelltype), false, Int32(uoffset), false, nothing, false,
+        Vector{Int32}(icelltype), false, Int32(uoffset), false, nothing, false, 0,
     )
 end
 
@@ -268,7 +269,7 @@ function Adapt.adapt_structure(to, p::BoundaryPackage)
         p.nbound, p.iblock, copy(p.nodelist_host), copy(p.bound_user), copy(p.boundname), p.bound_version, p.user_stale,
         staging, pinned, copy(p.nodeptr_host), copy(p.noderec_host), copy(p.rrec), p.rrec_for,
         isnothing(p.tsblock) ? nothing : _ts_working_copy(p.tsblock), p.tswindow, p.icelltype, p.moved, p.uoffset,
-        p.device_written, nothing, p.nocheck,
+        p.device_written, nothing, p.nocheck, p.aux_version,
     )
 end
 
@@ -546,7 +547,7 @@ API write, the series entries replace the written values of their columns.
 """
 function advance_time_series!(pkg::BoundaryPackage, window::NTuple{2, Float64}, r::AbstractVector{Float64})
     blk = pkg.tsblock
-    (isnothing(blk) || pkg.tswindow == window) && return false
+    (isnothing(blk) || !_has_time_series(blk) || pkg.tswindow == window) && return false
     _eval_time_series!(pkg.spec, blk, window)
     pkg.tswindow = window
     pkg.user_stale || _ts_to_user!(pkg, blk)
@@ -920,6 +921,42 @@ function set_bound!(pkg::BoundaryPackage, r::AbstractVector{Float64})
     pkg.bound_version += 1
     _stage_bound!(pkg, r)
     return pkg
+end
+
+"""
+    aux_values(pkg::BoundaryPackage) -> Matrix{Float64}
+
+The auxiliary variables of the records `(naux, maxbound)` (T9.14, `AUXVAR_IDM` of the stepping API); 0 after the records in force.
+"""
+function aux_values(pkg::BoundaryPackage)
+    a = zeros(length(pkg.spec.auxnames), length(pkg.nodelist_host))
+    pkg.iblock > 0 && copyto!(view(a, :, 1:pkg.nbound), view(_block_data(pkg).auxvar, :, 1:pkg.nbound))
+    return a
+end
+
+"""
+    set_aux!(pkg::BoundaryPackage, x, r) -> pkg
+
+Set the auxiliary variables to `x` `(naux, maxbound)` until new period data replace them (T9.14; a time series sets its own in every step). They go into a
+working copy of the PERIOD block, not into the spec. Columns of `bound` that depend on them (MULTIPLIER, a value given as an auxiliary variable) are sent to
+the device again, as `set_bound!` does. Before the first PERIOD block there are no records and nothing is done.
+"""
+function set_aux!(pkg::BoundaryPackage{K}, x::AbstractArray, r::AbstractVector{Float64}) where {K}
+    pkg.iblock > 0 || return pkg
+    bound_user!(pkg)
+    p = _block_data(pkg)
+    x = reshape(x, length(pkg.spec.auxnames), :)
+    aux = copy(p.auxvar)
+    copyto!(view(aux, :, 1:pkg.nbound), view(x, :, 1:pkg.nbound))
+    pkg.tsblock = p isa PeriodList ? PeriodList(p.nodeu, p.bound, aux, p.boundname, p.ts) : ArrayPeriod(p.layer, p.values, aux, p.tas, p.given)
+    pkg.aux_version += 1
+    uses = pkg.spec.auxmultcol > 0
+    for (c, src) in enumerate(bound_layout(BoundaryKind{K}(), pkg.spec))
+        (src isa Float64 || src[1] !== :aux) && continue
+        uses = true
+        copyto!(view(pkg.bound_user, c, 1:pkg.nbound), view(aux, src[2], 1:pkg.nbound))
+    end
+    return uses ? set_bound!(pkg, r) : pkg
 end
 
 # The node→record map of the first `n` records of `nodelist` (reduced nodes, 0 without a

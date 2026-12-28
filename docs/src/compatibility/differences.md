@@ -178,13 +178,14 @@ This is a deliberate difference: MODFLOW 6 uses these flows as they are.
   when no water enters that cell, nor the dry cells above it. Water enters by any flow from a stress package, from a cell at the side, from a
   cell above that is not completely dry, or through an exchange with another flow model, however small; a constant-head cell always counts
   as getting water. Completely dry means no water at the start and at the end of the time step.
-- **When:** only for flow models with `NEWTON` in memory, not for flows read through FMI6. The flow model, its budget and its output files do not
+- **When:** only for flow models with `NEWTON` in memory and without `BUY6`, not for flows read through FMI6. The flow model, its budget and its output files do not
   change.
 - **Why:** by the water balance of the dry cells such a flow is 0. The computed flow, often about 1e-13, is only rounding or what the solver
   leaves. A transport model keeps the dry cells of a `NEWTON` model active, as MODFLOW 6 does, so this flow would replace the concentration of
   the dry cell, which counts when the cell rewets. MODFLOW 6 has such flows too, but not the same ones.
 - **Effect:** a dry cell that gets no water keeps its concentration. Results are more often equal to those of MODFLOW 6, but its own
   rounding flows remain a difference: the concentration of cells that dry and rewet can differ. No real flow is lost.
+- **Models with `BUY6`:** the flows are used as they are, like in MODFLOW 6. There the concentration of a dry cell also sets its density, and this matches MODFLOW 6 better.
 - **Not covered:** the flows of a dry cell with several cells below it (DISU) are kept, rounding included.
 
 In `:single` a very small recharge (about 1e-9 of the other flows) through dry cells is smaller than the rounding of the heads. Its flow is

@@ -390,7 +390,9 @@ function initialize(
             pkg.nocheck = sim.nocheck
         end
         pc = preconditioner === :auto && isempty(precond_options) ? auto_preconditioner(m) : preconditioner
-        ps = PicardSolver(m, PicardSettings(sol.ims, T; relative = !(m isa GwfModel), scaled = solution_scaled(sol.models), closures, preconditioner = pc, precond_options); Ts, Tp)
+        # T9.14: `gwf_get_iasym` does not look at BUY6, so MF6 runs CG on a nonsymmetric matrix. BiCGSTAB has the same solution.
+        ims = m isa GwfModel && _density_asymmetric(m.buy) ? _with(sol.ims; linear_acceleration = :bicgstab) : sol.ims
+        ps = PicardSolver(m, PicardSettings(ims, T; relative = !(m isa GwfModel), scaled = solution_scaled(sol.models), closures, preconditioner = pc, precond_options); Ts, Tp)
         push!(runs, (; sol, m, ps, multi))
     end
     views = Any[]
@@ -1499,6 +1501,7 @@ function _variable(s::Simulation, address::AbstractString)
             (s, x) -> (copyto!(pkg(s).bound_user, x); set_bound!(pkg(s), m.conn.bot)),
             s -> vec(pkg(s).bound), v == "TSPVAR" ? "M/L3" : "M/T", s -> pkg(s).bound_version, s -> vec(bound_user!(pkg(s))),
         )
+        v == "AUXVAR_IDM" && !isempty(pkg(s).spec.auxnames) && return _aux_variable(m, _find_package(m, parts[2]), isnothing(r) ? m.conn.bot : r)
         v == "NODELIST" && return _Variable(
             s -> copy(pkg(s).nodelist_host), nothing, s -> pkg(s).nodelist, "-", s -> pkg(s).bound_version, s -> pkg(s).nodelist_host,
         )
@@ -1508,6 +1511,13 @@ function _variable(s::Simulation, address::AbstractString)
     end
     throw(ArgumentError("unknown address \"$address\"; supported: $(join(var_addresses(s), ", "))"))
 end
+
+# T9.14: the auxiliary variables of package `ip` of `m` (BoundaryPackageExt.f90 `bnd_ext_allocate_arrays`), used at once: by the MULTIPLIER, BUY6 and SSM6.
+_aux_variable(m, ip, r) = _Variable(
+    _ -> aux_values(m.packages[ip]),
+    (_, x) -> (set_aux!(m.packages[ip], x, r); m isa GwfModel && !isnothing(m.buy) && buy_records!(m.buy, ip, m.packages[ip], r)),
+    nothing, "-",
+)
 
 # gwt-cnc.f90, gwt-src.f90: the name of the array with the values of a transport package. (BOUND exists too in libmf6 6.8.2, but stays 0.)
 _vector_name(::BoundaryPackage) = nothing
@@ -1600,6 +1610,7 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
                 (s, xs) -> (copyto!(pkg(s).bound_user, xs); set_bound!(pkg(s), mm.setup.r)),
                 s -> pkg(s).bound, "-", s -> pkg(s).bound_version, s -> bound_user!(pkg(s)),
             )
+            x == "AUXVAR_IDM" && !isempty(pkg(s).spec.auxnames) && return _aux_variable(mm, ip, mm.setup.r)
             x == "NODELIST" && return _Variable(
                 s -> Int32[n > 0 ? n - off : n for n in pkg(s).nodelist_host], nothing, s -> pkg(s).nodelist, "-",
             )
@@ -1624,6 +1635,8 @@ libmf6 names them, for a model `<model>` with stress packages `<package>`:
 - `<model>/<package>/BOUND`, `NODELIST`, `SIMVALS` (simulated flows), `NBOUND`,
   `MAXBOUND`; for a transport model (T9.11) also `TSPVAR` of a CNC6 and `SMASSRATE` of a SRC6 package: the
   values of BOUND as a vector, the name that libmf6 uses for them;
+- `<model>/<package>/AUXVAR_IDM` (T9.14) of a package with auxiliary variables: their values `(naux, maxbound)`, in the order of the
+  AUXILIARY option (a density or concentration for BUY6 or SSM6, a multiplier);
 - `__INPUT__/<model>/SSM-SPC<n>/CONCENTRATION` (T9.11): the concentrations of an SPC6 file with list input, by record of the flow
   package (length MAXBOUND of the file); `n` is the number of the file in the FILEINPUT block of SSM6. With READASARRAYS
   `<model>/SPC-<i>/DBLVEC`, one value per cell of a layer; `i` is the number of the flow package in the flow model;
@@ -1652,6 +1665,7 @@ function var_addresses(s::Simulation)
         for ip in _vpackages(mv)
             p = _vmodel(mv).packages[ip]
             append!(a, ["$mn/$(uppercase(p.spec.name))/$v" for v in ("BOUND", "NODELIST", "SIMVALS", "NBOUND", "MAXBOUND")])
+            isempty(p.spec.auxnames) || push!(a, "$mn/$(uppercase(p.spec.name))/AUXVAR_IDM")
             isnothing(_vector_name(p)) || push!(a, "$mn/$(uppercase(p.spec.name))/$(_vector_name(p))")
         end
         append!(a, first.(_spc_addresses(mv)))
@@ -1665,7 +1679,7 @@ end
     input_addresses(sim::Simulation) -> Vector{String}
 
 The addresses that [`set_value`](@ref) accepts (and whose [`get_value_ptr`](@ref) mirrors
-may be written): `"<model>/X"`, `"<model>/<package>/BOUND"` of every stress package and, for transport models, `TSPVAR`, `SMASSRATE` and
+may be written): `"<model>/X"`, `"<model>/<package>/BOUND"` and `AUXVAR_IDM` of every stress package and, for transport models, `TSPVAR`, `SMASSRATE` and
 the concentrations of SPC6 files.
 """
 input_addresses(s::Simulation) = filter(a -> !isnothing(_variable(s, a).set), var_addresses(s))

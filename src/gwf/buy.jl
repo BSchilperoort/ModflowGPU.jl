@@ -288,6 +288,10 @@ function _adapt_buy(to, b::BuyState, npf::NpfModel)
 end
 _adapt_buy(to, ::Nothing, npf) = nothing
 
+# Whether the matrix is not symmetric because of the density terms.
+_density_asymmetric(::Nothing) = false
+_density_asymmetric(b::BuyState) = b.npf.cond.iform == Int32(2)
+
 # --- Density
 
 @kernel function buy_density_kernel!(drel, @Const(c), @Const(ibound), slope, cref, offset::Int32, first::Bool)
