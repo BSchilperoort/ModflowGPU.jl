@@ -625,7 +625,10 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     # T6.16: the retry of a failed ATS step starts again from the heads at the start of the
     # step (gwf.f90 `gwf_ad` with `iFailedStepRetry > 0`: `x ← xold`), on the device.
     # (A transport model does that in `start_timestep!`.)
-    s.retry > 0 && sol.model isa GwfModel && copyto!(sol.model.h, sol.model.hold)
+    if s.retry > 0 && sol.model isa GwfModel
+        copyto!(sol.model.h, sol.model.hold)
+        start_remainder!(sol.model.remainder, sol.model.ibound; retry = true)
+    end
     # `sln_ad`: MF6 writes the CSV headers at every try of step 1 of period 1.
     step = s.steps[s.istep]
     (s.retry > 0 && step.kper == 1 && step.kstp == 1 && !isnothing(sol.csv)) && csv_retry_headers!(sol.csv)
@@ -1025,7 +1028,7 @@ end
 function _confirmed!(sol::SolutionRun, kstp::Integer)
     m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
     x, n = _dependent(m), Int(m.conn.nodes)
-    kept = (_formulation_state(m)..., x)
+    kept = (_formulation_state(m)..., x, (isnothing(_remainder(m)) ? () : (_remainder(m).low,))...)
     first = copy.(kept)
     check = OuterState(ps; others = [:ilu0], sol.solvers)
     closure, ok = state.dvclose * state.dscale, false
@@ -1044,7 +1047,7 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
             copyto!.(kept, before)
             break
         end
-        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true)
+        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true, remainder = _remainder(m))
     end
     ok || copyto!.(kept, first)
     state.converged &= ok

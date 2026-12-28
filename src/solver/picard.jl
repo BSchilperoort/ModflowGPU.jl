@@ -310,6 +310,7 @@ function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
         copyto!(m.ibound, start.ibound)
         _ibound_changed!(m)
     end
+    start_remainder!(m.remainder, m.ibound; retry = true)
     return m
 end
 
@@ -386,6 +387,8 @@ function _matrix_colors(m::GwfModel)
 end
 auto_preconditioner(m::GwfModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
 _dependent(m::GwfModel) = m.h
+_remainder(::NumericalModel) = nothing
+_remainder(m::GwfModel) = m.remainder
 _ibound(m::GwfModel) = m.ibound
 _newton(m::GwfModel) = m.newton
 # Whether the model has the rows of `drained_rows!` (`colscale` of `solve!`).
@@ -703,7 +706,7 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     # and for NEWTON UNDER_RELAXATION.
     nur = _newton_ur(m)
     (bt || nur) && !state.converged && save_hprev!(ps.hprev, x, ibound, ds)
-    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, full, rescale = ds / ds0)
+    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, full, rescale = ds / ds0, remainder = _remainder(m))
     if nur && !state.converged
         # npf_nur, sln_nur_has_converged (T6.2).
         adjusted, dxold, hncg_nur, lrch_nur = @timed_section :underrelax newton_ur!(ps.reducer, m, ps.hprev)

@@ -55,6 +55,7 @@ A GWF model ready to run on a device in precision `T` (state and assembly):
   (`(kiter, wet, dry)` with reduced nodes in MF6's order, one entry per call that converted
   a cell; the initial call of the constructor has `kiter` 0), for the listing
   (`write_conversions`).
+- T9.22: `remainder`, the `Remainder` of `h` and `hold` in Float32, else `nothing`.
 - T9.14: `buy` (`BuyState`, src/gwf/buy.jl, of a model with BUY6, else `nothing`).
 - T6.16: `keephead` (host, one per node with convertible cells, else empty): cells that went
   dry in a failed ATS try and cannot rewet. The retry restores their head (`x ← xold`,
@@ -113,6 +114,8 @@ mutable struct GwfModel{T <: AbstractFloat, B <: Backend, C <: CsrStructure, N <
     const keephead::Vector{Bool}
     # T9.14: BUY6 (`BuyState`), or `nothing`.
     const buy::Any
+    # T9.22: the `Remainder` of the heads in Float32, else `nothing`.
+    const remainder::Any
 end
 
 function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; variable::Union{Nothing, Bool} = nothing) where {T <: AbstractFloat}
@@ -160,7 +163,7 @@ function GwfModel(backend::Backend, ::Type{T}, spec::GwfSpec, nper::Integer; var
         spec, backend, conn, setup, csr, npf, sys, packages, sto, _device_copy(backend, T.(conn.area)),
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, nothing, nothing, Tuple{Int, Vector{Int32}, Vector{Int32}}[], hfb, tvk,
-        xvar, NTuple{3, Int}[], zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy,
+        xvar, NTuple{3, Int}[], zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy, Remainder(backend, T, conn.nodes),
     )
     # `preprocess_input`: `wd(0, hnew)` with the starting heads (IBOUND without the
     # constant heads, which `chd_rp` sets later).
@@ -217,7 +220,7 @@ function Adapt.adapt_structure(to, m::GwfModel)
         copy(m.ibound_host), h, adapt(to, m.hold), adapt(to, m.res), adapt(to, m.δ), adapt(to, m.flowja), m.kper,
         nothing, 0, adapt(to, m.wd), m.newton, adapt(to, m.nurbot), adapt(to, m.vol), m.delt, adapt(to, m.xt3d), scsr,
         m.solution, adapt(to, m.exgentry), copy(m.conversions), isnothing(m.hfb) ? nothing : copy(m.hfb),
-        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet), copy(m.keephead), _adapt_buy(to, m.buy, npf),
+        isnothing(m.tvk) ? nothing : copy(m.tvk), deepcopy(m.xvar), copy(m.exgrewet), copy(m.keephead), _adapt_buy(to, m.buy, npf), adapt(to, m.remainder),
     )
 end
 
@@ -311,7 +314,7 @@ function GwfModel(backend::Backend, ::Type{T}, sol::SolutionSetup, nper::Integer
         _device_copy(backend, ibh), ibh, h, hold, z(), z(), KernelAbstractions.zeros(backend, T, conn.nja), 0,
         nothing, 0, wd, newton, nurbot, vol, 0.0, xt3d, scsr, sol, _device_copy(backend, sol.exgentry),
         Tuple{Int, Vector{Int32}, Vector{Int32}}[], nothing, nothing, nothing, NTuple{3, Int}[],
-        zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy,
+        zeros(Bool, isnothing(wd) ? 0 : conn.nodes), buy, Remainder(backend, T, conn.nodes),
     )
     # `preprocess_input` of every model: `wd(0, hnew)` with the starting heads.
     isnothing(wd) || (wetdry!(m, 0); _dry_start!(m))
@@ -420,6 +423,7 @@ function start_timestep!(m::GwfModel, delt::Float64)
             apply_chd_heads!(m.hold, pkg)
         end
     end
+    start_remainder!(m.remainder, m.ibound)
     return m
 end
 
@@ -478,6 +482,7 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
         xt3d_formulate_system!(m.sys, m.res, m.csr, m.scsr, m.xt3d, m.h, m.ibound, pkgs, storage; offdiag, terms, scale)
     end
     m.offdiag = symmetric
+    remainder_residual!(m.res, m.remainder, m.sys.amat, m.scsr, m.ibound, storage)
     return m
 end
 

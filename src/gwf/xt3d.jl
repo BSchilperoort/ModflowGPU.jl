@@ -536,6 +536,10 @@ function CsrStructure(backend::Backend, s::Xt3dSetup)
     )
 end
 
+# In the place of `tdr` for the flow between the remainders of the heads (T9.22).
+struct NoOffset end
+@inline Base.getindex(::NoOffset, t) = false
+
 # Flow into the lower-numbered node of symmetric connection `j` (offset heads `h`), its
 # primary term (`chat01`) and the sum of the terms' magnitudes (the scale of the rounding
 # of the flow, for the Float32 rclose floor: the terms of a face cancel), compensated sum in
@@ -605,10 +609,7 @@ end
                 end
             end
             terms && (rhs[n] = s)
-            tb_ = bd * hn
-            rs, rc = _sum_add(rs, rc, -tb_)
-            rs, rc = _sum_add(rs, rc, br)
-            sc += abs(tb_) + abs(br)
+            rs, rc, sc = _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
         else
             amat[sid] = one(T)
             diag[n] = one(T)
@@ -647,7 +648,7 @@ function xt3d_formulate_system!(
     return sys
 end
 
-@kernel function xt3d_flowja_kernel!(flowja, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(tptr), @Const(ta), @Const(tb), @Const(tc), @Const(tdr), @Const(h), @Const(ibound))
+@kernel function xt3d_flowja_kernel!(flowja, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(tptr), @Const(ta), @Const(tb), @Const(tc), @Const(tdr), @Const(h), @Const(ibound), remainder)
     ii = @index(Global)
     T = eltype(flowja)
     @inbounds begin
@@ -660,6 +661,7 @@ end
                 flowja[ii] = zero(T)
             else
                 q, _, _ = _xt3d_flux(tptr, ta, tb, tc, tdr, h, jas[ii])
+                remainder === nothing || (q += _xt3d_flux(tptr, ta, tb, tc, NoOffset(), remainder.low, jas[ii])[1])
                 flowja[ii] = m > n ? q : -q
             end
         end
@@ -667,15 +669,15 @@ end
 end
 
 """
-    xt3d_flowja!(flowja, csr::CsrStructure, x::Xt3dNpf, h, ibound) -> flowja
+    xt3d_flowja!(flowja, csr::CsrStructure, x::Xt3dNpf, h, ibound; remainder = nothing) -> flowja
 
 Connection flows of an XT3D model (`xt3d_flowja`): entry `ii` of row `n` gets the XT3D flow
 into `n` from `ja[ii]` (zero when either cell is inactive), the diagonal entries are
 zeroed. Exactly antisymmetric (both entries evaluate the same sum).
 """
-function xt3d_flowja!(flowja, csr::CsrStructure, x::Xt3dNpf, h, ibound)
+function xt3d_flowja!(flowja, csr::CsrStructure, x::Xt3dNpf, h, ibound; remainder = nothing)
     xt3d_flowja_kernel!(get_backend(flowja), _WG)(
-        flowja, csr.ia, csr.ja, csr.jas, csr.irow, x.tptr, x.ta, x.tb, x.tc, x.tdr, h, ibound; ndrange = csr.nja,
+        flowja, csr.ia, csr.ja, csr.jas, csr.irow, x.tptr, x.ta, x.tb, x.tc, x.tdr, h, ibound, remainder; ndrange = csr.nja,
     )
     return flowja
 end

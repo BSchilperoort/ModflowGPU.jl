@@ -370,6 +370,105 @@ end
     return d, s, j
 end
 
+# --- Float32: what the rounding of the heads leaves (T9.22)
+
+"""
+    Remainder{V}
+
+What the rounding to `Float32` left of the heads (or concentrations) of a model: the state is `x + low`, and at the start of the time step `old + lowold`, with `x` and `old`
+the vectors of the model. A correction of the outer iterations is far smaller than the head it changes, and the flow of a cell with a large conductance (a boundary, storage) is that
+conductance times a difference far below the resolution of the head. `low` is 0 in cells that are not active. In Float64 a model has `nothing` instead, and nothing changes.
+
+    Remainder(backend, T, n) -> Remainder or nothing
+"""
+struct Remainder{V <: AbstractVector}
+    low::V
+    lowold::V
+end
+Adapt.@adapt_structure Remainder
+
+Remainder(backend::Backend, ::Type{T}, n::Integer) where {T} = nothing
+Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder(KernelAbstractions.zeros(backend, Float32, n), KernelAbstractions.zeros(backend, Float32, n))
+
+# `x + y` and what its rounding leaves (Knuth).
+@inline function _two_sum(x, y)
+    s = x + y
+    b = s - x
+    return s, (x - (s - b)) + (y - b)
+end
+
+# The storage of a row: how fast the rate changes with the head at the start of the step (`_storage_slopes`).
+@inline _old_storage_slope(n, ::Nothing) = false
+@inline function _old_storage_slope(n, sto::Tuple)
+    rho, hold = sto[1], sto[2]
+    conv = length(sto) > 2 ? sto[3] : nothing
+    old = length(sto) > 3 ? sto[4] : nothing
+    a, b = old === nothing ? _storage_slopes(rho, _rho2(conv), conv, hold, n) : _storage_slopes(old.rhoold, old.rho2old, conv, hold, n)
+    return a + b
+end
+
+@kernel function remainder_residual_kernel!(res, @Const(amat), @Const(ia), @Const(ja), @Const(low), @Const(lowold), @Const(ibound), sto)
+    n = @index(Global)
+    @inbounds if ibound[n] > Int32(0)
+        s = -_old_storage_slope(n, sto) * lowold[n]
+        for ii in ia[n]:(ia[n + 1] - Int32(1))
+            s += amat[ii] * low[ja[ii]]
+        end
+        res[n] -= s
+    end
+end
+
+# The residual of `x + low` from that of `x`: `res − A·low`, and the storage of `lowold`.
+remainder_residual!(res, ::Nothing, amat, csr, ibound, sto) = res
+function remainder_residual!(res, r::Remainder, amat, csr, ibound, sto)
+    remainder_residual_kernel!(get_backend(res), _WG)(res, amat, csr.ia, csr.ja, r.low, r.lowold, ibound, sto; ndrange = length(res))
+    return res
+end
+
+@kernel function start_remainder_kernel!(low, lowold, @Const(ibound), retry::Bool)
+    n = @index(Global)
+    @inbounds begin
+        ibound[n] > Int32(0) || (low[n] = lowold[n] = zero(eltype(low)))
+        retry ? (low[n] = lowold[n]) : (lowold[n] = low[n])
+    end
+end
+
+# At the start of a time step, or (`retry`) of another try of it.
+start_remainder!(::Nothing, ibound; retry::Bool = false) = nothing
+function start_remainder!(r::Remainder, ibound; retry::Bool = false)
+    start_remainder_kernel!(get_backend(r.low), _WG)(r.low, r.lowold, ibound, retry; ndrange = length(r.low))
+    return nothing
+end
+
+# The boundary and storage terms of a row in the residual. In Float32 record by record, as the budget has them (`boundary_simvals_kernel!`, `storage_rates`): the sums `bd` and `br` lose the
+# small ones next to a large conductance.
+@inline function _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
+    tb = bd * hn
+    rs, rc = _sum_add(rs, rc, -tb)
+    rs, rc = _sum_add(rs, rc, br)
+    return rs, rc, sc + abs(tb) + abs(br)
+end
+@inline function _add_cell_terms(rs::Float32, rc, sc, n, hn, bd, br, pkgs, sto, h)
+    rs, rc, sc = _add_package_flows(rs, rc, sc, n, hn, pkgs)
+    sto === nothing && return rs, rc, sc
+    q, qy = storage_rates(sto[1], sto[2], length(sto) > 2 ? sto[3] : nothing, h, n, length(sto) > 3 ? sto[4] : nothing)
+    rs, rc = _sum_add(rs, rc, -q)
+    rs, rc = _sum_add(rs, rc, -qy)
+    return rs, rc, sc + abs(q) + abs(qy)
+end
+
+@inline _add_package_flows(rs, rc, sc, n, hn, ::Tuple{}) = (rs, rc, sc)
+@inline function _add_package_flows(rs, rc, sc, n, hn, pkgs::Tuple)
+    hcof, rhs, nodeptr, noderec = pkgs[1][(end - 3):end]
+    @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
+        i = noderec[k]
+        q = record_flow(hcof[i], rhs[i], hn)
+        rs, rc = _sum_add(rs, rc, -q)
+        sc += abs(q)
+    end
+    return _add_package_flows(rs, rc, sc, n, hn, Base.tail(pkgs))
+end
+
 @kernel function formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(condsat), @Const(Δr),
         @Const(h), @Const(ibound), pkgs, sto, symmetric::Bool, offdiag::Bool, terms::Bool, tiny, jac::Bool,
@@ -421,10 +520,7 @@ end
             amat[id] = d
             diag[n] = d
             terms && (rhs[n] = s)
-            tb = bd * hn
-            rs, rc = _sum_add(rs, rc, -tb)
-            rs, rc = _sum_add(rs, rc, br)
-            sc += abs(tb) + abs(br)
+            rs, rc, sc = _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
         else
             amat[id] = one(T)
             diag[n] = one(T)

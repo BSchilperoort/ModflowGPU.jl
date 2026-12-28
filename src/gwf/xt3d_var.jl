@@ -662,10 +662,7 @@ end
             amat[sid] = d
             diag[n] = d
             terms && (rhs[n] = s)
-            tb_ = bd * hn
-            rs, rc = _sum_add(rs, rc, -tb_)
-            rs, rc = _sum_add(rs, rc, br)
-            sc += abs(tb_) + abs(br)
+            rs, rc, sc = _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
         else
             amat[sid] = one(T)
             diag[n] = one(T)
