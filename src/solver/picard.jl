@@ -740,7 +740,7 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32: heads of nearly steady sections were up to 700 m off with them (T9.25). Nor for flow with a
     # preconditioner that the user chose (6 km), as long as the residual is not a tenth of the largest one at the start of a step of this period.
     unsolved = res.status === :accepted && !_close(res, krylov.settings.goal) &&
-        (eltype(m) === Float32 || chosen && res.l2norm > krylov.settings.goal.reduction * state.residual0)
+        (eltype(m) === Float32 || chosen && res.l2norm > max(krylov.settings.goal.reduction, USEFUL_REDUCTION) * state.residual0)
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
 end
 
@@ -756,7 +756,7 @@ end
 _reached(res::KrylovResult) = res.status in (:converged, :criterion)
 
 # Whether a solve that ended before its goal has done something. The closures of IMS can be met by a first iteration that solves nothing.
-_close(res::KrylovResult, goal::InnerGoal) = res.status === :accepted && res.l2norm <= goal.reduction * res.l2norm0
+_close(res::KrylovResult, goal::InnerGoal) = res.status === :accepted && res.l2norm <= max(goal.reduction, USEFUL_REDUCTION) * res.l2norm0
 
 # The outer solver with preconditioner `kind`, made when first needed.
 _solver!(solvers::Dict{Symbol, PicardSolver}, ps::PicardSolver, kind::Symbol) = get!(() -> with_preconditioner(ps, kind), solvers, kind)

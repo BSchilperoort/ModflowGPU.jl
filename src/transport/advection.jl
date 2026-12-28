@@ -79,6 +79,20 @@ concentrations `c`: MF6's `-qnm·phi_face%rhs`. Zero for UPSTREAM and CENTRAL.
 """
 @inline high_order_flux(scheme, jas, n, m, ii, q, c) = zero(q)
 
+# The concentrations with what rounding them left (`Remainder`, Float32): the limiter takes ratios of differences between neighbours, and with
+# rounded concentrations it keeps the outer iterations going in a cycle.
+struct SummedVector{C, L}
+    c::C
+    low::L
+end
+Adapt.@adapt_structure SummedVector
+@inline _summed(c, ::Nothing) = c
+@inline _summed(c, x) = SummedVector(c, x.low)
+@inline _minus(c, m, n) = @inbounds c[m] - c[n]
+@inline _minus(x::SummedVector, m, n) = @inbounds (x.c[m] - x.c[n]) + (x.low[m] - x.low[n])
+@inline _value(c, n) = @inbounds c[n]
+@inline _value(x::SummedVector, n) = @inbounds x.c[n]
+
 # Half the van Leer limiter times `b`, for the ratio `a/b` of the gradients: θ(r)·b/2 = |r|/(1 + |r|)·b for r > 0. In this
 # form nothing overflows in Float32 where `a` holds the 1e30 of a dry cell.
 @inline _van_leer(a, b) = (a > zero(a)) == (b > zero(b)) && a != zero(a) ? b / (one(b) + b / a) : zero(b)
@@ -89,9 +103,9 @@ concentrations `c`: MF6's `-qnm·phi_face%rhs`. Zero for UPSTREAM and CENTRAL.
         iup, idn = q > z ? (m, n) : (n, m)
         i2 = s.up[iup]
         i2 == Int32(0) && return z
-        b = c[idn] - c[iup]
+        b = _minus(c, idn, iup)
         abs(b) > oftype(b, eps(Float64)) || return z  # DPREC
-        return q * _van_leer((c[iup] - c[i2]) / s.uplen[iup] * s.len[jas[ii]], b)
+        return q * _van_leer(_minus(c, iup, i2) / s.uplen[iup] * s.len[jas[ii]], b)
     end
 end
 
@@ -99,8 +113,7 @@ end
     z = zero(q)
     @inbounds begin
         iup, idn = q > z ? (m, n) : (n, m)
-        cup = c[iup]
-        b = c[idn] - cup
+        b = _minus(c, idn, iup)
         abs(b) < oftype(b, 100 * eps(Float64)) && return z  # DSAME
         j = jas[ii]
         o = size(s.d, 1) == 6 && iup > idn ? 3 : 0
@@ -110,10 +123,10 @@ end
             g = isnan(gd) ? z : g + gd
         end
         iup > idn && (g = -g)
-        # The virtual concentration (Darwish) within the extrema, minus `cup`.
+        # The virtual concentration (Darwish) within the extrema, minus that of `iup`.
         v = b - (g + g)
-        v = min(v, s.hi[iup] - cup)
-        v = max(v, max(s.lo[iup], z) - cup)
+        v = min(v, s.hi[iup])
+        v = max(v, max(s.lo[iup], -_value(c, iup)))
         w = iup < idn ? s.wlow[j] : one(q) - s.wlow[j]
         a = -v
         h = _van_leer(a, b)
@@ -158,19 +171,18 @@ function second_upstream!(s::TvdScheme, csr, flowja, ibound)
     return s
 end
 
-@kernel function gradient_kernel!(grad, lo, hi, dry, @Const(R), @Const(ia), @Const(ja), @Const(c))
+@kernel function gradient_kernel!(grad, lo, hi, dry, @Const(R), @Const(ia), @Const(ja), c)
     n = @index(Global)
     T = eltype(lo)
     @inbounds begin
-        cn = c[n]
-        gx, gy, gz, a, b = zero(T), zero(T), zero(T), cn, cn
+        gx, gy, gz, a, b = ntuple(_ -> zero(T), Val(5))
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
-            cm = c[ja[ii]]
-            dc = cm == dry ? zero(T) : cm - cn
+            d = _minus(c, ja[ii], n)
+            dc = _value(c, ja[ii]) == dry ? zero(T) : d
             gx += R[1, ii] * dc
             gy += R[2, ii] * dc
             gz += R[3, ii] * dc
-            a, b = min(a, cm), max(b, cm)
+            a, b = min(a, d), max(b, d)
         end
         grad[1, n], grad[2, n], grad[3, n] = gx, gy, gz
         lo[n], hi[n] = a, b
@@ -178,13 +190,14 @@ end
 end
 
 """
-    set_field!(scheme, csr, c) -> scheme
+    set_field!(scheme, csr, c, remainder) -> scheme
 
-What a scheme computes once per outer iteration from the concentrations `c`: the gradients and local extrema of UTVD.
+What a scheme computes once per outer iteration from the concentrations `c` (with their `Remainder` or `nothing`): the gradients and, minus the concentration of the cell,
+the local extrema of UTVD.
 """
-set_field!(scheme, csr, c) = scheme
-function set_field!(s::UtvdScheme, csr, c)
-    gradient_kernel!(get_backend(c), _WG)(s.grad, s.lo, s.hi, _separate_dry(s, eltype(c)), s.R, csr.ia, csr.ja, c; ndrange = length(c))
+set_field!(scheme, csr, c, remainder) = scheme
+function set_field!(s::UtvdScheme, csr, c, remainder)
+    gradient_kernel!(get_backend(c), _WG)(s.grad, s.lo, s.hi, _separate_dry(s, eltype(c)), s.R, csr.ia, csr.ja, _summed(c, remainder); ndrange = length(c))
     return s
 end
 # The concentration whose cells `gradient_kernel!` leaves out: none in Float64 (NaN equals nothing).

@@ -105,6 +105,7 @@ struct InterfaceGroup{C, V, VI, M, VB, VV}
     entrymaps::Vector{Tuple{Int, VI, VI}}
     exchangemaps::Vector{Tuple{Int, VI, VI, V}}
     dry::Vector{Bool}
+    remainder::Any
 end
 
 """
@@ -473,7 +474,7 @@ function _interface_group(backend, ::Type{T}, setup::TransportSetup, gr::_GridGr
     return InterfaceGroup(
         conn, csr, dev(cells), dev(reduce(vcat, (g.mask for g in grids))), scheme, dsp, z(n), ones(), (; sat = z(n), spdis = z(3, isnothing(dsp) ? 0 : n), flowja = z(Int(conn.nja))),
         fill!(z(n), one(T)), dev(Int32.(cumsum([1; length.(nodes)]))), dev(reduce(vcat, nodes; init = Int32[])), direct ? csr.ia : dev(gr.ia), direct ? csr.ja : dev(gr.ja), values,
-        nodemaps, entrymaps, Tuple{Int, VI, VI, typeof(z(0))}[(ie, dev(a), dev(b), dev(c)) for (ie, (a, b, c)) in sort!(collect(maps); by = Base.first)], zeros(Bool, n),
+        nodemaps, entrymaps, Tuple{Int, VI, VI, typeof(z(0))}[(ie, dev(a), dev(b), dev(c)) for (ie, (a, b, c)) in sort!(collect(maps); by = Base.first)], zeros(Bool, n), Remainder(backend, T, n),
     )
 end
 
@@ -604,12 +605,12 @@ _update_dry!(scheme, conn, c, last) = nothing
 # Assembly
 # ---------------------------------------------------------------------------------------
 
-@kernel function interface_rows_kernel!(start, values, @Const(rptr), @Const(rows), @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), @Const(mask), eqnsclfac, offdiag::Bool)
+@kernel function interface_rows_kernel!(start, values, @Const(rptr), @Const(rows), @Const(ia), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), @Const(ibound), @Const(mask), eqnsclfac, offdiag::Bool, remainder)
     k = @index(Global)
     @inbounds begin
         sums = (start[1, k], start[2, k], start[3, k], start[4, k], start[5, k], start[6, k])
         for i in rptr[k]:(rptr[k + 1] - Int32(1))
-            sums = _add_connections!(values, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, false, offdiag, nothing, mask, rows[i])
+            sums = _add_connections!(values, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, false, offdiag, nothing, mask, rows[i], remainder)
         end
         start[1, k], start[2, k], start[3, k], start[4, k], start[5, k], start[6, k] = sums
     end
@@ -644,15 +645,16 @@ function formulate!(m::TransportSolution{T}; symmetric::Bool = false, terms::Boo
     for g in m.groups
         csr, f = g.csr, g.field
         interface_concentrations_kernel!(b, _WG)(g.c, g.cells, m.c; ndrange = length(g.c))
+        isnothing(g.remainder) || interface_concentrations_kernel!(b, _WG)(g.remainder.low, g.cells, m.remainder.low; ndrange = length(g.c))
         offdiag && T !== Float64 && _update_dry!(g.scheme, g.conn, g.c, g.dry)
-        set_field!(g.scheme, csr, g.c)
+        set_field!(g.scheme, csr, g.c, g.remainder)
         xt3d, x = g.dsp isa Xt3dDispersion, _coef(g.dsp, csr)
         scale_flow = T(first(m.parts).eqnsclfac)
         offdiag && xt3d && xt3d_matrix_kernel!(b, _WG)(
             g.values, g.sia, g.sja, csr.jas, f.flowja, g.scheme, x, g.ibound, scale_flow, g.dsp.lagged, nothing, Int32(0), g.mask; ndrange = Int(csr.nodes),
         )
         interface_rows_kernel!(b, _WG)(
-            m.start, g.values, g.rptr, g.rows, csr.ia, csr.ja, csr.jas, f.flowja, g.scheme, x, g.c, g.ibound, g.mask, scale_flow, offdiag && !xt3d; ndrange = size(m.start, 2),
+            m.start, g.values, g.rptr, g.rows, csr.ia, csr.ja, csr.jas, f.flowja, g.scheme, x, g.c, g.ibound, g.mask, scale_flow, offdiag && !xt3d, g.remainder; ndrange = size(m.start, 2),
         )
     end
     for p in m.parts
@@ -703,12 +705,12 @@ ptc_period(::TransportSolution) = false
 
 calc_flows!(m::TransportSolution) = (foreach(calc_flows!, m.parts); m)
 
-@kernel function interface_exchange_kernel!(out, @Const(nodes), @Const(entries), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), eqnsclfac)
+@kernel function interface_exchange_kernel!(out, @Const(nodes), @Const(entries), @Const(ja), @Const(jas), @Const(flowja), scheme, disp, @Const(c), eqnsclfac, remainder)
     i = @index(Global)
     T = eltype(out)
     @inbounds begin
         n, ii = nodes[i], entries[i]
-        out[i] = _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, ja[ii], ii)
+        out[i] = _connection_flux(jas, flowja, scheme, disp, c, eqnsclfac, n, ja[ii], ii, true, remainder)
     end
 end
 
@@ -730,7 +732,7 @@ function exchange_flows!(x::ExchangeFlows, m::TransportSolution{T}) where {T}
     for (ie, (k, nodes, entries)) in enumerate(m.outflows)
         g = m.groups[k]
         isempty(nodes) || interface_exchange_kernel!(m.backend, _WG)(
-            view(x.vals, x.ranges[ie]), nodes, entries, g.csr.ja, g.csr.jas, g.field.flowja, g.scheme, _coef(g.dsp, g.csr), g.c, T(first(m.parts).eqnsclfac); ndrange = length(nodes),
+            view(x.vals, x.ranges[ie]), nodes, entries, g.csr.ja, g.csr.jas, g.field.flowja, g.scheme, _coef(g.dsp, g.csr), g.c, T(first(m.parts).eqnsclfac), g.remainder; ndrange = length(nodes),
         )
     end
     x.host .= Float64.(Array(x.vals))

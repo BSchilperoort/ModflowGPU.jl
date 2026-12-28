@@ -563,7 +563,7 @@ Adapt.@adapt_structure RowStart
 end
 
 # Advection (`adv_fc`) and dispersion (`dsp_fc`) of the active cell `n`, added to `sums`; with `offdiag` the entries of the matrix.
-@inline function _add_connections!(amat, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric::Bool, offdiag::Bool, own, mask, n)
+@inline function _add_connections!(amat, sums, ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric::Bool, offdiag::Bool, own, mask, n, remainder)
     T = eltype(amat)
     s, r, sc, d, qs, qr = sums
     @inbounds begin
@@ -581,7 +581,7 @@ end
                 s, r = _sum_add(s, r, -a * (c[m] - cn))
                 qs, qr = _sum_add(qs, qr, q)
                 sc += T === Float32 ? _pair_size(a, c[m], cn) : abs(a * c[m]) + abs((q - a) * cn)
-                s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, c)
+                s, r, sc = _add_high_order(scheme, s, r, sc, jas, n, m, ii, q, _summed(c, remainder))
             end
             if disp !== nothing
                 # `dsp_fc`: `disp` is 0 for cells without water; IBOUND of `m` does not matter.
@@ -614,7 +614,7 @@ end
         if ibound[n] > Int32(0)
             cn = c[n]
             s, r, sc, d, qs, qr = _add_connections!(
-                amat, _row_start(rows.start, n, T), ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric, offdiag, rows.own, rows.mask, n,
+                amat, _row_start(rows.start, n, T), ia, ja, jas, flowja, scheme, disp, c, ibound, eqnsclfac, symmetric, offdiag, rows.own, rows.mask, n, remainder,
             )
             s, r = _sum_add(s, r, -cn * (qs + qr))
             T === Float32 && (sc += abs(cn * (qs + qr)))
@@ -667,7 +667,7 @@ function formulate!(m::TransportModel{T}; symmetric::Bool = false, terms::Bool =
     csr = m.csr
     # What a limiter takes from the flows and IBOUND changes when the off-diagonal entries do.
     offdiag && _update_scheme!(m, m.scheme)
-    set_field!(m.scheme, csr, m.c)
+    set_field!(m.scheme, csr, m.c, m.remainder)
     amat, diag, sia, sja, rows = _matrix(m)
     # The off-diagonal entries of XT3D have a structure and a kernel of their own.
     xt3d = m.dsp isa Xt3dDispersion
@@ -792,14 +792,14 @@ _coef(d::Dispersion, csr) = d.coef
     @inbounds if scheme !== nothing && active
         q = flowja[ii] * eqnsclfac
         w = face_weight(scheme, jas, n, m, ii, q)
-        f = _plus_high_order(q * (one(q) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, c)
+        f = _plus_high_order(q * (one(q) - w) * c[n] + q * w * c[m], scheme, jas, n, m, ii, q, _summed(c, remainder))
     end
     if disp !== nothing
         f += first(dispersion_flux(disp, jas, n, m, ii, c))
     end
     return f + _low_flux(remainder, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active)
 end
-# The same for the remainders of the concentrations, without the limiters.
+# The same for the remainders of the concentrations, without the limiters (they have them already).
 @inline _low_flux(::Nothing, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active) = false
 @inline function _low_flux(x::Remainder, jas, flowja, scheme, disp, eqnsclfac, n, m, ii, active)
     f = zero(eltype(x.low))
@@ -858,7 +858,7 @@ the flow packages, FLOW_IMBALANCE_CORRECTION, the SRC packages, the constant con
 function calc_flows!(m::TransportModel{T}) where {T}
     b, csr, ibound = m.backend, m.csr, m.status.ibound
     n = Int(csr.nodes)
-    set_field!(m.scheme, csr, m.c)
+    set_field!(m.scheme, csr, m.c, m.remainder)
     transport_flowja_kernel!(b, _WG)(m.flowja, csr.ia, csr.ja, csr.jas, csr.irow, m.field.flowja, m.scheme, _coef(m.dsp, csr), m.c, ibound, T(m.eqnsclfac), m.remainder; ndrange = Int(csr.nja))
     node_rate_kernel!(b, _WG)(m.storage, m.flowja, csr.ia, _storage_term(m), m.c, m.cold, ibound, m.remainder; ndrange = n)
     for (term, rate, _) in _reaction_terms(m.reactions, m, 0)
