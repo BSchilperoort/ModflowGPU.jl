@@ -186,6 +186,7 @@ One GWF6 model.
   or `nothing`.
 - `hfb`: the HFB6 package (`HfbSpec`, T6.11), or `nothing`.
 - `gnc`: the GNC6 package (`GncSpec`, T6.13), or `nothing`.
+- `buy`: the BUY6 package (`BuySpec`, T9.14), or `nothing`.
 """
 Base.@kwdef struct GwfSpec
     name::String
@@ -207,6 +208,7 @@ Base.@kwdef struct GwfSpec
     file::String = ""
     hfb::Union{Nothing, HfbSpec} = nothing
     gnc::Union{Nothing, GncSpec} = nothing
+    buy::Union{Nothing, BuySpec} = nothing
 end
 
 Base.show(io::IO, m::GwfSpec) = print(

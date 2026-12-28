@@ -341,3 +341,28 @@ Base.@kwdef struct GncSpec
 end
 
 Base.show(io::IO, g::GncSpec) = print(io, "GncSpec(\"", g.name, "\", ", length(g.noden), " records, ", g.explicit ? "explicit" : "implicit", ")")
+
+"""
+    BuySpec
+
+Variable density (BUY6, T9.14; gwf-buy.f90): `name` (package name), the reference density `denseref`, `formulation`, `density_file`
+(DENSITY FILEOUT, `""` without) and per species of the equation of state `ρ = denseref + Σ drhodc·(c − crhoref)` (the number of species is
+NRHOSPECIES) `drhodc`, `crhoref`, `modelname` (the transport model with its concentrations) and `auxspeciesname` (the auxiliary variable
+of the stress packages with its concentration); `file`.
+
+`formulation`: `:hh` (the hydraulic head formulation, with asymmetric terms in the matrix), `:hh_rhs` (HHFORMULATION_RHS: these terms on
+the right-hand side) or `:efh` (DEV_EFH_FORMULATION).
+"""
+Base.@kwdef struct BuySpec
+    name::String = "BUY"
+    denseref::Float64 = 1000.0
+    formulation::Symbol = :hh
+    density_file::String = ""
+    drhodc::Vector{Float64}
+    crhoref::Vector{Float64}
+    modelname::Vector{String}
+    auxspeciesname::Vector{String}
+    file::String = ""
+end
+
+Base.show(io::IO, b::BuySpec) = print(io, "BuySpec(\"", b.name, "\", ", length(b.drhodc), " species, denseref ", b.denseref, ", ", b.formulation, ")")

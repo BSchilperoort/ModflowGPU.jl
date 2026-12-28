@@ -137,6 +137,7 @@ const _CV_NEWTON = Int32(2048)  # upstream conductance and Jacobian (horizontal)
 const _CV_HCS = Int32(4096)  # HIGHEST_CELL_SATURATION
 const _CV_TIELO = Int32(8192)  # equal heads: the lower-numbered cell is upstream (exchange)
 const _CV_EXCHANGE = Int32(16384)  # a GWF-GWF exchange connection
+const _CV_HFBHI = Int32(32768)  # T9.14: the first cell of the barrier (bit 16) is the higher-numbered one
 
 # The option of connection `code` (`ihcx`): per connection with `MixedNpf` (resolved at
 # compile time from the type of `cv.mx`), else the scalar option.

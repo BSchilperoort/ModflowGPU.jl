@@ -42,6 +42,7 @@ observation files (`ObservationOutput`, T6.7; `nothing` without OBS6 input). T6.
 binary grid file is written when the output is opened (`dis_ar` → `write_grb`, unless
 NOGRB; `grb_path`, `""` without one). T6.10: `spdis`, the device geometry of DATA-SPDIS
 (`SpdisDevice`, built at the first write; `nothing` before or on the host path). T9.8: `sorbate`, the file of MST6 SORBATE, or `nothing`.
+T9.14: `density`, the file of BUY6 DENSITY, or `nothing`.
 T9.9: `immobile`, per IST6 package its files `cim` and `sorbate` (or `nothing`).
 
     ModelOutput(m, simdir, outdir)
@@ -61,6 +62,7 @@ struct ModelOutput
     spdis::Base.RefValue{Any}
     sorbate::Union{Nothing, IO}
     immobile::Vector{NamedTuple{(:cim, :sorbate), NTuple{2, Union{Nothing, IO}}}}
+    density::Union{Nothing, IO}
 end
 
 # The input file `file` of a spec (relative to `simdir`), for errors; `nothing` when the
@@ -102,7 +104,9 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
     ists = flow ? IstSpec[] : spec.ist
     ist_path(i, name) = isempty(name) ? "" : _output_path(simdir, outdir, name; binary = true, at = _input_name(simdir, i.file))
     ist_paths = [(ist_path(i, i.cim_file), ist_path(i, i.sorbate_file), ist_path(i, i.budget_file)) for i in ists]
-    head = budget = sorbate = nothing
+    dp = flow && !isnothing(spec.buy) && !isempty(spec.buy.density_file) ?
+        _output_path(simdir, outdir, spec.buy.density_file; binary = true, at = _input_name(simdir, spec.buy.file)) : ""
+    head = budget = sorbate = density = nothing
     immobile = NamedTuple{(:cim, :sorbate), NTuple{2, Union{Nothing, IO}}}[]
     try  # T6.10: on an error, close what is open
         if flow && !spec.dis.nogrb
@@ -115,6 +119,7 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
         head = isempty(hp) ? nothing : open(hp, "w")
         budget = isempty(bp) ? nothing : open(bp, "w")
         sorbate = isempty(sp) ? nothing : open(sp, "w")
+        density = isempty(dp) ? nothing : open(dp, "w")
         for (cim, srb, bud) in ist_paths
             isempty(bud) || close(open(bud, "w"))  # MF6 opens the file of BUDGET FILEOUT and writes nothing to it
             push!(immobile, (; cim = nothing, sorbate = nothing))
@@ -122,12 +127,13 @@ function ModelOutput(m, simdir::AbstractString, outdir::AbstractString)
             isempty(srb) || (immobile[end] = (; immobile[end].cim, sorbate = open(srb, "w")))
         end
         listing = open(lp, "w")
-        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing), sorbate, immobile)
+        return ModelOutput(head, budget, listing, OutputLayout(spec.dis), hp, bp, lp, obs, gp, Ref{Any}(nothing), sorbate, immobile, density)
     catch
         isnothing(obs) || close(obs)
         isnothing(head) || close(head)
         isnothing(budget) || close(budget)
         isnothing(sorbate) || close(sorbate)
+        isnothing(density) || close(density)
         foreach(io -> isnothing(io) || close(io), Iterators.flatten(immobile))
         rethrow()
     end
@@ -160,6 +166,7 @@ function Base.close(o::ModelOutput)
     isnothing(o.head) || close(o.head)
     isnothing(o.budget) || close(o.budget)
     isnothing(o.sorbate) || close(o.sorbate)
+    isnothing(o.density) || close(o.density)
     foreach(io -> isnothing(io) || close(io), Iterators.flatten(o.immobile))
     close(o.listing)
     isnothing(o.obs) || close(o.obs)
@@ -175,6 +182,16 @@ Append the absolute heads `heads` (Float64, per reduced node; T9.3: or the conce
 function write_heads(o::ModelOutput, m, step::TimeStep, heads::Vector{Float64})
     isnothing(o.head) && return nothing
     write_head_record(o.head, o.layout, heads; kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim, nodeuser = _vconn(m).nodeuser, text = dependent_name(_vspec(m)))
+    return nothing
+end
+
+# `buy_ot_dv` (T9.14): the density of every cell, whenever OC saves heads.
+function write_density(o::ModelOutput, m, step::TimeStep)
+    isnothing(o.density) && return nothing
+    write_head_record(
+        o.density, o.layout, buy_densities(_vmodel(m).buy, _vrange(m)); kstp = step.kstp, kper = step.kper, pertim = step.pertim, totim = step.totim,
+        nodeuser = _vconn(m).nodeuser, text = lpad("DENSITY", 16),
+    )
     return nothing
 end
 

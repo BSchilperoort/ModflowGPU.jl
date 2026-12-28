@@ -378,6 +378,10 @@ function initialize(
             models[k] = TransportModel(backend, T, spec; flow = _flow_model(sim, spec, flowviews), sim.simdir)
         end
     end
+    # T9.14: the concentrations for BUY6 (exg-gwfgwt.f90 `exg_ar`).
+    for m in models
+        m isa GwfModel && !isnothing(m.buy) && link_density!(m.buy, _concentrations(sim, models))
+    end
     runs = Any[]
     for (k, sol) in enumerate(solspecs)
         m, multi = models[k], multis[k]
@@ -457,6 +461,14 @@ end
 function _flow_model(sim::SimulationSpec, spec::GwtSpec, flowviews)
     i = findfirst(x -> x.transport == spec.name, sim.flow_transport)
     return isnothing(i) ? nothing : flowviews[findfirst(v -> _vname(v) == sim.flow_transport[i].flow, flowviews)]
+end
+
+# T9.14: `(flow model, transport model, concentrations, IBOUND)` of every GWF6-GWT6 exchange.
+function _concentrations(sim::SimulationSpec, models)
+    parts = TransportModel[p for m in models for p in (m isa TransportSolution ? m.parts : m isa TransportModel ? [m] : [])]
+    return Any[
+        (x.flow, x.transport, p.c, p.status.ibound) for x in sim.flow_transport for p in parts if p.spec.name == x.transport
+    ]
 end
 
 _solution_setup(m::GwfModel) = m.solution
