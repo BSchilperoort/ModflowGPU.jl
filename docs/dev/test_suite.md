@@ -302,7 +302,7 @@ also section 8, decision 16). It is not part of the test suite; the group `sweep
 ```sh
 export REFERENCE_DIR=/path/to/reference      # default: reference/ of the checkout
 mkdir -p /tmp/sweep/cache
-julia validation/sweep/run.jl run out=/tmp/sweep/new.txt cache=/tmp/sweep/cache tmp=/tmp/sweep          # the standard set, CPU, all presets: 13 to 20 min
+julia validation/sweep/run.jl run out=/tmp/sweep/new.txt cache=/tmp/sweep/cache tmp=/tmp/sweep          # the standard set, CPU, all presets: 13 to 22 min
 julia validation/sweep/run.jl run out=/tmp/sweep/gpu.txt cache=/tmp/sweep/cache tmp=/tmp/sweep backend=rocm seeds=1:24 jobs=4
 julia validation/sweep/run.jl run out=/tmp/sweep/old.txt cache=/tmp/sweep/cache tmp=/tmp/sweep engine=/path/to/worktree
 julia validation/sweep/run.jl compare /tmp/sweep/old.txt /tmp/sweep/new.txt
@@ -401,3 +401,24 @@ that the user chooses. Outside the standard set (transport seeds up to 380) 210 
   while every linear solve converges in one iteration (m); main got through with one more try.
 
 **On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
+
+### Density models of the standard set (T9.14, 2026-12-28)
+From seed 1001 on about two in three models of `flow`, `transport` and `exchanges` have `BUY6` (one or more species, both formulations, with NEWTON, HFB6, ATS and MXITER); seeds up to 1000 are the same models as before. The standard set has
+1001 to 1028 without those that mf6 cannot solve: 497 models, 1491 runs, on the CPU 15 to 22 min with 6 workers and a filled cache.
+
+| Models from seed 1001 | Preset | Models | agrees | WRONG | does not converge |
+| --- | --- | --- | --- | --- | --- |
+| exchanges | each | 19 | 18 | 0 | 1 |
+| flow | `:double`, `:mixed` (each) | 17 | 17 | 0 | 0 |
+| flow | `:single` | 17 | 16 | 0 | 1 |
+| transport | `:double`, `:mixed` (each) | 20 | 20 | 0 | 0 |
+| transport | `:single` | 20 | 19 | 0 | 1 |
+
+All models without `BUY6` are bitwise those of 2a028ce in `:double`, `:mixed` and `:single` (m). What stops: exchanges 1010 (a dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering), flow 1026 and transport 1020 (no `BUY6`), both `:single`.
+
+On rocm seeds 1001 to 1012 of each family (108 runs with those that mf6 cannot solve) have the verdicts of the CPU, and bitwise its results in 60 of the 66 runs that are in the standard set (not transport 1001 and 1009).
+
+Seeds 1029 to 1070, outside the standard set, each family and preset:
+- WRONG: transport 1035 in all presets. A nearly dry NEWTON cell with CENTRAL gets a concentration of -782, which sets its density; from that step on the errors grow by 1e4 to 1e5 per step. With tight closures ours agrees with mf6 to 1e-10 up to that step (m), so it is
+  the model that is ill-conditioned (i). In `:single` also flow 1053 and 1061, budget only.
+- Stops, `:single` only: flow 1048, transport 1052 and 1068.
