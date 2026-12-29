@@ -464,7 +464,7 @@ function formulate!(m::GwfModel; symmetric::Bool = false, terms::Bool = true, sc
     # (a new `offdiag_id`: the preconditioner takes the full setup path). Calling
     # `assemble!` on `m.sys` directly also leaves `m.offdiag` stale.
     if !isnothing(m.npf.cv)
-        npf_cf!(m.npf.cv, m.h, m.ibound)
+        npf_cf!(m.npf.cv, m.h, m.ibound, m.remainder)
         m.offdiag = nothing
         isnothing(m.buy) || buy_elevations!(m.buy)
     end

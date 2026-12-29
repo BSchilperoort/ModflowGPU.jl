@@ -493,16 +493,21 @@ end
 # The conductance argument of the row kernels: `condsat` (confined) or the ConvertibleNpf.
 _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
 
+# T9.22, Float32: the top, the bottom and the head of cell `n` above its bottom, with the `Remainder` of the head: a water table 1e-4 m above the bottom and 20 m from the reference head has 2 digits without it.
+@inline _above_bottom(top, bot, thk, h, ::Nothing, n) = (top, bot, h)
+@inline _above_bottom(top, bot, thk, h, r::Remainder, n) = (thk, zero(thk), (h - bot) + @inbounds(r.low[n]))
+
 # `newton`: the NEWTON option, or (T6.19) per cell the NEWTON of the cell's model.
-@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton)
+@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton, remainder)
     n = @index(Global)
     @inbounds if icelltype[n] != Int32(0)
+        top, bot, hn = _above_bottom(topoff[n], botoff[n], thk[n], h[n], remainder, n)
         sat[n] = if ibound[n] == Int32(0)
             zero(eltype(sat))
         elseif _cellflag(newton, n)
-            newton_saturation(topoff[n], botoff[n], h[n])
+            newton_saturation(top, bot, hn)
         else
-            thksat(h[n], topoff[n], botoff[n], thk[n])
+            thksat(hn, top, bot, thk[n])
         end
     end
 end
@@ -510,15 +515,15 @@ end
 _cell_newton(cv::ConvertibleNpf) = _mixed(cv) ? cv.mx.cnewton : cv.newton
 
 """
-    npf_cf!(cv::ConvertibleNpf, h, ibound) -> cv
+    npf_cf!(cv::ConvertibleNpf, h, ibound, remainder = nothing) -> cv
 
 The saturation `cv.sat` of every convertible cell from the offset heads `h`
 (`cf_default_flow`): 0 for a dry cell (`ibound == 0`), `thksat` otherwise
 (`newton_saturation` with the Newton formulation, T6.2). Confined cells keep their
 saturation. One work item per node.
 """
-function npf_cf!(cv::ConvertibleNpf, h, ibound)
-    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, _cell_newton(cv); ndrange = length(h))
+function npf_cf!(cv::ConvertibleNpf, h, ibound, remainder = nothing)
+    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, _cell_newton(cv), remainder; ndrange = length(h))
     return cv
 end
 
