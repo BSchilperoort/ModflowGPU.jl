@@ -601,6 +601,12 @@ it. Underscore-prefixed helpers are omitted.
 
 ## Assembly and residual
 
+- **solver/csr.jl, Float32** (T9.22; docs/dev/precision.md, last section): `Remainder` (`GwfModel.remainder`, `TransportModel.remainder`, `nothing` in Float64): what rounding left of the
+  heads or concentrations (`low`, `lowold`) and the row sums; `FluxMatrix` (the matrix with its row sums, `spmv!`), `remainder_residual!`, `_host_state` / `_set_state!` (output, BMI),
+  `_two_sum`, `_less_rounding` (exact product of a flow), `_add_cell_terms`; `_head_difference`; gwf/convertible.jl `_above_bottom` (saturations);
+  gwf/offsets.jl `constant_references!` (the constant head as the reference of its cell); transport/model.jl `_add_product`, `_rate_rounding` with `_linear_rate` (a new `node_term` that is linear in the concentration needs
+  a method, and `_old_slope` when it depends on the old one); transport/advection.jl `SummedVector` (limiters). Tests: picard, convertible, transport.
+- **gwf/npf.jl** `NpfProperties.drystart` (T9.22): THICKSTRT cells whose STRT is not above their bottom start dry. Tests: convertible.
 - **solver/csr.jl** (T2.6): MF6-layout assembly and the flux-form residual (PLAN.md 3.3,
   3.7 rule 2; `npf_fc`, `bnd_fc`, `sto_fc`, `sln_ls`). Device structs `CsrStructure`
   (ia/ja/jas/isym, `idiag`, `inode`; Adapt) and `LinearSystem{T}` (`amat`, offset rhs
@@ -690,7 +696,7 @@ it. Underscore-prefixed helpers are omitted.
 - **solver/precond/tridiagonal.jl** (T9.18): `chain_order(ia, ja)` (host: the cells in chains, or `nothing`),
   `TridiagonalPreconditioner` (parallel cyclic reduction in `Ts`, an exact solve; not in `PRECONDITIONERS`, chosen by
   `:auto`); T9.20: `e`, the size of the terms whose rounding is in a pivot, tells which pivots are rounding (singular blocks between dry
-  cells). Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
+  cells). T9.22: with `FluxMatrix` it eliminates with the row sums. Tests: krylov (unit/precond_test.jl), transport ("A long row of cells against mf6").
 - **solver/precond/amg.jl** (T4.3): smoothed-aggregation AMG. `AMGOptions`,
   `AMGPreconditioner` (host Float64 setup: `_strength`, `_aggregate`, `_tentative`,
   `_smoother_matrix`, threaded `_spgemm`, `_build_hierarchy`; device `AMGLevel`s in `Tp`),
