@@ -359,46 +359,46 @@ them, those models can change. The output has a hash of every input, and `compar
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
 out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
 
-### Standard set (T9.25, engine 85ad4a5d50, 2026-12-28)
-441 models that mf6 solves, 1323 runs on the CPU in 13 min with 7 workers and a filled cache. The rocm part (seeds 1 to 24 of each family, those that mf6 cannot solve
-included) took 15 min with 6 workers, mostly sections in `:single`.
+### Standard set (T9.22, engine 4d5300e9d2, 2026-12-29)
+497 models that mf6 solves, 1491 runs on the CPU with 7 workers and a filled cache: `:single` 10 min, `:double` and `:mixed` together 9 min. Main (5c3a442) → now:
 
-| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit | mf6 cannot solve |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| exchanges | `:double`, `:mixed`, `:single` (each) | 91 | 90 | 0 | 0 | 1 | 0 | 0 |
-| flow | `:double`, `:mixed` (each) | 155 | 155 | 0 | 0 | 0 | 0 | 0 |
-| flow | `:single` | 155 | 142 | 10 | 0 | 3 | 0 | 0 |
-| sections | `:double`, `:mixed` (each) | 51 | 51 | 0 | 0 | 0 | 0 | 0 |
-| sections | `:single` | 51 | 28 | 2 | 2 | 17 | 2 | 0 |
-| transport | `:double`, `:mixed` (each) | 144 | 143 | 0 | 1 | 0 | 0 | 0 |
-| transport | `:single` | 144 | 119 | 7 | 0 | 16 | 2 | 0 |
-| rocm: exchanges | `:double`, `:mixed` (each) | 24 | 16 | 0 | 0 | 1 | 0 | 7 |
-| rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 7 |
-| rocm: flow | `:double`, `:mixed` (each) | 24 | 22 | 0 | 0 | 0 | 0 | 2 |
-| rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 2 |
-| rocm: sections | `:double`, `:mixed` (each) | 24 | 12 | 0 | 0 | 0 | 0 | 12 |
-| rocm: sections | `:single` | 24 | 7 | 0 | 0 | 5 | 5 | 7 |
-| rocm: transport | `:double`, `:mixed` (each) | 24 | 15 | 0 | 1 | 0 | 0 | 8 |
-| rocm: transport | `:single` | 24 | 13 | 0 | 0 | 1 | 2 | 8 |
+| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| exchanges | `:double`, `:mixed`, `:single` (each) | 110 | 108 → 108 | 0 | 0 | 2 → 2 | 0 |
+| flow | `:double`, `:mixed` (each) | 172 | 172 → 172 | 0 | 0 | 0 | 0 |
+| flow | `:single` | 172 | 158 → 172 | 10 → 0 | 0 | 4 → 0 | 0 |
+| sections | `:double`, `:mixed` (each) | 51 | 51 → 51 | 0 | 0 | 0 | 0 |
+| sections | `:single` | 51 | 28 → 49 | 2 → 0 | 2 → 0 | 15 → 2 | 4 → 0 |
+| transport | `:double` | 164 | 163 → 161 | 0 → 1 | 1 → 2 | 0 | 0 |
+| transport | `:mixed` | 164 | 163 → 162 | 0 | 1 → 2 | 0 | 0 |
+| transport | `:single` | 164 | 137 → 163 | 7 → 1 | 0 | 17 → 0 | 3 → 0 |
 
-Every model of `:double` and `:mixed` that is wrong, stops or is undetermined ((m) measured, (i) inferred):
+Every model that does not agree ((m) measured, (i) inferred):
 
 | Model | Preset | What | Cause |
 | --- | --- | --- | --- |
-| exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | both | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
-| transport 14 (DISU, sorption) | both | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
+| exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | all | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
+| exchanges 1010 | all | does not converge | A dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering (m) |
+| transport 14 (DISU, sorption) | `:double`, `:mixed` | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
+| transport 1014 | `:double` | WRONG: concentrations 1.4, heads 0.88 m (limits 1.7 and 0.77) | Density flow that is not stable: errors grow by 1e3 per step. It agreed on main with a head error of 0.25 m, and does in the other presets (m) |
+| transport 1023 | `:double`, `:mixed` | undetermined | An ATS step that is taken or not; mf6 does the same (m) |
+| transport 34 | `:single` | WRONG by 40 dry cells only | They rewet in another step. OUTER_DVCLOSE is 0.01, and mf6 does not converge with half of it (m) |
+| sections 31, 59 | `:single` | does not converge | 31: mf6 is 413 m off. 59: mf6 does not converge either with RCM ordering, another RELAXATION_FACTOR, closures × 0.5 or input × (1 + 1e-14) (m) |
 
-Before T9.25 transport 120 and 184 were WRONG in `:double` (concentrations 29 and 83 % off) and 66 stopped in `:mixed`; the causes are in docs/dev/precision.md, "The decision path of `:auto`", also for a preconditioner
-that the user chooses. Outside the standard set (transport seeds up to 380) 210 and 310 are WRONG and 330 stops in `:mixed`, as before.
+New seeds of T9.22, 4001 to 4045 of each family (180 models, with those that mf6 cannot solve), and those of the lists below that did not agree, main → now:
 
-`:single`: 19 wrong, 37 that stop, 2 undetermined, 4 over the time limit (main: 27, 26, 4 and 10). In T9.25 a solve in Float32 that only met the closures, without reducing the residual, no longer counts as solved, so more models stop with a message that were wrong without one.
-- GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
-- Accepted too early: flow 11 (with tighter closures it is right) (m).
-- CG in Float32 with COMPLEX closures blows up (corrections of 3.5e4 m, residuals of 5e6), a later solve reduces that residual more than ten times and counts as solved (m): sections 37 and 99 (heads 2010 and 57 m off; 99 was 14 m off before, mf6 1.6 m) and 50 (undetermined).
-- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i). Not examined: transport 34, 122.
-- Stops: flow 67, 137, 143; transport 4, 8, 32, 36, 51, 65, 66, 80, 81, 120, 140, 149, 184, 186, 192, 200; exchanges 85; sections 1, 5, 16, 18, 23, 31, 34, 45, 47, 51, 53, 59, 61, 66, 70, 84, 109. Over the time limit: transport 24, 28, sections 95, 100.
-  WRONG on main: flow 137, transport 24, 120, 149 and 192, sections 31, 53, 66 and 70. Undetermined there with heads 11 and 217 m off: sections 5 and 84. The only one that agreed is transport 65: zero-order decay, LANGMUIR and DBD in Float32 change by 0.026 in every outer iteration, with OUTER_DVCLOSE 0.0009,
-  while every linear solve converges in one iteration (m); main got through with one more try.
+| Seeds | Preset | agrees | WRONG | does not converge | time limit |
+| --- | --- | --- | --- | --- | --- |
+| 4001:4045 | `:double` | 106 → 107 | 0 | 1 → 1 | 3 → 0 |
+| 4001:4045 | `:mixed` | 107 → 107 | 0 | 1 → 1 | 2 → 0 |
+| 4001:4045 | `:single` | 91 → 105 | 2 → 0 | 17 → 4 | 10 → 4 |
+| 25 models of the lists below | `:double` | 11 → 16 | 5 → 3 | 8 → 6 | 0 |
+| the same | `:mixed` | 9 → 15 | 7 → 3 | 8 → 7 | 0 |
+| the same | `:single` | 6 → 18 | 11 → 2 | 7 → 4 | 0 |
+
+- WRONG now: exchanges 3113 (all presets; mf6 with its own closures is 386 m from its tight run), transport 3015 (`:double` and `:mixed`: 43 other ATS steps; mf6 with another setting has 44 other steps and the same errors), flow 3062 (`:double`, 5960 m in cells that dry ones cut off;
+  mf6 has heads up to 18,780 m there, and 143 other dry cells with its own closures), transport 3002 (`:mixed`; mf6 has 0 to 142 other dry cells with closures times 0.1 to 0.9) and transport 1035 (`:single`) (m).
+- The 4 sections over the time limit in `:single` (4014, 4024, 4025, 4045) are models that mf6 does not solve; `:double` and `:mixed` do (m).
 
 **On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
 
@@ -410,9 +410,9 @@ From seed 1001 on about two in three models of `flow`, `transport` and `exchange
 | --- | --- | --- | --- | --- | --- |
 | exchanges | each | 19 | 18 | 0 | 1 |
 | flow | `:double`, `:mixed` (each) | 17 | 17 | 0 | 0 |
-| flow | `:single` | 17 | 16 | 0 | 1 |
+| flow | `:single` | 17 | 16 (T9.22: 17) | 0 | 1 (0) |
 | transport | `:double`, `:mixed` (each) | 20 | 20 | 0 | 0 |
-| transport | `:single` | 20 | 19 | 0 | 1 |
+| transport | `:single` | 20 | 19 (T9.22: 20) | 0 | 1 (0) |
 
 All models without `BUY6` are bitwise those of 2a028ce in `:double`, `:mixed` and `:single` (m). What stops: exchanges 1010 (a dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering), flow 1026 and transport 1020 (no `BUY6`), both `:single`.
 

@@ -307,7 +307,7 @@ end
             mktempdir() do out
                 r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, preconditioner = :amg, outdir = out)
                 @test r.converged
-                @test dependent_file_difference(joinpath(rundir, "ex-gwf-bump-p01a.hds"), r.head_file; scale = :range) < 1.0e-5
+                @test dependent_file_difference(joinpath(rundir, "ex-gwf-bump.hds"), r.head_file; scale = :range) < 1.0e-5
             end
         end
     end

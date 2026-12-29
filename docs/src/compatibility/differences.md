@@ -81,10 +81,9 @@ accurate than those of MODFLOW 6. An inner solve therefore goes on until it meet
 - **The `INNER_RCLOSE` options in `:single`.** `STRICT` and `L2NORM_RELATIVE_RCLOSE` ask for a residual that is small before the solve or has become much
   smaller, which a residual of only rounding cannot be (`ex-gwf-fhb` with its own settings). So a step has also converged when the head changes are within `OUTER_DVCLOSE`
   and the residual of every cell was at most the rounding of its own flows. With the other options a step needs one more outer iteration when rounding the head changes to Float32 leaves a residual above `INNER_RCLOSE`.
-- **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`.** Of the MODFLOW 6
-  examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with
-  its own settings in any precision; with `preconditioner = :amg` it takes 41 inner
-  iterations in `:mixed` (MODFLOW 6: 1500).
+- **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`**, if you choose it yourself. Of the MODFLOW 6
+  examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with `:mc_ilu0` and
+  its own settings; `:auto` changes to `:amg`.
 - **A time step that does not converge** stops the run with a
   [`ConvergenceError`](@ref) after that step's output is written (MODFLOW 6 writes the
   output and stops with an error message). The message names settings that may help. With the `CONTINUE` option in `mfsim.nam`
@@ -218,8 +217,9 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Another preconditioner then takes over
   (see the [GPU guide](../gpu.md#Preconditioner)), so it costs more iterations than the listing file of MODFLOW 6 shows. One row of cells is solved directly.
 - **Loose closures.** With loose closures neither program is exact, and the heads and concentrations of the two differ by the sum of their errors.
-  In 314 random flow and transport models that MODFLOW 6 solves, none in `:double` and `:mixed` was more than 1e-3 off and more than 10 times further from the exact solution than MODFLOW 6;
-  half of them were at least 30 times closer to it. In `:single` 5 were, all in the concentrations, and one did not converge. With a preconditioner
+  Of 497 random models that MODFLOW 6 solves (flow, transport, density, exchanges and thin sections, many with loose closures) all but 5 in `:double`, 4 in `:mixed` and 5 in `:single` agree with a run of MODFLOW 6 with tight closures: the
+  difference is at most 1e-3 or 10 times that of MODFLOW 6 with the closures of the model. Two of these do not converge in any preset, and two more not in `:single`. In the others MODFLOW 6 itself changes by a similar amount, or does not converge, when its closures or settings are changed a little. Such models are density flow
+  that is not stable (errors that grow a thousandfold per time step), cells that rewet with an `OUTER_DVCLOSE` of 0.01 or more, wet cells that are cut off by dry ones (heads of kilometres in both programs), and ATS steps that just converge or just do not. Use smaller closures or time steps there. With a preconditioner
   that you choose yourself more models are off (in another set of 102 models 2 with `:mc_ilu0`, 1 with `:ilu0` and 1 with `:amg`), and more do not converge (11, 2 and 4).
 
 - **[Zero-order decay near zero concentration](@id zero-order-limit).** MODFLOW 6 limits the rate of zero-order decay so that the concentration does not become
@@ -260,7 +260,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
   changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). At a concentration of about 3e-9 the equation of that domain is divided by zero. In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
   and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
-  outer iterations get closer. `ist03b` then agrees to 6e-6 (relative), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
+  outer iterations get closer. `ist03b` then agrees to 1e-4 (relative; sorbed concentrations 3e-4). Still use `:double` or `:mixed` for such models.
   With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
 - **Immobile domains in random test models.** 198 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6. In `:double` 190 agree to 1e-8, in `:mixed` 190 to 1e-7 (relative;
   concentrations of both domains, sorbed concentrations and budgets). The other 8 all have zero-order decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
