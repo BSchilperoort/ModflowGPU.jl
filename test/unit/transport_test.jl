@@ -1208,3 +1208,17 @@ test_model_selected("transport_unit") && @testset "API of a transport model" beg
         finalize_simulation(s)
     end
 end
+
+# T9.22: the storage of short steps in the budget, with what the rounding of the old and new concentrations left.
+test_model_selected("transport_unit") && @testset "The storage of small changes of large concentrations" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, delr = 3.0)
+        write(joinpath(dir, "trans.ic"), "BEGIN griddata\n  strt\n    CONSTANT 1000.0\nEND griddata\n")
+        write(joinpath(dir, "sim.tdis"), "BEGIN options\nEND options\nBEGIN dimensions\n  NPER 1\nEND dimensions\nBEGIN perioddata\n  1.0e-3 4 1.0\nEND perioddata\n")
+        for_each_precision() do p
+            r = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            pd = maximum(b -> abs(ModflowGPU.percent_discrepancy(b)), r.budgets)
+            @test r.converged && pd < 1.0e-4
+        end
+    end
+end

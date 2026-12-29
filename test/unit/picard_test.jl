@@ -459,17 +459,26 @@ end
 end
 
 # T9.22: what the rounding of the heads at the start of a step left is in the storage of the equations, not only in that of the budget (its sign was wrong: a percent discrepancy of 1e-3 to 1 in large models).
-@testset "Float32: the storage of small changes of large heads" begin
+@testset "Float32: the storage of small changes of large heads, XT3D $xt3d" for xt3d in (false, true)
     dis = ModflowGPU.build_dis(; delr = fill(25.0, 12), delc = fill(25.0, 8), top = 5.0, botm = fill(-45.0, 12, 8, 1))
     chd = ModflowGPU.build_boundary(:CHD, dis; periods = [1 => (; cells = [(1, 4, 1), (1, 5, 12)], values = [80.0; 20.0;;])])
     rch = ModflowGPU.build_array_boundary(:RCH, dis; periods = [2 => (; recharge = 1.0e-6)])
     sto = ModflowGPU.build_sto(dis; ss = 1.0e-2, iconvert = 0, periods = [1 => :steady_state, 2 => :transient])
-    m = ModflowGPU.build_model("m"; dis, npf = ModflowGPU.build_npf(dis; k = 10.0, k33 = 1.0, icelltype = 0), ic = ModflowGPU.build_ic(dis; strt = 1.0), sto, boundaries = [chd, rch])
-    ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-7, outer_maximum = 50, inner_dvclose = 1.0e-8, inner_rclose = 1.0e-6, inner_maximum = 300, linear_acceleration = :cg)
+    m = ModflowGPU.build_model("m"; dis, npf = ModflowGPU.build_npf(dis; k = 10.0, k33 = 1.0, icelltype = 0, xt3d), ic = ModflowGPU.build_ic(dis; strt = 1.0), sto, boundaries = [chd, rch])
+    ims = ModflowGPU.build_ims(; outer_dvclose = 1.0e-7, outer_maximum = 50, inner_dvclose = 1.0e-8, inner_rclose = 1.0e-6, inner_maximum = 300, linear_acceleration = xt3d ? :bicgstab : :cg)
     sim = ModflowGPU.build_simulation(m; tdis = ModflowGPU.build_tdis(; perlen = [1.0, 0.1], nstp = [1, 4]), ims)
     for_each_precision() do p
         r = ModflowGPU.run(sim; backend = TEST_BACKEND, precision = p.preset, write_output = false)
         @test r.converged
         @test maximum(b -> abs(ModflowGPU.percent_discrepancy(b)), r.budgets) < 1.0e-5
+        # Heads that are set and read keep more digits than a Float32 has, and are the old heads of the next step.
+        s = initialize(sim; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+        ModflowGPU.update(s)
+        x = ModflowGPU.get_value(s, "M/X") .+ [1.0e-7 * i for i in 1:96]
+        ModflowGPU.set_value(s, "M/X", x)
+        @test maximum(abs, ModflowGPU.get_value(s, "M/X") .- x) < 1.0e-11
+        ModflowGPU.update(s)
+        @test maximum(abs, (ModflowGPU.get_value(s, "M/XOLD") .- x)[Array(s.model.ibound) .> 0]) < 1.0e-11
+        finalize_simulation(s)
     end
 end
