@@ -788,12 +788,12 @@ it. Underscore-prefixed helpers are omitted.
   `_above_tolerance_term` (converged when the residual before the solve was only rounding);
   T6.1: `wetdry!` before each formulation; T6.5: with XT3D the rclose scale of a row
   is the sum of the face terms' magnitudes; the Krylov solver and its colouring use `m.scsr`).
-  T9.20, T9.25: `takeover(model, first, kind)`: which preconditioners may take over in a time step with `:auto` (the whole path: precision.md, "The decision path of `:auto`"); `with_preconditioner(ps, kind)` (shares the vectors), `_solver!`,
+  T9.20, T9.25: `takeover(model, first, kind)`: which preconditioners may take over in a time step with `:auto` (the whole path: precision.md, "The decision path of `:auto`"); `LAST_SOLVE`, `_ends_early` (T9.22: with loose closures the last solve of a step goes further; `OuterState.step0` / `.strict`); `with_preconditioner(ps, kind)` (shares the vectors), `_solver!`,
   `timestep_start` / `restart_timestep!` (also in transport/model.jl), `OuterResult.preconditioner` / `.failed`; used by `_repeat_step!` (stepping.jl).
   T9.21: `KrylovSettings.goal::InnerGoal` (precond/precond.jl: `REPLACED_ILU0_GOAL`, `inner_goal`; tested by `_goal_testcnvg` in krylov.jl, status `:accepted`),
   how far inner solves go on after the closures; `_inner_solve!`, `_switching_solve!`, another preconditioner takes over within a solve (`:auto` only; `AUTO_ITERATIONS`, `AUTO_AMG_OPTIONS`, `OuterState.others` / `.solvers`,
   `OuterResult.switched` / `.first_preconditioner`), kept for the stress period by `finalize_solve`. Tests: krylov, transport ("A vertical cross section").
-  T9.23, T9.22: `LIMITER_CYCLE` (transport in Float32: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
+  T9.23, T9.22: `LIMITER_CYCLE` (transport and NEWTON flow in Float32: OUTER_DVCLOSE of a cycle; `OuterState.smallest` / `.since`), `OuterResult.unsolved` (outer iterations whose inner solve did not
   meet the closures), `_limits_flux(model)`, `_lags(model)`; in stepping.jl `AmgStart`, `_start_period!`, `_record_start!` (periods that start with `:amg`) and `_nonlinear_failure`
   (the hint of the error); `JacobiStart`, `JACOBI_ITERATIONS`, `_jacobi_solve!`: solves of XT3D transport that start with Jacobi. Tests: transport ("Inner solves that start with Jacobi", "The preconditioner at the start of a stress period", "Time steps that do not converge, CONTINUE").
   T9.9: `SENSITIVE_CLOSURE`, `_closure_scale(model)`: smaller floors of the closures in Float32 for a transport model with an immobile domain whose Freundlich coefficient is negative.

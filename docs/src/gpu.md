@@ -83,13 +83,13 @@ What you will notice in `:single`:
   model without Newton–Raphson or XT3D, or use `:mixed`.
 - **`preconditioner = :chebyshev` can need a looser INNER_RCLOSE** than the one of the model: on one test model it
   takes seven times as many inner iterations with 1e-10 as with 1e-4.
-- **Steady states can stop short.** On a badly conditioned steady state (a regional
-  spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
-  the converged Float64 heads, whatever the preconditioner and closure. That was before the heads were kept in
-  two parts, and was not measured again. Run spin-ups and other long steady states in `:mixed` (the `:auto` default where Float64 exists).
+- **Steady states can stop short.** On a badly conditioned steady state `:single` heads can be further from the solution than
+  the closures suggest. In an early version a spin-up of the Indus basin with real inputs stopped 3 to 7 cm from the converged
+  Float64 heads. With the heads kept in two parts two steady states of that basin, with another recharge, are within
+  1 mm. Run spin-ups and other long steady states in `:mixed` (the `:auto` default where Float64 exists).
 - **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
-  message names settings to try. With the solver settings of the MODFLOW 6 examples this is
-  `ex-gwf-nwt-p03b` (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
+  message names settings to try. `ex-gwf-nwt-p03b` is close to it: it converges with the solver settings of
+  the MODFLOW 6 example, but not with tighter closures (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
 - **Budgets with very large storage coefficients are rounded coarsely.** Where storage terms are far larger than the flow, their
   rounding shows in the budget. The largest `:single` percent discrepancy in the MODFLOW 6 example models is
   0.8 %, on the radial grid of `ex-gwf-rad-disu`, while its heads are within 1e-6 m. Use `:mixed` where such budgets matter.
@@ -135,8 +135,10 @@ then shows `(tridiagonal)` after the acceleration method. With `precond_options`
 `:auto` also makes up for the slower convergence of `:mc_ilu0`, with which the closures of IMS alone would give less accurate results
 than MODFLOW 6:
 
-- Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a fiftieth of the first residual. This takes more inner iterations, but whether a solve has
+- Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
+- When the last correction of a time step is above a tenth of OUTER_DVCLOSE, the residual must also be below a fiftieth of the one at the start of the step. Otherwise there is
+  one more outer iteration. This matters with loose closures.
 - When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it. In a flow model `:ilu0` does that only when the other two have hardly reduced the residual.
   The rest of the stress period uses that preconditioner, unless it turns out slower. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 

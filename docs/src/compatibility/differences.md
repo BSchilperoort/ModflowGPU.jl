@@ -46,7 +46,8 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 **Inner solves go on a little longer.** The tests of IMS look at the change in one iteration. With a weaker
 preconditioner the same change leaves a larger error, so with the same closures the heads would be less
 accurate than those of MODFLOW 6. An inner solve therefore goes on until it meets 0.05 times `INNER_DVCLOSE` and
-`INNER_RCLOSE` and has reduced the residual fifty times. A solve that meets only the closures of IMS within
+`INNER_RCLOSE` and has reduced the residual ten times. If the last correction of a time step is above a tenth of
+`OUTER_DVCLOSE` and the residual is not yet below a fiftieth of that at the start of the step, there is one more outer iteration. A solve that meets only the closures of IMS within
 `INNER_MAXIMUM` has still converged (in `:single` only when the residual is also below a fiftieth of that at the start of the step). The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
 
 ### Other differences in the linear solve

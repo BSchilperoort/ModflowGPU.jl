@@ -1975,9 +1975,9 @@ Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the
 | Where | Flow | Transport |
 | --- | --- | --- |
 | Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, adaptive periods or with MXITER above 1) |
-| An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a fiftieth of the first residual; a tenth before T9.22), also with a preconditioner that the user chose and `:tridiagonal` | the same; `:jacobi`: `JACOBI_GOAL` |
+| An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual; the last solve of a step: `LAST_SOLVE`, T9.22), also with a preconditioner that the user chose and `:tridiagonal` | the same; `:jacobi`: `JACOBI_GOAL` |
 | Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
-| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a fiftieth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
+| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a tenth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
 | When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if the residual is also below a fiftieth of the largest one at the start of a step. In `:single` the ones that take over have BiCGSTAB, also with CG in the IMS file (T9.22) | the same |
 | The next steps of the stress period start with | the one that took over last | the same |
 | The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those; a step that started with `:ilu0`, because the one before needed the repetition, first with the default) | the same |
@@ -2097,15 +2097,30 @@ density formula (m, T9.14 review): a `:double` run whose solved heads are rounde
 
 ## Results that were wrong or stopped where mf6 converges (T9.22)
 
-**Loose closures, every preset.** With an OUTER_DVCLOSE of 0.01 and more, inner solves that had reduced the residual to a tenth left errors of up to 70 times those of mf6 (flow 3013 and 3135, exchanges 3163 of the sweep). They have to
-reduce it to a fiftieth now (`REPLACED_ILU0_GOAL`); with that these three agree. The factor was chosen from seven (0.1 to 0.001). Smaller ones do not get closer to mf6 in general, and 0.01 broke three other models. Models without
-`BUY6` were not wrong, but gain as much: see the table below. The direct solve of rows has the same goal, and what a solve that met only the closures of IMS must have reached (`_close`) is that goal too.
+**Loose closures, every preset.** With an OUTER_DVCLOSE of 0.01 and more, a time step could end with a solve that had only reduced the residual to a tenth, with errors of up to 70 times those of mf6 (flow 3013 and 3135, exchanges 3163 of the sweep). `LAST_SOLVE`: a step whose last correction is
+above a tenth of OUTER_DVCLOSE ends only when the residual is below a fiftieth of the first one of the step. Otherwise there is another outer iteration, whose solves go on to a fiftieth, once per step at most. Options that were compared (m): WRONG | stops of the standard set, seeds 3001:3165 and 4001:4045
+(630 models) and the 229 REWET models together, and ms of all steps after the first at 1M cells on rocm in `:mixed` (flow with the default closures of MODERATE, transport with those of SIMPLE):
+
+| Solves go on to | `:double` | `:mixed` | box confined | box convertible | plan confined | plan convertible | TVD front | nearly steady transport |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1/10 (main) | 4 \| 15 | 6 \| 16 | 258 | 340 | 112 | 443 | 1745 | 383 |
+| 1/20 | 6 \| 14 | 7 \| 13 | 310 | 396 | 127 | 464 | 1747 | 416 |
+| 1/30 | 4 \| 17 | 6 \| 15 | 341 | 394 | 135 | 468 | 1752 | 427 |
+| 1/50 | 5 \| 14 | 4 \| 15 | 403 | 415 | 145 | 477 | 1802 | 479 |
+| 1/50 in the first outer iteration, then 1/10 | – | – | 405 | 422 | 145 | 476 | 1801 | 469 |
+| 1/10, and the last solve of every step to 1/50 | – | – | 538 | 573 | 169 | 521 | 1889 | 542 |
+| **1/10, and the last solve to 1/50 where the last correction is above 0.1 OUTER_DVCLOSE** | 2 \| 14 | 4 \| 14 | 365 | 394 | 113 | 466 | 1745 | 384 |
+| the same, above 0.03 OUTER_DVCLOSE | – | – | 363 | 398 | 125 | 480 | 1735 | 383 |
+
+The error at 1M cells is 8e-8 m instead of 6e-7 m in the confined box, and the same as on main in the others (`:mixed`). With 1/50 in every solve transport 1014, 1051 and 3015 and flow 3062 became WRONG; all four are sensitive models, below. No model that agrees on main in `:double` or `:mixed` is WRONG or stops now.
+Exchanges 3163 remains WRONG: heads 2.2 mm off where the limit is 1 mm, with an OUTER_DVCLOSE of 0.1 m. Its steps end with corrections of 1e-4 m, so only a stricter last solve in every step helps (403 to 538 ms instead of 365 in the confined box).
+The direct solve of rows has the goal of a tenth too, and what a solve that met only the closures of IMS must have reached (`_close`) is that goal.
 
 **Float32: the state in two parts.** Nearly all failures of `:single` were rounding in one of these places. None of them needed another rule in the decision path; the older rules that worked around them are gone (below).
 
 | Where | What it did | Now |
 | --- | --- | --- |
-| The heads and concentrations | A correction is far below the resolution of the head it changes, so the outer iterations cycled; the flow of a conductance of 1e7 was off by 1e7 times 4e-6 m | `Remainder`: the state is `x + low`, updated with the error of the sum. The flows, the budget and the residual use both parts, and so do the heads and concentrations in the output files and the BMI (`_host_state`) |
+| The heads and concentrations | A correction is far below the resolution of the head it changes, so the outer iterations cycled; the flow of a conductance of 1e7 was off by 1e7 times 4e-6 m | `Remainder`: the state is `x + low`, updated with the error of the sum. The flows, the budget and the residual use both parts (except the flows of XT3D and ghost nodes with convertible cells, HFB6, TVK or NEWTON, `xvar_flowja!`, which have the Float32 heads as before), and so do the heads and concentrations in the output files and the BMI (`_host_state`) |
 | The diagonal of the matrix | `Σ a_nm` rounded: a sink of `eps·a_nn` in every cell. In a nearly steady section that is as much as the recharge, and CG found no solution or one that was kilometres off | `FluxMatrix`: the sum of each row (boundaries and storage) is kept apart, and products are `Σ a_nm·(x_m − x_n) + rowsum·x_n`. The levels of AMG and the tridiagonal solver take their diagonals from it |
 | The difference of the references of two cells | Computed in Float32 it was off by as much as the heads | Exact (`_head_difference`) |
 | The products in the residual | Terms of a row cancel (large conductances, CENTRAL, XT3D, storage over the step, sinks): the residual was rounding, and the outer iterations a cycle of two states | The error of each product and sum is added, with `fma` (`_add_product`, `_rate_rounding`, `_less_rounding`) |
@@ -2115,7 +2130,7 @@ What follows from that:
   INNER_RCLOSE (`_rounded_correction_term`), and it has converged when the residual before the solve was only the rounding of the flows in every row (`_above_tolerance_term`); STRICT never passes otherwise.
 - `:amg` takes over after 100 iterations in models with cells that can dry too, and their failed steps are repeated in adaptive periods and with MXITER above 1, as in `:double`. The rule for under-relaxed changes that round to nothing (T9.16) is gone.
 - A preconditioner that takes over has BiCGSTAB: CG in Float32 does not get to the end in the long sections that need one.
-- `LIMITER_CYCLE` holds for every transport model, and its residual need not be within the tolerance. `SENSITIVE_CLOSURE` is still needed: without it `ist03b` is 0.6 off instead of 9e-5.
+- `LIMITER_CYCLE` holds for every transport model, and its residual need not be within the tolerance. It also holds for flow with NEWTON: `ex-gwf-nwt-p03b` cycled between two states 2.4e-6 m apart, with a floor of OUTER_DVCLOSE of 1e-6 m. `SENSITIVE_CLOSURE` is still needed: without it `ist03b` is 0.6 off instead of 9e-5.
 - An error in this list that was found on the way: in a dry NEWTON cell the outflow and the imbalance of the flows cancel, and can be 1e3 times the inflow that sets the concentration (`autotest-henry_nr`); the imbalance term has no rounding now either.
 - With NEWTON the matrix has the derivative of the saturation, and multiplies the remainders of the heads. So there the saturation is that of the Float32 head; with both, `ex-gwf-bump-p01a` did not converge. In Picard iterations it has the remainder: a water table 1e-4 m above the bottom and 20 m from its reference has 2 digits without it.
 
@@ -2125,10 +2140,9 @@ Such a solve no longer counts (every preset).
 **Rows that only met the closures.** A solve in Float32 that ends with only the closures of IMS met counts when its residual is below a fiftieth of that at the start of the step (`OuterState.residual0`), the rule that T9.25 has for a chosen preconditioner in every preset. Without it sections 4040 was WRONG and transport models with CENTRAL
 38 % off; with the rule of T9.25 for Float32 (never) models stop that are right.
 
-**Result**, all sweeps of the standard set and new seeds: docs/dev/test_suite.md. The two parts leave `:double` and `:mixed` bitwise as they are with the goal of a fiftieth alone (994 of 994 runs of the standard set, m).
+**Result**, all sweeps of the standard set and new seeds: docs/dev/test_suite.md. The two parts leave `:double` and `:mixed` bitwise as they are (994 of 994 runs of the standard set, m).
 
-REWET models (232 seeds of `flow` and `transport`, those of T9.21 and T9.25 that dry or rewet; mf6 solves 144 of them), main → now (m): `:double` 138 → 139 agree, 0 → 1 WRONG, 4 → 4 stop, 1 → 0 undetermined; `:mixed` 139 → 138, 0 → 1, 4 → 5 and one over the time limit in both. Of those that agree in both, 31 (29) got closer to mf6 and
-1 (3) got further from it. WRONG is transport 1051: one cell is dry that is not in mf6 and 1060 ATS steps differ (concentrations 0.13 off); mf6 differs from itself by 1130 steps, or that cell and 0.028, with other settings. The new stop, transport 1438 in `:mixed`, is a model whose budget mf6 has 1260 times the inflow off.
+REWET models (229 seeds of `flow` and `transport`, those of T9.21 and T9.25 that dry or rewet), main → now (m): `:double` 138 → 139 agree, 4 → 4 stop, 1 → 0 undetermined; `:mixed` 139 → 139, 4 → 4 and one over the time limit in both; `:single` 127 → 137, 8 → 2 WRONG, 9 → 5 stop.
 
 Models with ATS that were WRONG in `:single` (the sweep of T9.10; largest error of the concentrations): seed 156 5.9e-4 → 1.7e-5; seed 3 infinite → 2.4e-4; seed 95, zero-order decay at zero concentration, 2.7e-3 → 2.7e-3 (mf6 with input × (1 + 1e-15): 1.8e-4) (m).
 
@@ -2136,23 +2150,33 @@ Models with ATS that were WRONG in `:single` (the sweep of T9.10; largest error 
 
 | Model | Preset | main: ms | error | now: ms | error |
 | --- | --- | --- | --- | --- | --- |
-| box, confined flow | `:mixed` | 1842 \| 76 34 34 35 34 34 13 | 6e-7 m | 1843 \| 107 96 86 45 24 24 24 | 8e-8 m |
-| | `:single` | 1710 \| 49 11 11 11 11 11 12 | 5e-5 m | 1906 \| 87 31 31 12 12 12 12 | 8e-6 m |
-| box, convertible flow | `:mixed` | 1816 \| 234 178 103 89 47 36 47 | 5e-4 m | 1733 \| 267 254 178 101 80 69 59 | 1.4e-4 m |
-| | `:single` | 1897 \| 239 152 84 34 35 15 22 | 4e-4 m | 2023 \| 239 163 173 92 72 72 62 | 1.4e-4 m |
-| box, moving front, TVD (its first step does not converge in 25 outer iterations) | `:mixed` | 5062 \| 393 571 173 184 173 141 130 | 1.5e-3 | 5274 \| 414 587 183 172 161 151 142 | 1.5e-3 |
-| | `:single` | 4311 \| 324 577 130 139 139 120 121 | 3.4e-3 | 4381 \| 363 571 131 139 130 123 112 | 1.5e-3 |
-| box, nearly steady transport | `:mixed` | 3400 \| 161 112 111 | 9.4e-6 | 3485 \| 182 144 158 | 1.0e-6 |
-| | `:single` | 2873 \| 115 59 37 | 9.9e-5 | 2967 \| 195 119 103 | 7.2e-5 |
-| plan view, nearly steady transport | `:mixed` | 1848 \| 52 25 25 | 5.0e-6 | 1439 \| 61 33 36 | 1.7e-6 |
-| | `:single` | 1294 \| 29 16 13 | 9.8e-5 | 1367 \| 45 26 23 | 4.1e-6 |
+| box, confined flow | `:mixed` | 1518 \| 76 34 34 34 34 34 13 | 6e-7 m | 1953 \| 119 97 76 34 13 13 13 | 8e-8 m |
+| | `:single` | 1700 \| 49 11 11 11 11 11 12 | 5e-5 m | 1493 \| 107 68 12 12 12 12 12 | 1.6e-5 m |
+| box, convertible flow | `:mixed` | 1584 \| 121 46 26 36 36 36 36 | 6e-5 m | 1627 \| 122 80 47 26 36 36 47 | 6e-5 m |
+| plan view, confined flow | `:mixed` | 781 \| 27 23 23 16 9 9 6 | 6e-7 m | 763 \| 28 23 23 16 9 9 6 | 6e-7 m |
+| | `:single` | 533 \| 19 7 5 4 5 5 5 | 2.4e-5 m | 823 \| 20 19 10 5 5 5 5 | 1.3e-5 m |
+| box, moving front, TVD (its first step does not converge in 25 outer iterations) | `:mixed` | 4861 \| 392 556 171 182 171 140 132 | 1.5e-3 | 4797 \| 394 552 171 183 173 141 131 | 1.5e-3 |
+| box, nearly steady transport | `:mixed` | 2814 \| 162 112 111 | 9.4e-6 | 2993 \| 161 112 111 | 9.4e-6 |
+| | `:single` | 3104 \| 115 59 38 | 9.9e-5 | 2973 \| 145 155 99 | 1.5e-4 |
 
-The goal of a fiftieth takes one or two iterations more per solve. The 250 ms per step of a convertible model in `:single`, twice `:mixed` (T9.25), was not found again on main with these models. Its likely causes are gone (i): models that can dry kept `:mc_ilu0` until INNER_MAXIMUM in Float32, and
-rounding kept the outer iterations going. `:single` now takes 0.5 to 1.1 times as long as `:mixed`.
+The global and Indus models of the benchmarks, a steady state and 30 daily steps on rocm: ms of the first step | median of the others, largest error of the heads, peak memory, main → now (m):
 
-**What is left**, with the causes: "Standard set" in docs/dev/test_suite.md. Outside it ((m) measured): flow 3062, `:double`, has heads of kilometres on cells that dry ones cut off; mf6 has heads up to 18,780 m there. Flow 3015, 3054, 3065 and 3117 and exchanges 3029 stop in every preset; mf6 stops there too with another
-ordering, relaxation factor or closures. For density flow whose errors grow by 1e3 per time step (transport 1014) the result changes with every goal of the inner solves without a trend, and mf6 changes as much with its own settings. `ex-gwf-nwt-p03b` does not converge in `:single` any more with its own closures; before it did in 370 outer
-iterations, by chance.
+| Model | Closures | Preset | main | now |
+| --- | --- | --- | --- | --- |
+| `global5m`, 6.6M cells | production | `:mixed` | 1569 \| 61.8, 2.3e-7 m, 4.06 GiB | 1344 \| 61.4, 2.3e-7 m, 4.06 GiB |
+| | | `:single` | 834 \| 52.5, 2.4e-2 m, 2.87 GiB | 850 \| 51.4, 3.1e-6 m, 2.94 GiB |
+| | ModflowCoupling | `:mixed` | 1490 \| 75.4, 4.7e-5 m, 4.15 GiB | 1551 \| 75.1, 4.7e-5 m, 4.15 GiB |
+| | | `:single` | 10467 \| 55.4, 4.7e-5 m, 4.03 GiB | 1340 \| 60.1, 4.7e-5 m, 2.99 GiB |
+| `indus`, synthetic | production | `:mixed` | 24 \| 0.75, 1.3e-3 m | 25 \| 0.76, 1.3e-3 m |
+| | | `:single` | 26 \| 0.74, 1.3e-3 m | 23 \| 0.80, 1.3e-3 m |
+
+Steady states of the Indus basin with real inputs and a made-up recharge, first of 0.2 to 0.56 mm/d and then 15 times less, with the closures of ModflowCoupling (OUTER_DVCLOSE 0.01), main → now (m): `:single` 23.8 → 3.5 s and 13.1 → 2.2 s, 1.7e-3 → 7e-4 m and 1.4e-3 → 5e-5 m from the tight run in
+`:double`; `:mixed` 3.3 → 3.3 s, 4e-5 and 2.6e-4 m, as before. The 3 to 7 cm of T5.5a, with recharge of mGV, did not come back on main either.
+
+**What is left**, with the causes: "Standard set" in docs/dev/test_suite.md. Outside it ((m) measured): exchanges 3163 (above). Flow 3015, 3054, 3065 and 3117 and exchanges 3029 stop in `:double`; mf6 stops there too with another
+ordering, relaxation factor or closures. Models whose verdict depends on the goal of the inner solves (m): density flow whose errors grow by 1e3 per time step (transport 1014: heads 0.02 to 1.5 m off in 18 runs with input × (1 ± 1e-14) and goals from 1/10 to 1/1000, without a trend; mf6 0.07 to 0.29 m), flow 3062 (cells
+that dry ones cut off, 5960 m off in 1 of 18 runs; mf6 has 143 other dry cells with its own closures), transport 3015 (mf6 with input × (1 ± 1e-14) gives the budget and concentrations that were WRONG), transport 1051 (mf6 with input × (1 ± 1e-14) has the same extra dry cell; concentrations 0.028 off, ours 0.028, once
+0.13) and transport 1438 (mf6 has a budget 1260 times the inflow off). `ex-gwf-nwt-p03b` converges in `:single` with its own closures (260 outer and 41,960 inner iterations, 9.7e-6 m from mf6; main 370 and 33,640), and not with tight ones, as on main.
 
 The limits of the tests that were set for the rounding of the heads are gone: those of `adv02b` and `mt3dms-p08`, the bounds on the budgets of `maw-p03c`, `advtidal` and `zaidel`, and `:amg` for `ex-gwf-lgrv-gr`. Heads of the 138 `run` models are within 2e-4 m of mf6 in `:single` (6e-4 before) and budgets within 2e-6 of the inflow; the percent
 discrepancy is at most 0.8 % (`ex-gwf-rad-disu`, 48 % before) (m).

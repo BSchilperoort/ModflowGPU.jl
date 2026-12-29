@@ -359,8 +359,8 @@ them, those models can change. The output has a hash of every input, and `compar
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
 out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
 
-### Standard set (T9.22, engine 4d5300e9d2, 2026-12-29)
-497 models that mf6 solves, 1491 runs on the CPU with 7 workers and a filled cache: `:single` 10 min, `:double` and `:mixed` together 9 min. Main (5c3a442) → now:
+### Standard set (T9.22, engine e6de17b, 2026-12-29)
+497 models that mf6 solves, 1491 runs on the CPU with 6 workers and a filled cache in 11 min. Main (5c3a442) → now:
 
 | Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -369,8 +369,8 @@ out of the standard set, a third of the exchange models and a quarter of the tra
 | flow | `:single` | 172 | 158 → 172 | 10 → 0 | 0 | 4 → 0 | 0 |
 | sections | `:double`, `:mixed` (each) | 51 | 51 → 51 | 0 | 0 | 0 | 0 |
 | sections | `:single` | 51 | 28 → 49 | 2 → 0 | 2 → 0 | 15 → 2 | 4 → 0 |
-| transport | `:double` | 164 | 163 → 161 | 0 → 1 | 1 → 2 | 0 | 0 |
-| transport | `:mixed` | 164 | 163 → 162 | 0 | 1 → 2 | 0 | 0 |
+| transport | `:double` | 164 | 163 → 163 | 0 | 1 → 1 | 0 | 0 |
+| transport | `:mixed` | 164 | 162 → 163 | 0 | 1 → 1 | 0 | 1 → 0 |
 | transport | `:single` | 164 | 137 → 163 | 7 → 1 | 0 | 17 → 0 | 3 → 0 |
 
 Every model that does not agree ((m) measured, (i) inferred):
@@ -380,27 +380,25 @@ Every model that does not agree ((m) measured, (i) inferred):
 | exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | all | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
 | exchanges 1010 | all | does not converge | A dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering (m) |
 | transport 14 (DISU, sorption) | `:double`, `:mixed` | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
-| transport 1014 | `:double` | WRONG: concentrations 1.4, heads 0.88 m (limits 1.7 and 0.77) | Density flow that is not stable: errors grow by 1e3 per step. It agreed on main with a head error of 0.25 m, and does in the other presets (m) |
-| transport 1023 | `:double`, `:mixed` | undetermined | An ATS step that is taken or not; mf6 does the same (m) |
 | transport 34 | `:single` | WRONG by 40 dry cells only | They rewet in another step. OUTER_DVCLOSE is 0.01, and mf6 does not converge with half of it (m) |
 | sections 31, 59 | `:single` | does not converge | 31: mf6 is 413 m off. 59: mf6 does not converge either with RCM ordering, another RELAXATION_FACTOR, closures × 0.5 or input × (1 + 1e-14) (m) |
 
 On rocm the 67 models of the standard set among the seeds 1 to 24 of each family have the verdict of the CPU in every preset (m; 201 runs). With those that mf6 cannot solve it took 11 min with 5 workers.
 
-New seeds of T9.22, 4001 to 4045 of each family (180 models, with those that mf6 cannot solve), and those of the lists below that did not agree, main → now:
+New seeds, those of the T9.14 review (3001 to 3165 of `flow`, `transport` and `exchanges`) and of T9.22 (4001 to 4045 of each family), with those that mf6 cannot solve, main → now:
 
 | Seeds | Preset | agrees | WRONG | does not converge | time limit |
 | --- | --- | --- | --- | --- | --- |
-| 4001:4045 | `:double` | 106 → 107 | 0 | 1 → 1 | 3 → 0 |
+| 3001:3165 | `:double` | 324 → 326 | 4 → 2 | 8 → 7 | 1 → 1 |
+| 3001:3165 | `:mixed` | 321 → 325 | 6 → 4 | 9 → 7 | 1 → 1 |
+| 3001:3165 | `:single` | 300 → 327 | 16 → 5 | 18 → 5 | 4 → 1 |
+| 4001:4045 | `:double` | 106 → 107 | 0 | 1 → 1 | 4 → 0 |
 | 4001:4045 | `:mixed` | 107 → 107 | 0 | 1 → 1 | 2 → 0 |
-| 4001:4045 | `:single` | 91 → 105 | 2 → 0 | 17 → 4 | 10 → 4 |
-| 25 models of the lists below | `:double` | 11 → 16 | 5 → 3 | 8 → 6 | 0 |
-| the same | `:mixed` | 9 → 15 | 7 → 3 | 8 → 7 | 0 |
-| the same | `:single` | 6 → 18 | 11 → 2 | 7 → 4 | 0 |
+| 4001:4045 | `:single` | 91 → 104 | 2 → 0 | 16 → 4 | 9 → 5 |
 
-- WRONG now: exchanges 3113 (all presets; mf6 with its own closures is 386 m from its tight run), transport 3015 (`:double` and `:mixed`: 43 other ATS steps; mf6 with another setting has 44 other steps and the same errors), flow 3062 (`:double`, 5960 m in cells that dry ones cut off;
-  mf6 has heads up to 18,780 m there, and 143 other dry cells with its own closures), transport 3002 (`:mixed`; mf6 has 0 to 142 other dry cells with closures times 0.1 to 0.9) and transport 1035 (`:single`) (m).
-- The 4 sections over the time limit in `:single` (4014, 4024, 4025, 4045) are models that mf6 does not solve; `:double` and `:mixed` do (m).
+- WRONG in `:double` and `:mixed` now, and on main too: exchanges 3113 (mf6 with its own closures is 386 m from its tight run) and 3163 (2.2 mm, limit 1 mm; docs/dev/precision.md); only `:mixed`: flow 3062 (27 m, limit 24, in cells that dry ones cut off; mf6 has heads up to 18,780 m there, and 143 other
+  dry cells with its own closures) and transport 3002 (mf6 has 0 to 142 other dry cells with closures times 0.1 to 0.9) (m).
+- WRONG in `:single`: exchanges 3113 and 3163, and just above the limit transport 3028 (concentrations 1.3e-3, limit 1e-3) and 3128 (heads 2.4 mm, limit 1 mm) and flow 3123 (budget 0.0034, limit 0.0011) (m).
 
 **On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
 
@@ -433,7 +431,7 @@ Review of T9.14, seeds 3001 to 3165 of each family (3121 on only `:double` and `
 | `:mixed` | 185 | 6 | 8 | 2 |
 | `:single` (142 models) | 126 | 8 | 7 (and 1 over the time limit) | 1 |
 
-- WRONG in `:double`: with tight closures all four agree with mf6 or, exchanges 3113, dry the same cells as mf6 with RCM ordering. Flow 3013 and 3135 and exchanges 3163 stop too early with loose closures (flow 3013: transport closures of 0.1; exchanges 3163: 0.0022 m with an OUTER_DVCLOSE of 0.01).
+- WRONG in `:double`: with tight closures all four agree with mf6 or, exchanges 3113, dry the same cells as mf6 with RCM ordering. Flow 3013 and 3135 and exchanges 3163 stop too early with loose closures (flow 3013: transport closures of 0.1; exchanges 3163: 0.0022 m with an OUTER_DVCLOSE of 0.1).
   In `:mixed` also flow 3062 (head 27 m, limit 24) and transport 3002 (mf6 with closures x 0.1 to 0.9 has 0 to 142 dry cells there).
 - Stops in `:double`: mf6 fails too with another ordering, relaxation, closures or an input of 1 + 1e-14 (flow 3015, 3054, 3065, 3114 and 3117, transport 3130), or both fail without `BUY6` (exchanges 3029); in flow 3076 mf6 is 53 m off.
 - `:single`, those looked at one by one: flow 3002 and 3119, transport 3015 and 3070 are off without `BUY6` too, by as much or half; flow 3027 (perched, budget 44 against 1.3 without) is worse with it.

@@ -106,11 +106,11 @@ else
             for seed in (43, 87), o in _sw_judge("sections", seed, others; presets = (:double, :mixed))
                 @test o.verdict == "agrees" && o.ours[:conc] < o.mf6[:conc]
             end
-            # A step that is repeated.
-            o = only(_sw_judge("flow", 67, others; presets = (:single,)))
-            @test o.verdict == "agrees" && occursin("1 ilu0", o.note)
+            # A step that is repeated, and after it one that fails in the same way with `:ilu0`: that is repeated with the default.
+            o = only(_sw_judge("transport", 423, others))
+            @test o.verdict == "agrees" && occursin("1 ilu0, 1 mc_ilu0", o.note)
             # T9.11: the same in a loop over `solve`.
-            loop = only(_sw_judge("flow", 67, others; presets = (:single,), engine = (a...; kw...) -> Sweep.run_engine(a...; kw..., loop = :solve)))
+            loop = only(_sw_judge("transport", 423, others; engine = (a...; kw...) -> Sweep.run_engine(a...; kw..., loop = :solve)))
             @test loop.results == o.results && loop.note == o.note
 
             # A second run takes the reference from the cache and gives the same results.
