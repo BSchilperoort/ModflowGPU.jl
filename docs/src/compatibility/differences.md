@@ -47,7 +47,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 preconditioner the same change leaves a larger error, so with the same closures the heads would be less
 accurate than those of MODFLOW 6. An inner solve therefore goes on until it meets 0.05 times `INNER_DVCLOSE` and
 `INNER_RCLOSE` and has reduced the residual fifty times. A solve that meets only the closures of IMS within
-`INNER_MAXIMUM` has still converged. The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
+`INNER_MAXIMUM` has still converged (in `:single` only when the residual is also below a fiftieth of that at the start of the step). The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
 
 ### Other differences in the linear solve
 
@@ -195,9 +195,8 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   `XT3D_OFF` were within 1e-6 of MODFLOW 6 in `:double`, except in two (3e-2), and with XT3D those of 72 within 2e-7. This rests on the operations its compiler chose: the
   executables for Windows and macOS, or your own build, can give other results in these cells. The other cells, DIS grids and flows from files do not have this.
 - **XT3D dispersion in `:single` on irregular grids.** Where the neighbours of a cell lie nearly in line but not quite, as in a strip one cell wide of a distorted DISV grid, XT3D gives
-  the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
-  random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
-  input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
+  the other neighbours weights up to 1000 times those of the direct connection. The rounding of the input to Float32 then counts 1000 times as much:
+  MODFLOW 6 itself changes by up to 5e-4 on such models when its input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells.
 - **Dry cells next to a `GWT6-GWT6` exchange with XT3D.** For the connections at an exchange MODFLOW 6 also counts the neighbours that are dry, with their concentration of
   -1e30. Where such a cell has a weight the concentrations get to 1e20 and more and MODFLOW 6 cannot converge: it stops, or with ATS repeats the step with a shorter one. ModflowGPU does the same, but
   sees it after one outer iteration; with `CONTINUE` its concentrations then are those before the step. Weights that are zero apart from rounding (below 16 times the rounding of the largest) count as zero: whether they
@@ -214,10 +213,6 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **DSP6 with other parameters across a `GWT6-GWT6` exchange.** Where only one of the two models has `DIFFC`, or only one has dispersivities, MODFLOW 6 reads outside its arrays and its results are not
   defined. ModflowGPU stops with an [`MF6UnsupportedError`](@ref); give the model without them zeros. Where only one of the models has a DSP6 package both programs stop, but MODFLOW 6 with an
   error of its memory manager and ModflowGPU with the message of MODFLOW 6's check, which MODFLOW 6 does not reach.
-- **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
-  Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
-  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
-  One row or column of cells does not have this: it is solved directly (3e-8).
 - **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
   column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long, or have many thin layers,
   it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Another preconditioner then takes over
