@@ -683,10 +683,9 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     chosen = m isa GwfModel && isempty(state.others) && state.switched == 0  # flow, not `:auto`
     res = _jacobi_or_switching_solve!(state, ps, m, krylov, solve_with)
     state.kiter <= 1 && (state.residual0 = max(state.residual0, res.l2norm0))
-    # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32: heads of nearly steady sections were up to 700 m off with them (T9.25). Nor for flow with a
-    # preconditioner that the user chose (6 km), as long as the residual is not a fiftieth of the largest one at the start of a step of this period.
-    unsolved = res.status === :accepted && !_close(res, krylov.settings.goal) &&
-        (eltype(m) === Float32 || chosen && res.l2norm > krylov.settings.goal.reduction * state.residual0)
+    # Closures that were met while the residual stayed as large as it was (`_close`) are not enough for flow with a preconditioner that the user chose (heads 6 km off, T9.25), as long as the residual
+    # is not a fiftieth of the largest one at the start of a step of this period.
+    unsolved = chosen && res.status === :accepted && !_close(res, krylov.settings.goal) && res.l2norm > krylov.settings.goal.reduction * state.residual0
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
 end
 

@@ -144,11 +144,11 @@ else
             @test length(a) == 4
             table = sprint(print_table, a, VERDICTS)
             @test occursin("| transport | `:double` | 1 | 1 | 0 |", table) && occursin("Largest errors that pass", table)
-            b = merge(a, Dict(("transport", 11, "double") => merge(a[("transport", 11, "double")], (; verdict = "WRONG", results = "1", ours = "conc=0.3"))))
+            b = merge(a, Dict(("transport", 85, "double") => merge(a[("transport", 85, "double")], (; verdict = "WRONG", results = "1", ours = "conc=0.3"))))
             io = IOBuffer()
             @test print_comparison(io, a, a) && !print_comparison(io, a, b) && print_comparison(io, b, a)
             text = String(take!(io))
-            @test occursin("1 bitwise equal", text) && occursin("NEW FAILURE: transport 11", text) && occursin("1 mended", text) && occursin("twice as far", text)
+            @test occursin("1 bitwise equal", text) && occursin("NEW FAILURE: transport 85", text) && occursin("1 mended", text) && occursin("twice as far", text)
         end
     end
 end
