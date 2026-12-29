@@ -263,7 +263,7 @@ its parity test and results row. All rows also need T9.3.
 - Done when: the sweep of 150 models has no failure in `:double` and `:mixed` where mf6 converges, and fewer in `:single`;
   large models are not slower; both full suites pass.
 
-**T9.22 Results that are wrong or stop where MF6 converges, mostly in `:single`: the last solver card of this phase (L).** Depends: T9.11, T9.14, T9.24, T9.25. The limit
+**T9.22 Results that are wrong or stop where MF6 converges, mostly in `:single`: the last solver card of this phase (L; done 2026-12-29).** Depends: T9.11, T9.14, T9.24, T9.25. The limit
 is decided (PLAN.md section 8, decision 16).
 - Scope: part 1, `:double` and `:mixed`, first, because these are wrong without a message; then part 2, `:single`, the list below. Start with the standard set of T9.24 on current `main`: some counts below are
   from before T9.23 and T9.25.
@@ -512,6 +512,12 @@ digits of flow models that converge now change: "We always want the results to b
 - From T9.7: `formulate!` costs 0.2 to 0.8 ms (TVD) and 0.9 to 1.5 ms (UTVD) extra on 1M cells, depending on the model: find out why. The arrays of
   UTVD take 281 MiB there.
 - From T9.14: a confined BUY6 model of 1M cells takes 102 ms per step for flow, 51 without; the rest is iterations of BiCGSTAB. Over 10 steps mf6 is 1.2e-4 m off in 80 s, ours 4e-11 m in 2 to 3 s.
+- From T9.22:
+  - Six options for the goal are compared in `docs/dev/precision.md` (time against WRONG models). The chosen one makes the confined 1M box 41 % slower than before (`:mixed`; errors 6e-7 → 8e-8 m), the confined box and
+    steady transport in `:single` about twice as slow.
+  - exchanges 3163 (BUY6) is still 2.2 mm off in every preset (limit 1 mm, OUTER_DVCLOSE 0.1 m), and mf6 is stable there. 1/50 in every solve solves it, at a higher cost. Weigh this with the options above.
+  - No test fails without `_rounded_correction_term` or `_above_tolerance_term` (Float32): add one or remove the rule. ex-gwf-bump-p01a in `:single` takes 81 outer iterations instead of 14.
+  - Run ModflowCoupling's `parity` and `indus` groups once: it reads `:single` heads without their second part.
 - From T9.14, tests: the full rocm suite takes 15.4 min (budget 12), the CPU suite 9.2 (8). Bring them back within the budgets.
 - From T9.23: if T9.22 solved the stalls of XT3D in `:single`, try Jacobi first there too: 1M cells 230 → 132, 239 → 184, 240 → 188 ms per step
   (measured with a looser goal than the final one of T9.23).
@@ -529,7 +535,7 @@ digits of flow models that converge now change: "We always want the results to b
 
     (UPSTREAM: the tight mf6 run was stopped after step 1, so mf6's error is that of step 1.) T9.21 did the same for flow: a 1M-cell section went from 3.2 to 110 ms per step, with heads
     1e-5 m off where mf6 is 10 m off.
-  - Look for the time in: `InnerGoal` (0.05 × closures, a tenth of the first residual), extra outer iterations after the closures are met, and later steps that start near their solution
+  - Look for the time in: `InnerGoal` (0.05 × closures, a tenth of the first residual), `LAST_SOLVE` of T9.22 (one more outer iteration), extra outer iterations after the closures are met, and later steps that start near their solution
     (plan CENTRAL: 28 and 14 iterations of ILU0 in steps 3 and 4, 771 and 402 ms).
   - Limits: loose acceptance is what gave the wrong results of T9.21 and T9.25. A faster option must keep the standard set of T9.24 without a new WRONG or failure in `:double` and `:mixed`, and must
     not be further from the tight run than mf6 is on any model where it changes the result by more than the limits of PLAN.md section 4. Report time and error of each option; the owner chooses.
