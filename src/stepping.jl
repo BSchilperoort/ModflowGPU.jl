@@ -1464,14 +1464,14 @@ function _variable(s::Simulation, address::AbstractString)
     elseif length(parts) == 2 && parts[1] == mname
         v = parts[2]
         if m isa TransportModel
-            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _copy_values!(m.c, T.(vec(x))), _ -> m.c, "M/L3")
+            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _set_state!(m.c, m.remainder, vec(x)), _ -> m.c, "M/L3")
             v == "XOLD" && return _Variable(_ -> Float64.(Array(m.cold)), nothing, _ -> m.cold, "M/L3")
             v == "IBOUND" && return _Variable(_ -> Array(m.status.ibound), nothing, _ -> m.status.ibound, "-")
             v = ""
         end
         v == "X" && return _Variable(
             _ -> absolute_heads(m),
-            (_, x) -> copyto!(m.h, T.(to_offsets(r, vec(x)))),
+            (_, x) -> _set_state!(m.h, m.remainder, to_offsets(r, vec(x))),
             _ -> m.h, "L",
         )
         v == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(m.hold)), nothing, _ -> m.hold, "L")
@@ -1525,10 +1525,6 @@ _aux_variable(m, ip, r) = _Variable(
 _vector_name(::BoundaryPackage) = nothing
 _vector_name(::BoundaryPackage{:CNC}) = "TSPVAR"
 _vector_name(::BoundaryPackage{:SRC}) = "SMASSRATE"
-
-# To the device; `dest` can be the part of a model in the arrays of its solution.
-_copy_values!(dest::AbstractVector, x::Vector) = copyto!(dest, x)
-_copy_values!(dest::SubArray, x::Vector) = copyto!(parent(dest), first(only(parentindices(dest))), x, 1, length(x))
 
 # T9.11: the concentrations of the SPC6 files of model `v` by address. List input is read into the input context of SSM6: `SSM-SPC<n>`, `n` the number of the
 # record in FILEINPUT (Mf6FileKeystring.f90). Array input into `DBLVEC` of `SPC-<ip>`, `ip` the number of the flow package (tsp-ssm.f90 `set_ssmivec`).
@@ -1586,7 +1582,7 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
         x = parts[2]
         x == "X" && return _Variable(
             s -> absolute_heads(v),
-            (_, xs) -> copyto!(mm.h, off + 1, T.(to_offsets(r, vec(xs))), 1, nn),
+            (_, xs) -> _set_state!(view(mm.h, rg), _part(mm.remainder, rg), to_offsets(r, vec(xs))),
             _ -> view(mm.h, rg), "L",
         )
         x == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(mm.hold)[rg]), nothing, _ -> view(mm.hold, rg), "L")

@@ -254,6 +254,8 @@ Adapt.@adapt_structure ImmobileTerm
     return -k, k * (ref - c) + r, _pair_size(abs(k), ref, c) + abs(r)
 end
 
+@inline _linear_rate(t::ImmobileTerm, n, c, cold) = @inbounds (t.c[n], t.r[n])
+
 _immobile_terms(m) = isempty(m.immobile) ? () : (m.exchange,)
 
 @kernel function immobile_flow_kernel!(rate, storage, storage_sorbed, decay, decay_sorbed, cim, flowja, @Const(ia), b, @Const(k), @Const(s), @Const(cimold), @Const(c), @Const(ibound), remainder)

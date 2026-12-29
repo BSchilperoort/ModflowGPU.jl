@@ -392,6 +392,19 @@ Remainder(backend::Backend, ::Type{T}, n::Integer) where {T} = nothing
 Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder((KernelAbstractions.zeros(backend, Float32, n) for _ in 1:3)...)
 _rowsum(::Nothing) = nothing
 _rowsum(r::Remainder) = r.rowsum
+# The state on the host in Float64, of the cells `rg`; `_set_state!` is the reverse (the BMI).
+_host_state(x, ::Nothing, rg = Colon()) = Float64.(Array(view(x, rg)))
+_host_state(x, r::Remainder, rg = Colon()) = Float64.(Array(view(x, rg))) .+ Array(view(r.low, rg))
+function _set_state!(x, r, v)
+    _copy_values!(x, eltype(x).(v))
+    r === nothing || _copy_values!(r.low, Float32[abs(y) < 1.0e20 ? y - Float32(y) : 0.0 for y in v])  # not HDRY
+    return x
+end
+# To the device; `dest` can be the part of a model in the arrays of its solution.
+_copy_values!(dest::AbstractVector, x::Vector) = copyto!(dest, x)
+_copy_values!(dest::SubArray, x::Vector) = copyto!(parent(dest), first(only(parentindices(dest))), x, 1, length(x))
+_part(::Nothing, rg) = nothing
+_part(r::Remainder, rg) = Remainder(view(r.low, rg), view(r.lowold, rg), view(r.rowsum, rg))
 
 """
     FluxMatrix(values, rowsum)
@@ -429,6 +442,18 @@ end
     return t + (e + f)
 end
 
+# `r` less what the rounding of the flow `q = c·(x − y + dr)` left, in Float32. Where flows are large, that is more than what the outer iterations are to solve (the synthetic coupling model: corrections of
+# 5e-6 m in every one). A flow with another formula (PERCHED, BUY6) keeps its rounding.
+@inline _less_rounding(r, q, c, x, y, dr) = r
+@inline _sum_rounding(s, c) = zero(s)
+@inline _sum_rounding(s::Float32, c::Float32) = _two_sum(s, c)[2]
+@inline function _less_rounding(r::Float32, q::Float32, c::Float32, x::Float32, y::Float32, dr::Float32)
+    s, e = _two_sum(x, -y)
+    t, f = _two_sum(s, dr)
+    d, g = _two_sum(t, e + f)
+    return c * d == q ? r - (fma(c, d, -q) + c * g) : r
+end
+
 # The storage of a row: how fast the rate changes with the head at the start of the step (`_storage_slopes`).
 @inline _old_storage_slope(n, ::Nothing) = false
 @inline function _old_storage_slope(n, sto::Tuple)
@@ -442,7 +467,7 @@ end
 @kernel function remainder_residual_kernel!(res, @Const(amat), @Const(ia), @Const(ja), @Const(low), @Const(lowold), @Const(rowsum), @Const(ibound), sto)
     n = @index(Global)
     @inbounds if ibound[n] > Int32(0)
-        s = -_old_storage_slope(n, sto) * lowold[n]
+        s = _old_storage_slope(n, sto) * lowold[n]
         s += rowsum[n] * low[n]
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
             s += amat[ii] * (low[ja[ii]] - low[n])
@@ -495,8 +520,10 @@ end
     hcof, rhs, nodeptr, noderec = pkgs[1][(end - 3):end]
     @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
         i = noderec[k]
-        q = record_flow(hcof[i], rhs[i], hn)
+        p = hcof[i] * hn
+        q, e = _two_sum(p, -rhs[i])
         rs, rc = _sum_add(rs, rc, -q)
+        rc -= e + fma(hcof[i], hn, -p)
         sc += abs(q)
     end
     return _add_package_flows(rs, rc, sc, n, hn, Base.tail(pkgs))
@@ -528,10 +555,11 @@ end
             hn = h[n]
             for ii in (id + Int32(1)):i2
                 m = ja[ii]
-                a, dd, sb, q, _, _ = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii, jac)
+                a, dd, sb, q, c, dr = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii, jac)
                 d -= dd
                 s += sb
                 rs, rc = _sum_add(rs, rc, -q)
+                rc = _less_rounding(rc, q, c, h[m], hn, dr)
                 sc += abs(q)
                 if symmetric && ibound[m] < 0
                     s -= a * h[m]

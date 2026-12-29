@@ -854,6 +854,7 @@ function run_parity_options(name)
     # conductance per area) from the Float32 heads (7.8e-6 m from MF6's); the `:single`
     # DATA-SPDIS is within 2.2e-8 of a Float64 evaluation of the same heads
     # (`_single_budget_replay`, test/parity/run_test.jl). docs/dev/precision.md.
-    spt = name == "ex-gwf-maw-p03c" ? (1.0e-5, 0.1) : (1.0e-6, 1.0e-3)
+    # T9.22: ex-gwf-bump-p01a: a velocity of a flow through a cell of which 1.7e-6 is saturated; the resolution of its Float32 head is 0.3 % of that.
+    spt = name == "ex-gwf-maw-p03c" ? (1.0e-5, 0.1) : name == "ex-gwf-bump-p01a" ? (1.0e-6, 5.0e-3) : (1.0e-6, 1.0e-3)
     return (; preconditioner = pc, single_preconditioner = spc, double_budget_tol = dbt, single_rounding_bound = srb, backtracking = bt, presets, single_obs_tol = sot, spdis_tol = spt)
 end

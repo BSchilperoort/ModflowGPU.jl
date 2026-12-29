@@ -1678,7 +1678,7 @@ fast because every solve stopped after one iteration, as in mf6, with heads 3 cm
 
 **Rewetting in `:single`.** With AMG after 100 iterations one cell of ex-gwf-nwt-p02b did not rewet (up to 0.1 ft off). In the exact solution the head of the cell below is 2.2e-5 ft above the threshold of 25.5 ft in the first outer
 iteration, and each preconditioner leaves it 1.9e-5 to 2.3e-5 ft too low in Float32: exactly at the threshold with MC-ILU0, one rounding step below with AMG and Jacobi (explicit `:amg` failed on it before too). `:mixed` and `:double` convert the same cells as mf6 with every preconditioner,
-also with closures of 1e-4. So in `:single` AMG takes over in models whose cells can dry or rewet only at INNER_MAXIMUM.
+also with closures of 1e-4. So in `:single` AMG took over in models whose cells can dry or rewet only at INNER_MAXIMUM, until T9.22: the heads in two parts do not have that rounding.
 
 **Tests whose results moved.** ifmod_rewet in `:single`: the largest flow difference is
 1.07e-4 of the inflow (9.2e-5 before) with the same heads; in `:double` the heads went from 5.9e-9 to 2.2e-10 m from mf6.
@@ -1968,18 +1968,20 @@ and stayed at 5.7e-3 there, and mf6 is 3.1e-2 and 1.0e-2 off. In `:double` one w
 
 ## The decision path of `:auto` (T9.25)
 
+(The path is that of T9.22; the measurements below the table are of T9.25.)
+
 Six cards (T9.18 to T9.23) changed which preconditioner solves what. This is the whole path; the sections of those cards tell how it got there.
 
 | Where | Flow | Transport |
 | --- | --- | --- |
 | Starts with | `:mc_ilu0`; `:tridiagonal` on rows of cells; `:amg` when the period before needed it in its first solve (`AmgStart`) | `:mc_ilu0`; `:tridiagonal` on rows; `:jacobi` for matrices with the XT3D neighbours (not in `:single`, adaptive periods or with MXITER above 1) |
-| An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a tenth of the first residual), also with a preconditioner that the user chose; `:tridiagonal`: the closures of IMS | the same; `:jacobi`: `JACOBI_GOAL` |
-| Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM (`:single` with cells that can dry or rewet: only INNER_MAXIMUM) | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
-| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a tenth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
-| When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if it also reduced the residual to a tenth | the same |
+| An inner solve goes on to | `REPLACED_ILU0_GOAL` (0.05 times the closures of IMS, a fiftieth of the first residual; a tenth before T9.22), also with a preconditioner that the user chose and `:tridiagonal` | the same; `:jacobi`: `JACOBI_GOAL` |
+| Another one takes over (`takeover`) when | the goal is not reached in 100 iterations or INNER_MAXIMUM | the goal is not reached in INNER_MAXIMUM, with `:amg` in 100 iterations; from `:jacobi` after about 20 iterations |
+| In this order, each once per time step | `:mc_ilu0`, `:amg`, `:mc_ilu0`; `:ilu0` only where the others have not reduced the residual to a fiftieth; `:tridiagonal`, `:mc_ilu0` | `:mc_ilu0`, `:amg`, `:ilu0`; `:tridiagonal` only |
+| When none gets there | the one with the smallest residual counts and stays; the solve has converged if it meets the closures of IMS (`:accepted`), with vectors in Float32 only if it also reduced the residual to a fiftieth. In `:single` the ones that take over have BiCGSTAB, also with CG in the IMS file (T9.22) | the same |
 | The next steps of the stress period start with | the one that took over last | the same |
 | The step does not converge in OUTER_MAXIMUM | repeated once from its start, as MF6 solves it: `:ilu0` alone, closures of IMS; accepted if `_confirmed!` (after solves with `:jacobi` first repeated without those; a step that started with `:ilu0`, because the one before needed the repetition, first with the default) | the same |
-| Where (T9.11) | in `run`, `do_time_step` and a loop over `solve` of the user (the last call does it); adaptive periods: before the step gets shorter; MXITER above 1: in every pass (these two not in `:single` where cells can dry: flow model 143 of the sweep). Not with a preconditioner that the user chose, or after `set_value` between the calls of `solve` | the same |
+| Where (T9.11) | in `run`, `do_time_step` and a loop over `solve` of the user (the last call does it); adaptive periods: before the step gets shorter; MXITER above 1: in every pass. Not with a preconditioner that the user chose, or after `set_value` between the calls of `solve` | the same |
 
 Before T9.25 transport had `:ilu0` only, which handed back to `:mc_ilu0`, and a failed step was repeated up to three times: with the other preconditioner and all of the above, then with each of the two alone and the closures of IMS. In transport 120 and 184 (nearly
 steady sections) the last of these tries (`:mc_ilu0`, closures of IMS) was accepted with concentrations 29 and 83 % off.

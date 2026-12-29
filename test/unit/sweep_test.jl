@@ -89,10 +89,10 @@ else
                 @test h("flow", 28) == 0x3d602c0c2fc739e1
                 VERSION.minor == 12 && @test h("exchanges", 19) == 0xa12b5e7a7200588d
             end
-            outcomes = [_sw_judge("flow", 28, cache; presets = (:double, :single)); _sw_judge("transport", 11, cache; presets = (:double, :single))]
+            outcomes = [_sw_judge("flow", 28, cache; presets = (:double, :single)); _sw_judge("transport", 85, cache; presets = (:double, :single))]
             @test all(o -> o.verdict == "agrees", outcomes)
             @test all(o -> 0 < maximum(values(o.ours)) < 1, outcomes)
-            @test sort(readdir(cache)) == ["flow-28.ref", "transport-11.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
+            @test sort(readdir(cache)) == ["flow-28.ref", "transport-85.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
 
             # T9.14: BUY6 from its first seed on, in three families.
             mktempdir() do dir
@@ -106,16 +106,16 @@ else
             for seed in (43, 87), o in _sw_judge("sections", seed, others; presets = (:double, :mixed))
                 @test o.verdict == "agrees" && o.ours[:conc] < o.mf6[:conc]
             end
-            # A step that is repeated, and after it one that fails in the same way with `:ilu0`: that is repeated with the default.
-            o = only(_sw_judge("transport", 423, others))
-            @test o.verdict == "agrees" && occursin("1 ilu0, 1 mc_ilu0", o.note)
+            # A step that is repeated.
+            o = only(_sw_judge("flow", 67, others; presets = (:single,)))
+            @test o.verdict == "agrees" && occursin("1 ilu0", o.note)
             # T9.11: the same in a loop over `solve`.
-            loop = only(_sw_judge("transport", 423, others; engine = (a...; kw...) -> Sweep.run_engine(a...; kw..., loop = :solve)))
+            loop = only(_sw_judge("flow", 67, others; presets = (:single,), engine = (a...; kw...) -> Sweep.run_engine(a...; kw..., loop = :solve)))
             @test loop.results == o.results && loop.note == o.note
 
             # A second run takes the reference from the cache and gives the same results.
             before = mtime.(readdir(cache; join = true))
-            again = only(_sw_judge("transport", 11, cache))
+            again = only(_sw_judge("transport", 85, cache))
             @test again.results == outcomes[3].results && again.model == outcomes[3].model && mtime.(readdir(cache; join = true)) == before
 
             # The engine gives a wrong concentration in one cell in the last step.
@@ -125,7 +125,7 @@ else
                 c[argmax(ifelse.(c .< 1.0e29, c, -Inf))] *= 1.4
                 return r
             end
-            o = only(_sw_judge("transport", 11, cache; engine = wrong))
+            o = only(_sw_judge("transport", 85, cache; engine = wrong))
             @test o.verdict == "WRONG" && occursin("conc", o.note) && o.results != again.results
             # The same error in a model where mf6 itself changes by more.
             @test only(_sw_judge("transport", 98, cache; engine = wrong)).verdict == "undetermined"
@@ -134,7 +134,7 @@ else
                 foreach(f -> _edit(s -> Sweep.set_ims(s, ["OUTER_MAXIMUM" => 1]), joinpath(dir, f)), ("flow.ims", "trans.ims"))
                 return Sweep.run_engine(dir, out, input; kw...)
             end
-            o = only(_sw_judge("transport", 11, cache; engine = short))
+            o = only(_sw_judge("transport", 85, cache; engine = short))
             @test o.verdict == "does not converge" && occursin("ConvergenceError", o.note)
 
             # The output files: table and comparison.

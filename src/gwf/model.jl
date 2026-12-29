@@ -493,7 +493,7 @@ The heads per reduced node on the host in Float64, `r + h'` (PLAN.md section 3.7
 absolute heads exist only on the host).
 """
 function absolute_heads(m::GwfModel)
-    h = m.setup.r .+ Float64.(Array(m.h))
+    h = m.setup.r .+ _host_state(m.h, m.remainder)
     if !isnothing(m.wd)
         # Dry cells (T6.1): HDRY, as MF6 stores in `x` (`sgwf_npf_wetdry`); T6.16: not the
         # cells of `keephead`.
@@ -647,7 +647,7 @@ in Float64; T6.15: HDRY for dry cells (T6.16: not those of `keephead`).
 """
 function absolute_heads(v::ModelView)
     rg = _vrange(v)
-    h = v.part.setup.r .+ Float64.(Array(view(v.model.h, rg)))
+    h = v.part.setup.r .+ _host_state(v.model.h, v.model.remainder, rg)
     if !isnothing(v.model.wd)
         for (i, n) in enumerate(rg)
             (v.model.ibound_host[n] == 0 && !v.model.keephead[n]) && (h[i] = HDRY)

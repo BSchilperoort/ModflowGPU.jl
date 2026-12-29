@@ -322,7 +322,7 @@ The families are `flow`, `transport`, `exchanges` and `sections` (T9.25: nearly 
 | --- | --- |
 | agrees | every error is below the limit, or below 10 times the error of mf6 with the same input (`:single`: also 10 times the change of mf6 when its input is rounded to Float32) |
 | **WRONG** | the run ends without a message and is beyond that: wrong without a message |
-| undetermined | beyond it, but mf6 changes its own result by as much with closures × 0.5, another ordering or input × (1 ± 1e-14) |
+| undetermined | beyond it, but mf6 changes its own result by as much with closures × 0.5, another ordering, another RELAXATION_FACTOR (T9.22) or input × (1 ± 1e-14) |
 | does not converge, error, time limit | the engine stops and mf6 does not |
 | mf6 fails too, only mf6 fails | mf6 does not converge with this input |
 | no tight run | mf6 converges, but not with closures of 1e-5 or less: nothing to compare with |
@@ -420,7 +420,7 @@ On rocm seeds 1001 to 1012 of each family (108 runs with those that mf6 cannot s
 
 Seeds 1029 to 1070, outside the standard set, each family and preset:
 - WRONG: transport 1035 in all presets. A nearly dry NEWTON cell with CENTRAL gets a concentration of -782, which sets its density; from that step on the errors grow by 1e4 to 1e5 per step. The model is ill-conditioned (m): mf6 with tight closures and
-  RELAXATION_FACTOR 0.97 is as far from its own tight run (concentrations 0.019, heads 0.015 m) as we are. The changes of the sweep do not include RELAXATION_FACTOR. In `:single` also flow 1053 and 1061, budget only.
+  RELAXATION_FACTOR 0.97 is as far from its own tight run (concentrations 0.019, heads 0.015 m) as we are. In `:single` also flow 1053 and 1061, budget only.
 - Stops, `:single` only: flow 1048, transport 1052 and 1068.
 
 Review of T9.14, seeds 3001 to 3165 of each family (3121 on only `:double` and `:mixed`): 201 models with `BUY6` that mf6 solves with a usable tight run (m).

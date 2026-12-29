@@ -81,9 +81,6 @@ accurate than those of MODFLOW 6. An inner solve therefore goes on until it meet
 - **The `INNER_RCLOSE` options in `:single`.** `STRICT` and `L2NORM_RELATIVE_RCLOSE` ask for a residual that is small before the solve or has become much
   smaller, which a residual of only rounding cannot be (`ex-gwf-fhb` with its own settings). So a step has also converged when the head changes are within `OUTER_DVCLOSE`
   and the residual of every cell was at most the rounding of its own flows. With the other options a step needs one more outer iteration when rounding the head changes to Float32 leaves a residual above `INNER_RCLOSE`.
-- **Under-relaxation in `:single`.** A relaxed head change can be too small to change a Float32 head at all.
-  When the largest correction stays the same in the same cell, cells with such a change
-  take the whole correction (`ex-gwf-nwt-p02a` with its own settings).
 - **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`.** Of the MODFLOW 6
   examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with
   its own settings in any precision; with `preconditioner = :amg` it takes 41 inner
@@ -244,8 +241,8 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   Of 178 random models with closures of 1e-9 (DIS, DISV and DISU, with drying cells, sorption and decay) MODFLOW 6 did not solve 82; ModflowGPU in `:double` solved two of
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
   In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
-  or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
-  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). The same rule holds for models with an [immobile domain with Freundlich sorption](@ref immobile-freundlich) and `SP2` below 1. A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
+  or at `OUTER_MAXIMUM` when the last one was not smaller, a step of a transport model in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
+  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
   ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
@@ -268,7 +265,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
   changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). At a concentration of about 3e-9 the equation of that domain is divided by zero. In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
   and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
-  outer iterations get closer, and after 10 iterations without progress 5 times the usual smallest value, as with `TVD`. `ist03b` then agrees to 9e-5 (relative; sorbed concentrations 3e-4), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
+  outer iterations get closer. `ist03b` then agrees to 6e-6 (relative), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
   With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
 - **Immobile domains in random test models.** 198 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6. In `:double` 190 agree to 1e-8, in `:mixed` 190 to 1e-7 (relative;
   concentrations of both domains, sorbed concentrations and budgets). The other 8 all have zero-order decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
@@ -390,7 +387,7 @@ Float32, which MODFLOW 6 cannot:
   about 1e7, the limit of Float32; the next outer iteration starts from what is left.
 - **Transport models** have no fixed floors, as concentrations have no natural size:
   `OUTER_DVCLOSE` and `INNER_DVCLOSE` are at least the rounding of the largest concentration
-  (about 1e-7 of it; 5 times that for a step with `TVD` or `UTVD` that [cycles](@ref limiter-iterations)); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
+  (about 1e-7 of it; 5 times that for a step that [cycles](@ref limiter-iterations)); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
   change. The floors also hold in `:double` (about 2e-16 of it), where it only
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
   Concentrations beyond the range of Float32 (about 3e38) stop a `:single` run with an error; use `:double` or `:mixed`.

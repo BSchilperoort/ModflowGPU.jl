@@ -149,7 +149,7 @@ than MODFLOW 6:
 - Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a fiftieth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
 - When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it. In a flow model `:ilu0` does that only when the other two have hardly reduced the residual.
-  The rest of the stress period uses that preconditioner, unless it turns out slower. In `:single`, models with cells that can dry or rewet change only at INNER_MAXIMUM. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
+  The rest of the stress period uses that preconditioner, unless it turns out slower. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 
 ```
  PRECONDITIONER CHANGED FROM mc_ilu0 TO amg IN CALL 1: AN INNER SOLVE NEEDED TOO MANY ITERATIONS
@@ -165,7 +165,7 @@ than MODFLOW 6:
 
 On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 2.4 times as long per step
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm to 10 m off, 11 to 34 times (43 to 110 ms). The heads are more than 10 times closer to the exact ones.
-A preconditioner that you choose yourself is never replaced. Its inner solves go on in the same way (not those of a direct solve), so a step can fail with `:mc_ilu0` or `:ilu0`
+A preconditioner that you choose yourself is never replaced. Its inner solves go on in the same way, so a step can fail with `:mc_ilu0` or `:ilu0`
 that `:auto` solves.
 
 With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MODFLOW 6 does it: with `:ilu0`, and
@@ -186,7 +186,7 @@ The step after a failed one starts with the preconditioner it would have had. Wi
 
 This holds in `run_simulation` and in the [stepping API](coupling/stepping.md), also when your own code calls `ModflowGPU.solve`: the last call then does the repetition. With adaptive time steps (ATS6) the
 step is repeated before it is made shorter, and with MXITER above 1 in every pass over the solutions. The CSV files of the iterations (`CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`) have the
-rows of the repetition only. In `:single`, a flow model in which cells can dry is not repeated with adaptive time steps or MXITER above 1. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
+rows of the repetition only. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

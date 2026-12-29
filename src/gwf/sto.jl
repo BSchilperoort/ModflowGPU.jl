@@ -688,7 +688,7 @@ TVS6 changes (T6.12), else `nothing`. Device-safe.
         if old !== nothing
             # `rho1old`, `rho2old`.
             a1, r1, _, _ = storage_terms(rho, hold, conv, h, n, true, old)
-            q = a1 * h[n] - r1
+            q = record_flow(a1, r1, h[n])
             (conv === nothing || conv.iconvert[n] == Int32(0)) && return q, zero(T)
             tp, bt = conv.topoff[n], conv.botoff[n]
             if _cellflag(conv.newton, n)
@@ -708,7 +708,7 @@ TVS6 changes (T6.12), else `nothing`. Device-safe.
             q = rho[n] * (hold[n] - h[n])
         else
             a1, r1, _, _ = storage_terms(rho, hold, conv, h, n)
-            q = a1 * h[n] - r1
+            q = record_flow(a1, r1, h[n])
         end
         if _cellflag(conv.newton, n)
             tk = conv.thk[n]

@@ -450,13 +450,13 @@ end
 
 """
     xvar_connection(x::Xt3dVarNpf, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, asm, offdiag, jac, dsum)
-        -> (q, qa, dsum, sadd)
+        -> (q, qa, dsum, sadd, left)
 
 The flow `q` into `n` from `m` (connectivity entry `ii`) of a model on the head-dependent
 XT3D/GNC path at the offset heads `h` and saturations `sat`, and `qa`, the sum of the
 magnitudes of its terms. With `asm` the matrix terms of row `n` (diagonal `sid` of the
 system structure) are added: off-diagonals to `amat` (with `offdiag`), the diagonal to
-`dsum`; `sadd` is the amount for the offset right-hand side. `jac` adds the Newton terms
+`dsum`; `sadd` is the amount for the offset right-hand side, and `left` what the rounding of `q` left (Float32). `jac` adds the Newton terms
 (`xt3d_fn`, `gnc_fn`). `cond` is the standard conductance argument (`condsat` or the
 `ConvertibleNpf`) for GNC. Device-safe.
 """
@@ -475,7 +475,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
         if x.gnc
             # The standard conductance (with convertible cells, Newton, HFB6, TVK6) and the
             # n–m conductance of each side (`gnc_fmsav`: the matrix entry of the record's n).
-            a, dd, sb, q0, _, _ = connection_terms(cond, Δr, jas, ibound, h, n, m, ii, jac)
+            a, dd, sb, q0, c0, dr0 = connection_terms(cond, Δr, jas, ibound, h, n, m, ii, jac)
             if asm
                 dsum -= dd
                 offdiag && (amat[x.spos[ii]] += a)
@@ -510,6 +510,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 d = hdry ? ha - hb : ha - hb + dt
                 v = cf * d
                 s, c = _sum_add(s, c, v)
+                hdry || (c = -_less_rounding(-c, v, cf, ha, hb, dt))
                 qa += abs(v)
                 if asm
                     if !x.rhs
@@ -526,7 +527,8 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     end
                 end
             end
-            q0 + σ * (s + c), qa, dsum, sadd
+            q1 = σ * (s + c)
+            q0 + q1, qa, dsum, sadd, σ * _sum_rounding(s, c) + _sum_rounding(q0, q1) - _less_rounding(zero(T), q0, c0, h[m], h[n], dr0)
         else
             fl = x.xflag[j]
             ihc = fl & Int32(3)
@@ -578,6 +580,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 dt = x.tdr[t]
                 v = cf * _head_difference(h[ta], h[tb], dt)
                 s, c = _sum_add(s, c, v)
+                c = -_less_rounding(-c, v, cf, h[ta], h[tb], dt)
                 qa += abs(v)
                 if asm
                     if !x.rhs || t == t1
@@ -609,7 +612,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     sadd += jt * h[up]
                 end
             end
-            σ * (s + c), qa, dsum, sadd
+            σ * (s + c), qa, dsum, sadd, σ * _sum_rounding(s, c)
         end
     end
 end
@@ -644,8 +647,9 @@ end
             for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
                 m = ja[ii]
                 ibound[m] != 0 || continue
-                q, qa, dsum, sadd = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, true, offdiag, jac, dsum)
+                q, qa, dsum, sadd, left = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, true, offdiag, jac, dsum)
                 rs, rc = _sum_add(rs, rc, -q)
+                rc -= left
                 sc += qa
                 s += sadd
             end
@@ -725,7 +729,7 @@ end
             if ibound[n] == 0 || ibound[m] == 0
                 flowja[ii] = zero(T)
             else
-                q, _, _, _ = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, Int32(0), flowja, false, false, false, zero(T))
+                q, _, _, _, _ = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, Int32(0), flowja, false, false, false, zero(T))
                 flowja[ii] = q
             end
         end

@@ -556,10 +556,11 @@ struct NoOffset end
             x = tc[t] * _head_difference(h[ta[t]], h[tb[t]], tdr[t])
             t == t1 && (qp = x)
             s, c = _sum_add(s, c, x)
+            c = -_less_rounding(-c, x, tc[t], h[ta[t]], h[tb[t]], tdr[t])
             a += abs(x)
         end
     end
-    return s + c, qp, a
+    return s + c, qp, a, _sum_rounding(s, c)
 end
 
 @kernel function xt3d_formulate_kernel!(
@@ -587,11 +588,12 @@ end
             for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
                 m = ja[ii]
                 ibound[m] != 0 || continue
-                q, qp, qa = _xt3d_flux(tptr, ta, tb, tc, tdr, h, jas[ii])
+                q, qp, qa, left = _xt3d_flux(tptr, ta, tb, tc, tdr, h, jas[ii])
                 if m < n
-                    q, qp = -q, -qp
+                    q, qp, left = -q, -qp, -left
                 end
                 rs, rc = _sum_add(rs, rc, -q)
+                rc -= left
                 sc += qa
                 # xt3d_rhs: the non-primary terms on the right-hand side.
                 rhsmode && (s -= q - qp)
@@ -663,7 +665,7 @@ end
             if ibound[n] == 0 || ibound[m] == 0
                 flowja[ii] = zero(T)
             else
-                q, _, _ = _xt3d_flux(tptr, ta, tb, tc, tdr, h, jas[ii])
+                q, _, _, _ = _xt3d_flux(tptr, ta, tb, tc, tdr, h, jas[ii])
                 remainder === nothing || (q += _xt3d_flux(tptr, ta, tb, tc, NoOffset(), remainder.low, jas[ii])[1])
                 flowja[ii] = m > n ? q : -q
             end

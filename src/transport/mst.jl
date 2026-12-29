@@ -157,6 +157,7 @@ Adapt.@adapt_structure SorptionTerm
     old = sorbed(t.iso, n, cold)
     return -w * d, -w * ds + q * old, (c isa Float32 ? abs(w * ds) : w * (d * abs(c) + abs(ds) + abs(old))) + abs(q * old)
 end
+@inline _linear_rate(t::SorptionTerm{<:LinearIsotherm}, n, c, cold) = (cold, @inbounds(t.rhob[n]) * (_or_zero(t.strgss, n) + _or_zero(t.strgsy, n)) * sorbed(t.iso, n, cold))
 @inline function _old_slope(t::SorptionTerm, n, cold)
     q = @inbounds(t.rhob[n]) * (_or_zero(t.strgss, n) + _or_zero(t.strgsy, n))
     return (@inbounds(t.bulk[n] * t.sat[n]) * t.rdelt + q) * sorbed_derivative(t.iso, n, cold)
@@ -175,6 +176,7 @@ Adapt.@adapt_structure DecayTerm
     w = @inbounds t.decay[n] * t.pore[n] * t.sat[n]
     return -w, -w * c, abs(w * c)
 end
+@inline _linear_rate(::DecayTerm, n, c, cold) = (zero(c), zero(c))
 
 """
     SorbedDecayTerm(iso, decay, bulk, sat)
@@ -195,6 +197,7 @@ Adapt.@adapt_structure SorbedDecayTerm
     r = @inbounds t.decay[n] * t.bulk[n] * t.sat[n] * sorbed(t.iso, n, c)
     return _sorbed_decay_hcof(t.iso, t, n, r), -r, abs(r)
 end
+@inline _linear_rate(::SorbedDecayTerm{<:LinearIsotherm}, n, c, cold) = (zero(c), zero(c))
 @inline _sorbed_decay_hcof(iso, t, n, r) = zero(r)
 @inline _sorbed_decay_hcof(iso::LinearIsotherm, t, n, r) = @inbounds -t.decay[n] * t.bulk[n] * t.sat[n] * iso.kd[n]
 

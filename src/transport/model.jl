@@ -224,7 +224,7 @@ What MF6 holds in `x` per reduced node, on the host in Float64: the heads of a f
 dependent_values(m::Union{GwfModel, ModelView}) = absolute_heads(m)
 function dependent_values(m::TransportModel{T}) where {T}
     dry = DHDRY(T)
-    return Float64[x == dry ? HDRY : Float64(x) for x in Array(m.c)]
+    return Float64[x == dry ? HDRY : x for x in _host_state(m.c, m.remainder)]
 end
 
 # ---------------------------------------------------------------------------------------
@@ -518,16 +518,34 @@ function _node_terms(m::TransportModel{T}, iteration::Integer) where {T}
     return (_storage_term(m), map(first, _reaction_terms(m.reactions, m, iteration))..., correction..., (_source_term(m, s) for s in m.sources if s.flows.nbound > 0)..., loads..., _immobile_terms(m)...)
 end
 
-# T9.22, Float32: in a dry cell of a NEWTON model the outflow and the imbalance of the flows can cancel and be 1e3 times the inflow that sets its concentration; `_add_product(-(qs + qr)…)` has no rounding, so
-# this term may not have it either.
-@inline _product_rounding(term, h, rate, c) = zero(c)
-@inline _product_rounding(::CorrectionTerm, h::Float32, rate::Float32, c::Float32) = fma(h, c, -rate)
+# T9.22: where the rate of a term is `hcof·(c − ref) + w`: `(ref, w)`, else `nothing`.
+@inline _linear_rate(term, n, c, cold) = nothing
+@inline _linear_rate(t::StorageTerm, n, c, cold) = (cold, (_or_zero(t.strgss, n) + _or_zero(t.strgsy, n)) * cold)
+@inline _linear_rate(::CorrectionTerm, n, c, cold) = (zero(c), zero(c))
+@inline function _linear_rate(t::SourceTerm, n, c, cold)
+    w = zero(c)
+    @inbounds for k in t.nodeptr[n]:(t.nodeptr[n + 1] - Int32(1))
+        h, r, _ = source_record(t, t.noderec[k], c)
+        h == zero(h) && (w += r)
+    end
+    return zero(c), w
+end
+
+# What the rounding of `rate` left of `h·(c − ref) + w`, in Float32. Without it the outer iterations go on with the rounding of a large term that depends on the last digit of the concentration.
+@inline _rate_rounding(h, rate, c, linear) = zero(c)
+@inline function _rate_rounding(h::Float32, rate::Float32, c::Float32, linear::Tuple)
+    ref, w = linear
+    d, e = _two_sum(c, -ref)
+    p = h * d
+    q, g = _two_sum(p, w)
+    return (q - rate) + (g + fma(h, d, -p) + h * e)
+end
 
 @inline _add_node_terms(::Tuple{}, n, c, cold, d, s, r, sc) = (d, s, r, sc)
 @inline function _add_node_terms(terms::Tuple, n, c, cold, d, s, r, sc)
     h, rate, size = node_term(terms[1], n, c, cold)
     s, r = _sum_add(s, r, -rate)
-    r -= _product_rounding(terms[1], h, rate, c)
+    c isa Float32 && (r -= _rate_rounding(h, rate, c, _linear_rate(terms[1], n, c, cold)))
     return _add_node_terms(Base.tail(terms), n, c, cold, d + h, s, r, sc + size)
 end
 
