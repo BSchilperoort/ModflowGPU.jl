@@ -669,7 +669,9 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     if nur && !state.converged
         # npf_nur, sln_nur_has_converged (T6.2).
         adjusted, dxold, hncg_nur, lrch_nur = @timed_section :underrelax newton_ur!(ps.reducer, m, ps.hprev)
-        if adjusted && dxold <= state.dvclose && abs(hncg) <= state.dvclose
+        # A solve that found nothing leaves the zero it started with: not a small change (T9.22, ex-gwf-bump-p01a with `:amg` in Float32: 0.09 m off).
+        nothing_found = !res.converged && res.l2norm >= res.l2norm0
+        if adjusted && !nothing_found && dxold <= state.dvclose && abs(hncg) <= state.dvclose
             state.converged = true
             state.hncg, state.lrch = hncg_nur, lrch_nur
         end

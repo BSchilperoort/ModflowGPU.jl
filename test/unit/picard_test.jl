@@ -296,6 +296,23 @@ end
     end
 end
 
+# T9.22: NEWTON UNDER_RELAXATION ends a step in which it adjusted a cell and the largest correction is small. In Float32 with `:amg` a solve that found nothing (a correction of zero)
+# did that too, 0.09 m from MF6.
+@testset "NEWTON UNDER_RELAXATION: a solve that found nothing does not end the step (ex-gwf-bump-p01a)" begin
+    rundir = joinpath(REFERENCE_DIR, "runs", "ex-gwf-bump-p01a", "raw")
+    if !isdir(rundir)
+        @info "Skipping the test of NEWTON UNDER_RELAXATION: $rundir not found"
+    else
+        for_each_precision() do p
+            mktempdir() do out
+                r = ModflowGPU.run(rundir; backend = TEST_BACKEND, precision = p.preset, preconditioner = :amg, outdir = out)
+                @test r.converged
+                @test dependent_file_difference(joinpath(rundir, "ex-gwf-bump-p01a.hds"), r.head_file; scale = :range) < 1.0e-5
+            end
+        end
+    end
+end
+
 # T9.16: ex-gwf-fhb with its own solver settings (INNER_RCLOSE 1e-6 STRICT, OUTER_MAXIMUM 50). In Float32
 # rounding the heads leaves a residual above the floor of INNER_RCLOSE: before, period 2, step 4 repeated
 # two states for ever.

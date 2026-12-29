@@ -494,6 +494,7 @@ end
 _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
 
 # T9.22, Float32: the top, the bottom and the head of cell `n` above its bottom, with the `Remainder` of the head: a water table 1e-4 m above the bottom and 20 m from the reference head has 2 digits without it.
+# Not with NEWTON: there the matrix, which `remainder_residual!` multiplies with the remainders, has the derivative of the saturation already.
 @inline _above_bottom(top, bot, thk, h, ::Nothing, n) = (top, bot, h)
 @inline _above_bottom(top, bot, thk, h, r::Remainder, n) = (thk, zero(thk), (h - bot) + @inbounds(r.low[n]))
 
@@ -501,12 +502,12 @@ _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
 @kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton, remainder)
     n = @index(Global)
     @inbounds if icelltype[n] != Int32(0)
-        top, bot, hn = _above_bottom(topoff[n], botoff[n], thk[n], h[n], remainder, n)
         sat[n] = if ibound[n] == Int32(0)
             zero(eltype(sat))
         elseif _cellflag(newton, n)
-            newton_saturation(top, bot, hn)
+            newton_saturation(topoff[n], botoff[n], h[n])
         else
+            top, bot, hn = _above_bottom(topoff[n], botoff[n], thk[n], h[n], remainder, n)
             thksat(hn, top, bot, thk[n])
         end
     end
