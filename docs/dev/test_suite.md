@@ -385,6 +385,8 @@ Every model that does not agree ((m) measured, (i) inferred):
 | transport 34 | `:single` | WRONG by 40 dry cells only | They rewet in another step. OUTER_DVCLOSE is 0.01, and mf6 does not converge with half of it (m) |
 | sections 31, 59 | `:single` | does not converge | 31: mf6 is 413 m off. 59: mf6 does not converge either with RCM ordering, another RELAXATION_FACTOR, closures × 0.5 or input × (1 + 1e-14) (m) |
 
+On rocm the 67 models of the standard set among the seeds 1 to 24 of each family have the verdict of the CPU in every preset (m; 201 runs). With those that mf6 cannot solve it took 11 min with 5 workers.
+
 New seeds of T9.22, 4001 to 4045 of each family (180 models, with those that mf6 cannot solve), and those of the lists below that did not agree, main → now:
 
 | Seeds | Preset | agrees | WRONG | does not converge | time limit |
