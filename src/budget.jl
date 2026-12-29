@@ -17,7 +17,7 @@
 # (`rate·delt`) and the percent discrepancy on the host in Float64.
 
 # One work item per entry (T4.5; coalesced writes): row `irow[ii]`, column `ja[ii]`.
-@kernel function npf_flowja_kernel!(flowja, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(condsat), @Const(Δr), @Const(h), @Const(ibound))
+@kernel function npf_flowja_kernel!(flowja, @Const(ia), @Const(ja), @Const(jas), @Const(irow), @Const(condsat), @Const(Δr), @Const(h), @Const(ibound), remainder)
     ii = @index(Global)
     T = eltype(flowja)
     @inbounds begin
@@ -26,13 +26,18 @@
             flowja[ii] = zero(T)
         else
             m = ja[ii]
-            flowja[ii] = connection_flow(condsat, Δr, jas, ibound, h, n, m, ii)
+            q = connection_flow(condsat, Δr, jas, ibound, h, n, m, ii)
+            if remainder !== nothing
+                a, dd = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii)
+                q += a * remainder.low[m] - dd * remainder.low[n]
+            end
+            flowja[ii] = q
         end
     end
 end
 
 """
-    npf_flowja!(flowja, csr::CsrStructure, npf::NpfModel, h, ibound) -> flowja
+    npf_flowja!(flowja, csr::CsrStructure, npf::NpfModel, h, ibound; remainder = nothing) -> flowja
 
 Connection flows of the offset heads `h` (`npf_cq`, `sgwf_npf_qcalc`): off-diagonal
 entry `ii` of row `n` gets `C·(h'_m − h'_n + Δr_nm)` (flow into `n`; zero when either
@@ -40,9 +45,9 @@ cell is inactive), the diagonal entries are zeroed. Antisymmetric exactly. `C` i
 or for convertible cells (T6.1) the conductance from the saturations of the last
 `npf_cf!` and the heads `h` (PERCHED: `C·(bot'_lo − h'_lo)` into the upper cell `lo`).
 """
-function npf_flowja!(flowja, csr::CsrStructure, npf, h, ibound)
+function npf_flowja!(flowja, csr::CsrStructure, npf, h, ibound; remainder = nothing)
     npf_flowja_kernel!(get_backend(flowja), _WG)(
-        flowja, csr.ia, csr.ja, csr.jas, csr.irow, _cond_arg(npf), npf.Δr, h, ibound; ndrange = csr.nja,
+        flowja, csr.ia, csr.ja, csr.jas, csr.irow, _cond_arg(npf), npf.Δr, h, ibound, remainder; ndrange = csr.nja,
     )
     return flowja
 end
@@ -86,14 +91,14 @@ function calc_flows!(m::GwfModel)
     csr = m.csr
     isnothing(m.wd) || round_near_bottom!(m.wd, m.npf.cv, m.h, m.ibound)
     if isnothing(m.xt3d)
-        npf_flowja!(m.flowja, csr, _flow_npf(m), m.h, m.ibound)
+        npf_flowja!(m.flowja, csr, _flow_npf(m), m.h, m.ibound; m.remainder)
     elseif !isnothing(m.xvar)
         xvar_flowja!(m.flowja, csr, m.xt3d, m.npf, m.h, m.ibound)
     else
-        xt3d_flowja!(m.flowja, csr, m.xt3d, m.h, m.ibound)
+        xt3d_flowja!(m.flowja, csr, m.xt3d, m.h, m.ibound; m.remainder)
     end
     if !isnothing(m.sto)
-        calc_storage_rates!(m.sto, m.h, m.hold, m.ibound)
+        calc_storage_rates!(m.sto, m.h, m.hold, m.ibound; m.remainder)
         add_storage_flowja!(m.flowja, csr.idiag, m.sto)
     end
     for (i, pkg) in enumerate(m.packages)
@@ -101,7 +106,7 @@ function calc_flows!(m::GwfModel)
             calc_chd_rate!(pkg, m.flowja, csr.ia, csr.ja, m.ibound; exg = m.exgentry)
         elseif pkg.nbound > 0
             formulate!(pkg, m.h, m.ibound, m.area; kind = _record_kind(m, i, pkg))
-            calc_simvals!(pkg, m.h, m.ibound)
+            calc_simvals!(pkg, m.h, m.ibound; m.remainder)
             boundary_flowja_kernel!(backend, _WG)(m.flowja, csr.ia, pkg.simvals, pkg.nodeptr, pkg.noderec; ndrange = csr.nodes)
         end
     end

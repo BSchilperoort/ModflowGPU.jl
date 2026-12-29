@@ -676,42 +676,75 @@ function add_to_system!(amat, b, idiag, sto::StoragePackage, hold, ibound; h = h
     return amat
 end
 
-@kernel function storage_rate_kernel!(strgss, strgsy, @Const(rho), @Const(hnew), @Const(hold), @Const(ibound), conv, old)
+"""
+    storage_rates(rho, hold, conv, h, n, old) -> (ss, sy)
+
+The STO-SS and STO-SY rates into active cell `n` (`cq_default_sto`: `SsTerms`, `SyTerms`). `old`: the `StorageChange` of a step that integrates
+TVS6 changes (T6.12), else `nothing`. Device-safe.
+"""
+@inline function storage_rates(rho, hold, conv, h, n, old)
+    T = eltype(rho)
+    @inbounds begin
+        if old !== nothing
+            # `rho1old`, `rho2old`.
+            a1, r1, _, _ = storage_terms(rho, hold, conv, h, n, true, old)
+            q = record_flow(a1, r1, h[n])
+            (conv === nothing || conv.iconvert[n] == Int32(0)) && return q, zero(T)
+            tp, bt = conv.topoff[n], conv.botoff[n]
+            if _cellflag(conv.newton, n)
+                tk = conv.thk[n]
+                return q, old.rho2old[n] * newton_satthk(tp, bt, tk, hold[n]) - conv.rho2[n] * newton_satthk(tp, bt, tk, h[n])
+            end
+            return q, old.rho2old[n] * (clamp(hold[n], bt, tp) - bt) - conv.rho2[n] * (clamp(h[n], bt, tp) - bt)
+        end
+        # SsTerms, rate = aterm·h − rhsterm = rho·(hold − h).
+        (conv === nothing || conv.iconvert[n] == Int32(0)) && return rho[n] * (hold[n] - h[n]), zero(T)
+        # SyTerms rate: rho2·thk·snold − rho2·thk·snnew, as rho2·(clamp(hold) − clamp(h))
+        # (the same, without the cancellation near sn = 1 in Float32; T6.1); with
+        # the Newton formulation from the quadratic saturations (T6.2).
+        tp, bt = conv.topoff[n], conv.botoff[n]
+        # In Float32 without the cancellation in a full cell.
+        if T === Float32 && hold[n] > tp && h[n] > tp
+            q = rho[n] * (hold[n] - h[n])
+        else
+            a1, r1, _, _ = storage_terms(rho, hold, conv, h, n)
+            q = record_flow(a1, r1, h[n])
+        end
+        if _cellflag(conv.newton, n)
+            tk = conv.thk[n]
+            return q, conv.rho2[n] * (newton_satthk(tp, bt, tk, hold[n]) - newton_satthk(tp, bt, tk, h[n]))
+        end
+        return q, conv.rho2[n] * (clamp(hold[n], bt, tp) - clamp(h[n], bt, tp))
+    end
+end
+
+# How fast those rates fall with the head `x[n]` (or rise with the one at the start of the step), for the `Remainder` of the heads.
+_rho2(::Nothing) = nothing
+_rho2(conv::ConvertibleStorage) = conv.rho2
+@inline _storage_slopes(rho, rho2, ::Nothing, x, n) = (@inbounds(rho[n]), zero(eltype(rho)))
+@inline function _storage_slopes(rho, rho2, conv::ConvertibleStorage{T}, x, n) where {T}
+    @inbounds begin
+        r = rho[n]
+        conv.iconvert[n] == Int32(0) && return r, zero(T)
+        tp, bt, h = conv.topoff[n], conv.botoff[n], x[n]
+        full = h >= tp
+        ss = full ? r : _cellflag(conv.iconf_ss, n) ? zero(T) : r * storage_saturation(h, tp, bt, conv.thk[n])
+        return ss, bt < h < tp ? rho2[n] : zero(T)
+    end
+end
+
+@kernel function storage_rate_kernel!(strgss, strgsy, @Const(rho), @Const(hnew), @Const(hold), @Const(ibound), conv, old, remainder)
     n = @index(Global)
     T = eltype(strgss)
     @inbounds begin
-        q = zero(T)
-        qy = zero(T)
-        # cq_default_sto / SsTerms: rate = aterm·hnew − rhsterm = rho·(hold − hnew).
+        q, qy = zero(T), zero(T)
         if ibound[n] > 0
-            if old !== nothing
-                # T6.12: a step integrating TVS6 changes (`rho1old`, `rho2old`).
-                a1, r1, _, _ = storage_terms(rho, hold, conv, hnew, n, true, old)
-                q = a1 * hnew[n] - r1
-                if conv !== nothing && conv.iconvert[n] != Int32(0)
-                    tp, bt = conv.topoff[n], conv.botoff[n]
-                    if _cellflag(conv.newton, n)
-                        tk = conv.thk[n]
-                        qy = old.rho2old[n] * newton_satthk(tp, bt, tk, hold[n]) - conv.rho2[n] * newton_satthk(tp, bt, tk, hnew[n])
-                    else
-                        qy = old.rho2old[n] * (clamp(hold[n], bt, tp) - bt) - conv.rho2[n] * (clamp(hnew[n], bt, tp) - bt)
-                    end
-                end
-            elseif conv === nothing || conv.iconvert[n] == Int32(0)
-                q = rho[n] * (hold[n] - hnew[n])
-            else
-                a1, r1, _, _ = storage_terms(rho, hold, conv, hnew, n)
-                q = a1 * hnew[n] - r1
-                # SyTerms rate: rho2·thk·snold − rho2·thk·snnew, as rho2·(clamp(hold) − clamp(h))
-                # (the same, without the cancellation near sn = 1 in Float32; T6.1); with
-                # the Newton formulation from the quadratic saturations (T6.2).
-                tp, bt = conv.topoff[n], conv.botoff[n]
-                if _cellflag(conv.newton, n)
-                    tk = conv.thk[n]
-                    qy = conv.rho2[n] * (newton_satthk(tp, bt, tk, hold[n]) - newton_satthk(tp, bt, tk, hnew[n]))
-                else
-                    qy = conv.rho2[n] * (clamp(hold[n], bt, tp) - clamp(hnew[n], bt, tp))
-                end
+            q, qy = storage_rates(rho, hold, conv, hnew, n, old)
+            if remainder !== nothing
+                a, b = _storage_slopes(rho, _rho2(conv), conv, hnew, n)
+                ao, bo = old === nothing ? _storage_slopes(rho, _rho2(conv), conv, hold, n) : _storage_slopes(old.rhoold, old.rho2old, conv, hold, n)
+                q += ao * remainder.lowold[n] - a * remainder.low[n]
+                qy += bo * remainder.lowold[n] - b * remainder.low[n]
             end
         end
         strgss[n] = q
@@ -720,14 +753,14 @@ end
 end
 
 """
-    calc_storage_rates!(sto::StoragePackage, hnew, hold, ibound) -> sto
+    calc_storage_rates!(sto::StoragePackage, hnew, hold, ibound; remainder = nothing) -> sto
 
 The STO-SS and STO-SY rates per cell into the model (`sto_cq`, `cq_default_sto`):
 `strgss[n] = rho[n]·(hold[n] − hnew[n])` for confined cells, `aterm·h − rhsterm` of `SsTerms`
 and the `SyTerms` rate (`strgsy`) for convertible ones; zero for cells with `ibound[n] <= 0`
-and in a steady-state period. Positive rates are water released from storage.
+and in a steady-state period. Positive rates are water released from storage. `remainder`: the [`Remainder`](@ref ModflowGPU.Remainder) of the heads.
 """
-function calc_storage_rates!(sto::StoragePackage, hnew, hold, ibound)
+function calc_storage_rates!(sto::StoragePackage, hnew, hold, ibound; remainder = nothing)
     if !sto.transient
         fill!(sto.strgss, zero(eltype(sto)))
         fill!(sto.strgsy, zero(eltype(sto)))
@@ -735,7 +768,7 @@ function calc_storage_rates!(sto::StoragePackage, hnew, hold, ibound)
     end
     _check_timestep(sto)
     backend = get_backend(sto.strgss)
-    storage_rate_kernel!(backend, _WG)(sto.strgss, sto.strgsy, sto.rho, hnew, hold, ibound, sto.conv, _storage_change(sto); ndrange = sto.conn.nodes)
+    storage_rate_kernel!(backend, _WG)(sto.strgss, sto.strgsy, sto.rho, hnew, hold, ibound, sto.conv, _storage_change(sto), remainder; ndrange = sto.conn.nodes)
     return sto
 end
 

@@ -315,6 +315,26 @@ test_model_selected("transport_unit") && @testset "The result of the last try of
     end
 end
 
+# T9.22: the last try of a time step uses the closures of IMS alone. Loose ones are met 3.5 m from the solution: only `_confirmed!` gets there.
+test_model_selected("transport_unit") && @testset "The last try of a time step is confirmed" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, delr = 3.0)
+        loose = (; outer_dvclose = 0.1, inner_dvclose = 0.1, inner_rclose = 0.1)
+        for_each_precision() do p
+            highest = map((:_sln_ca!, :_repeat_step!)) do f
+                s = initialize(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false, closures = f === :_sln_ca! ? nothing : loose)
+                ModflowGPU.prepare_time_step(s)
+                f === :_sln_ca! || ModflowGPU.prepare_solve(s, 1)
+                @test f === :_sln_ca! ? ModflowGPU._sln_ca!(s, 1) : ModflowGPU._repeat_step!(s, s.sols[1])
+                h = maximum(ModflowGPU.absolute_heads(s.sols[1].model))
+                finalize_simulation(s)
+                return h
+            end
+            @test highest[1] > 13.5 && abs(highest[2] - highest[1]) < 0.3
+        end
+    end
+end
+
 # T9.23: every stress period of this cross section needs `:amg`. A period starts with it when the one before needed it in its first solve; every now and
 # then `:mc_ilu0` is tried again.
 test_model_selected("transport_unit") && @testset "The preconditioner at the start of a stress period" begin
@@ -1186,5 +1206,19 @@ test_model_selected("transport_unit") && @testset "API of a transport model" beg
         @test get_value(s, "TRANS/X") != old
         @test !all(iszero, get_value(s, "TRANS/CNC-1/SIMVALS"))
         finalize_simulation(s)
+    end
+end
+
+# T9.22: the storage of short steps in the budget, with what the rounding of the old and new concentrations left.
+test_model_selected("transport_unit") && @testset "The storage of small changes of large concentrations" begin
+    mktempdir() do dir
+        long_row_transport(dir; n = 48, layers = 8, delr = 3.0)
+        write(joinpath(dir, "trans.ic"), "BEGIN griddata\n  strt\n    CONSTANT 1000.0\nEND griddata\n")
+        write(joinpath(dir, "sim.tdis"), "BEGIN options\nEND options\nBEGIN dimensions\n  NPER 1\nEND dimensions\nBEGIN perioddata\n  1.0e-3 4 1.0\nEND perioddata\n")
+        for_each_precision() do p
+            r = ModflowGPU.run(dir; backend = TEST_BACKEND, precision = p.preset, write_output = false)
+            pd = maximum(b -> abs(ModflowGPU.percent_discrepancy(b)), r.budgets)
+            @test r.converged && pd < 1.0e-4
+        end
     end
 end

@@ -110,7 +110,7 @@ end
         # Per connection (`lo < hi`; flows into `lo`), so that the flows of the two rows are exactly opposite where the conductances are the same.
         lo, hi = n < m ? (n, m) : (m, n)
         drlo = Δr[j]
-        d = h[hi] - h[lo] + drlo
+        d = _head_difference(h[hi], h[lo], drlo)
         v = one(T) - w
         ρ = w * b.drel[lo] + v * b.drel[hi]
         Δρ = b.drel[hi] - b.drel[lo]
@@ -170,7 +170,7 @@ end
         barrier = _dynamic_barrier(b.cond, j) && b.wlo[j] >= -one(T) && ibound[n] != 0 && ibound[m] != 0
         # The conductance of a barrier follows from the row of its own first cell (`_barrier_terms`), whatever the row.
         t = _density_connection(b, Δr, jas, ibound, h, n, m, ii, barrier && _second_row(b.cond, j, n, max(n, m)), true)
-        barrier ? t[5] * (h[m] - h[n] + t[6]) : t[4]
+        barrier ? t[5] * _head_difference(h[m], h[n], t[6]) : t[4]
     end
 end
 @inline _dynamic_barrier(::AbstractVector, j) = false

@@ -251,12 +251,14 @@ Adapt.@adapt_structure ImmobileTerm
 
 @inline function node_term(t::ImmobileTerm, n, c, cold)
     @inbounds k, ref, r = t.k[n], t.c[n], t.r[n]
-    return -k, k * (ref - c) + r, abs(k) * (abs(ref) + abs(c)) + abs(r)
+    return -k, k * (ref - c) + r, _pair_size(abs(k), ref, c) + abs(r)
 end
+
+@inline _linear_rate(t::ImmobileTerm, n, c, cold) = @inbounds (t.c[n], t.r[n])
 
 _immobile_terms(m) = isempty(m.immobile) ? () : (m.exchange,)
 
-@kernel function immobile_flow_kernel!(rate, storage, storage_sorbed, decay, decay_sorbed, cim, flowja, @Const(ia), b, @Const(k), @Const(s), @Const(cimold), @Const(c), @Const(ibound))
+@kernel function immobile_flow_kernel!(rate, storage, storage_sorbed, decay, decay_sorbed, cim, flowja, @Const(ia), b, @Const(k), @Const(s), @Const(cimold), @Const(c), @Const(ibound), remainder)
     n = @index(Global)
     T = eltype(rate)
     @inbounds begin
@@ -266,6 +268,7 @@ _immobile_terms(m) = isempty(m.immobile) ? () : (m.exchange,)
             cold = cimold[n]
             d1, d3, d5, d6, d7, d8, d9 = immobile_terms(b, n, cold)
             r = k[n] * (cold - c[n]) - s[n]
+            remainder === nothing || (r -= k[n] * remainder.low[n])
             change = (d9 * (c[n] - cold) - (d5 + d6) * cold - d7 - d8) / (d1 + d3 + d5 + d6 + d9)
             new = cold + change
             sto = -d1 * change
@@ -300,7 +303,7 @@ function immobile_flows!(m)
     for d in m.immobile
         immobile_flow_kernel!(m.backend, _WG)(
             d.rate, d.storage, d.storage_sorbed, d.rate_decay, d.rate_decay_sorbed, d.cim, m.flowja, m.csr.ia, ImmobileBalance(d, m.field.sat, T(m.delt)),
-            d.k, d.s, d.cimold, m.c, m.status.ibound; ndrange = length(d.k),
+            d.k, d.s, d.cimold, m.c, m.status.ibound, m.remainder; ndrange = length(d.k),
         )
     end
     return m

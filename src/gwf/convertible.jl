@@ -166,7 +166,7 @@ Base.eltype(::ConvertibleNpf{T}) where {T} = T
 function _convertible_npf(backend, ::Type{T}, s::NpfSetup, options, conn; newton::Bool = false, hfb::Bool = false, standard = nothing, mixed = nothing, tielo = nothing) where {T}
     (isnothing(options) || isnothing(conn)) && return nothing
     p = s.properties
-    all(==(0), p.icelltype) && return nothing
+    _any_convertible(p) || return nothing
     dev(x) = backend === Array ? x : _device_copy(backend, x)
     top, bot, r = conn.top, conn.bot, s.r
     ihcx = Vector{Int32}(undef, conn.njas)
@@ -423,7 +423,7 @@ to `sb`; `q` and the residual do not change. Device-safe.
 """
 @inline function connection_terms(condsat::AbstractVector, Δr, jas, ibound, h, n, m, ii, jac::Bool = true)
     c, dr = _connection(condsat, Δr, jas, ibound, n, m, ii)
-    return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+    return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
 end
 
 @inline function connection_terms(cv::ConvertibleNpf{T}, Δr, jas, ibound, h, n, m, ii, jac::Bool = true) where {T}
@@ -436,9 +436,9 @@ end
         if nwt && (code & Int32(32)) != Int32(0)
             # T6.15: an exchange without NEWTON (`condcalc`): the standard conductance.
             c, _ = _cv_npf_conductance(cv, ibound, h, lo, hi, j)
-            return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+            return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
         elseif nwt
-            d = h[m] - h[n] + dr
+            d = _head_difference(h[m], h[n], dr)
             dlh = n == lo ? d : -d
             # Upstream: `lo` when its head is higher. MF6 compares absolute heads, which tie
             # exactly for equal starting heads; the offsets carry their rounding, so a
@@ -479,7 +479,7 @@ end
         end
         c, perched = _cv_conductance(cv, ibound, h, lo, hi, j)
         if !perched
-            return c, c, -(c * dr), c * (h[m] - h[n] + dr), c, dr
+            return c, c, -(c * dr), c * _head_difference(h[m], h[n], dr), c, dr
         end
         b = cv.botoff[lo]
         if n == lo
@@ -493,8 +493,13 @@ end
 # The conductance argument of the row kernels: `condsat` (confined) or the ConvertibleNpf.
 _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
 
+# T9.22, Float32: the top, the bottom and the head of cell `n` above its bottom, with the `Remainder` of the head: a water table 1e-4 m above the bottom and 20 m from the reference head has 2 digits without it.
+# Not with NEWTON: there the matrix, which `remainder_residual!` multiplies with the remainders, has the derivative of the saturation already.
+@inline _above_bottom(top, bot, thk, h, ::Nothing, n) = (top, bot, h)
+@inline _above_bottom(top, bot, thk, h, r::Remainder, n) = (thk, zero(thk), (h - bot) + @inbounds(r.low[n]))
+
 # `newton`: the NEWTON option, or (T6.19) per cell the NEWTON of the cell's model.
-@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton)
+@kernel function npf_sat_kernel!(sat, @Const(icelltype), @Const(topoff), @Const(botoff), @Const(thk), @Const(h), @Const(ibound), newton, remainder)
     n = @index(Global)
     @inbounds if icelltype[n] != Int32(0)
         sat[n] = if ibound[n] == Int32(0)
@@ -502,7 +507,8 @@ _cond_arg(npf) = isnothing(npf.cv) ? npf.condsat : npf.cv
         elseif _cellflag(newton, n)
             newton_saturation(topoff[n], botoff[n], h[n])
         else
-            thksat(h[n], topoff[n], botoff[n], thk[n])
+            top, bot, hn = _above_bottom(topoff[n], botoff[n], thk[n], h[n], remainder, n)
+            thksat(hn, top, bot, thk[n])
         end
     end
 end
@@ -510,15 +516,15 @@ end
 _cell_newton(cv::ConvertibleNpf) = _mixed(cv) ? cv.mx.cnewton : cv.newton
 
 """
-    npf_cf!(cv::ConvertibleNpf, h, ibound) -> cv
+    npf_cf!(cv::ConvertibleNpf, h, ibound, remainder = nothing) -> cv
 
 The saturation `cv.sat` of every convertible cell from the offset heads `h`
 (`cf_default_flow`): 0 for a dry cell (`ibound == 0`), `thksat` otherwise
 (`newton_saturation` with the Newton formulation, T6.2). Confined cells keep their
 saturation. One work item per node.
 """
-function npf_cf!(cv::ConvertibleNpf, h, ibound)
-    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, _cell_newton(cv); ndrange = length(h))
+function npf_cf!(cv::ConvertibleNpf, h, ibound, remainder = nothing)
+    npf_sat_kernel!(get_backend(h), _WG)(cv.sat, cv.icelltype, cv.topoff, cv.botoff, cv.thk, h, ibound, _cell_newton(cv), remainder; ndrange = length(h))
     return cv
 end
 

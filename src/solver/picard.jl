@@ -33,29 +33,18 @@ The tightest closures `:single` (Float32) runs use (PLAN.md section 3.7, "Closur
 Float32"; measured in docs/dev/precision.md): IMS closures below these are raised to them in
 Float32 by `PicardSettings`:
 
-- `outer_dvclose`, `inner_dvclose`: fixed floors (m);
-- `dvclose_head_factor`: OUTER_DVCLOSE is also at least this factor times
-  `eps(Float32)·max_n |h'_n|`, the resolution of the offset heads (checked every outer
-  iteration; e.g. 1.2e-4 m on ex-gwf-toth, whose offsets reach 1010 m). Once a
-  correction of the step meets OUTER_DVCLOSE but its inner solve did not converge, the
-  next inner solves of the step use INNER_DVCLOSE >= that head resolution of the previous
-  outer iteration (never more): the first inner correction of a converged Float32 state is
-  rounding noise of about `eps32·max|h'|`, which a fixed 1e-6 m INNER_DVCLOSE rejects
-  for ever (T5.3, T6.0; see `outer_iteration!`);
-- `dvclose_head_cap` (T6.2): that head resolution is used up to this value (m; offsets up
-  to 84 km). Heads of a diverging iteration (ex-gwf-nwt-p03b `:single`: 1.6e27 m after an
-  unconverged inner solve) would otherwise raise OUTER_DVCLOSE with them and end the step as
-  converged;
+- `outer_dvclose`, `inner_dvclose`: fixed floors (m). The state itself is more precise (`Remainder`);
 - `inner_rclose_factor` (T9.17): INNER_RCLOSE itself is not raised, but an inner solve need not bring the
   residual of a row below this factor times `eps(Float32)·Σ_m |terms|`, the rounding of the
   flux-form residual (rule 2) of that row. Before T9.17 the largest rounding of all rows was the
-  floor for every row, so one large conductance let wrong heads pass. Rounding the heads leaves a larger
-  residual still, so with every option but INNER_RCLOSE alone (option 0) a step
-  converges by a confirming solve (T9.16, see `outer_iteration!`).
+  floor for every row, so one large conductance let wrong heads pass.
+
+After an inner solve that met an absolute residual criterion, rounding the correction to Float32 can leave a larger residual (`_rounded_correction_term`); the step has converged when that
+is within INNER_RCLOSE too (T9.22).
 
 A transport model (T9.3; docs/dev/precision.md) has no fixed floors, as concentrations have no
 natural size (kg/m³ or mg/L): OUTER_DVCLOSE is at least `eps(Float32)·max|c|` over the cells
-that are not dry, without a cap, and INNER_DVCLOSE at least `eps(Float32)` times the larger of
+that are not dry, and INNER_DVCLOSE at least `eps(Float32)` times the larger of
 `max|c|` and `max|res/a_nn|`, the size of the correction to come, from the first outer iteration
 on. The same floors with `eps(Float64)` hold in Float64: they matter only where concentrations
 grow without bound (the CENTRAL scheme on a Voronoi grid: 3e7, closures 1e-9). Its residual test in
@@ -64,19 +53,30 @@ of the first outer iteration, with the row sums of `formulate!(::TransportModel)
 at least the residual of a change of its cell by the floor of INNER_DVCLOSE.
 """
 const FLOAT32_CLOSURES = (;
-    outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, dvclose_head_factor = 1.0, dvclose_head_cap = 1.0e-2, inner_rclose_factor = 0.1,
+    outer_dvclose = 1.0e-6, inner_dvclose = 1.0e-6, inner_rclose_factor = 1.0,
 )
 
 """
     LIMITER_CYCLE
 
-T9.23, a transport model with TVD or UTVD in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
-iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`). The limiter takes the
-concentrations of the last iteration, so rounding them can keep the iterations going in a cycle of a few units in the last digit
-(docs/dev/precision.md). A time step that gets below the floor of 1 before that converges as without this. T9.9: also with the immobile domains of `SENSITIVE_CLOSURE`, whose
-negative volumes can leave a diagonal far smaller than the terms it is the sum of.
+A transport model in Float32: when the largest correction of the outer iterations has not become smaller for `iterations`
+iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`).
+What is computed from the last concentrations in Float32 (the limiters of TVD and UTVD, T9.23; an immobile domain of `SENSITIVE_CLOSURE`, T9.9; XT3D and dry cells, T9.22) can keep the iterations
+going in a cycle of a few units in the last digit (docs/dev/precision.md); its residual need not be within the tolerance then. A time step that gets below the floor before that converges as without this.
+T9.22 review: also a flow model with NEWTON, whose saturations are those of the Float32 heads without their `Remainder`; the floor is `eps(Float32)·max|h'|` there, at most `head` (m), so that heads
+of diverging iterations do not raise it.
 """
-const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
+const LIMITER_CYCLE = (; factor = 5.0, iterations = 10, head = 1.0e-3)
+
+"""
+    LAST_SOLVE
+
+T9.22: with loose closures a time step could end with a solve that had only reduced the residual to a tenth (`REPLACED_ILU0_GOAL`); heads and concentrations were up to 70 times MF6's own error off.
+So a step whose last correction is above `change` times OUTER_DVCLOSE only ends when the residual is below `reduction` times the first one of the step. Otherwise there is another outer
+iteration, and the solves of the rest of the step go on to `reduction` times their first residual. This happens once per step at most, and not at OUTER_MAXIMUM. The options that were compared: docs/dev/precision.md.
+`reduction` is also what a solve in Float32 or with a chosen preconditioner must have reached when it ends with only the closures of IMS met (`_inner_solve!`).
+"""
+const LAST_SOLVE = (; reduction = 0.02, change = 0.1)
 
 """
     SENSITIVE_CLOSURE
@@ -97,8 +97,8 @@ _closure_scale(::NumericalModel) = 1.0
 Outer-iteration settings of one solution (host, Float64): `dvclose` (OUTER_DVCLOSE),
 `maxiter` (OUTER_MAXIMUM), `krylov::KrylovSettings` (inner solver), `ims::ImsSpec` (for the
 under-relaxation), `symmetric` (CG: the constant-head columns go to the right-hand side,
-`sln_ls`), and the Float32 floors `dvclose_head_factor` and `rclose_floor_factor` (see
-`FLOAT32_CLOSURES`; 0 for Float64), and `relative` (T9.3, a transport model: no fixed floors, but
+`sln_ls`), and the factor `rclose_floor_factor` of the residual floor (see
+`FLOAT32_CLOSURES`; 0 for flow in Float64), and `relative` (T9.3, a transport model: no fixed floors, but
 those relative to the solution, in `T` = Float64 too; see `FLOAT32_CLOSURES`), and `scaled` (T9.4,
 DEPENDENT_VARIABLE_SCALING; see `dependent_scale`).
 
@@ -117,7 +117,6 @@ struct PicardSettings
     krylov::KrylovSettings
     ims::ImsSpec
     symmetric::Bool
-    dvclose_head_factor::Float64
     rclose_floor_factor::Float64
     relative::Bool
     scaled::Bool
@@ -136,7 +135,6 @@ function PicardSettings(
     krc = Float64(get_c(:inner_rclose, k.rclose))
     kmax = Int(get_c(:inner_maximum, k.maxiter))
     floor_factor = 0.0
-    head_factor = 0.0
     if T === Float32
         f = FLOAT32_CLOSURES
         if !relative && (dvclose < f.outer_dvclose || kdv < f.inner_dvclose)
@@ -149,13 +147,12 @@ function PicardSettings(
     end
     if T === Float32 || relative
         f = FLOAT32_CLOSURES
-        head_factor = f.dvclose_head_factor
         # Float32: the tolerance of each row. Float64: one floor for the absolute residual criteria (options
         # 0, 1, 2 and the absolute part of 4).
         floor_factor = T === Float32 ? f.inner_rclose_factor : k.icnvgopt != 3 ? 1.0 : 0.0
     end
     krylov = _with(k; maxiter = kmax, dvclose = kdv, rclose = krc)
-    return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, head_factor, floor_factor, relative, scaled)
+    return PicardSettings(dvclose, maxiter, krylov, ims, ims.linear_acceleration === :cg, floor_factor, relative, scaled)
 end
 
 """
@@ -165,8 +162,7 @@ Outcome of the outer iterations of one time step: `converged`, `iterations` (out
 `inner` (total inner iterations), `hncg` (signed maximum head change of the last outer
 iteration) and `lrch` (its reduced node, 0 when no head changed; `sln_get_dxmax`), `dvclose` and `inner_rclose` (the OUTER_DVCLOSE and INNER_RCLOSE used, after
 the Float32 floors; with DEPENDENT_VARIABLE_SCALING `hncg` and the closures are in units of the scaled
-concentrations, as in MF6), `rounding_residual` (T9.16, Float32: the residual that rounding the heads left, when the step
-converged at one above INNER_RCLOSE by a confirming solve; 0 otherwise), `backtracking` (one `BacktrackRecord` per outer iteration with
+concentrations, as in MF6), `backtracking` (one `BacktrackRecord` per outer iteration with
 BACKTRACKING_NUMBER > 0, empty otherwise; T6.2a), `preconditioner` (T9.20: the one used) and `failed` (T9.20: the result of the first try of
 this time step, with another preconditioner, when that did not converge and the step was repeated; else `nothing`), and `switched`
 (T9.21: the last outer iteration in which another preconditioner took over, because an inner solve did not get there; from `first_preconditioner` to `preconditioner`, or back when they are the same; else 0), and
@@ -180,7 +176,6 @@ struct OuterResult
     lrch::Int
     dvclose::Float64
     inner_rclose::Float64
-    rounding_residual::Float64
     backtracking::Vector{BacktrackRecord}
     preconditioner::Symbol
     failed::Union{Nothing, OuterResult}
@@ -273,6 +268,16 @@ const AUTO_AMG_OPTIONS = (; update_tol = 0.5)
 function with_preconditioner(ps::PicardSolver, kind::Symbol)
     k, st = ps.krylov, ps.settings
     pst = PicardSettings((f === :krylov ? _with(st.krylov; preconditioner = kind, precond_options = (;), goal = inner_goal(kind)) : getfield(st, f) for f in fieldnames(PicardSettings))...)
+    if eltype(k.x) === Float32 && st.krylov.method === :cg
+        # T9.22: CG in Float32 does not get to the end where the others are needed, in long nearly steady sections. BiCGSTAB does (`BCGS_GUARD`).
+        ks = _with(pst.krylov; method = :bicgstab)
+        pst = PicardSettings((f === :krylov ? ks : getfield(pst, f) for f in fieldnames(PicardSettings))...)
+        backend = get_backend(k)
+        krylov = KrylovSolver(backend, k.csr, _with(ks; preconditioner = :jacobi); Ts = Float32, Tp = eltype(k.minv))
+        precond = build_preconditioner(kind, backend, k.csr, krylov.minv; Ts = Float32, Tp = eltype(k.minv), (kind === :amg ? AUTO_AMG_OPTIONS : (;))...)
+        krylov = KrylovSolver((f === :settings ? ks : f === :precond ? precond : getfield(krylov, f) for f in fieldnames(KrylovSolver))...)
+        return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
+    end
     precond = build_preconditioner(kind, get_backend(k), k.csr, k.minv; Ts = eltype(k.x), Tp = eltype(k.minv), (kind === :amg ? AUTO_AMG_OPTIONS : (;))...)
     krylov = KrylovSolver((f === :settings ? pst.krylov : f === :precond ? precond : getfield(k, f) for f in fieldnames(KrylovSolver))...)
     return PicardSolver(pst, krylov, ps.ur, ps.reducer, ps.scale, ps.hprev, ps.ptc)
@@ -310,6 +315,7 @@ function restart_timestep!(m::GwfModel, ps::PicardSolver, start)
         copyto!(m.ibound, start.ibound)
         _ibound_changed!(m)
     end
+    start_remainder!(m.remainder, m.ibound; retry = true)
     return m
 end
 
@@ -386,6 +392,8 @@ function _matrix_colors(m::GwfModel)
 end
 auto_preconditioner(m::GwfModel) = m.scsr === m.csr && !isnothing(chain_order(m.conn.ia, m.conn.ja)) ? :tridiagonal : :auto
 _dependent(m::GwfModel) = m.h
+_remainder(::NumericalModel) = nothing
+_remainder(m::GwfModel) = m.remainder
 _ibound(m::GwfModel) = m.ibound
 _newton(m::GwfModel) = m.newton
 # Whether the model has the rows of `drained_rows!` (`colscale` of `solve!`).
@@ -396,11 +404,9 @@ _wets(m::GwfModel) = !isnothing(m.wd)
 _scale_changes(m::GwfModel) = !isnothing(m.npf.cv) || !isnothing(m.xt3d)
 _dxmax_function(::GwfModel) = _dxmax_term
 
-# T9.23: whether the residual has a limited flux of the last iteration (TVD, UTVD), and whether it has that or another nonlinear term of a
-# transport model (sorption isotherms, zero-order decay, XT3D_RHS).
-_limits_flux(::NumericalModel) = false
 # T9.10: whether MF6 cannot converge in this time step (concentrations of 1e20 and more, `TransportSolution`).
 _cannot_converge(::NumericalModel) = false
+# T9.23: whether the residual has a nonlinear term of a transport model of the last iteration (the limited flux of TVD and UTVD, sorption isotherms, zero-order decay, XT3D_RHS).
 _lags(::NumericalModel) = false
 # T9.25: the vectors that a formulation changes and `calc_flows!` or the transport model reads (the saturations; the rates of zero-order decay), for `_confirmed!`.
 _formulation_state(m::GwfModel) = isnothing(m.npf.cv) ? () : (m.npf.cv.sat,)
@@ -436,7 +442,7 @@ const _DRY_SCALE = 0.99e30  # just below |HDRY| (defined later), also in Float32
 function _dry_scaled_solve!(δ, ps::PicardSolver, m::NumericalModel, trace)
     @warn "DEPENDENT_VARIABLE_SCALING with a dry cell: the scale is the value of the dry cell ($(HDRY)) and, as in MF6, the solution does not change in such a time step" maxlog = 1
     fill!(δ, zero(eltype(δ)))
-    rmax, l2norm = rounding_residual(ps, m)
+    rmax, l2norm = residual_norms(ps, m)
     l2norm == 0 && return KrylovResult(true, 0, :converged, 0.0, 0.0, 0.0, 0.0)
     isnothing(trace) || _trace_inner!(trace, m.backend, _trace_vector, (δ,), _trace_vector, (m.res,), 0.0, 0.0)
     return KrylovResult(true, 1, :converged, 0.0, rmax, l2norm, l2norm)
@@ -453,18 +459,28 @@ end
     return nothing
 end
 
-@inline _rounding_residual_term(::Type{Ta}, i, res, ibound) where {Ta} =
+# The residual that rounding the correction leaves in a row, 0 when that is not more than the rounding of the residual itself (`_row_tolerance`).
+@inline function _rounded_correction_term(::Type{Ta}, i, δ, diag, tol, ibound) where {Ta}
+    @inbounds r = ibound[i] > 0 ? Ta(abs(diag[i] * δ[i]) * (eps(eltype(δ)) / 2)) : zero(Ta)
+    return (@inbounds(r <= Ta(tol[i])) ? zero(Ta) : r, zero(Ta), zero(Ta), zero(Ta))
+end
+
+@inline function _above_tolerance_term(::Type{Ta}, i, res, tol, ibound) where {Ta}
+    @inbounds above = ibound[i] > 0 && abs(res[i]) > tol[i]
+    return (above ? one(Ta) : zero(Ta), zero(Ta), zero(Ta), zero(Ta))
+end
+
+@inline _residual_term(::Type{Ta}, i, res, ibound) where {Ta} =
     @inbounds ibound[i] > 0 ? (Ta(res[i]), zero(Ta), Ta(res[i]) * Ta(res[i]), zero(Ta)) : _zeros4(Ta)
 
 """
-    rounding_residual(ps::PicardSolver, m::NumericalModel) -> (rmax, l2norm)
+    residual_norms(ps::PicardSolver, m::NumericalModel) -> (rmax, l2norm)
 
-The largest residual `max|res|` and its L2 norm after `formulate!`, before a confirming solve (T9.16). For converged
-Float32 heads this is what rounding them leaves, about `eps(T)·a_nn·|h'_n|` in a cell.
+The largest residual `max|res|` and its L2 norm after `formulate!`.
 """
-function rounding_residual(ps::PicardSolver, m::NumericalModel)
+function residual_norms(ps::PicardSolver, m::NumericalModel)
     rmax, _, l2sq, _ = _mapreduce!(
-        ps.reducer, m.backend, _rounding_residual_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), m.res, _ibound(m),
+        ps.reducer, m.backend, _residual_term, _CORRECTION_SIZE_OPS, Int(m.conn.nodes), m.res, _ibound(m),
     )
     return abs(rmax), sqrt(l2sq)
 end
@@ -484,18 +500,17 @@ The state of the outer iterations of the current time step, for one iteration at
 (`outer_iteration!`, the stepping API's `solve`): the Krylov solver in use (with raised inner
 closures), the iteration count `kiter`, total inner iterations, the last `hncg`/`lrch`,
 `dvclose`, `rclose`, `converged`, `diverged` (the correction or the heads were not
-finite; no further iteration is done), `dvfloor` (Float32: `eps(T)·max|h'|` of the last
-outer iteration; 0 before the first), `noise_floor` (Float32: INNER_DVCLOSE is at least
-`dvfloor` for the rest of the step, see `outer_iteration!`), `confirm` and `rounding_residual` (Float32, T9.16:
-whether the next outer iteration does a confirming solve, and see `OuterResult`), and for backtracking
+finite; no further iteration is done), `dvfloor` (a transport model: `eps(T)·max|c|` of the last
+outer iteration; 0 before the first), and for backtracking
 `res_prev` (the outgoing residual norm of the last outer iteration) and `backtracking`
 (the `BacktrackRecord`s of the step). T6.17: `trace`, the `InnerTrace` the inner solves
 record into (IMS CSV_INNER_OUTPUT), or `nothing`. `rcfloor`: the floor of INNER_RCLOSE of a transport model
 in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the last outer iteration, else 1; `hncg`,
-`dvclose`, `rclose` and `rounding_residual` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21, T9.25: `others`, the preconditioners that may still take over in this step when an inner solve does not reach its goal,
+`dvclose` and `rclose` are divided by it. `failed` (T9.20): see `OuterResult`. T9.21, T9.25: `others`, the preconditioners that may still take over in this step when an inner solve does not reach its goal,
 `solvers`, the outer solvers by preconditioner (`SolutionRun`; built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
 `smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `prepare_solve`), and `quick`, whether a solve of the step ended with Jacobi. T9.25: `residual0`, the residual norm before the first solve of the step, or of an earlier step of the stress period if that was larger.
+`step0`, the residual norm before the first solve of the step, and `strict`, whether the step has gone on for `LAST_SOLVE`.
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}())
 """
@@ -510,9 +525,6 @@ mutable struct OuterState{TR}
     converged::Bool
     diverged::Bool
     dvfloor::Float64
-    noise_floor::Bool
-    confirm::Bool
-    rounding_residual::Float64
     res_prev::Float64
     backtracking::Vector{BacktrackRecord}
     rcfloor::Float64
@@ -529,14 +541,16 @@ mutable struct OuterState{TR}
     jacobi::Union{Nothing, JacobiStart}
     quick::Bool
     residual0::Float64
+    step0::Float64
+    strict::Bool
 end
 
 OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}()) = OuterState(
-    ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false, 0.0,
+    ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, 0.0,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false, 0.0, 0.0, false,
 )
 
-OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, s.rounding_residual, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
+OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
 
 """
     outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel, kstp) -> Bool
@@ -593,79 +607,49 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         k = state.krylov
         state.krylov = rclose == k.settings.rclose ? k : _with_settings(k, _with_rclose(k.settings, rclose))
     end
-    if !st.relative && st.dvclose_head_factor > 0 && it > 1 && abs(state.hncg) <= state.dvclose
-        # Float32: the last correction met OUTER_DVCLOSE, so only the inner test kept the
-        # step from converging. Such a correction is rounding noise of about eps32·max|h'|
-        # (the residual of a converged Float32 state), and an inner solve from it cannot get
-        # its per-iteration change below a fixed INNER_DVCLOSE under that size: it stalls at
-        # INNER_MAXIMUM (T5.3, Indus: 1.45e-6 m with offsets up to 62 m), or with STRICT
-        # (ImsLinearBase.f90 `ims_base_testcnvg`: converged only in the first inner
-        # iteration) never converges (T6.0, ex-gwf-lgrv-gc: 2–3e-6 m, offsets up to 49 m).
-        # From here to the end of the step INNER_DVCLOSE is at least that noise level,
-        # `dvfloor` = eps32·max|h'| of the last outer iteration, and never above it: a loose
-        # OUTER_DVCLOSE does not loosen the inner test. Not applied before the trigger: a
-        # head-resolution INNER_DVCLOSE from the first outer iteration on costs accuracy
-        # (ex-gwf-toth, offsets 1010 m: 1.4e-3 m instead of 6.6e-5 m, T5.3 and T6.0).
-        state.noise_floor = true
-    end
     dvfloor = state.dvfloor
     fine = T === Float32 && state.since < SENSITIVE_CLOSURE.iterations ? _closure_scale(m) : 1.0
     if st.relative
         size = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, ibound)
-        dvfloor = fine * st.dvclose_head_factor * eps(T) * max(abs(size[1]), abs(size[2]))
+        dvfloor = fine * eps(T) * (T === Float32 ? abs(size[2]) : max(abs(size[1]), abs(size[2])))
     end
-    if state.noise_floor || st.relative
+    if st.relative
         kdv = max(st.krylov.dvclose * ds, dvfloor)
         k = state.krylov
         kdv == k.settings.dvclose || (state.krylov = _with_settings(k, _with(k.settings; dvclose = kdv)))
     end
-    # Float32, the confirming solve (T9.16, T9.17). Rounding the heads leaves a residual of about
-    # eps32·a_nn·|h'_n| in each row. That noise hides a smooth error: it can be far above INNER_RCLOSE, so that
-    # STRICT and L2NORM_RELATIVE_RCLOSE never pass in the first inner iteration (ex-gwf-fhb), and the
-    # relative criteria and those that a small change alone meets (L2NORM_RCLOSE, RELATIVE_RCLOSE) stop
-    # while the error is still there. Accepting any residual of that size as converged would be wrong
-    # (ex-gwf-lgrv-gr: 6e-3 m, T6.0). So when a correction meets OUTER_DVCLOSE under one of these options, the next
-    # residual is solved until every row is within its tolerance, or as far as Float32 can, without a test on
-    # the change of the heads. The result is the whole distance to the solution of the current
-    # equations: within OUTER_DVCLOSE the step has converged, whatever the residual; if not, the
-    # correction is applied and the iterations go on.
-    confirm = state.confirm
-    rmax, l2norm = confirm ? (@timed_section :outer_reduction rounding_residual(ps, m)) : (0.0, 0.0)
     krylov = state.krylov
-    if confirm
-        krylov = _with_settings(krylov, _with(krylov.settings; icnvgopt = 3, dvclose = 0.0, rclose = Float64(eps(T)), goal = InnerGoal()))
-    elseif krylov.settings.goal.factor < 1
+    if krylov.settings.goal.factor < 1
         dvmin = max(dvfloor, T === Float32 && !st.relative ? FLOAT32_CLOSURES.inner_dvclose : 0.0)
-        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, krylov.settings.goal.reduction, dvmin)))
+        reduction = state.strict ? min(krylov.settings.goal.reduction, LAST_SOLVE.reduction) : krylov.settings.goal.reduction
+        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, reduction, dvmin)))
     end
     tol = nothing
-    if rowtol && (confirm || st.krylov.icnvgopt != 3)
+    if rowtol
         tol = ps.scale
         @timed_section :outer_reduction _map!(
             backend, _row_tolerance, n, tol, T(st.rclose_floor_factor * eps(T)), st.relative ? m.sys.diag : nothing, T(dvfloor),
         )
     end
-    kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol)
+    kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m), trace = state.trace, tol = st.krylov.icnvgopt == 3 ? nothing : tol)
     it == 1 && _free_level(m) && check_balance!(ps.reducer, m)
     level = _free_level(m)
     level && remove_imbalance!(ps.reducer, m)
     if ds >= _DRY_SCALE
         res = _dry_scaled_solve!(m.δ, ps, m, state.trace)
     else
-        res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, confirm, kw)
+        res = @timed_section :linear_solve _inner_solve!(state, ps, m, krylov, kw)
     end
     level && remove_level!(ps.reducer, m)
     state.inner += res.iterations
     state.unsolved += !(res.converged || res.status in (:criterion, :accepted))
-    hncg0, lrch0 = state.hncg * ds0, state.lrch
     (hncg, hmax, _, _), lrch = @timed_section :outer_reduction _mapreduce_loc!(ps.reducer, backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, ibound, x)
     state.hncg, state.lrch = hncg / ds, lrch
-    state.dvfloor = min(fine * st.dvclose_head_factor * eps(T) * abs(hmax), st.relative ? Inf : FLOAT32_CLOSURES.dvclose_head_cap)
+    state.dvfloor = st.relative ? fine * eps(T) * abs(hmax) : 0.0
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
     state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
-    if T === Float32 && (_limits_flux(m) || _closure_scale(m) < 1) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
-        state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds)
-    end
+    cycle = T === Float32 && (st.relative || _newton(m)) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
+    cycle && (state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * (st.relative ? state.dvfloor : min(eps(T) * abs(hmax), LIMITER_CYCLE.head)) / ds))
     if !isfinite(hncg) || !isfinite(hmax)
         # The linear solve diverged (NaN or Inf): the step cannot converge.
         @warn "Outer iteration $it: the correction or the heads are not finite (the linear solver diverged); stopping the outer iterations of this time step"
@@ -680,34 +664,34 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     end
     small = abs(state.hncg) <= state.dvclose
     state.converged = res.converged && small
-    if T === Float32
-        state.confirm = false
-        if confirm
-            state.converged = small && (res.converged || res.status === :criterion)
-            left = (st.krylov.icnvgopt >= 2 ? l2norm : rmax) / ds
-            if state.converged && st.krylov.icnvgopt != 3 && left > state.rclose
-                state.rounding_residual = left
-                @info "Float32 run: rounding the heads leaves a residual ($(round(left; sigdigits = 2))) above INNER_RCLOSE ($(st.krylov.rclose)); time steps converge at that residual when solving it changes no head by more than OUTER_DVCLOSE (the listing file names them)" maxlog = 1
-            end
-        elseif small && res.status === :criterion
-            state.confirm = true
-        elseif state.converged && st.krylov.icnvgopt in (2, 3) && res.l2norm0 > 0
-            state.converged = false
-            state.confirm = true
-        end
+    # Float32 (T9.22): the residual of the new state is that of the solve and what rounding the correction leaves, up to `eps/2` times the diagonal and the correction. With conductances of 1e8 that
+    # was 1e3 times INNER_RCLOSE: another iteration solves it. And where the residual before the solve was only rounding in every row, there is nothing left to solve: the criteria that ask for a reduction of
+    # it, or for convergence in the first inner iteration, are never met then.
+    # In a `LIMITER_CYCLE` the residual stays that of the change.
+    if cycle && small && !state.converged
+        state.converged = res.status in (:criterion, :accepted)
+    elseif rowtol && small && !state.converged
+        above = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _above_tolerance_term, _MAXSCALE_OPS, n, m.res, ps.scale, ibound)[1]
+        state.converged = above == 0
+    elseif state.converged && rowtol && st.krylov.icnvgopt != 3
+        left = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _rounded_correction_term, _MAXSCALE_OPS, n, m.δ, m.sys.diag, ps.scale, ibound)[1]
+        state.converged = left <= state.rclose * ds
     end
-    # Float32 with under-relaxation (T9.16): the largest correction stays the same in the same cell, so
-    # its relaxed change may round to nothing.
-    full = T === Float32 && ps.ur.method !== :none && lrch == lrch0 && abs(hncg - hncg0) <= 1.0e-3 * abs(hncg)
+    it == 1 && (state.step0 = res.l2norm0)
+    if state.converged && _ends_early(state, res, krylov.settings.goal) && it < st.maxiter
+        state.converged, state.strict = false, true
+    end
     # MF6's `xtemp` (the heads before this iteration's update) for the next backtracking
     # and for NEWTON UNDER_RELAXATION.
     nur = _newton_ur(m)
     (bt || nur) && !state.converged && save_hprev!(ps.hprev, x, ibound, ds)
-    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, full, rescale = ds / ds0)
+    @timed_section :underrelax underrelax!(ps.ur, x, m.δ, ibound, it, state.hncg; converged = state.converged, rescale = ds / ds0, remainder = _remainder(m))
     if nur && !state.converged
         # npf_nur, sln_nur_has_converged (T6.2).
         adjusted, dxold, hncg_nur, lrch_nur = @timed_section :underrelax newton_ur!(ps.reducer, m, ps.hprev)
-        if adjusted && dxold <= state.dvclose && abs(hncg) <= state.dvclose
+        # A solve that found nothing leaves the zero it started with: not a small change (T9.22, ex-gwf-bump-p01a with `:amg` in Float32: 0.09 m off).
+        nothing_found = !res.converged && res.l2norm >= res.l2norm0
+        if adjusted && !nothing_found && dxold <= state.dvclose && abs(hncg) <= state.dvclose
             state.converged = true
             state.hncg, state.lrch = hncg_nur, lrch_nur
         end
@@ -715,19 +699,21 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     return state.converged
 end
 
+# Whether the last solve of a step has to be followed by a better one (`LAST_SOLVE`).
+_ends_early(state::OuterState, res::KrylovResult, goal::InnerGoal) = !state.strict && goal.factor < 1 && _reached(res) && res.iterations > 0 && res.rmax != 0 &&
+    abs(state.hncg) > LAST_SOLVE.change * state.dvclose && res.l2norm > LAST_SOLVE.reduction * max(state.step0, res.l2norm0)
+
 # The inner solve of outer iteration `state.kiter`. T9.21: when it does not get to its goal, the next of `state.others` solves the same system and
 # stays in use for the rest of the time step (longer: `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can
 # dry cells. Each takes over once per step.
-function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, confirm::Bool, kw)
-    solve_with(k) = solve!(m.δ, k, m.sys.amat, m.res; kw...)
-    confirm && return solve_with(krylov)
+function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, krylov::KrylovSolver, kw)
+    solve_with(k) = solve!(m.δ, k, _flux_matrix(m.sys.amat, _remainder(m)), m.res; kw...)
     chosen = m isa GwfModel && isempty(state.others) && state.switched == 0  # flow, not `:auto`
     res = _jacobi_or_switching_solve!(state, ps, m, krylov, solve_with)
     state.kiter <= 1 && (state.residual0 = max(state.residual0, res.l2norm0))
-    # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32: heads of nearly steady sections were up to 700 m off with them (T9.25). Nor for flow with a
-    # preconditioner that the user chose (6 km), as long as the residual is not a tenth of the largest one at the start of a step of this period.
-    unsolved = res.status === :accepted && !_close(res, krylov.settings.goal) &&
-        (eltype(m) === Float32 || chosen && res.l2norm > krylov.settings.goal.reduction * state.residual0)
+    # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32 (transport with CENTRAL: concentrations 38 % off), nor for flow with a preconditioner that the
+    # user chose (heads 6 km off, T9.25), as long as the residual is not a fiftieth of the largest one at the start of a step of this period.
+    unsolved = (eltype(m) === Float32 || chosen) && res.status === :accepted && !_close(res, krylov.settings.goal) && res.l2norm > LAST_SOLVE.reduction * state.residual0
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
 end
 
@@ -768,7 +754,7 @@ function _switching_solve!(state::OuterState, ps::PicardSolver, m::NumericalMode
         new = _solver!(state.solvers, ps, kind)
         push!(tried, kind)
         k2 = new.settings.krylov
-        with_new(s::KrylovSettings) = _with(s; k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
+        with_new(s::KrylovSettings) = _with(s; k2.method, k2.preconditioner, k2.precond_options, goal = InnerGoal(k2.goal.factor, k2.goal.reduction, s.goal.dvmin))
         res = solve_with(limited(_with_settings(new.krylov, with_new(k))))
         iterations += res.iterations
         # (The norm may be NaN: the one before broke down.)
@@ -790,9 +776,7 @@ end
 # After how many inner iterations another preconditioner may take over.
 # Transport: AMG gets there soon or, on some advective matrices, not at all.
 _switch_iterations(::NumericalModel, kind::Symbol) = kind === :amg ? AUTO_ITERATIONS : typemax(Int)
-# Float32 with cells that dry or rewet: not before INNER_MAXIMUM. Which cells convert depends on every iterate, and a head at the threshold on its
-# rounding (ex-gwf-nwt-p02b: with AMG one cell does not rewet, docs/dev/precision.md), so the preconditioner stays while it converges.
-_switch_iterations(m::GwfModel{T}, ::Symbol) where {T} = T === Float32 && !isnothing(m.wd) ? typemax(Int) : AUTO_ITERATIONS
+_switch_iterations(::GwfModel, ::Symbol) = AUTO_ITERATIONS
 
 # sln_backtracking at the start of outer iteration `it`, after the formulation at the
 # current heads. Every MF6 `sln_buildsystem` runs `npf_cf` and so the wetting and drying

@@ -370,9 +370,171 @@ end
     return d, s, j
 end
 
+# --- Float32: what the rounding of the heads leaves (T9.22)
+
+"""
+    Remainder{V}
+
+What the rounding to `Float32` left of the heads (or concentrations) of a model: the state is `x + low`, and at the start of the time step `old + lowold`, with `x` and `old`
+the vectors of the model; `rowsum` has the sum of the entries of every row of the matrix (`FluxMatrix`). A correction of the outer iterations is far smaller than the head it changes, and the flow of a cell with a large conductance (a boundary, storage) is that
+conductance times a difference far below the resolution of the head. `low` is 0 in cells that are not active. In Float64 a model has `nothing` instead, and nothing changes.
+
+    Remainder(backend, T, n) -> Remainder or nothing
+"""
+struct Remainder{V <: AbstractVector}
+    low::V
+    lowold::V
+    rowsum::V
+end
+Adapt.@adapt_structure Remainder
+
+Remainder(backend::Backend, ::Type{T}, n::Integer) where {T} = nothing
+Remainder(backend::Backend, ::Type{Float32}, n::Integer) = Remainder((KernelAbstractions.zeros(backend, Float32, n) for _ in 1:3)...)
+_rowsum(::Nothing) = nothing
+_rowsum(r::Remainder) = r.rowsum
+# The state on the host in Float64, of the cells `rg`; `_set_state!` is the reverse (the BMI).
+_host_state(x, ::Nothing, rg = Colon()) = Float64.(Array(view(x, rg)))
+_host_state(x, r::Remainder, rg = Colon()) = Float64.(Array(view(x, rg))) .+ Array(view(r.low, rg))
+# The same for the state at the start of the time step.
+_host_old_state(x, ::Nothing, rg = Colon()) = Float64.(Array(view(x, rg)))
+_host_old_state(x, r::Remainder, rg = Colon()) = Float64.(Array(view(x, rg))) .+ Array(view(r.lowold, rg))
+function _set_state!(x, r, v)
+    _copy_values!(x, eltype(x).(v))
+    r === nothing || _copy_values!(r.low, Float32[abs(y) < 1.0e20 ? y - Float32(y) : 0.0 for y in v])  # not HDRY
+    return x
+end
+# To the device; `dest` can be the part of a model in the arrays of its solution.
+_copy_values!(dest::AbstractVector, x::Vector) = copyto!(dest, x)
+_copy_values!(dest::SubArray, x::Vector) = copyto!(parent(dest), first(only(parentindices(dest))), x, 1, length(x))
+_part(::Nothing, rg) = nothing
+_part(r::Remainder, rg) = Remainder(view(r.low, rg), view(r.lowold, rg), view(r.rowsum, rg))
+
+"""
+    FluxMatrix(values, rowsum)
+
+The matrix `values` with the sum of each row, computed before it was rounded into the diagonal (T9.22, Float32). A row of the product with `x` is then
+`Σ a_nm·(x_m − x_n) + rowsum_n·x_n`. Of a cell without boundary or storage the sum is 0, but its diagonal in Float32 is off by `eps·|a_nn|`: a sink that in a nearly steady model
+(long sections, groundwater age) is as large as the recharge, and no inner solve can find the heads then.
+"""
+struct FluxMatrix{V <: AbstractVector, W <: AbstractVector}
+    values::V
+    rowsum::W
+end
+Adapt.@adapt_structure FluxMatrix
+Base.@propagate_inbounds Base.getindex(a::FluxMatrix, i) = a.values[i]
+Base.eltype(a::FluxMatrix) = eltype(a.values)
+_flux_matrix(amat, ::Nothing) = amat
+_flux_matrix(amat, r::Remainder) = FluxMatrix(amat, r.rowsum)
+_entries(amat) = amat
+_entries(a::FluxMatrix) = a.values
+_row_sums(amat) = nothing
+_row_sums(a::FluxMatrix) = a.rowsum
+
+# `x + y` and what its rounding leaves (Knuth).
+@inline function _two_sum(x, y)
+    s = x + y
+    b = s - x
+    return s, (x - (s - b)) + (y - b)
+end
+
+# `x − y + dr`, the difference of two heads from their offsets. In Float32 as if rounded once: the offsets can be large, and their difference is multiplied with the conductance.
+@inline _head_difference(x, y, dr) = x - y + dr
+@inline function _head_difference(x::Float32, y::Float32, dr::Float32)
+    s, e = _two_sum(x, -y)
+    t, f = _two_sum(s, dr)
+    return t + (e + f)
+end
+
+# `r` less what the rounding of the flow `q = c·(x − y + dr)` left, in Float32. Where flows are large, that is more than what the outer iterations are to solve (the synthetic coupling model: corrections of
+# 5e-6 m in every one). A flow with another formula (PERCHED, BUY6) keeps its rounding.
+@inline _less_rounding(r, q, c, x, y, dr) = r
+@inline _sum_rounding(s, c) = zero(s)
+@inline _sum_rounding(s::Float32, c::Float32) = _two_sum(s, c)[2]
+@inline function _less_rounding(r::Float32, q::Float32, c::Float32, x::Float32, y::Float32, dr::Float32)
+    s, e = _two_sum(x, -y)
+    t, f = _two_sum(s, dr)
+    d, g = _two_sum(t, e + f)
+    return c * d == q ? r - (fma(c, d, -q) + c * g) : r
+end
+
+# The storage of a row: how fast the rate changes with the head at the start of the step (`_storage_slopes`).
+@inline _old_storage_slope(n, ::Nothing) = false
+@inline function _old_storage_slope(n, sto::Tuple)
+    rho, hold = sto[1], sto[2]
+    conv = length(sto) > 2 ? sto[3] : nothing
+    old = length(sto) > 3 ? sto[4] : nothing
+    a, b = old === nothing ? _storage_slopes(rho, _rho2(conv), conv, hold, n) : _storage_slopes(old.rhoold, old.rho2old, conv, hold, n)
+    return a + b
+end
+
+@kernel function remainder_residual_kernel!(res, @Const(amat), @Const(ia), @Const(ja), @Const(low), @Const(lowold), @Const(rowsum), @Const(ibound), sto)
+    n = @index(Global)
+    @inbounds if ibound[n] > Int32(0)
+        s = _old_storage_slope(n, sto) * lowold[n]
+        s += rowsum[n] * low[n]
+        for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+            s += amat[ii] * (low[ja[ii]] - low[n])
+        end
+        res[n] -= s
+    end
+end
+
+# The residual of `x + low` from that of `x`: `res − A·low`, and the storage of `lowold`.
+remainder_residual!(res, ::Nothing, amat, csr, ibound, sto) = res
+function remainder_residual!(res, r::Remainder, amat, csr, ibound, sto)
+    remainder_residual_kernel!(get_backend(res), _WG)(res, amat, csr.ia, csr.ja, r.low, r.lowold, r.rowsum, ibound, sto; ndrange = length(res))
+    return res
+end
+
+@kernel function start_remainder_kernel!(low, lowold, @Const(ibound), retry::Bool)
+    n = @index(Global)
+    @inbounds begin
+        ibound[n] > Int32(0) || (low[n] = lowold[n] = zero(eltype(low)))
+        retry ? (low[n] = lowold[n]) : (lowold[n] = low[n])
+    end
+end
+
+# At the start of a time step, or (`retry`) of another try of it.
+start_remainder!(::Nothing, ibound; retry::Bool = false) = nothing
+function start_remainder!(r::Remainder, ibound; retry::Bool = false)
+    start_remainder_kernel!(get_backend(r.low), _WG)(r.low, r.lowold, ibound, retry; ndrange = length(r.low))
+    return nothing
+end
+
+# The boundary and storage terms of a row in the residual. In Float32 record by record, as the budget has them (`boundary_simvals_kernel!`, `storage_rates`): the sums `bd` and `br` lose the
+# small ones next to a large conductance.
+@inline function _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
+    tb = bd * hn
+    rs, rc = _sum_add(rs, rc, -tb)
+    rs, rc = _sum_add(rs, rc, br)
+    return rs, rc, sc + (abs(tb) + abs(br))
+end
+@inline function _add_cell_terms(rs::Float32, rc, sc, n, hn, bd, br, pkgs, sto, h)
+    rs, rc, sc = _add_package_flows(rs, rc, sc, n, hn, pkgs)
+    sto === nothing && return rs, rc, sc
+    q, qy = storage_rates(sto[1], sto[2], length(sto) > 2 ? sto[3] : nothing, h, n, length(sto) > 3 ? sto[4] : nothing)
+    rs, rc = _sum_add(rs, rc, -q)
+    rs, rc = _sum_add(rs, rc, -qy)
+    return rs, rc, sc + abs(q) + abs(qy)
+end
+
+@inline _add_package_flows(rs, rc, sc, n, hn, ::Tuple{}) = (rs, rc, sc)
+@inline function _add_package_flows(rs, rc, sc, n, hn, pkgs::Tuple)
+    hcof, rhs, nodeptr, noderec = pkgs[1][(end - 3):end]
+    @inbounds for k in nodeptr[n]:(nodeptr[n + 1] - Int32(1))
+        i = noderec[k]
+        p = hcof[i] * hn
+        q, e = _two_sum(p, -rhs[i])
+        rs, rc = _sum_add(rs, rc, -q)
+        rc -= e + fma(hcof[i], hn, -p)
+        sc += abs(q)
+    end
+    return _add_package_flows(rs, rc, sc, n, hn, Base.tail(pkgs))
+end
+
 @kernel function formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(condsat), @Const(Δr),
-        @Const(h), @Const(ibound), pkgs, sto, symmetric::Bool, offdiag::Bool, terms::Bool, tiny, jac::Bool,
+        @Const(h), @Const(ibound), pkgs, sto, symmetric::Bool, offdiag::Bool, terms::Bool, tiny, jac::Bool, rowsum,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -391,19 +553,23 @@ end
         sc = zero(T)
         if ibound[n] > 0
             d = zero(T)
+            e = zero(T)
             s = br
             hn = h[n]
             for ii in (id + Int32(1)):i2
                 m = ja[ii]
-                a, dd, sb, q, _, _ = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii, jac)
+                a, dd, sb, q, c, dr = connection_terms(condsat, Δr, jas, ibound, h, n, m, ii, jac)
                 d -= dd
                 s += sb
                 rs, rc = _sum_add(rs, rc, -q)
+                rc = _less_rounding(rc, q, c, h[m], hn, dr)
                 sc += abs(q)
                 if symmetric && ibound[m] < 0
                     s -= a * h[m]
+                    e -= dd
                     offdiag && (amat[ii] = zero(T))
                 else
+                    e += a - dd
                     offdiag && (amat[ii] = a)
                 end
             end
@@ -413,21 +579,22 @@ end
                 # right-hand side (`sto_fn`, `wel_fn`, `drn_fn`).
                 d += jd
                 s += jd * hn
+                e += jd
             end
+            e += bd
             if abs(d) < tiny
-                d = -one(T)
+                d = e = -one(T)
                 s -= hn
             end
+            rowsum === nothing || (rowsum[n] = e)
             amat[id] = d
             diag[n] = d
             terms && (rhs[n] = s)
-            tb = bd * hn
-            rs, rc = _sum_add(rs, rc, -tb)
-            rs, rc = _sum_add(rs, rc, br)
-            sc += abs(tb) + abs(br)
+            rs, rc, sc = _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
         else
             amat[id] = one(T)
             diag[n] = one(T)
+            rowsum === nothing || (rowsum[n] = one(T))
             if offdiag
                 for ii in (id + Int32(1)):i2
                     amat[ii] = zero(T)
@@ -442,7 +609,7 @@ end
 
 """
     formulate_system!(sys, res, csr, npf, h, ibound, packages, storage; symmetric = false,
-                      offdiag = true, terms = true, scale = nothing, jac = false) -> sys
+                      offdiag = true, terms = true, scale = nothing, jac = false, rowsum = nothing) -> sys
 
 `reset_terms!`, `add_terms!` of the boundary packages and storage, `assemble!` and
 `flux_residual!` in one kernel (T4.5), with bitwise the same results. `packages`: a tuple
@@ -456,16 +623,16 @@ depend on nothing else). `sys.diag` is always written; `terms = false` (T4.7, th
 path: nothing there reads them) skips writing `sys.rhs`, `sys.bdiag` and `sys.brhs`.
 `jac = true` (T6.2, the Newton formulation) adds the Newton–Raphson terms to the matrix
 and the right-hand side (`npf_fn`, `sto_fn`, `bnd_fn`; the residual is the same); `bdiag`
-and `brhs` keep the terms without them.
+and `brhs` keep the terms without them. `rowsum`: see `FluxMatrix`.
 """
 function formulate_system!(
         sys::LinearSystem, res, csr::CsrStructure, npf, h, ibound, packages::Tuple, storage;
-        symmetric::Bool = false, offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false,
+        symmetric::Bool = false, offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false, rowsum = nothing,
     )
     backend = get_backend(sys.amat)
     formulate_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, sys.bdiag, sys.brhs, res, scale, csr.ia, csr.ja, csr.jas, _cond_arg(npf), npf.Δr, h, ibound,
-        packages, storage, symmetric, offdiag, terms, eltype(sys)(1.0e-15), jac; ndrange = csr.nodes,
+        packages, storage, symmetric, offdiag, terms, eltype(sys)(1.0e-15), jac, rowsum; ndrange = csr.nodes,
     )
     return sys
 end

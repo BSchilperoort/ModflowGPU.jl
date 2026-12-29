@@ -904,6 +904,19 @@ end
     end
 end
 
+@inline function _op_row(n, amat::FluxMatrix, ia, ja, rowfac, colfac, p)
+    Ts = eltype(p)
+    @inbounds begin
+        pn = _colmul(p[n], colfac, n)
+        s = amat.rowsum[n] * pn
+        for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+            m = ja[ii]
+            s += Ts(amat[ii]) * (_colmul(p[m], colfac, m) - pn)
+        end
+        return _rowmul(rowfac, n, s, amat, ia)
+    end
+end
+
 # SCALING_METHOD NONE (T4.7): the factors are known without reading `rowfac` and `colfac`:
 # column factors 1, row factor the sign of the diagonal (`Signed`, CG) or 1 (BiCGSTAB), as
 # `_setup_row` sets them; the products are bitwise those with the vectors.
@@ -979,6 +992,19 @@ end
         for ii in ia[n]:(ia[n + 1] - Int32(1))
             m = ja[ii]
             s += _colmul(Ts(amat[ii]), colfac, m) * (z[m] + beta * pold[m])
+        end
+        return _rowmul(rowfac, n, s, amat, ia)
+    end
+end
+
+@inline function _op_row_dir(n, amat::FluxMatrix, ia, ja, rowfac, colfac, z, pold, beta)
+    Ts = eltype(z)
+    @inbounds begin
+        pn = _colmul(z[n] + beta * pold[n], colfac, n)
+        s = amat.rowsum[n] * pn
+        for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
+            m = ja[ii]
+            s += Ts(amat[ii]) * (_colmul(z[m] + beta * pold[m], colfac, m) - pn)
         end
         return _rowmul(rowfac, n, s, amat, ia)
     end
@@ -1236,9 +1262,9 @@ function solve!(
         if usediag
             _map!(backend, _setup_row_diag, n, solver.rowfac, solver.colfac, diag, cg, scaling)
         else
-            _map!(backend, _setup_row, n, solver.rowfac, solver.colfac, amat, csr.ia, cg, scaling)
+            _map!(backend, _setup_row, n, solver.rowfac, solver.colfac, _entries(amat), csr.ia, cg, scaling)
         end
-        scaling == 2 && _map!(backend, _setup_l2col, n, solver.colfac, solver.rowfac, amat, csr.ia, csr.ja, csr.isym)
+        scaling == 2 && _map!(backend, _setup_l2col, n, solver.colfac, solver.rowfac, _entries(amat), csr.ia, csr.ja, csr.isym)
         _precond_setup!(solver.precond, solver, amat, usediag ? diag : nothing, Int(offdiag_id))
         # CG tests the scaled residual (without `colscale`).
         scaletol = !isnothing(tol) && cg && scaling != 0 && !colscale
@@ -1253,7 +1279,7 @@ function solve!(
         result = KrylovResult(result.converged, first.iterations + result.iterations, result.status, result.dvmax, result.rmax, result.l2norm0, result.l2norm)
     end
     _precond_record!(solver.precond, result)
-    # A solve that a criterion of MF6 stopped (STRICT, the relative ones, a confirming solve (T9.16)) got where it should (T9.25: before, AMG solved those again).
+    # A solve that a criterion of MF6 stopped (STRICT, the relative ones) got where it should (T9.25: before, AMG solved those again).
     if !result.converged && !(result.status in (:criterion, :accepted)) && _precond_retry!(solver.precond)
         # A preconditioner set up from an earlier matrix (AMG hierarchy reuse): rebuild it
         # and solve again from zero; the iterations of both attempts count.

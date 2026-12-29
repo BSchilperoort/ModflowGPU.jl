@@ -53,23 +53,21 @@ Adapt.adapt_structure(to, u::UnderRelaxation) = UnderRelaxation(
     adapt(to, u.wsave), adapt(to, u.hchold), adapt(to, u.deold),
 )
 
-# `hn + relaxed`; with `full` (T9.16, Float32) `hn + δn` where the relaxed change is too small to
-# change `hn` in `T`: such a head would never move again, and its correction never become smaller.
-@inline function _relaxed_head(hn, relaxed, δn, full::Bool)
-    x = hn + relaxed
-    return full && x == hn ? hn + δn : x
-end
-
-@kernel function relax_update_kernel!(h, @Const(δ), @Const(ibound), w, full::Bool)
+@kernel function relax_update_kernel!(h, @Const(δ), @Const(ibound), w, remainder)
     n = @index(Global)
     @inbounds if ibound[n] > 0
-        h[n] = _relaxed_head(h[n], w * δ[n], δ[n], full)
+        _update_head!(h, remainder, n, w * δ[n])
+    elseif remainder !== nothing
+        remainder.low[n] = zero(eltype(h))
     end
 end
 
+@inline _update_head!(h, ::Nothing, n, relaxed) = @inbounds(h[n] += relaxed)
+@inline _update_head!(h, r::Remainder, n, relaxed) = @inbounds((h[n], r.low[n]) = _two_sum(h[n], relaxed + r.low[n]))
+
 # sln_underrelax, nonmeth 3 (delta-bar-delta), per cell.
 @kernel function dbd_update_kernel!(
-        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom, full::Bool, rescale,
+        h, wsave, hchold, deold, @Const(δ), @Const(ibound), first::Bool, theta, kappa, gamma, amom, rescale, remainder,
     )
     n = @index(Global)
     T = eltype(h)
@@ -84,26 +82,26 @@ end
         hc = first ? delx : (one(T) - gamma) * delx + gamma * (rescale * hchold[n])
         hchold[n] = hc
         deold[n] = delx
-        h[n] = _relaxed_head(h[n], delx * ww + amom * hc, delx, full)
+        _update_head!(h, remainder, n, delx * ww + amom * hc)
+    elseif remainder !== nothing
+        remainder.low[n] = zero(T)
     end
 end
 
 """
-    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false, full = false, rescale = 1.0) -> Float64
+    underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter, bigch; converged = false, rescale = 1.0) -> Float64
 
 Update the offset heads `h` of the active cells (`ibound > 0`) with the correction `δ` of
 outer iteration `kiter` (`sln_underrelax`): `h += w·δ` with `w = 1` when the iteration
 converged or without under-relaxation, `gamma` (SIMPLE), the COOLEY factor from `bigch`
-(the signed maximum change, `hncg`), or per cell with DBD. `full` (T9.16; the outer
-iterations set it in Float32 when the largest correction no longer changes): a cell whose relaxed
-change rounds to nothing takes the whole correction. `rescale` (T9.4): this iteration's factor of
+(the signed maximum change, `hncg`), or per cell with DBD. `remainder` (T9.22) takes what the update does not add to a Float32 head. `rescale` (T9.4): this iteration's factor of
 DEPENDENT_VARIABLE_SCALING over the last one's, as MF6 keeps the momentum of DBD in scaled units. Returns the COOLEY or SIMPLE factor (1 otherwise).
 """
-function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false, full::Bool = false, rescale::Real = 1.0)
+function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::Real; converged::Bool = false, rescale::Real = 1.0, remainder = nothing)
     backend = get_backend(h)
     T = eltype(h)
     n = length(h)
-    update!(w) = (relax_update_kernel!(backend, _WG)(h, δ, ibound, T(w), full; ndrange = n); w)
+    update!(w) = (relax_update_kernel!(backend, _WG)(h, δ, ibound, T(w), remainder; ndrange = n); w)
     (converged || ur.method === :none) && return update!(1.0)
     if ur.method === :simple
         return update!(ur.gamma)
@@ -125,7 +123,7 @@ function underrelax!(ur::UnderRelaxation, h, δ, ibound, kiter::Integer, bigch::
     else
         amom = kiter > 4 ? ur.momentum : 0.0
         dbd_update_kernel!(backend, _WG)(
-            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom), full, T(rescale);
+            h, ur.wsave, ur.hchold, ur.deold, δ, ibound, kiter == 1, T(ur.theta), T(ur.kappa), T(ur.gamma), T(amom), T(rescale), remainder;
             ndrange = n,
         )
         return 1.0

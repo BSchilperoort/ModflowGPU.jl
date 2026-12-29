@@ -59,59 +59,40 @@ always computes in Float64.
   `:mixed`. With tight solver closures, heads agree with MODFLOW 6 within 4e-8 m on the
   test models, and within 4.4e-11 m on the real global model (3.7 million cells, 31 daily
   steps), where the budget terms agree to 1e-12 relative.
-- **`:single`** gives heads within 2e-4 m of MODFLOW 6 on most test models, and within
-  6e-4 m on all of them (the largest, `ex-gwf-advtidal`, has convertible cells and tides).
-  On the real global model the largest head difference after 31 daily steps was 2.5e-5 m.
-  Percent discrepancies are mostly below 0.003 %, but see the budget item below.
+- **`:single`** gives heads within 3e-5 m of MODFLOW 6 on most test models, and within
+  2e-4 m on all of them. On the real global model the largest head difference after 31 daily steps was 2.5e-5 m
+  (measured in an earlier version). Percent discrepancies are mostly below 0.0005 %, but see the budget item below.
 
-Float32 stores about 7 digits, so its error grows with the size of the numbers stored.
-ModflowGPU stores each head as the difference from a reference head of its cell (normally
-the starting head), which keeps those numbers small. The error of a `:single` head is
-therefore roughly 1e-7 times how far the head moves away from its starting head: 1e-4 m
-for a head that moves 1000 m, much less for most models.
+Float32 stores about 7 digits. ModflowGPU stores each head as the difference from a reference head of
+its cell (normally the starting head), and keeps the part that Float32 rounds away in a second Float32 number. The
+flows, the heads in the output files and those of the BMI are computed from both, so large conductances and heads that move far do
+not make them inaccurate. What is left is mostly the rounding of the input: a conductance or a recharge has 7 digits.
 
 What you will notice in `:single`:
 
 - **The closures have a floor.** Float32 cannot resolve head changes below a certain
-  size, so OUTER_DVCLOSE and INNER_DVCLOSE below 1e-6 m (or below 1e-7 times the largest
-  head offset) are raised, with a logged message such as
+  size, so OUTER_DVCLOSE and INNER_DVCLOSE below 1e-6 m are raised, with a logged message such as
   `Float32 run: OUTER_DVCLOSE 1.0e-9 and INNER_DVCLOSE 1.0e-10 raised to at least 1.0e-6 and 1.0e-6 (FLOAT32_CLOSURES)`.
   The model then often converges in fewer outer iterations than in MODFLOW 6.
-- **A converged step is checked against rounding.** Rounding the heads to Float32 leaves a flow residual
-  that can be far above INNER_RCLOSE and can hide an error spread over many cells.
-  INNER_RCLOSE itself is not raised: only a cell whose own flows are too large to resolve it gets a
-  larger tolerance, a tenth of the rounding of those flows. A very large conductance therefore does not
-  loosen the test in the other cells. With an INNER_RCLOSE option (STRICT, L2NORM_RCLOSE, RELATIVE_RCLOSE or
-  L2NORM_RELATIVE_RCLOSE) the remaining residual is also solved completely before a step is accepted. If
-  this changes no head by more than OUTER_DVCLOSE, the step has converged. Where the residual of the rounded
-  heads is above INNER_RCLOSE, an `Info` says so once, and the listing file has the line
-  `FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS` at each such step. This costs extra inner
-  iterations. As in MODFLOW 6, a loose INNER_RCLOSE still allows heads that are further off than OUTER_DVCLOSE.
-- **Very small closures can be out of reach.** With OUTER_DVCLOSE near 1e-6 m, large conductances and heads
-  many metres from their reference, the corrections can stay a few times above OUTER_DVCLOSE. The step is
-  then reported as not converged. The heads of a step that did not converge can be good or far off; do not
-  use them without a check. Use a larger OUTER_DVCLOSE or INNER_RCLOSE, or `:mixed`.
+- **Rounding is taken into account in the residual.** INNER_RCLOSE itself is not raised: only a cell whose own flows are too
+  large to resolve it gets a larger tolerance, the rounding of those flows. A very large conductance therefore does not
+  loosen the test in the other cells. As in MODFLOW 6, a loose INNER_RCLOSE still allows heads that are further off than OUTER_DVCLOSE.
 - **BiCGSTAB can break down** in Float32 in a long solve. It then starts again from the best heads it has, and heads
   with a larger residual than at the start of the solve are not used. A model on which this happens in
   every solve ends with a step that does not converge. CG had no such steps in our tests: use it for a
   model without Newton–Raphson or XT3D, or use `:mixed`.
 - **`preconditioner = :chebyshev` can need a looser INNER_RCLOSE** than the one of the model: on one test model it
   takes seven times as many inner iterations with 1e-10 as with 1e-4.
-- **Steady states can stop short.** On a badly conditioned steady state (a regional
-  spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
-  the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and
-  other long steady states in `:mixed` (the `:auto` default where Float64 exists).
+- **Steady states can stop short.** On a badly conditioned steady state `:single` heads can be further from the solution than
+  the closures suggest. In an early version a spin-up of the Indus basin with real inputs stopped 3 to 7 cm from the converged
+  Float64 heads. With the heads kept in two parts two steady states of that basin, with another recharge, are within
+  1 mm. Run spin-ups and other long steady states in `:mixed` (the `:auto` default where Float64 exists).
 - **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
-  message names settings to try. With the solver settings of the MODFLOW 6 examples this is
-  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`). `ex-gwf-nwt-p03b` is close to it:
-  small changes in its settings make it fail (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
-- **Budgets with very large coefficients are rounded coarsely.** A flow is computed from
-  Float32 heads, so where a very large conductance or storage coefficient meets a small
-  flow, the rounding of the heads shows in the flow. On a radial test grid with
-  conductances of 5.5e7 ft²/d next to the well, single FLOW-JA-FACE values differed by
-  up to 2e-4 of the total inflow, while the heads agreed within 1.5e-6 ft. On three of
-  the MODFLOW 6 example models with convertible cells, the `:single` percent discrepancy
-  reached 0.02 % to 48 % (the largest on `ex-gwf-rad-disu`), while the heads were fine. Use `:mixed` where budgets and cell-by-cell flows matter.
+  message names settings to try. `ex-gwf-nwt-p03b` is close to it: it converges with the solver settings of
+  the MODFLOW 6 example, but not with tighter closures (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
+- **Budgets with very large storage coefficients are rounded coarsely.** Where storage terms are far larger than the flow, their
+  rounding shows in the budget. The largest `:single` percent discrepancy in the MODFLOW 6 example models is
+  0.8 %, on the radial grid of `ex-gwf-rad-disu`, while its heads are within 1e-6 m. Use `:mixed` where such budgets matter.
 
 ### Which preset to use
 
@@ -156,8 +137,10 @@ than MODFLOW 6:
 
 - Inner solves go on to 0.05 times INNER_DVCLOSE and INNER_RCLOSE and a tenth of the first residual. This takes more inner iterations, but whether a solve has
   converged is still decided by the closures of IMS.
+- When the last correction of a time step is above a tenth of OUTER_DVCLOSE, the residual must also be below a fiftieth of the one at the start of the step. Otherwise there is
+  one more outer iteration. This matters with loose closures.
 - When a solve of a flow model is not there after 100 iterations (or INNER_MAXIMUM, if smaller), `:amg` solves it instead. In a transport model this happens at INNER_MAXIMUM, and if `:amg` does not get there either, `:ilu0` solves it. In a flow model `:ilu0` does that only when the other two have hardly reduced the residual.
-  The rest of the stress period uses that preconditioner, unless it turns out slower. In `:single`, models with cells that can dry or rewet change only at INNER_MAXIMUM. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
+  The rest of the stress period uses that preconditioner, unless it turns out slower. This also works with adaptive time steps and when your own code calls `solve`. The listing file has a line for each such step:
 
 ```
  PRECONDITIONER CHANGED FROM mc_ilu0 TO amg IN CALL 1: AN INNER SOLVE NEEDED TOO MANY ITERATIONS
@@ -173,7 +156,7 @@ than MODFLOW 6:
 
 On the synthetic global model (6.6 million cells) this makes a daily step 0 to 7 % and the first steady state 20 to 30 % slower. Models of 1 million cells that switch take 0.7 to 2.4 times as long per step
 as with `:mc_ilu0` and the closures of IMS alone, and their first step up to 5 times; a vertical cross section, of which every solve stopped after one iteration with heads 3 cm to 10 m off, 11 to 34 times (43 to 110 ms). The heads are more than 10 times closer to the exact ones.
-A preconditioner that you choose yourself is never replaced. Its inner solves go on in the same way (not those of a direct solve), so a step can fail with `:mc_ilu0` or `:ilu0`
+A preconditioner that you choose yourself is never replaced. Its inner solves go on in the same way, so a step can fail with `:mc_ilu0` or `:ilu0`
 that `:auto` solves.
 
 With `:auto`, a time step that does not converge within OUTER_MAXIMUM is solved once more from its start, the way MODFLOW 6 does it: with `:ilu0`, and
@@ -194,7 +177,7 @@ The step after a failed one starts with the preconditioner it would have had. Wi
 
 This holds in `run_simulation` and in the [stepping API](coupling/stepping.md), also when your own code calls `ModflowGPU.solve`: the last call then does the repetition. With adaptive time steps (ATS6) the
 step is repeated before it is made shorter, and with MXITER above 1 in every pass over the solutions. The CSV files of the iterations (`CSV_OUTER_OUTPUT`, `CSV_INNER_OUTPUT`) have the
-rows of the repetition only. In `:single`, a flow model in which cells can dry is not repeated with adaptive time steps or MXITER above 1. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
+rows of the repetition only. A step is not repeated when you choose a preconditioner yourself, or when your code sets values between the calls of `solve`.
 
 Because the preconditioner differs, the number of inner iterations differs from MODFLOW 6.
 The heads still agree within the closure criteria.

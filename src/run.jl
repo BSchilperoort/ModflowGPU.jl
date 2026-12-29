@@ -265,6 +265,7 @@ function _listing_header(io::IO, m, mm::NumericalModel, ps::PicardSolver, T, Ts,
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
     if k.goal.factor < 1
         @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL\n", k.goal.factor, k.goal.reduction)
+        @printf(io, " A TIME STEP ENDS WITH %g TIMES ITS FIRST RESIDUAL WHERE THE LAST CORRECTION IS ABOVE %g TIMES OUTER_DVCLOSE\n", LAST_SOLVE.reduction, LAST_SOLVE.change)
     end
     _starts_with_jacobi(k, mm) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
@@ -279,7 +280,6 @@ function _write_step(out::ModelOutput, m, step::TimeStep, r::OuterResult, b::Mod
     oc = _vspec(m).oc
     write_conversions(io, m, step.kstp, step.kper)   # T6.9: during the outer iterations
     @printf(io, "\n %d CALLS TO NUMERICAL SOLUTION IN TIME STEP %d STRESS PERIOD %d\n %d TOTAL ITERATIONS\n", r.iterations, step.kstp, step.kper, r.inner)
-    r.rounding_residual > 0 && @printf(io, " FLOAT32: CONVERGED AT THE RESIDUAL OF THE ROUNDED HEADS (%.4e) INSTEAD OF INNER_RCLOSE (%.4e)\n", r.rounding_residual, r.inner_rclose)
     tries = [r]
     while !isnothing(first(tries).failed)
         pushfirst!(tries, first(tries).failed)

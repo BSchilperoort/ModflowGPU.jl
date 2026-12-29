@@ -625,7 +625,10 @@ function prepare_solve(s::Simulation, isol::Integer = 1)
     # T6.16: the retry of a failed ATS step starts again from the heads at the start of the
     # step (gwf.f90 `gwf_ad` with `iFailedStepRetry > 0`: `x ← xold`), on the device.
     # (A transport model does that in `start_timestep!`.)
-    s.retry > 0 && sol.model isa GwfModel && copyto!(sol.model.h, sol.model.hold)
+    if s.retry > 0 && sol.model isa GwfModel
+        copyto!(sol.model.h, sol.model.hold)
+        start_remainder!(sol.model.remainder, sol.model.ibound; retry = true)
+    end
     # `sln_ad`: MF6 writes the CSV headers at every try of step 1 of period 1.
     step = s.steps[s.istep]
     (s.retry > 0 && step.kper == 1 && step.kstp == 1 && !isnothing(sol.csv)) && csv_retry_headers!(sol.csv)
@@ -645,7 +648,7 @@ function _start_period!(sol::SolutionRun, kper::Integer)
     a.kper = kper
     _start_period!(sol.jacobi)
     sol.kindkper == kper || _start_with!(sol, _primary(sol), kper)
-    # Not where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
+    # Not for transport, where `:amg` waits for INNER_MAXIMUM (`_switch_iterations`).
     a.first = sol.auto && _primary(sol) === :mc_ilu0 && _switch_iterations(m, :mc_ilu0) < typemax(Int)
     if a.first && a.left > 0 && _step_length(m) >= a.delt / 2
         a.first = false
@@ -976,8 +979,7 @@ function _allow_repeat!(s::Simulation, sol::SolutionRun)
     m, step = sol.model, s.steps[s.istep]
     # Whether a step is solved once: not in an adaptive period, nor with MXITER above 1.
     once = (isnothing(s.clock) || !is_adaptive(s.clock, step.kper)) && s.spec.solution_groups[sol.group].mxiter <= 1
-    # Not in Float32 where cells can dry: a failed step was the only sign that a bad solve had dried half of the cells some steps before (flow model 143 of the sweep).
-    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind)) && (once || !(eltype(m) === Float32 && m isa GwfModel && _wets(m)))
+    repeats = sol.auto && !isempty(takeover(m, _primary(sol), sol.kind))
     sol.fallback, sol.gaveup = sol.kind, false
     csv_start!(sol.csv)
     sol.start = repeats ? Some(timestep_start(m, sol.solver)) : nothing
@@ -1025,7 +1027,7 @@ end
 function _confirmed!(sol::SolutionRun, kstp::Integer)
     m, ps, state = sol.model, _solver!(sol.solvers, sol.solver, :amg), sol.outer
     x, n = _dependent(m), Int(m.conn.nodes)
-    kept = (_formulation_state(m)..., x)
+    kept = (_formulation_state(m)..., x, (isnothing(_remainder(m)) ? () : (_remainder(m).low,))...)
     first = copy.(kept)
     check = OuterState(ps; others = [:ilu0], sol.solvers)
     closure, ok = state.dvclose * state.dscale, false
@@ -1033,7 +1035,7 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
         before = copy.(kept)
         formulate!(m; symmetric = ps.settings.symmetric, terms = false, jac = _newton(m))
         kw = (; kstp, diag = m.sys.diag, offdiag_id = m.offdiag_id, newton = _newton(m), colscale = _drains(m))
-        res = _inner_solve!(check, ps, m, check.krylov, false, kw)
+        res = _inner_solve!(check, ps, m, check.krylov, kw)
         (change, _, _, _), _ = _mapreduce_loc!(ps.reducer, m.backend, _dxmax_function(m), _DXMAX_OPS, n, m.δ, _ibound(m), x)
         size = m isa GwfModel ? 1.0 : abs(_mapreduce!(ps.reducer, m.backend, _correction_size_term, _CORRECTION_SIZE_OPS, n, x, m.res, m.sys.diag, _ibound(m))[1])
         near, closures = max(closure, CONFIRMED.size * size), _rewets(m) ? CONFIRMED.rewet : CONFIRMED.closures
@@ -1044,7 +1046,7 @@ function _confirmed!(sol::SolutionRun, kstp::Integer)
             copyto!.(kept, before)
             break
         end
-        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true)
+        underrelax!(ps.ur, x, m.δ, _ibound(m), 1, change; converged = true, remainder = _remainder(m))
     end
     ok || copyto!.(kept, first)
     state.converged &= ok
@@ -1462,17 +1464,17 @@ function _variable(s::Simulation, address::AbstractString)
     elseif length(parts) == 2 && parts[1] == mname
         v = parts[2]
         if m isa TransportModel
-            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _copy_values!(m.c, T.(vec(x))), _ -> m.c, "M/L3")
-            v == "XOLD" && return _Variable(_ -> Float64.(Array(m.cold)), nothing, _ -> m.cold, "M/L3")
+            v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _set_state!(m.c, m.remainder, vec(x)), _ -> m.c, "M/L3")
+            v == "XOLD" && return _Variable(_ -> _host_old_state(m.cold, m.remainder), nothing, _ -> m.cold, "M/L3")
             v == "IBOUND" && return _Variable(_ -> Array(m.status.ibound), nothing, _ -> m.status.ibound, "-")
             v = ""
         end
         v == "X" && return _Variable(
             _ -> absolute_heads(m),
-            (_, x) -> copyto!(m.h, T.(to_offsets(r, vec(x)))),
+            (_, x) -> _set_state!(m.h, m.remainder, to_offsets(r, vec(x))),
             _ -> m.h, "L",
         )
-        v == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(m.hold)), nothing, _ -> m.hold, "L")
+        v == "XOLD" && return _Variable(_ -> r .+ _host_old_state(m.hold, m.remainder), nothing, _ -> m.hold, "L")
         v == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
         v == "IBOUND" && return _Variable(_ -> copy(m.ibound_host), nothing, _ -> m.ibound, "-")
     elseif length(parts) == 3 && parts[1] == mname && parts[2] in _dis_names(m)
@@ -1523,10 +1525,6 @@ _aux_variable(m, ip, r) = _Variable(
 _vector_name(::BoundaryPackage) = nothing
 _vector_name(::BoundaryPackage{:CNC}) = "TSPVAR"
 _vector_name(::BoundaryPackage{:SRC}) = "SMASSRATE"
-
-# To the device; `dest` can be the part of a model in the arrays of its solution.
-_copy_values!(dest::AbstractVector, x::Vector) = copyto!(dest, x)
-_copy_values!(dest::SubArray, x::Vector) = copyto!(parent(dest), first(only(parentindices(dest))), x, 1, length(x))
 
 # T9.11: the concentrations of the SPC6 files of model `v` by address. List input is read into the input context of SSM6: `SSM-SPC<n>`, `n` the number of the
 # record in FILEINPUT (Mf6FileKeystring.f90). Array input into `DBLVEC` of `SPC-<ip>`, `ip` the number of the flow package (tsp-ssm.f90 `set_ssmivec`).
@@ -1584,10 +1582,10 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
         x = parts[2]
         x == "X" && return _Variable(
             s -> absolute_heads(v),
-            (_, xs) -> copyto!(mm.h, off + 1, T.(to_offsets(r, vec(xs))), 1, nn),
+            (_, xs) -> _set_state!(view(mm.h, rg), _part(mm.remainder, rg), to_offsets(r, vec(xs))),
             _ -> view(mm.h, rg), "L",
         )
-        x == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(mm.hold)[rg]), nothing, _ -> view(mm.hold, rg), "L")
+        x == "XOLD" && return _Variable(_ -> r .+ _host_old_state(mm.hold, mm.remainder, rg), nothing, _ -> view(mm.hold, rg), "L")
         x == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
         x == "IBOUND" && return _Variable(_ -> mm.ibound_host[rg], nothing, _ -> view(mm.ibound, rg), "-")
     elseif parts[2] in _dis_names(_vspec(v))

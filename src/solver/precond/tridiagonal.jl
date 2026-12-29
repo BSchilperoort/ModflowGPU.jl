@@ -16,6 +16,9 @@
 # (carried through the passes), tells what is rounding: such a pivot becomes one of that size with the sign of the
 # diagonal. Not simply the largest diagonal eliminated: next to a constant head or a boundary with a large conductance
 # that would replace good pivots.
+#
+# Float32 (T9.22): with the row sums of a `FluxMatrix` the passes carry those (`t`) too, and the diagonal is `t` minus the two neighbours. All terms then have the same sign (flow), nothing cancels, and the
+# pivots have their full precision; the diagonal of a long row with little storage or boundary flow in Float32 is as wrong as those are large. Only a pivot of zero or with the wrong sign is replaced then.
 
 """
     chain_order(ia, ja) -> Union{Nothing, NamedTuple}
@@ -74,6 +77,7 @@ struct TridiagonalPreconditioner{VI <: AbstractVector{Int32}, VP <: AbstractVect
     c::NTuple{2, VP}
     d::NTuple{2, VP}
     e::NTuple{2, VP}  # `eps(T)·e[p]` is the size of the rounding error of `b[p]`
+    t::NTuple{2, VP}  # the sum of the row (Float32), else empty
 end
 
 Adapt.@adapt_structure TridiagonalPreconditioner
@@ -86,14 +90,15 @@ function TridiagonalPreconditioner(backend::Backend, csr, ::Type{T}) where {T}
     passes = ceil(Int, log2(longest))
     device(v) = copyto!(KernelAbstractions.allocate(backend, Int32, n), v)
     z(dims...) = KernelAbstractions.zeros(backend, T, dims...)
+    nt = T === Float32 ? n : 0
     return TridiagonalPreconditioner(
         device(chains.order), device(chains.first), device(chains.last), z(n, passes), z(n, passes), z(n),
-        (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)),
+        (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(n), z(n)), (z(nt), z(nt)),
     )
 end
 
-# The scaled row of position `p`: `a·x[p−1] + b·x[p] + c·x[p+1]`.
-@inline function _tri_row(p, a, b, c, e, order, amat, ia, ja, rowfac, colfac)
+# The scaled row of position `p`: `a·x[p−1] + b·x[p] + c·x[p+1]`. With row sums (`t`) without the scales of the columns, which `_tri_invert` then has.
+@inline function _tri_row(p, a, b, c, e, t, order, amat, rowsum, ia, ja, rowfac, colfac)
     T = eltype(b)
     @inbounds begin
         n = order[p]
@@ -102,19 +107,25 @@ end
         ap = cp = zero(T)
         for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
             m = ja[ii]
-            v = rowfac[n] * T(amat[ii]) * colfac[m]
+            v = rowfac[n] * T(amat[ii])
+            t === nothing && (v *= colfac[m])
             m == before && (ap = v)
             m == after && (cp = v)
         end
         a[p] = ap
-        b[p] = rowfac[n] * T(amat[ia[n]]) * colfac[n]
+        if t === nothing
+            b[p] = rowfac[n] * T(amat[ia[n]]) * colfac[n]
+        else
+            t[p] = rowfac[n] * rowsum[n]
+            b[p] = t[p] - ap - cp
+        end
         c[p] = cp
         e[p] = abs(b[p])
     end
     return nothing
 end
 
-@inline function _tri_eliminate(p, k, s, a2, b2, c2, e2, lower, upper, a, b, c, e, first, last)
+@inline function _tri_eliminate(p, k, s, a2, b2, c2, e2, t2, lower, upper, a, b, c, e, t, first, last)
     T = eltype(b)
     @inbounds begin
         bp = b[p]
@@ -124,17 +135,24 @@ end
             m = p - s
             l = b[m] != zero(T) ? -a[p] / b[m] : zero(T)
             an = l * a[m]
-            t = l * c[m]
-            bp += t
-            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
+            x = l * c[m]
+            bp += x
+            b[m] != zero(T) && (ep = max(ep, abs(x / b[m]) * e[m]))
         end
         if p + s <= last[p]
             m = p + s
             u = b[m] != zero(T) ? -c[p] / b[m] : zero(T)
             cn = u * c[m]
-            t = u * a[m]
-            bp += t
-            b[m] != zero(T) && (ep = max(ep, abs(t / b[m]) * e[m]))
+            x = u * a[m]
+            bp += x
+            b[m] != zero(T) && (ep = max(ep, abs(x / b[m]) * e[m]))
+        end
+        if t2 !== nothing
+            tp = t[p]
+            p - s >= first[p] && (tp += l * t[p - s])
+            p + s <= last[p] && (tp += u * t[p + s])
+            t2[p] = tp
+            bp = tp - an - cn
         end
         lower[p, k], upper[p, k] = l, u
         a2[p], b2[p], c2[p], e2[p] = an, bp, cn, ep
@@ -142,16 +160,18 @@ end
     return nothing
 end
 
-@inline function _tri_invert(p, dinv, b, e, order, amat, ia, rowfac, colfac)
+@inline function _tri_invert(p, dinv, b, e, sums::Bool, order, amat, ia, rowfac, colfac)
     T = eltype(b)
     @inbounds begin
         n = order[p]
         v = b[p]
-        diag = rowfac[n] * T(amat[ia[n]]) * colfac[n]
+        diag = rowfac[n] * T(amat[ia[n]])
+        sums || (diag *= colfac[n])
         tiny = eps(T) * e[p]
-        if abs(v) <= tiny || (signbit(v) != signbit(diag) && abs(v) <= T(100) * tiny)
+        if (sums ? v == zero(T) : abs(v) <= tiny) || (signbit(v) != signbit(diag) && abs(v) <= T(100) * tiny)
             v = copysign(tiny, diag)
         end
+        sums && (v *= colfac[n])
         dinv[p] = v != zero(T) ? inv(v) : one(T)
     end
     return nothing
@@ -181,13 +201,16 @@ function precond_setup!(P::TridiagonalPreconditioner, solver, amat)
     backend = get_backend(P.dinv)
     csr = solver.csr
     n = length(P.dinv)
-    _map!(backend, _tri_row, n, P.a[1], P.b[1], P.c[1], P.e[1], P.order, amat, csr.ia, csr.ja, solver.rowfac, solver.colfac)
+    rowsum = _row_sums(amat)
+    sums = !isnothing(rowsum)
+    t = sums ? P.t : (nothing, nothing)
+    _map!(backend, _tri_row, n, P.a[1], P.b[1], P.c[1], P.e[1], t[1], P.order, _entries(amat), rowsum, csr.ia, csr.ja, solver.rowfac, solver.colfac)
     i, o = 1, 2
     for k in axes(P.lower, 2)
-        _map!(backend, _tri_eliminate, n, k, 1 << (k - 1), P.a[o], P.b[o], P.c[o], P.e[o], P.lower, P.upper, P.a[i], P.b[i], P.c[i], P.e[i], P.first, P.last)
+        _map!(backend, _tri_eliminate, n, k, 1 << (k - 1), P.a[o], P.b[o], P.c[o], P.e[o], t[o], P.lower, P.upper, P.a[i], P.b[i], P.c[i], P.e[i], t[i], P.first, P.last)
         i, o = o, i
     end
-    _map!(backend, _tri_invert, n, P.dinv, P.b[i], P.e[i], P.order, amat, csr.ia, solver.rowfac, solver.colfac)
+    _map!(backend, _tri_invert, n, P.dinv, P.b[i], P.e[i], sums, P.order, _entries(amat), csr.ia, solver.rowfac, solver.colfac)
     return P
 end
 

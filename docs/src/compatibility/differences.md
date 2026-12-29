@@ -46,8 +46,9 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 **Inner solves go on a little longer.** The tests of IMS look at the change in one iteration. With a weaker
 preconditioner the same change leaves a larger error, so with the same closures the heads would be less
 accurate than those of MODFLOW 6. An inner solve therefore goes on until it meets 0.05 times `INNER_DVCLOSE` and
-`INNER_RCLOSE` and has reduced the residual ten times. A solve that meets only the closures of IMS within
-`INNER_MAXIMUM` has still converged (in `:single` only if it also reduced the residual to a tenth). The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The direct solve of rows of cells and the repetition of a failed time step with `:ilu0` stop at the closures of IMS.
+`INNER_RCLOSE` and has reduced the residual ten times. If the last correction of a time step is above a tenth of
+`OUTER_DVCLOSE` and the residual is not yet below a fiftieth of that at the start of the step, there is one more outer iteration. A solve that meets only the closures of IMS within
+`INNER_MAXIMUM` has still converged (in `:single` only when the residual is also below a fiftieth of that at the start of the step). The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
 
 ### Other differences in the linear solve
 
@@ -78,21 +79,12 @@ accurate than those of MODFLOW 6. An inner solve therefore goes on until it meet
   number of outer iterations can differ by a few, and the inner counts differ more. In
   `:single` the outer loop stops at the Float32 closures, often in fewer outer iterations
   than MODFLOW 6.
-- **The `INNER_RCLOSE` options in `:single`.** Rounding the heads to Float32 can leave a flow
-  residual above `INNER_RCLOSE`, so that `STRICT` and `L2NORM_RELATIVE_RCLOSE` would never pass
-  (`ex-gwf-fhb` with its own settings), and with the other options the linear solve can stop while that rounding
-  hides an error. So with any of the four options, once the head changes are within `OUTER_DVCLOSE`, one more
-  outer iteration solves the remaining residual completely. The step has converged if this
-  changes no head by more than `OUTER_DVCLOSE`; the listing file says so when the residual was above
-  `INNER_RCLOSE`. Otherwise the iterations go on. A step that passes `STRICT` or
-  `L2NORM_RELATIVE_RCLOSE` as MODFLOW 6 tests them has converged without it.
-- **Under-relaxation in `:single`.** A relaxed head change can be too small to change a Float32 head at all.
-  When the largest correction stays the same in the same cell, cells with such a change
-  take the whole correction (`ex-gwf-nwt-p02a` with its own settings).
-- **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`.** Of the MODFLOW 6
-  examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with
-  its own settings in any precision; with `preconditioner = :amg` it takes 41 inner
-  iterations in `:mixed` (MODFLOW 6: 1500).
+- **The `INNER_RCLOSE` options in `:single`.** `STRICT` and `L2NORM_RELATIVE_RCLOSE` ask for a residual that is small before the solve or has become much
+  smaller, which a residual of only rounding cannot be (`ex-gwf-fhb` with its own settings). So a step has also converged when the head changes are within `OUTER_DVCLOSE`
+  and the residual of every cell was at most the rounding of its own flows. With the other options a step needs one more outer iteration when rounding the head changes to Float32 leaves a residual above `INNER_RCLOSE`.
+- **The weaker preconditioner can need a larger `INNER_MAXIMUM` or `OUTER_MAXIMUM`**, if you choose it yourself. Of the MODFLOW 6
+  examples, `ex-gwf-lgrv-gr` (`INNER_MAXIMUM` 100, `OUTER_MAXIMUM` 50) does not converge with `:mc_ilu0` and
+  its own settings; `:auto` changes to `:amg`.
 - **A time step that does not converge** stops the run with a
   [`ConvergenceError`](@ref) after that step's output is written (MODFLOW 6 writes the
   output and stops with an error message). The message names settings that may help. With the `CONTINUE` option in `mfsim.nam`
@@ -203,9 +195,8 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   `XT3D_OFF` were within 1e-6 of MODFLOW 6 in `:double`, except in two (3e-2), and with XT3D those of 72 within 2e-7. This rests on the operations its compiler chose: the
   executables for Windows and macOS, or your own build, can give other results in these cells. The other cells, DIS grids and flows from files do not have this.
 - **XT3D dispersion in `:single` on irregular grids.** Where the neighbours of a cell lie nearly in line but not quite, as in a strip one cell wide of a distorted DISV grid, XT3D gives
-  the other neighbours weights up to 1000 times those of the direct connection. The rounding of the Float32 concentrations then counts 1000 times as much: in such
-  random models `:single` was up to 3e-2 from MODFLOW 6 or stopped with a `ConvergenceError`, while `:double` and `:mixed` agree to 1e-10 with its flows. MODFLOW 6 itself changes by up to 5e-4 on these models when its
-  input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells. The published examples do not have this (within 5e-7 with the flows of MODFLOW 6).
+  the other neighbours weights up to 1000 times those of the direct connection. The rounding of the input to Float32 then counts 1000 times as much:
+  MODFLOW 6 itself changes by up to 5e-4 on such models when its input is rounded to Float32, and several of them it does not solve. Use `:mixed` there, or a grid without such cells.
 - **Dry cells next to a `GWT6-GWT6` exchange with XT3D.** For the connections at an exchange MODFLOW 6 also counts the neighbours that are dry, with their concentration of
   -1e30. Where such a cell has a weight the concentrations get to 1e20 and more and MODFLOW 6 cannot converge: it stops, or with ATS repeats the step with a shorter one. ModflowGPU does the same, but
   sees it after one outer iteration; with `CONTINUE` its concentrations then are those before the step. Weights that are zero apart from rounding (below 16 times the rounding of the largest) count as zero: whether they
@@ -222,17 +213,14 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
 - **DSP6 with other parameters across a `GWT6-GWT6` exchange.** Where only one of the two models has `DIFFC`, or only one has dispersivities, MODFLOW 6 reads outside its arrays and its results are not
   defined. ModflowGPU stops with an [`MF6UnsupportedError`](@ref); give the model without them zeros. Where only one of the models has a DSP6 package both programs stop, but MODFLOW 6 with an
   error of its memory manager and ModflowGPU with the message of MODFLOW 6's check, which MODFLOW 6 does not reach.
-- **`:single` over long distances.** Where diffusion or dispersion spreads a concentration to a steady state over many cells, the
-  Float32 error grows with the square of their number: 1e-5 of the largest concentration over 100 cells, 5e-5 over 300 and 1e-3
-  over 1000, whatever the unit of the concentrations. `preconditioner = :amg` is better (6e-6 over 300 cells); or use `:mixed`.
-  One row or column of cells does not have this: it is solved directly (3e-8).
 - **Long narrow grids and vertical cross sections.** MODFLOW 6's ILU0 in natural order passes information along a whole row or
   column of cells at once; the default preconditioner does not. On grids that are hundreds of cells long, or have many thin layers,
   it can need more iterations than `INNER_MAXIMUM` and `OUTER_MAXIMUM` allow. Another preconditioner then takes over
   (see the [GPU guide](../gpu.md#Preconditioner)), so it costs more iterations than the listing file of MODFLOW 6 shows. One row of cells is solved directly.
 - **Loose closures.** With loose closures neither program is exact, and the heads and concentrations of the two differ by the sum of their errors.
-  In 314 random flow and transport models that MODFLOW 6 solves, none in `:double` and `:mixed` was more than 1e-3 off and more than 10 times further from the exact solution than MODFLOW 6;
-  half of them were at least 30 times closer to it. In `:single` 5 were, all in the concentrations, and one did not converge. With a preconditioner
+  Of 497 random models that MODFLOW 6 solves (flow, transport, density, exchanges and thin sections, many with loose closures) all but 5 in `:double`, 4 in `:mixed` and 5 in `:single` agree with a run of MODFLOW 6 with tight closures: the
+  difference is at most 1e-3 or 10 times that of MODFLOW 6 with the closures of the model. Two of these do not converge in any preset, and two more not in `:single`. In the others MODFLOW 6 itself changes by a similar amount, or does not converge, when its closures or settings are changed a little. Such models are density flow
+  that is not stable (errors that grow a thousandfold per time step), cells that rewet with an `OUTER_DVCLOSE` of 0.01 or more, wet cells that are cut off by dry ones (heads of kilometres in both programs), and ATS steps that just converge or just do not. Use smaller closures or time steps there. With a preconditioner
   that you choose yourself more models are off (in another set of 102 models 2 with `:mc_ilu0`, 1 with `:ilu0` and 1 with `:amg`), and more do not converge (11, 2 and 4).
 
 - **[Zero-order decay near zero concentration](@id zero-order-limit).** MODFLOW 6 limits the rate of zero-order decay so that the concentration does not become
@@ -249,8 +237,8 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   Of 178 random models with closures of 1e-9 (DIS, DISV and DISU, with drying cells, sorption and decay) MODFLOW 6 did not solve 82; ModflowGPU in `:double` solved two of
   those, and all of the other 96. Most of the 82 do not converge with an `OUTER_DVCLOSE` of 0.01 either. Use smaller time steps, or `UPSTREAM`.
   In `:single` the iterations can end in a cycle of a few units in the last digit of the concentration, just above the smallest `OUTER_DVCLOSE` of `:single`. So when the largest change has not become smaller for 10 outer iterations,
-  or at `OUTER_MAXIMUM` when the last one was not smaller, a `TVD` or `UTVD` step in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
-  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). The same rule holds for models with an [immobile domain with Freundlich sorption](@ref immobile-freundlich) and `SP2` below 1. A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
+  or at `OUTER_MAXIMUM` when the last one was not smaller, a step of a transport model in `:single` has converged with a change of at most 5 times that smallest value (6e-7 of the largest concentration). Of 264 random models with closures of 1e-9
+  that MODFLOW 6 solves, 1 instead of 30 then stops with a `ConvergenceError`. The 29 others are within 5.5e-7 of MODFLOW 6 (relative to the largest concentration). A larger `OUTER_DVCLOSE` in the IMS file is used as it is.
 - **A second upstream cell with no real flow (`TVD`).** The second upstream cell is the neighbour with the largest inflow, however small. In a cell whose neighbours
   give it no water, a flow that is only rounding decides. In a model with a wet cell that is cut off by dry ones, MODFLOW 6 finds equal heads and a flow of exactly 0 there, and
   ModflowGPU with its own flow model finds 1e-12 of the other flows, or the other way round: concentrations differed by up to 7.1e-4 (relative) in `:double`. MODFLOW 6 with another solver or closures for the flow
@@ -273,7 +261,7 @@ then wrong, and the run can stop with a `ConvergenceError`; use `:mixed`. The sa
   concentrations become negative or many times too large, without a message. ModflowGPU does the same, so that results are equal, but they are sensitive to small
   changes, because ε is small (7e-8 for `DISTCOEF` 0.1 and `SP2` 0.7). At a concentration of about 3e-9 the equation of that domain is divided by zero. In the MODFLOW 6 test `ist03b` the immobile concentrations of MODFLOW 6 (largest value 0.16) change by up to 0.07 when its closures are 1e-8 instead of 1e-9,
   and by 1e-5 when they are 1e-10; ModflowGPU in `:double` and `:mixed` agrees with MODFLOW 6 with smaller closures to 1e-6 (relative). In `:single` a model with such a domain gets an `OUTER_DVCLOSE` 100 times smaller than other models can have, as long as the
-  outer iterations get closer, and after 10 iterations without progress 5 times the usual smallest value, as with `TVD`. `ist03b` then agrees to 9e-5 (relative; sorbed concentrations 3e-4), but it takes twice as many outer iterations. Still use `:double` or `:mixed` for such models.
+  outer iterations get closer. `ist03b` then agrees to 1e-4 (relative; sorbed concentrations 3e-4). Still use `:double` or `:mixed` for such models.
   With `SP2` above 1, and with linear or Langmuir sorption, the coefficient is not negative.
 - **Immobile domains in random test models.** 198 small models with one to three IST6 packages and closures of 1e-9 were compared with MODFLOW 6. In `:double` 190 agree to 1e-8, in `:mixed` 190 to 1e-7 (relative;
   concentrations of both domains, sorbed concentrations and budgets). The other 8 all have zero-order decay, and differ by up to 0.015 in the concentrations, 0.046 in the immobile and 0.16 in the sorbed ones. This is the
@@ -388,23 +376,19 @@ The `:double` and `:mixed` presets give MODFLOW 6's accuracy. `:single` computes
 Float32, which MODFLOW 6 cannot:
 
 - **Closures are raised** to what Float32 can resolve: `OUTER_DVCLOSE` and
-  `INNER_DVCLOSE` to at least 1e-6 m (an `Info` message says when this happens),
-  `OUTER_DVCLOSE` also to the resolution of the heads of the model (with heads 1000 m
-  from their reference that is about 1e-4 m; at most 1 cm). Once a
-  step's head change meets `OUTER_DVCLOSE` but its linear solve did not converge, the
-  inner `INNER_DVCLOSE` is raised to the head resolution for the rest of that step.
-- **`INNER_RCLOSE` is tested per cell**: a cell passes if its residual is below `INNER_RCLOSE` or below a tenth of
-  the rounding of its own flows (about 1e-8 of the sum of their magnitudes). An L2 norm also passes when
+  `INNER_DVCLOSE` to at least 1e-6 m (an `Info` message says when this happens).
+- **`INNER_RCLOSE` is tested per cell**: a cell passes if its residual is below `INNER_RCLOSE` or below
+  the rounding of its own flows (about 1e-7 of the sum of their magnitudes). An L2 norm also passes when
   every cell is below that rounding. One linear solve is not asked to reduce the residual by more than a factor of
   about 1e7, the limit of Float32; the next outer iteration starts from what is left.
 - **Transport models** have no fixed floors, as concentrations have no natural size:
   `OUTER_DVCLOSE` and `INNER_DVCLOSE` are at least the rounding of the largest concentration
-  (about 1e-7 of it; 5 times that for a step with `TVD` or `UTVD` that [cycles](@ref limiter-iterations)); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
+  (about 1e-7 of it; 5 times that for a step that [cycles](@ref limiter-iterations)); in `:single` a cell also passes the `INNER_RCLOSE` test when its residual is that of such a
   change. The floors also hold in `:double` (about 2e-16 of it), where it only
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
   Concentrations beyond the range of Float32 (about 3e38) stop a `:single` run with an error; use `:double` or `:mixed`.
 - **Results differ from MODFLOW 6** by up to about 1e-4 m in heads, and budgets by
-  about 1e-6 to 1e-4 of the total inflow; where conductances or storage coefficients are
+  about 1e-8 to 1e-6 of the total inflow; where storage coefficients are
   very large, single flows differ by more ([Comparing results](@ref "Acceptance limits")).
 - **Some models need another preconditioner** in `:single` (`preconditioner = :amg`),
   see the [GPU guide](../gpu.md).

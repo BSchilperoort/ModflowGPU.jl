@@ -1118,30 +1118,35 @@ function add_to_system!(amat, b, idiag, pkg::BoundaryPackage)
     return amat
 end
 
-@kernel function boundary_simvals_kernel!(simvals, @Const(nodelist), @Const(hcof), @Const(rhs), @Const(h), @Const(ibound))
+# In Float32 with one rounding: with a large conductance the two terms nearly cancel.
+@inline record_flow(hcof, rhs, h) = hcof * h - rhs
+@inline record_flow(hcof::Float32, rhs::Float32, h::Float32) = fma(hcof, h, -rhs)
+
+@kernel function boundary_simvals_kernel!(simvals, @Const(nodelist), @Const(hcof), @Const(rhs), @Const(h), @Const(ibound), remainder)
     i = @index(Global)
     @inbounds begin
         n = nodelist[i]
         q = zero(eltype(simvals))
         if n > 0 && ibound[n] > 0
-            q = hcof[i] * h[n] - rhs[i]
+            q = record_flow(hcof[i], rhs[i], h[n])
+            remainder === nothing || (q += hcof[i] * remainder.low[n])
         end
         simvals[i] = q
     end
 end
 
 """
-    calc_simvals!(pkg::BoundaryPackage, h, ibound) -> pkg
+    calc_simvals!(pkg::BoundaryPackage, h, ibound; remainder = nothing) -> pkg
 
 The flow from the package into the model per record, `simvals[i] = hcof·h' − rhs`
 (`bnd_cq_simrate`; equal to MF6's `hcof·h − rhs`, see the file header), zero in
-constant-head and inactive cells. Not for CHD: use `calc_chd_rate!`.
+constant-head and inactive cells. `remainder`: the [`Remainder`](@ref ModflowGPU.Remainder) of the heads. Not for CHD: use `calc_chd_rate!`.
 """
-function calc_simvals!(pkg::BoundaryPackage{K}, h, ibound) where {K}
+function calc_simvals!(pkg::BoundaryPackage{K}, h, ibound; remainder = nothing) where {K}
     K in (:CHD, :CNC) && throw(ArgumentError("calc_simvals!: $K flows come from calc_chd_rate!"))
     pkg.nbound == 0 && return pkg
     backend = get_backend(pkg.simvals)
-    boundary_simvals_kernel!(backend, _WG)(pkg.simvals, pkg.nodelist, pkg.hcof, pkg.rhs, h, ibound; ndrange = pkg.nbound)
+    boundary_simvals_kernel!(backend, _WG)(pkg.simvals, pkg.nodelist, pkg.hcof, pkg.rhs, h, ibound, remainder; ndrange = pkg.nbound)
     return pkg
 end
 

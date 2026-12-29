@@ -45,24 +45,17 @@ preconditioner in Float32, so it must meet the `:double` limits.
 Why `:single` has wider limits, in plain terms:
 
 - **Rounding.** A Float32 number has about 7 significant digits. ModflowGPU stores each
-  head as a difference from a reference head of its cell, so the 7 digits go to the part
-  that changes; still, with heads that vary by hundreds of metres within a model, a
-  Float32 head is only resolved to about 1e-5 to 1e-4 m.
-- **Closures.** For the same reason the solver cannot meet closures below that
-  resolution. In `:single`, closures tighter than what Float32 can reach are raised (to
+  head as a difference from a reference head of its cell, in two Float32 numbers. The conductances, recharge
+  and other coefficients have one: where heads vary by hundreds of metres within a model, that is 1e-5 to 1e-4 m.
+- **Closures.** For the same reason much smaller closures have no use. In `:single`, closures tighter than what Float32 can reach are raised (to
   at least 1e-6 m for `OUTER_DVCLOSE` and `INNER_DVCLOSE`, more for models with a large
   head range), with an `Info` message in the log. The results are then as close to
   MODFLOW 6 as the rounding allows.
-- **Budgets.** Flows are conductance × head difference. Where conductances or storage
-  coefficients are very large, the rounding of the heads is multiplied by them. For five
-  models (`rad_disu_confined`, `ex-gwf-rad-disu`, `ex-gwf-maw-p03c`, `ex-gwf-advtidal`,
-  `ex-gwf-zaidel`) the `:single` budget limit is applied to the part of the difference
-  that exceeds this rounding bound, computed per flow; the raw differences are larger (on
-  the radial DISU grid, up to 0.4 × total inflow in single flows). Use `:mixed` or
+- **Budgets.** Where the storage terms are far larger than the flow, their rounding shows in the budget. For two
+  models (`rad_disu_confined` and `ex-gwf-rad-disu`) the `:single` budget limit is applied to the part of the difference
+  that exceeds this rounding bound, computed per flow. Use `:mixed` or
   `:double` when budgets of such models matter.
-- **Iterations.** Some models converge slowly or not at all in `:single` with the default preconditioner.
-  `ex-gwf-lgrv-gr` is run with `preconditioner = :amg` in `:single` (see the
-  [GPU guide](@ref "Which preset to use")). The Newton–Raphson example `ex-gwf-nwt-p03b`
+- **Iterations.** The Newton–Raphson example `ex-gwf-nwt-p03b`
   converges in `:single` with some solver settings only and is tested in `:mixed` and `:double` only.
 - **Newton–Raphson.** Cells whose head is below their bottom are dry, and their head is
   not unique ([Differences from MODFLOW 6](@ref "Newton–Raphson")): the comparison checks
@@ -119,13 +112,10 @@ transport model is compared, and, where the flow model is part of the test, also
 flow model in the same simulation. Differences are relative: the largest concentration
 difference over all cells and saved steps to the largest concentration, and the
 largest difference of a budget rate to the total inflow of its time step. The limits are 1e-6 in `:double` and
-`:mixed`, and 1e-4 in `:single`. Four cases have larger ones in `:single` with our own flow model: 2e-3 for `adv02__adv02b`, 3e-4 for
-`mt3dms-p08`, and 1e-3 for the two `src02_ha` cases. The first one's heads of about 100 m give rounded flows that are out of balance by up to 2e-5
-of the flow through a cell, and advection carries that along (`FLOW_IMBALANCE_CORRECTION` of
-FMI6 removes it). In the `src02_ha` cases the water table falls out of cells; the concentration
+`:mixed`, and 1e-4 in `:single`. The two `src02_ha` cases have 1e-3 in `:single` with our own flow model:
+there the water table falls out of cells, and the concentration
 of a cell with 1e-4 of its volume saturated follows the rounding of the head. `obs02` has
-concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. In `mt3dms-p08` too the rounding of the heads
-decides: with the flows of MODFLOW 6 `:single` is as close as `:double`. `mt3dms-p02c` runs for 500 of its
+concentrations of 1e130, which Float32 cannot hold, so it does not run in `:single`. `mt3dms-p02c` runs for 500 of its
 1500 steps: clean water then flushes the column, and its last concentrations are below what the solver of the reference run resolves.
 The columns with nonlinear sorption, `mst05`, `mt3dms-p02a` and `p02b`, run with a third of their steps and 100 times smaller
 closures, in both programs: with those of the reference runs the concentrations of MODFLOW 6 itself are up to 8e-7 and its budgets up to 8e-6 from the result with smaller ones.

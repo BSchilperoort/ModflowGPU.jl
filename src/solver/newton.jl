@@ -59,11 +59,12 @@ end
 
 # `sln_ls`: the PTC term on the diagonal of the active rows (`rhs −= ptcval·x` leaves the
 # residual unchanged and the correction solve does not read the right-hand side).
-@inline function _ptc_diag(i, amat, diag, ia, ibound, ptcval)
+@inline function _ptc_diag(i, amat, diag, ia, ibound, ptcval, rowsum)
     @inbounds if ibound[i] > 0
         d = diag[i] - ptcval
         diag[i] = d
         amat[ia[i]] = d
+        rowsum === nothing || (rowsum[i] -= ptcval)
     end
     return nothing
 end
@@ -109,7 +110,7 @@ function apply_ptc!(ptc::PtcState, red::Reducer, m::GwfModel{T}, kiter::Integer,
         ptc.ptcdel = l2norm > 0.0 ? ptc.ptcdel * (ptc.l2norm0 / l2norm) : 0.0
     end
     ptcval = ptc.ptcdel > 0.0 ? 1.0 / ptc.ptcdel : 1.0
-    _map!(backend, _ptc_diag, n, m.sys.amat, m.sys.diag, m.scsr.ia, m.ibound, T(ptcval))
+    _map!(backend, _ptc_diag, n, m.sys.amat, m.sys.diag, m.scsr.ia, m.ibound, T(ptcval), _rowsum(m.remainder))
     ptc.l2norm0 = l2norm
     return ptcval
 end

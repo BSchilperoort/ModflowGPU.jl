@@ -53,7 +53,7 @@ test_model_selected("transport_high_order") && @testset "Gradients on a $grid gr
             for n in 1:conn.nodes
                 cells = conn.ia[n]:(conn.ia[n + 1] - 1)
                 ii = cells[2:end]
-                @test lo[n] == T(minimum(c[conn.ja[cells]])) && hi[n] == T(maximum(c[conn.ja[cells]]))
+                @test maximum(abs, (lo[n], hi[n]) .- (extrema(c[conn.ja[cells]]) .- c[n])) <= 4eps(T(13))
                 isempty(ii) && continue
                 to(k) = (conn.ja[k] > n ? 1 : -1) .* d[:, conn.jas[k]]
                 dirs = reduce(hcat, to.(ii))

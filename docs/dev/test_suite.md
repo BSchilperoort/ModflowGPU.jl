@@ -322,7 +322,7 @@ The families are `flow`, `transport`, `exchanges` and `sections` (T9.25: nearly 
 | --- | --- |
 | agrees | every error is below the limit, or below 10 times the error of mf6 with the same input (`:single`: also 10 times the change of mf6 when its input is rounded to Float32) |
 | **WRONG** | the run ends without a message and is beyond that: wrong without a message |
-| undetermined | beyond it, but mf6 changes its own result by as much with closures × 0.5, another ordering or input × (1 ± 1e-14) |
+| undetermined | beyond it, but mf6 changes its own result by as much with closures × 0.5, another ordering, another RELAXATION_FACTOR (T9.22) or input × (1 ± 1e-14) |
 | does not converge, error, time limit | the engine stops and mf6 does not |
 | mf6 fails too, only mf6 fails | mf6 does not converge with this input |
 | no tight run | mf6 converges, but not with closures of 1e-5 or less: nothing to compare with |
@@ -359,46 +359,46 @@ them, those models can change. The output has a hash of every input, and `compar
 **What it cannot do.** Observations, CSV and listing files are not compared, nor text output of any kind (PRT tracks need their own comparison). Models that mf6 cannot solve are left
 out of the standard set, a third of the exchange models and a quarter of the transport models, mostly with ZERO_ORDER_DECAY, or TVD and UTVD in drying NEWTON cells; so those are tested less. Errors below 10 times that of mf6 are not seen: with loose closures that can be much (58 of 386 models in `:double` have a limit of 1 m or 100 %). The largest model has 7000 cells.
 
-### Standard set (T9.25, engine 85ad4a5d50, 2026-12-28)
-441 models that mf6 solves, 1323 runs on the CPU in 13 min with 7 workers and a filled cache. The rocm part (seeds 1 to 24 of each family, those that mf6 cannot solve
-included) took 15 min with 6 workers, mostly sections in `:single`.
+### Standard set (T9.22, engine e6de17b, 2026-12-29)
+497 models that mf6 solves, 1491 runs on the CPU with 6 workers and a filled cache in 11 min. Main (5c3a442) → now:
 
-| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit | mf6 cannot solve |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| exchanges | `:double`, `:mixed`, `:single` (each) | 91 | 90 | 0 | 0 | 1 | 0 | 0 |
-| flow | `:double`, `:mixed` (each) | 155 | 155 | 0 | 0 | 0 | 0 | 0 |
-| flow | `:single` | 155 | 142 | 10 | 0 | 3 | 0 | 0 |
-| sections | `:double`, `:mixed` (each) | 51 | 51 | 0 | 0 | 0 | 0 | 0 |
-| sections | `:single` | 51 | 28 | 2 | 2 | 17 | 2 | 0 |
-| transport | `:double`, `:mixed` (each) | 144 | 143 | 0 | 1 | 0 | 0 | 0 |
-| transport | `:single` | 144 | 119 | 7 | 0 | 16 | 2 | 0 |
-| rocm: exchanges | `:double`, `:mixed` (each) | 24 | 16 | 0 | 0 | 1 | 0 | 7 |
-| rocm: exchanges | `:single` | 24 | 17 | 0 | 0 | 0 | 0 | 7 |
-| rocm: flow | `:double`, `:mixed` (each) | 24 | 22 | 0 | 0 | 0 | 0 | 2 |
-| rocm: flow | `:single` | 24 | 19 | 3 | 0 | 0 | 0 | 2 |
-| rocm: sections | `:double`, `:mixed` (each) | 24 | 12 | 0 | 0 | 0 | 0 | 12 |
-| rocm: sections | `:single` | 24 | 7 | 0 | 0 | 5 | 5 | 7 |
-| rocm: transport | `:double`, `:mixed` (each) | 24 | 15 | 0 | 1 | 0 | 0 | 8 |
-| rocm: transport | `:single` | 24 | 13 | 0 | 0 | 1 | 2 | 8 |
+| Family | Preset | Models | agrees | WRONG | undetermined | does not converge | time limit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| exchanges | `:double`, `:mixed`, `:single` (each) | 110 | 108 → 108 | 0 | 0 | 2 → 2 | 0 |
+| flow | `:double`, `:mixed` (each) | 172 | 172 → 172 | 0 | 0 | 0 | 0 |
+| flow | `:single` | 172 | 158 → 172 | 10 → 0 | 0 | 4 → 0 | 0 |
+| sections | `:double`, `:mixed` (each) | 51 | 51 → 51 | 0 | 0 | 0 | 0 |
+| sections | `:single` | 51 | 28 → 49 | 2 → 0 | 2 → 0 | 15 → 2 | 4 → 0 |
+| transport | `:double` | 164 | 163 → 163 | 0 | 1 → 1 | 0 | 0 |
+| transport | `:mixed` | 164 | 162 → 163 | 0 | 1 → 1 | 0 | 1 → 0 |
+| transport | `:single` | 164 | 137 → 163 | 7 → 1 | 0 | 17 → 0 | 3 → 0 |
 
-Every model of `:double` and `:mixed` that is wrong, stops or is undetermined ((m) measured, (i) inferred):
+Every model that does not agree ((m) measured, (i) inferred):
 
 | Model | Preset | What | Cause |
 | --- | --- | --- | --- |
-| exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | both | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
-| transport 14 (DISU, sorption) | both | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
+| exchanges 15 (thin DISU, NEWTON, UTVD, FREUNDLICH, zero-order decay) | all | does not converge | At the limit of OUTER_MAXIMUM 100: mf6 needs 99 outer iterations in this step, the engine 105 (m). With 500 the errors are those of mf6 |
+| exchanges 1010 | all | does not converge | A dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering (m) |
+| transport 14 (DISU, sorption) | `:double`, `:mixed` | undetermined | mf6 changes by the same 0.0254 with input × (1 ± 1e-14) (m) |
+| transport 34 | `:single` | WRONG by 40 dry cells only | They rewet in another step. OUTER_DVCLOSE is 0.01, and mf6 does not converge with half of it (m) |
+| sections 31, 59 | `:single` | does not converge | 31: mf6 is 413 m off. 59: mf6 does not converge either with RCM ordering, another RELAXATION_FACTOR, closures × 0.5 or input × (1 + 1e-14) (m) |
 
-Before T9.25 transport 120 and 184 were WRONG in `:double` (concentrations 29 and 83 % off) and 66 stopped in `:mixed`; the causes are in docs/dev/precision.md, "The decision path of `:auto`", also for a preconditioner
-that the user chooses. Outside the standard set (transport seeds up to 380) 210 and 310 are WRONG and 330 stops in `:mixed`, as before.
+On rocm the 67 models of the standard set among the seeds 1 to 24 of each family have the verdict of the CPU in every preset (m; 201 runs). With those that mf6 cannot solve it took 11 min with 5 workers.
 
-`:single`: 19 wrong, 37 that stop, 2 undetermined, 4 over the time limit (main: 27, 26, 4 and 10). In T9.25 a solve in Float32 that only met the closures, without reducing the residual, no longer counts as solved, so more models stop with a message that were wrong without one.
-- GHB with a large conductance times the resolution of a Float32 head, budget only: flow 12, 14, 33, 96, 99, 110, 116 and 155, transport 138; other closures or preconditioners do not help (m). Flow 129 is the same with CHD (i).
-- Accepted too early: flow 11 (with tighter closures it is right) (m).
-- CG in Float32 with COMPLEX closures blows up (corrections of 3.5e4 m, residuals of 5e6), a later solve reduces that residual more than ten times and counts as solved (m): sections 37 and 99 (heads 2010 and 57 m off; 99 was 14 m off before, mf6 1.6 m) and 50 (undetermined).
-- Float32 flows times large concentrations, groundwater age: transport 72, 92, 100 (m), 160 (i). Not examined: transport 34, 122.
-- Stops: flow 67, 137, 143; transport 4, 8, 32, 36, 51, 65, 66, 80, 81, 120, 140, 149, 184, 186, 192, 200; exchanges 85; sections 1, 5, 16, 18, 23, 31, 34, 45, 47, 51, 53, 59, 61, 66, 70, 84, 109. Over the time limit: transport 24, 28, sections 95, 100.
-  WRONG on main: flow 137, transport 24, 120, 149 and 192, sections 31, 53, 66 and 70. Undetermined there with heads 11 and 217 m off: sections 5 and 84. The only one that agreed is transport 65: zero-order decay, LANGMUIR and DBD in Float32 change by 0.026 in every outer iteration, with OUTER_DVCLOSE 0.0009,
-  while every linear solve converges in one iteration (m); main got through with one more try.
+New seeds, those of the T9.14 review (3001 to 3165 of `flow`, `transport` and `exchanges`) and of T9.22 (4001 to 4045 of each family), with those that mf6 cannot solve, main → now:
+
+| Seeds | Preset | agrees | WRONG | does not converge | time limit |
+| --- | --- | --- | --- | --- | --- |
+| 3001:3165 | `:double` | 324 → 326 | 4 → 2 | 8 → 7 | 1 → 1 |
+| 3001:3165 | `:mixed` | 321 → 325 | 6 → 4 | 9 → 7 | 1 → 1 |
+| 3001:3165 | `:single` | 300 → 327 | 16 → 5 | 18 → 5 | 4 → 1 |
+| 4001:4045 | `:double` | 106 → 107 | 0 | 1 → 1 | 4 → 0 |
+| 4001:4045 | `:mixed` | 107 → 107 | 0 | 1 → 1 | 2 → 0 |
+| 4001:4045 | `:single` | 91 → 104 | 2 → 0 | 16 → 4 | 9 → 5 |
+
+- WRONG in `:double` and `:mixed` now, and on main too: exchanges 3113 (mf6 with its own closures is 386 m from its tight run) and 3163 (2.2 mm, limit 1 mm; docs/dev/precision.md); only `:mixed`: flow 3062 (27 m, limit 24, in cells that dry ones cut off; mf6 has heads up to 18,780 m there, and 143 other
+  dry cells with its own closures) and transport 3002 (mf6 has 0 to 142 other dry cells with closures times 0.1 to 0.9) (m).
+- WRONG in `:single`: exchanges 3113 and 3163, and just above the limit transport 3028 (concentrations 1.3e-3, limit 1e-3) and 3128 (heads 2.4 mm, limit 1 mm) and flow 3123 (budget 0.0034, limit 0.0011) (m).
 
 **On 7b345b1** (before T9.21) 12 of the 155 flow models are WRONG in `:double` and 14 in `:mixed`; all agree on main.
 
@@ -410,9 +410,9 @@ From seed 1001 on about two in three models of `flow`, `transport` and `exchange
 | --- | --- | --- | --- | --- | --- |
 | exchanges | each | 19 | 18 | 0 | 1 |
 | flow | `:double`, `:mixed` (each) | 17 | 17 | 0 | 0 |
-| flow | `:single` | 17 | 16 | 0 | 1 |
+| flow | `:single` | 17 | 16 (T9.22: 17) | 0 | 1 (0) |
 | transport | `:double`, `:mixed` (each) | 20 | 20 | 0 | 0 |
-| transport | `:single` | 20 | 19 | 0 | 1 |
+| transport | `:single` | 20 | 19 (T9.22: 20) | 0 | 1 (0) |
 
 All models without `BUY6` are bitwise those of 2a028ce in `:double`, `:mixed` and `:single` (m). What stops: exchanges 1010 (a dry cell at a GWT6-GWT6 exchange with XT3D; mf6 does not converge either with RCM ordering), flow 1026 and transport 1020 (no `BUY6`), both `:single`.
 
@@ -420,7 +420,7 @@ On rocm seeds 1001 to 1012 of each family (108 runs with those that mf6 cannot s
 
 Seeds 1029 to 1070, outside the standard set, each family and preset:
 - WRONG: transport 1035 in all presets. A nearly dry NEWTON cell with CENTRAL gets a concentration of -782, which sets its density; from that step on the errors grow by 1e4 to 1e5 per step. The model is ill-conditioned (m): mf6 with tight closures and
-  RELAXATION_FACTOR 0.97 is as far from its own tight run (concentrations 0.019, heads 0.015 m) as we are. The changes of the sweep do not include RELAXATION_FACTOR. In `:single` also flow 1053 and 1061, budget only.
+  RELAXATION_FACTOR 0.97 is as far from its own tight run (concentrations 0.019, heads 0.015 m) as we are. In `:single` also flow 1053 and 1061, budget only.
 - Stops, `:single` only: flow 1048, transport 1052 and 1068.
 
 Review of T9.14, seeds 3001 to 3165 of each family (3121 on only `:double` and `:mixed`): 201 models with `BUY6` that mf6 solves with a usable tight run (m).
@@ -431,7 +431,7 @@ Review of T9.14, seeds 3001 to 3165 of each family (3121 on only `:double` and `
 | `:mixed` | 185 | 6 | 8 | 2 |
 | `:single` (142 models) | 126 | 8 | 7 (and 1 over the time limit) | 1 |
 
-- WRONG in `:double`: with tight closures all four agree with mf6 or, exchanges 3113, dry the same cells as mf6 with RCM ordering. Flow 3013 and 3135 and exchanges 3163 stop too early with loose closures (flow 3013: transport closures of 0.1; exchanges 3163: 0.0022 m with an OUTER_DVCLOSE of 0.01).
+- WRONG in `:double`: with tight closures all four agree with mf6 or, exchanges 3113, dry the same cells as mf6 with RCM ordering. Flow 3013 and 3135 and exchanges 3163 stop too early with loose closures (flow 3013: transport closures of 0.1; exchanges 3163: 0.0022 m with an OUTER_DVCLOSE of 0.1).
   In `:mixed` also flow 3062 (head 27 m, limit 24) and transport 3002 (mf6 with closures x 0.1 to 0.9 has 0 to 142 dry cells there).
 - Stops in `:double`: mf6 fails too with another ordering, relaxation, closures or an input of 1 + 1e-14 (flow 3015, 3054, 3065, 3114 and 3117, transport 3130), or both fail without `BUY6` (exchanges 3029); in flow 3076 mf6 is 53 m off.
 - `:single`, those looked at one by one: flow 3002 and 3119, transport 3015 and 3070 are off without `BUY6` too, by as much or half; flow 3027 (perched, budget 44 against 1.3 without) is worse with it.

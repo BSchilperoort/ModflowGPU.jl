@@ -450,13 +450,13 @@ end
 
 """
     xvar_connection(x::Xt3dVarNpf, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, asm, offdiag, jac, dsum)
-        -> (q, qa, dsum, sadd)
+        -> (q, qa, dsum, sadd, left)
 
 The flow `q` into `n` from `m` (connectivity entry `ii`) of a model on the head-dependent
 XT3D/GNC path at the offset heads `h` and saturations `sat`, and `qa`, the sum of the
 magnitudes of its terms. With `asm` the matrix terms of row `n` (diagonal `sid` of the
 system structure) are added: off-diagonals to `amat` (with `offdiag`), the diagonal to
-`dsum`; `sadd` is the amount for the offset right-hand side. `jac` adds the Newton terms
+`dsum`; `sadd` is the amount for the offset right-hand side, and `left` what the rounding of `q` left (Float32). `jac` adds the Newton terms
 (`xt3d_fn`, `gnc_fn`). `cond` is the standard conductance argument (`condsat` or the
 `ConvertibleNpf`) for GNC. Device-safe.
 """
@@ -475,7 +475,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
         if x.gnc
             # The standard conductance (with convertible cells, Newton, HFB6, TVK6) and the
             # n–m conductance of each side (`gnc_fmsav`: the matrix entry of the record's n).
-            a, dd, sb, q0, _, _ = connection_terms(cond, Δr, jas, ibound, h, n, m, ii, jac)
+            a, dd, sb, q0, c0, dr0 = connection_terms(cond, Δr, jas, ibound, h, n, m, ii, jac)
             if asm
                 dsum -= dd
                 offdiag && (amat[x.spos[ii]] += a)
@@ -510,6 +510,7 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 d = hdry ? ha - hb : ha - hb + dt
                 v = cf * d
                 s, c = _sum_add(s, c, v)
+                hdry || (c = -_less_rounding(-c, v, cf, ha, hb, dt))
                 qa += abs(v)
                 if asm
                     if !x.rhs
@@ -526,7 +527,8 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     end
                 end
             end
-            q0 + σ * (s + c), qa, dsum, sadd
+            q1 = σ * (s + c)
+            q0 + q1, qa, dsum, sadd, σ * _sum_rounding(s, c) + _sum_rounding(q0, q1) - _less_rounding(zero(T), q0, c0, h[m], h[n], dr0)
         else
             fl = x.xflag[j]
             ihc = fl & Int32(3)
@@ -576,8 +578,9 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                 cf = x.tc[t] * (x.tside[t] == Int32(0) ? g0 : g1)
                 ta, tb = x.ta[t], x.tb[t]
                 dt = x.tdr[t]
-                v = cf * (h[ta] - h[tb] + dt)
+                v = cf * _head_difference(h[ta], h[tb], dt)
                 s, c = _sum_add(s, c, v)
+                c = -_less_rounding(-c, v, cf, h[ta], h[tb], dt)
                 qa += abs(v)
                 if asm
                     if !x.rhs || t == t1
@@ -609,14 +612,14 @@ system structure) are added: off-diagonals to `amat` (with `offdiag`), the diago
                     sadd += jt * h[up]
                 end
             end
-            σ * (s + c), qa, dsum, sadd
+            σ * (s + c), qa, dsum, sadd, σ * _sum_rounding(s, c)
         end
     end
 end
 
 @kernel function xvar_formulate_kernel!(
         amat, rhs, diag, bdiag, brhs, res, scale, @Const(ia), @Const(ja), @Const(jas), @Const(sia), x, cond, @Const(Δr),
-        @Const(sat), @Const(h), @Const(ibound), pkgs, sto, offdiag::Bool, terms::Bool, tiny, jac::Bool,
+        @Const(sat), @Const(h), @Const(ibound), pkgs, sto, offdiag::Bool, terms::Bool, tiny, jac::Bool, rowsum,
     )
     n = @index(Global)
     T = eltype(amat)
@@ -644,8 +647,9 @@ end
             for ii in (ia[n] + Int32(1)):(ia[n + 1] - Int32(1))
                 m = ja[ii]
                 ibound[m] != 0 || continue
-                q, qa, dsum, sadd = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, true, offdiag, jac, dsum)
+                q, qa, dsum, sadd, left = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, sid, amat, true, offdiag, jac, dsum)
                 rs, rc = _sum_add(rs, rc, -q)
+                rc -= left
                 sc += qa
                 s += sadd
             end
@@ -659,16 +663,23 @@ end
                 d = -one(T)
                 s -= hn
             end
+            if rowsum !== nothing
+                # From the entries: here they depend on the heads, and need not add up to 0.
+                e, ec = _sum_add(dsum, zero(T), bd)
+                jac && ((e, ec) = _sum_add(e, ec, jd))
+                for ii in (sid + Int32(1)):si2
+                    e, ec = _sum_add(e, ec, amat[ii])
+                end
+                rowsum[n] = e + ec
+            end
             amat[sid] = d
             diag[n] = d
             terms && (rhs[n] = s)
-            tb_ = bd * hn
-            rs, rc = _sum_add(rs, rc, -tb_)
-            rs, rc = _sum_add(rs, rc, br)
-            sc += abs(tb_) + abs(br)
+            rs, rc, sc = _add_cell_terms(rs, rc, sc, n, hn, bd, br, pkgs, sto, h)
         else
             amat[sid] = one(T)
             diag[n] = one(T)
+            rowsum === nothing || (rowsum[n] = one(T))
             if offdiag
                 for ii in (sid + Int32(1)):si2
                     amat[ii] = zero(T)
@@ -696,12 +707,12 @@ with `jac`, `sln_ls`'s adjustments, and the flux-form residual `res` over the co
 """
 function xvar_formulate_system!(
         sys::LinearSystem, res, csr::CsrStructure, scsr::CsrStructure, x::Xt3dVarNpf, npf::NpfModel, h, ibound, packages::Tuple, storage;
-        offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false,
+        offdiag::Bool = true, terms::Bool = true, scale = nothing, jac::Bool = false, rowsum = nothing,
     )
     backend = get_backend(sys.amat)
     xvar_formulate_kernel!(backend, _WG)(
         sys.amat, sys.rhs, sys.diag, sys.bdiag, sys.brhs, res, scale, csr.ia, csr.ja, csr.jas, scsr.ia, x, _cond_arg(npf), npf.Δr,
-        _xvar_sat(x, npf), h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), jac; ndrange = csr.nodes,
+        _xvar_sat(x, npf), h, ibound, packages, storage, offdiag, terms, eltype(sys)(1.0e-15), jac, rowsum; ndrange = csr.nodes,
     )
     return sys
 end
@@ -718,7 +729,7 @@ end
             if ibound[n] == 0 || ibound[m] == 0
                 flowja[ii] = zero(T)
             else
-                q, _, _, _ = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, Int32(0), flowja, false, false, false, zero(T))
+                q, _, _, _, _ = xvar_connection(x, cond, Δr, jas, sat, h, ibound, n, m, ii, Int32(0), flowja, false, false, false, zero(T))
                 flowja[ii] = q
             end
         end

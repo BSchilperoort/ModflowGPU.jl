@@ -814,19 +814,11 @@ function run_parity_options(name)
     # AMG converges in 2 outer iterations per step, as MF6 with ILUT does.
     hwell_amg = name in ("ex-gwf-hwell-a", "rad_disu_confined", "ex-gwf-rad-disu") && default_pc
     pc = hwell_amg ? :amg : RUN_PRECONDITIONER
-    # ex-gwf-lgrv-gr in :single: Float32 CG with MC-ILU0 stops 6.1e-3 m from the exact
-    # heads (the correction solves converge too slowly on this badly conditioned steady
-    # state); with AMG 6.7e-6 m (T6.0, docs/dev/precision.md).
-    spc = name == "ex-gwf-lgrv-gr" && default_pc ? :amg : pc
     # :single budgets (T6.1): for the models below only, differences beyond the
     # Float32 rounding of the cell flows and the head difference (`_rounding_bounds`)
-    # must be below 1e-4 × total in (replaces the 5e-4 of rad_disu_confined, T6.4); every
-    # other model keeps the raw criteria. Raw `:single` values there: rad-disu CBC 0.39 ×
-    # total in and pd 48.5 %, maw-p03c 1.0e-3 and 0.60 %, advtidal pd 1.9e-2 %
-    # (docs/dev/precision.md).
-    # T6.2: ex-gwf-zaidel (K = 1e-4 m/d, head differences of 6 cm per cell next to heads of
-    # 13 m: pd 1.3e-2 % raw, no MF6 budget file, so the bound takes C = condsat).
-    srb = name in ("rad_disu_confined", "ex-gwf-rad-disu", "ex-gwf-maw-p03c", "ex-gwf-advtidal", "ex-gwf-zaidel")
+    # must be below 1e-4 × total in; every other model keeps the raw criteria (T9.22: also maw-p03c, advtidal and zaidel, since
+    # the heads are kept in two parts). The storage terms of rad-disu are far larger than its flow: pd 0.8 %.
+    srb = name in ("rad_disu_confined", "ex-gwf-rad-disu")
     # ex-gwf-rad-disu in :double/:mixed: STO-SY of cell 21 in step 2 (Sy·area/delt is
     # large: Δt = 9.4e-5 d; heads at the cell top) turns the 2.5e-10 ft head difference
     # to MF6's tight-relative reference into 6.0e-6 × total in; criterion 1e-5 there
@@ -843,17 +835,9 @@ function run_parity_options(name)
     # :mixed and :double converge.
     presets = name == "ex-gwf-nwt-p03b" ? (:mixed, :double) : SOLVER_TEST_PRESETS
     name == "ex-gwf-nwt-p03b" && @info "Run parity: $name without :single (the Newton iterations hardly converge in Float32; docs/dev/precision.md)"
-    # T6.7: ex-gwf-maw-p03c observes the flows next to its (former) well, where heads are
-    # flat (10.0001 m) and conductances large: in :single the Float32 rounding of these flows
-    # is 2.2e-4 × the total inflow (the raw :single CBC difference there is 1.0e-3,
-    # docs/dev/precision.md), with heads within 1.6e-6 m.
-    sot = name == "ex-gwf-maw-p03c" ? 1.0e-3 : 1.0e-4
     # T6.9: DATA-SPDIS of ex-gwf-maw-p03c: its reference is the tight-relative run (heads
-    # leave 2.9e-8 of the row magnitudes): 3.1e-6 of the largest value in `:double`. In
-    # `:single`, 4.3e-2: the qz of the cells next to the former well (large vertical
-    # conductance per area) from the Float32 heads (7.8e-6 m from MF6's); the `:single`
-    # DATA-SPDIS is within 2.2e-8 of a Float64 evaluation of the same heads
-    # (`_single_budget_replay`, test/parity/run_test.jl). docs/dev/precision.md.
-    spt = name == "ex-gwf-maw-p03c" ? (1.0e-5, 0.1) : (1.0e-6, 1.0e-3)
-    return (; preconditioner = pc, single_preconditioner = spc, double_budget_tol = dbt, single_rounding_bound = srb, backtracking = bt, presets, single_obs_tol = sot, spdis_tol = spt)
+    # leave 2.9e-8 of the row magnitudes): 3.1e-6 of the largest value in `:double`.
+    # T9.22: ex-gwf-bump-p01a: a velocity of a flow through a cell of which 1.7e-6 is saturated; the resolution of its Float32 head is 0.3 % of that.
+    spt = name == "ex-gwf-maw-p03c" ? (1.0e-5, 1.0e-3) : name == "ex-gwf-bump-p01a" ? (1.0e-6, 5.0e-3) : (1.0e-6, 1.0e-3)
+    return (; preconditioner = pc, single_preconditioner = pc, double_budget_tol = dbt, single_rounding_bound = srb, backtracking = bt, presets, spdis_tol = spt)
 end

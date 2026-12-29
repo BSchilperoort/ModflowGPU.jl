@@ -449,11 +449,11 @@ _tight(T, method; kw...) = KrylovSettings(;
             x, r = _device_solve(p, csr1, a1, b1, KrylovSettings(; closures..., rclose = 0.02, goal = ModflowGPU.InnerGoal(1.0e-12)))
             @test r.converged && r.status === :accepted && r.iterations == 13 && norm(b1 - A1 * x, Inf) <= 0.02 * (1 + 1.0e-10)
         end
-        # T9.25: also with a preconditioner that the user chose, but not with a direct solve.
+        # T9.25: also with a preconditioner that the user chose.
         ims = only(only(ModflowGPU.load_simulation(joinpath(@__DIR__, "..", "models", "coupling_rde")).solution_groups).solutions)
         @test KrylovSettings(ims).goal == ModflowGPU.REPLACED_ILU0_GOAL
         @test KrylovSettings(ims; preconditioner = :mc_ilu0).goal == KrylovSettings(ims; preconditioner = :ilu0).goal == ModflowGPU.REPLACED_ILU0_GOAL
-        @test KrylovSettings(ims; preconditioner = :tridiagonal).goal == ModflowGPU.InnerGoal()
+        @test KrylovSettings(ims; preconditioner = :tridiagonal).goal == ModflowGPU.REPLACED_ILU0_GOAL
 
         # GPU backend vs the CPU backend (PLAN.md section 4): same iterations, δ within
         # 1e-10 relative (:double) or 1e-4 (:single).

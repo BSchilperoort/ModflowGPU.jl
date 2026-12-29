@@ -98,7 +98,7 @@ function specific_discharge(m::Union{GwfModel, ModelView}, flowja::AbstractVecto
     # Of the whole solution, for the edges.
     fx = isempty(edges) ? Float64[] : Float64.(Array(mm.flowja))
     satx = isempty(edges) || isnothing(cv) ? nothing : Float64.(Array(cv.sat))
-    hx = isempty(edges) || isnothing(cv) ? nothing : mm.setup.r .+ Float64.(Array(mm.h))
+    hx = isempty(edges) || isnothing(cv) ? nothing : mm.setup.r .+ _host_state(mm.h, mm.remainder)
     out = zeros(3, nodes)
     cells = _spdis_cells(spec.dis)
     nix, niy, di, vi = Float64[], Float64[], Float64[], Float64[]

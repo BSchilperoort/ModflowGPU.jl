@@ -89,10 +89,10 @@ else
                 @test h("flow", 28) == 0x3d602c0c2fc739e1
                 VERSION.minor == 12 && @test h("exchanges", 19) == 0xa12b5e7a7200588d
             end
-            outcomes = [_sw_judge("flow", 28, cache; presets = (:double, :single)); _sw_judge("transport", 11, cache; presets = (:double, :single))]
+            outcomes = [_sw_judge("flow", 28, cache; presets = (:double, :single)); _sw_judge("transport", 85, cache; presets = (:double, :single))]
             @test all(o -> o.verdict == "agrees", outcomes)
             @test all(o -> 0 < maximum(values(o.ours)) < 1, outcomes)
-            @test sort(readdir(cache)) == ["flow-28.ref", "transport-11.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
+            @test sort(readdir(cache)) == ["flow-28.ref", "transport-85.ref"] && all(f -> filesize(f) < 2^20, readdir(cache; join = true))
 
             # T9.14: BUY6 from its first seed on, in three families.
             mktempdir() do dir
@@ -115,7 +115,7 @@ else
 
             # A second run takes the reference from the cache and gives the same results.
             before = mtime.(readdir(cache; join = true))
-            again = only(_sw_judge("transport", 11, cache))
+            again = only(_sw_judge("transport", 85, cache))
             @test again.results == outcomes[3].results && again.model == outcomes[3].model && mtime.(readdir(cache; join = true)) == before
 
             # The engine gives a wrong concentration in one cell in the last step.
@@ -125,7 +125,7 @@ else
                 c[argmax(ifelse.(c .< 1.0e29, c, -Inf))] *= 1.4
                 return r
             end
-            o = only(_sw_judge("transport", 11, cache; engine = wrong))
+            o = only(_sw_judge("transport", 85, cache; engine = wrong))
             @test o.verdict == "WRONG" && occursin("conc", o.note) && o.results != again.results
             # The same error in a model where mf6 itself changes by more.
             @test only(_sw_judge("transport", 98, cache; engine = wrong)).verdict == "undetermined"
@@ -134,7 +134,7 @@ else
                 foreach(f -> _edit(s -> Sweep.set_ims(s, ["OUTER_MAXIMUM" => 1]), joinpath(dir, f)), ("flow.ims", "trans.ims"))
                 return Sweep.run_engine(dir, out, input; kw...)
             end
-            o = only(_sw_judge("transport", 11, cache; engine = short))
+            o = only(_sw_judge("transport", 85, cache; engine = short))
             @test o.verdict == "does not converge" && occursin("ConvergenceError", o.note)
 
             # The output files: table and comparison.
@@ -144,11 +144,11 @@ else
             @test length(a) == 4
             table = sprint(print_table, a, VERDICTS)
             @test occursin("| transport | `:double` | 1 | 1 | 0 |", table) && occursin("Largest errors that pass", table)
-            b = merge(a, Dict(("transport", 11, "double") => merge(a[("transport", 11, "double")], (; verdict = "WRONG", results = "1", ours = "conc=0.3"))))
+            b = merge(a, Dict(("transport", 85, "double") => merge(a[("transport", 85, "double")], (; verdict = "WRONG", results = "1", ours = "conc=0.3"))))
             io = IOBuffer()
             @test print_comparison(io, a, a) && !print_comparison(io, a, b) && print_comparison(io, b, a)
             text = String(take!(io))
-            @test occursin("1 bitwise equal", text) && occursin("NEW FAILURE: transport 11", text) && occursin("1 mended", text) && occursin("twice as far", text)
+            @test occursin("1 bitwise equal", text) && occursin("NEW FAILURE: transport 85", text) && occursin("1 mended", text) && occursin("twice as far", text)
         end
     end
 end
