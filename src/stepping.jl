@@ -1465,7 +1465,7 @@ function _variable(s::Simulation, address::AbstractString)
         v = parts[2]
         if m isa TransportModel
             v == "X" && return _Variable(_ -> dependent_values(m), (_, x) -> _set_state!(m.c, m.remainder, vec(x)), _ -> m.c, "M/L3")
-            v == "XOLD" && return _Variable(_ -> Float64.(Array(m.cold)), nothing, _ -> m.cold, "M/L3")
+            v == "XOLD" && return _Variable(_ -> _host_old_state(m.cold, m.remainder), nothing, _ -> m.cold, "M/L3")
             v == "IBOUND" && return _Variable(_ -> Array(m.status.ibound), nothing, _ -> m.status.ibound, "-")
             v = ""
         end
@@ -1474,7 +1474,7 @@ function _variable(s::Simulation, address::AbstractString)
             (_, x) -> _set_state!(m.h, m.remainder, to_offsets(r, vec(x))),
             _ -> m.h, "L",
         )
-        v == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(m.hold)), nothing, _ -> m.hold, "L")
+        v == "XOLD" && return _Variable(_ -> r .+ _host_old_state(m.hold, m.remainder), nothing, _ -> m.hold, "L")
         v == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
         v == "IBOUND" && return _Variable(_ -> copy(m.ibound_host), nothing, _ -> m.ibound, "-")
     elseif length(parts) == 3 && parts[1] == mname && parts[2] in _dis_names(m)
@@ -1585,7 +1585,7 @@ function _view_variable(s::Simulation, v::ModelView, address::AbstractString, pa
             (_, xs) -> _set_state!(view(mm.h, rg), _part(mm.remainder, rg), to_offsets(r, vec(xs))),
             _ -> view(mm.h, rg), "L",
         )
-        x == "XOLD" && return _Variable(_ -> r .+ Float64.(Array(mm.hold)[rg]), nothing, _ -> view(mm.hold, rg), "L")
+        x == "XOLD" && return _Variable(_ -> r .+ _host_old_state(mm.hold, mm.remainder, rg), nothing, _ -> view(mm.hold, rg), "L")
         x == "HREF" && return _Variable(_ -> copy(r), nothing, _ -> r, "L")
         x == "IBOUND" && return _Variable(_ -> mm.ibound_host[rg], nothing, _ -> view(mm.ibound, rg), "-")
     elseif parts[2] in _dis_names(_vspec(v))

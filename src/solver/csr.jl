@@ -395,6 +395,9 @@ _rowsum(r::Remainder) = r.rowsum
 # The state on the host in Float64, of the cells `rg`; `_set_state!` is the reverse (the BMI).
 _host_state(x, ::Nothing, rg = Colon()) = Float64.(Array(view(x, rg)))
 _host_state(x, r::Remainder, rg = Colon()) = Float64.(Array(view(x, rg))) .+ Array(view(r.low, rg))
+# The same for the state at the start of the time step.
+_host_old_state(x, ::Nothing, rg = Colon()) = Float64.(Array(view(x, rg)))
+_host_old_state(x, r::Remainder, rg = Colon()) = Float64.(Array(view(x, rg))) .+ Array(view(r.lowold, rg))
 function _set_state!(x, r, v)
     _copy_values!(x, eltype(x).(v))
     r === nothing || _copy_values!(r.low, Float32[abs(y) < 1.0e20 ? y - Float32(y) : 0.0 for y in v])  # not HDRY

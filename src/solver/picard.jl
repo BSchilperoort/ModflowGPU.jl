@@ -63,8 +63,10 @@ A transport model in Float32: when the largest correction of the outer iteration
 iterations (at OUTER_MAXIMUM: in the last one, so iterations that still converge fail as without this), OUTER_DVCLOSE is at least `factor` times its floor `eps(Float32)·max|c|` (`FLOAT32_CLOSURES`).
 What is computed from the last concentrations in Float32 (the limiters of TVD and UTVD, T9.23; an immobile domain of `SENSITIVE_CLOSURE`, T9.9; XT3D and dry cells, T9.22) can keep the iterations
 going in a cycle of a few units in the last digit (docs/dev/precision.md); its residual need not be within the tolerance then. A time step that gets below the floor before that converges as without this.
+T9.22 review: also a flow model with NEWTON, whose saturations are those of the Float32 heads without their `Remainder`; the floor is `eps(Float32)·max|h'|` there, at most `head` (m), so that heads
+of diverging iterations do not raise it.
 """
-const LIMITER_CYCLE = (; factor = 5.0, iterations = 10)
+const LIMITER_CYCLE = (; factor = 5.0, iterations = 10, head = 1.0e-3)
 
 """
     SENSITIVE_CLOSURE
@@ -632,8 +634,8 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     state.dvfloor = st.relative ? fine * eps(T) * abs(hmax) : 0.0
     state.dvclose = max(st.dvclose, state.dvfloor / ds)
     state.smallest, state.since = abs(state.hncg) < state.smallest ? (abs(state.hncg), 0) : (state.smallest, state.since + 1)
-    cycle = T === Float32 && st.relative && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
-    cycle && (state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * state.dvfloor / ds))
+    cycle = T === Float32 && (st.relative || _newton(m)) && (state.since >= LIMITER_CYCLE.iterations || it >= st.maxiter && state.since > 0)
+    cycle && (state.dvclose = max(st.dvclose, LIMITER_CYCLE.factor * (st.relative ? state.dvfloor : min(eps(T) * abs(hmax), LIMITER_CYCLE.head)) / ds))
     if !isfinite(hncg) || !isfinite(hmax)
         # The linear solve diverged (NaN or Inf): the step cannot converge.
         @warn "Outer iteration $it: the correction or the heads are not finite (the linear solver diverged); stopping the outer iterations of this time step"
