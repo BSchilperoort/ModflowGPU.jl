@@ -59,16 +59,14 @@ always computes in Float64.
   `:mixed`. With tight solver closures, heads agree with MODFLOW 6 within 4e-8 m on the
   test models, and within 4.4e-11 m on the real global model (3.7 million cells, 31 daily
   steps), where the budget terms agree to 1e-12 relative.
-- **`:single`** gives heads within 2e-4 m of MODFLOW 6 on most test models, and within
-  6e-4 m on all of them (the largest, `ex-gwf-advtidal`, has convertible cells and tides).
-  On the real global model the largest head difference after 31 daily steps was 2.5e-5 m.
-  Percent discrepancies are mostly below 0.003 %, but see the budget item below.
+- **`:single`** gives heads within 3e-5 m of MODFLOW 6 on most test models, and within
+  2e-4 m on all of them. On the real global model the largest head difference after 31 daily steps was 2.5e-5 m
+  (measured in an earlier version). Percent discrepancies are mostly below 0.0005 %, but see the budget item below.
 
 Float32 stores about 7 digits. ModflowGPU stores each head as the difference from a reference head of
 its cell (normally the starting head), and keeps the part that Float32 rounds away in a second Float32 number. The
-flows are computed from both, so large conductances and heads that move far do not make them inaccurate. The heads in the
-output files are the first part only. Their error is roughly 1e-7 times how far the head moves away from its starting head: 1e-4 m
-for a head that moves 1000 m, much less for most models.
+flows, the heads in the output files and those of the BMI are computed from both, so large conductances and heads that move far do
+not make them inaccurate. What is left is mostly the rounding of the input: a conductance or a recharge has 7 digits.
 
 What you will notice in `:single`:
 
@@ -79,10 +77,6 @@ What you will notice in `:single`:
 - **Rounding is taken into account in the residual.** INNER_RCLOSE itself is not raised: only a cell whose own flows are too
   large to resolve it gets a larger tolerance, the rounding of those flows. A very large conductance therefore does not
   loosen the test in the other cells. As in MODFLOW 6, a loose INNER_RCLOSE still allows heads that are further off than OUTER_DVCLOSE.
-- **Very small closures can be out of reach.** With OUTER_DVCLOSE near 1e-6 m, large conductances and heads
-  many metres from their reference, the corrections can stay a few times above OUTER_DVCLOSE. The step is
-  then reported as not converged. The heads of a step that did not converge can be good or far off; do not
-  use them without a check. Use a larger OUTER_DVCLOSE or INNER_RCLOSE, or `:mixed`.
 - **BiCGSTAB can break down** in Float32 in a long solve. It then starts again from the best heads it has, and heads
   with a larger residual than at the start of the solve are not used. A model on which this happens in
   every solve ends with a step that does not converge. CG had no such steps in our tests: use it for a
@@ -91,19 +85,14 @@ What you will notice in `:single`:
   takes seven times as many inner iterations with 1e-10 as with 1e-4.
 - **Steady states can stop short.** On a badly conditioned steady state (a regional
   spin-up of the Indus basin with real inputs) the `:single` heads stopped 3 to 7 cm from
-  the converged Float64 heads, whatever the preconditioner and closure. Run spin-ups and
-  other long steady states in `:mixed` (the `:auto` default where Float64 exists).
+  the converged Float64 heads, whatever the preconditioner and closure. That was before the heads were kept in
+  two parts, and was not measured again. Run spin-ups and other long steady states in `:mixed` (the `:auto` default where Float64 exists).
 - **Some models do not converge** in `:single` and fail with a [`ConvergenceError`](@ref), whose
   message names settings to try. With the solver settings of the MODFLOW 6 examples this is
-  `ex-gwf-lgrv-gr` (in every precision; use `preconditioner = :amg`). `ex-gwf-nwt-p03b` is close to it:
-  small changes in its settings make it fail (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
-- **Budgets with very large coefficients are rounded coarsely.** A flow is computed from
-  Float32 heads, so where a very large conductance or storage coefficient meets a small
-  flow, the rounding of the heads shows in the flow. On a radial test grid with
-  conductances of 5.5e7 ft²/d next to the well, single FLOW-JA-FACE values differed by
-  up to 2e-4 of the total inflow, while the heads agreed within 1.5e-6 ft. On three of
-  the MODFLOW 6 example models with convertible cells, the `:single` percent discrepancy
-  reached 0.02 % to 48 % (the largest on `ex-gwf-rad-disu`), while the heads were fine. Use `:mixed` where budgets and cell-by-cell flows matter.
+  `ex-gwf-nwt-p03b` (use `:mixed`). The Jacobi preconditioner fails in `:single` on `ex-gwf-hwell-a` too; the default does not.
+- **Budgets with very large storage coefficients are rounded coarsely.** Where storage terms are far larger than the flow, their
+  rounding shows in the budget. The largest `:single` percent discrepancy in the MODFLOW 6 example models is
+  0.8 %, on the radial grid of `ex-gwf-rad-disu`, while its heads are within 1e-6 m. Use `:mixed` where such budgets matter.
 
 ### Which preset to use
 

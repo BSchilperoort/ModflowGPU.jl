@@ -47,7 +47,7 @@ more, cheaper, iterations; the [GPU guide](../gpu.md) helps to choose one.
 preconditioner the same change leaves a larger error, so with the same closures the heads would be less
 accurate than those of MODFLOW 6. An inner solve therefore goes on until it meets 0.05 times `INNER_DVCLOSE` and
 `INNER_RCLOSE` and has reduced the residual fifty times. A solve that meets only the closures of IMS within
-`INNER_MAXIMUM` has still converged (in `:single` only if it also reduced the residual that much). The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
+`INNER_MAXIMUM` has still converged. The listing file has a line about it; the closures it shows, and those in the CSV files, are those of IMS. The repetition of a failed time step with `:ilu0` stops at the closures of IMS.
 
 ### Other differences in the linear solve
 
@@ -392,7 +392,7 @@ Float32, which MODFLOW 6 cannot:
   matters when an unstable `CENTRAL` scheme makes the concentrations grow without bound.
   Concentrations beyond the range of Float32 (about 3e38) stop a `:single` run with an error; use `:double` or `:mixed`.
 - **Results differ from MODFLOW 6** by up to about 1e-4 m in heads, and budgets by
-  about 1e-6 to 1e-4 of the total inflow; where conductances or storage coefficients are
+  about 1e-8 to 1e-6 of the total inflow; where storage coefficients are
   very large, single flows differ by more ([Comparing results](@ref "Acceptance limits")).
 - **Some models need another preconditioner** in `:single` (`preconditioner = :amg`),
   see the [GPU guide](../gpu.md).

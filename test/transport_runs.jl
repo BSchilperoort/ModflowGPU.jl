@@ -173,12 +173,7 @@ transport_cases(; full = milestone_run()) = filter(
     ]
 )
 
-# Largest relative differences allowed: concentration and budget. In `:single` with the flow
-# model in memory the Float32 flows set the limit for adv02b, not the transport model: heads of about
-# 100 m give flows with an imbalance of 2e-5 of the flow through a cell, which stays in the
-# concentrations of a purely advective model (docs/dev/precision.md). An exact solve of the flow (T9.18: `:auto` on a row;
-# also `:amg` and `:jacobi`) ends at the other rounding of the heads, 1.6e-3 instead of 8.1e-4.
-# p08 (T9.6) too: 2.2e-7 with mf6's flows, 1.0e-4 with ours in Float32 and in :mixed 1.8e-7.
+# Largest relative differences allowed: concentration and budget.
 # The largest differences of src02_ha are in a cell of which 1e-4 is saturated, in the step in which the water table leaves
 # it: its volume of water follows the rounding of the head.
 # ist03b, `:single`: the sorbed immobile concentrations, whose slope against the dissolved ones is 10 near zero (concentrations and budgets are within 1e-4).
@@ -187,8 +182,6 @@ function transport_limit(case, preset, flow)
     # The CENTRAL scheme does not damp what an inner solve leaves: with inner closures 10 times larger or smaller mf6 is 1e-7 off, and here 1e-7 to 1e-5 (relative to 24, T9.22).
     preset === :single || !endswith(case, "triangle_square-wave_central") || return 2.0e-5
     preset === :single || return endswith(case, "ist03b") ? 1.0e-5 : 1.0e-6  # ist03b: mf6 with 10 times larger closures is 9e-6 off
-    flow === :memory && endswith(case, "adv02b") && return 2.0e-3
-    flow === :memory && endswith(case, "mt3dms-p08") && return 3.0e-4
     return flow === :memory && occursin("src02_ha", case) ? 1.0e-3 : 1.0e-4
 end
 
