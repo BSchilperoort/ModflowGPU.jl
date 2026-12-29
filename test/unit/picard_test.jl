@@ -296,6 +296,49 @@ end
     end
 end
 
+# T9.22, `LAST_SOLVE`: with loose closures a time step whose last correction is not small only ends when the residual is below a fiftieth of the first one of the step.
+@testset "Loose closures: the last solve of a time step" begin
+    # A strip with conductances over 4 decades, started 1 m too high; confined, so the residual after a step is that of its last solve.
+    n = 60
+    dir = mktempdir()
+    values(f) = join((f(j) for j in 1:n), ' ')
+    files = Dict(
+        "mfsim.nam" => "BEGIN options\nEND options\nBEGIN timing\n  TDIS6 sim.tdis\nEND timing\nBEGIN models\n  GWF6 flow.nam flow\nEND models\nBEGIN exchanges\nEND exchanges\nBEGIN solutiongroup 1\n  IMS6 flow.ims flow\nEND solutiongroup 1\n",
+        "sim.tdis" => "BEGIN options\nEND options\nBEGIN dimensions\n  NPER 1\nEND dimensions\nBEGIN perioddata\n  50.0 10 1.3\nEND perioddata\n",
+        "flow.nam" => "BEGIN options\nEND options\nBEGIN packages\n  DIS6 flow.dis\n  NPF6 flow.npf\n  IC6 flow.ic\n  STO6 flow.sto\n  CHD6 flow.chd\nEND packages\n",
+        "flow.dis" => "BEGIN options\nEND options\nBEGIN dimensions\n  NLAY 1\n  NROW 12\n  NCOL $n\nEND dimensions\nBEGIN griddata\n  delr\n    CONSTANT 10\n  delc\n    CONSTANT 10\n  top\n    CONSTANT 10\n  botm\n    CONSTANT 0\nEND griddata\n",
+        "flow.npf" => "BEGIN options\nEND options\nBEGIN griddata\n  icelltype\n    CONSTANT 0\n  k\n    INTERNAL FACTOR 1.0\n" * join((values(j -> round(10.0^(2 * sin(3.0 * i * j)); sigdigits = 4)) for i in 1:12), "\n") * "\nEND griddata\n",
+        "flow.ic" => "BEGIN griddata\n  strt\n    CONSTANT 21\nEND griddata\n",
+        "flow.sto" => "BEGIN options\nEND options\nBEGIN griddata\n  iconvert\n    CONSTANT 0\n  ss\n    CONSTANT 1e-4\n  sy\n    CONSTANT 0.1\nEND griddata\nBEGIN period 1\n  TRANSIENT\nEND period\n",
+        "flow.chd" => "BEGIN options\nEND options\nBEGIN dimensions\n  MAXBOUND 12\nEND dimensions\nBEGIN period 1\n" * join("  1 $i 1 20.0\n" for i in 1:12) * "END period\n",
+        "flow.ims" => "BEGIN options\n  COMPLEXITY COMPLEX\nEND options\n",
+    )
+    foreach(((name, text),) -> write(joinpath(dir, name), text), files)
+    sim = load_simulation(dir)
+    ims = only(only(sim.solution_groups).solutions)
+    for_each_precision() do p
+        m = GwfModel(TEST_BACKEND, p.T, only(sim.models), 1)
+        ps = PicardSolver(m, PicardSettings(ims, p.T))
+        ModflowGPU.apply_period!(m, 1; window = (0.0, 1.0))
+        went_on = checked = 0
+        for step in time_steps(sim.tdis)
+            start_timestep!(m, step.delt)
+            s = ModflowGPU.OuterState(ps)
+            while s.kiter < 20 && !ModflowGPU.outer_iteration!(s, ps, m, step.kstp)
+            end
+            @test s.converged
+            went_on += s.strict
+            ModflowGPU.formulate!(m; symmetric = ps.settings.symmetric)
+            left = ModflowGPU.residual_norms(ps, m)[2]
+            if !s.strict && abs(s.hncg) > 0.1 * s.dvclose
+                checked += 1
+                @test left <= 0.021 * s.step0
+            end
+        end
+        @test went_on > 0 && went_on + checked > 1
+    end
+end
+
 # T9.22: NEWTON UNDER_RELAXATION ends a step in which it adjusted a cell and the largest correction is small. In Float32 with `:amg` a solve that found nothing (a correction of zero)
 # did that too, 0.09 m from MF6.
 @testset "NEWTON UNDER_RELAXATION: a solve that found nothing does not end the step (ex-gwf-bump-p01a)" begin

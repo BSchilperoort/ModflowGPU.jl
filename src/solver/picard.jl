@@ -69,6 +69,16 @@ of diverging iterations do not raise it.
 const LIMITER_CYCLE = (; factor = 5.0, iterations = 10, head = 1.0e-3)
 
 """
+    LAST_SOLVE
+
+T9.22: with loose closures a time step could end with a solve that had only reduced the residual to a tenth (`REPLACED_ILU0_GOAL`); heads and concentrations were up to 70 times MF6's own error off.
+So a step whose last correction is above `change` times OUTER_DVCLOSE only ends when the residual is below `reduction` times the first one of the step. Otherwise there is another outer
+iteration, and the solves of the rest of the step go on to `reduction` times their first residual. This happens once per step at most, and not at OUTER_MAXIMUM. The options that were compared: docs/dev/precision.md.
+`reduction` is also what a solve in Float32 or with a chosen preconditioner must have reached when it ends with only the closures of IMS met (`_inner_solve!`).
+"""
+const LAST_SOLVE = (; reduction = 0.02, change = 0.1)
+
+"""
     SENSITIVE_CLOSURE
 
 T9.9, a transport model in Float32 with an immobile domain in which MF6's Freundlich distribution coefficient is negative (SP2 below 1): the floors of OUTER_DVCLOSE and
@@ -500,6 +510,7 @@ in Float64. `dscale` (T9.4): the factor of DEPENDENT_VARIABLE_SCALING in the las
 `solvers`, the outer solvers by preconditioner (`SolutionRun`; built when first needed), `first`, the
 preconditioner at the start, and `switched` (see `OuterResult`). T9.23: `unsolved` (see `OuterResult`), and
 `smallest`, the smallest `|hncg|` of the step so far, `since`, the number of outer iterations after it (`LIMITER_CYCLE`), `jacobi`, a `JacobiStart` or `nothing` (set by `prepare_solve`), and `quick`, whether a solve of the step ended with Jacobi. T9.25: `residual0`, the residual norm before the first solve of the step, or of an earlier step of the stress period if that was larger.
+`step0`, the residual norm before the first solve of the step, and `strict`, whether the step has gone on for `LAST_SOLVE`.
 
     OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}())
 """
@@ -530,11 +541,13 @@ mutable struct OuterState{TR}
     jacobi::Union{Nothing, JacobiStart}
     quick::Bool
     residual0::Float64
+    step0::Float64
+    strict::Bool
 end
 
 OuterState(ps::PicardSolver; trace = nothing, failed = nothing, others = Symbol[], solvers = Dict{Symbol, PicardSolver}()) = OuterState(
     ps.krylov, 0, 0, 0.0, 0, ps.settings.dvclose, ps.settings.krylov.rclose, false, false, 0.0, 0.0,
-    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false, 0.0,
+    BacktrackRecord[], 0.0, 1.0, trace, failed, others, solvers, ps.settings.krylov.preconditioner, 0, 0, Inf, 0, nothing, false, 0.0, 0.0, false,
 )
 
 OuterResult(s::OuterState; preconditioner = s.krylov.settings.preconditioner) = OuterResult(s.converged, s.kiter, s.inner, s.hncg, s.lrch, s.dvclose, s.rclose, copy(s.backtracking), preconditioner, s.failed, s.switched, s.first, s.unsolved)
@@ -608,7 +621,8 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     krylov = state.krylov
     if krylov.settings.goal.factor < 1
         dvmin = max(dvfloor, T === Float32 && !st.relative ? FLOAT32_CLOSURES.inner_dvclose : 0.0)
-        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, krylov.settings.goal.reduction, dvmin)))
+        reduction = state.strict ? min(krylov.settings.goal.reduction, LAST_SOLVE.reduction) : krylov.settings.goal.reduction
+        krylov = _with_settings(krylov, _with(krylov.settings; goal = InnerGoal(krylov.settings.goal.factor, reduction, dvmin)))
     end
     tol = nothing
     if rowtol
@@ -663,6 +677,10 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
         left = @timed_section :outer_reduction _mapreduce!(ps.reducer, backend, _rounded_correction_term, _MAXSCALE_OPS, n, m.δ, m.sys.diag, ps.scale, ibound)[1]
         state.converged = left <= state.rclose * ds
     end
+    it == 1 && (state.step0 = res.l2norm0)
+    if state.converged && _ends_early(state, res, krylov.settings.goal) && it < st.maxiter
+        state.converged, state.strict = false, true
+    end
     # MF6's `xtemp` (the heads before this iteration's update) for the next backtracking
     # and for NEWTON UNDER_RELAXATION.
     nur = _newton_ur(m)
@@ -681,6 +699,10 @@ function outer_iteration!(state::OuterState, ps::PicardSolver, m::NumericalModel
     return state.converged
 end
 
+# Whether the last solve of a step has to be followed by a better one (`LAST_SOLVE`).
+_ends_early(state::OuterState, res::KrylovResult, goal::InnerGoal) = !state.strict && goal.factor < 1 && _reached(res) && res.iterations > 0 && res.rmax != 0 &&
+    abs(state.hncg) > LAST_SOLVE.change * state.dvclose && res.l2norm > LAST_SOLVE.reduction * max(state.step0, res.l2norm0)
+
 # The inner solve of outer iteration `state.kiter`. T9.21: when it does not get to its goal, the next of `state.others` solves the same system and
 # stays in use for the rest of the time step (longer: `finalize_solve`). Small corrections of a solve that ran out of iterations hide a large error, and can
 # dry cells. Each takes over once per step.
@@ -691,7 +713,7 @@ function _inner_solve!(state::OuterState, ps::PicardSolver, m::NumericalModel, k
     state.kiter <= 1 && (state.residual0 = max(state.residual0, res.l2norm0))
     # Closures that were met while the residual stayed as large as it was (`_close`) are not enough in Float32 (transport with CENTRAL: concentrations 38 % off), nor for flow with a preconditioner that the
     # user chose (heads 6 km off, T9.25), as long as the residual is not a fiftieth of the largest one at the start of a step of this period.
-    unsolved = (eltype(m) === Float32 || chosen) && res.status === :accepted && !_close(res, krylov.settings.goal) && res.l2norm > krylov.settings.goal.reduction * state.residual0
+    unsolved = (eltype(m) === Float32 || chosen) && res.status === :accepted && !_close(res, krylov.settings.goal) && res.l2norm > LAST_SOLVE.reduction * state.residual0
     return unsolved ? KrylovResult(false, res.iterations, :maxiter, res.dvmax, res.rmax, res.l2norm0, res.l2norm) : res
 end
 

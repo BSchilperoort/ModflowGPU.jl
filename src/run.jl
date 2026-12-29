@@ -265,6 +265,7 @@ function _listing_header(io::IO, m, mm::NumericalModel, ps::PicardSolver, T, Ts,
     @printf(io, " LINEAR_ACCELERATION = %s (%s), INNER_MAXIMUM = %d, INNER_DVCLOSE = %.4e, INNER_RCLOSE = %.4e (option %d)\n", uppercase(String(k.method)), k.preconditioner === :jacobi ? "Jacobi" : String(k.preconditioner), k.maxiter, k.dvclose, k.rclose, k.icnvgopt)
     if k.goal.factor < 1
         @printf(io, " INNER SOLVES GO ON TO %g TIMES THE INNER CLOSURES AND %g TIMES THE FIRST RESIDUAL\n", k.goal.factor, k.goal.reduction)
+        @printf(io, " A TIME STEP ENDS WITH %g TIMES ITS FIRST RESIDUAL WHERE THE LAST CORRECTION IS ABOVE %g TIMES OUTER_DVCLOSE\n", LAST_SOLVE.reduction, LAST_SOLVE.change)
     end
     _starts_with_jacobi(k, mm) && println(io, " INNER SOLVES START WITH Jacobi WHERE A TIME STEP CAN BE REPEATED; mc_ilu0 TAKES OVER WHERE THAT NEEDS MORE THAN ABOUT ", JACOBI_ITERATIONS.first, " ITERATIONS (XT3D)")
     st.scaled && println(io, " DEPENDENT_VARIABLE_SCALING: THE DVCLOSE VALUES ARE RELATIVE TO THE LARGEST DEPENDENT VARIABLE")
